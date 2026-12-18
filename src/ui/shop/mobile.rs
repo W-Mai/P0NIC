@@ -62,40 +62,105 @@ fn is_selected(game: &GameHandle, slot: usize) -> bool {
 
 pub(super) struct Metrics {
     pub(super) header: i32,
+    pub(super) economy: i32,
     pub(super) workbench: i32,
     pub(super) card: i32,
-    pub(super) action: i32,
+    pub(super) action_total: i32,
     pub(super) route: i32,
     pub(super) footer: i32,
+    pub(super) footer_btn_w: i32,
+    pub(super) outer_pad: i32,
+    pub(super) panel_pad: i32,
+    pub(super) band_gap: i32,
+    pub(super) tall_header: bool,
+    pub(super) stacked_actions: bool,
     studio: i32,
 }
 
-/// Both tabs use the same outer margins. Give extra vertical room to the
-/// touch targets first, then to each offer's stats and set progress.
+/// Both tabs share the same outer chrome so switching between Market and
+/// 6-Ring Loadout never jumps. Portrait phones get a dedicated top economy
+/// bar + bold segmented tabs + spacious padded cards with stacked thumb buttons;
+/// short landscape phones keep a single combined header row so every card fits.
 pub(super) fn metrics() -> Metrics {
-    let available = crate::ui::safe_area::current().content_height();
-    let (header, workbench, action, route, footer) = if available >= 320 {
-        (32, 28, 28, 30, 34)
-    } else {
-        (20, 20, 20, 22, 24)
-    };
-    // Two nested 4px insets at both ends, plus two gaps between the three bands.
-    let studio = available - 6 * theme::GAP_XS - header - footer;
-    let grid = studio - workbench - route - 2 * theme::GAP_XS;
-    let card = ((grid - theme::GAP_SM) / 2).clamp(48, 220);
-    Metrics {
+    let safe = crate::ui::safe_area::current();
+    let available = safe.content_height();
+    let width = safe.content_width();
+    let (
+        tall_header,
+        economy,
         header,
         workbench,
-        card,
         action,
         route,
         footer,
-        studio: studio.clamp(138, 560),
+        outer_pad,
+        panel_pad,
+        band_gap,
+    ) = if available >= 480 {
+        (true, 28, 36, 34, 28, 28, 38, 6, 8, 6)
+    } else if available >= 320 {
+        (false, 0, 28, 24, 24, 22, 30, 4, 5, 4)
+    } else {
+        (false, 0, 22, 20, 20, 22, 24, 4, 4, 4)
+    };
+    let header_block = if tall_header {
+        economy + header + 4
+    } else {
+        header
+    };
+    let chrome = 2 * outer_pad + 2 * panel_pad + header_block + footer + 2 * band_gap;
+    let studio_raw = (available - chrome).max(120);
+    let grid = studio_raw - workbench - route - 2 * band_gap;
+    let card = ((grid - theme::GAP_SM) / 2).clamp(48, 252);
+    let stacked_actions = card >= 196 && width < 480;
+    let action_total = if stacked_actions {
+        action * 2 + theme::GAP_XS
+    } else {
+        action
+    };
+    let inner_w = (width - 2 * outer_pad - 2 * panel_pad).max(120);
+    let footer_btn_w = ((inner_w - theme::GAP_SM) / 2).max(60);
+    Metrics {
+        header,
+        economy,
+        workbench,
+        card,
+        action_total,
+        route,
+        footer,
+        footer_btn_w,
+        outer_pad,
+        panel_pad,
+        band_gap,
+        tall_header,
+        stacked_actions,
+        studio: studio_raw.clamp(138, 660),
     }
+}
+
+pub(super) fn try_btn_w() -> i32 {
+    let m = metrics();
+    if !m.stacked_actions {
+        return 42;
+    }
+    let width = crate::ui::safe_area::current().content_width();
+    let card_w = (width - 2 * m.outer_pad - 2 * m.panel_pad - theme::GAP_SM) / COMPACT_COLS;
+    let (pad_x, _) = card_inset();
+    ((card_w - 2 * pad_x - theme::GAP_XS) / 2).clamp(44, 120)
 }
 
 pub(super) fn narrow() -> bool {
     crate::ui::safe_area::current().content_width() < 380
+}
+
+pub(super) fn card_inset() -> (i32, i32) {
+    if metrics().card >= 130 {
+        (8, 6)
+    } else if metrics().card >= 74 {
+        (6, 3)
+    } else {
+        (4, 3)
+    }
 }
 
 pub(super) fn large_art() -> bool {
@@ -111,13 +176,17 @@ pub(super) fn title_font() -> u16 {
 }
 
 pub(super) fn offer_frame() -> [i32; 3] {
+    let m = metrics();
+    let (pad_x, pad_y) = card_inset();
     if !large_art() {
-        return [SLOT_COMPACT, 3, 3];
+        return [SLOT_COMPACT, pad_x, pad_y];
     }
     let width = crate::ui::safe_area::current().content_width();
-    let card = (width - 4 * theme::GAP_XS - theme::GAP_SM) / COMPACT_COLS;
-    let side = (metrics().card - 118).clamp(30, 84);
-    [side, (card - side) / 2, 31]
+    let card_w = (width - 2 * m.outer_pad - 2 * m.panel_pad - theme::GAP_SM) / COMPACT_COLS;
+    let reserved = if m.stacked_actions { 154 } else { 120 };
+    let side = (m.card - reserved).clamp(36, 78);
+    let top_y = pad_y + 24 + 3;
+    [side, ((card_w - side) / 2).max(pad_x), top_y]
 }
 
 fn side_by_side() -> bool {
@@ -131,7 +200,8 @@ pub(super) fn small_inspector() -> bool {
 }
 
 fn tile_width() -> i32 {
-    let width = crate::ui::safe_area::current().content_width() - 4 * theme::GAP_XS;
+    let m = metrics();
+    let width = crate::ui::safe_area::current().content_width() - 2 * m.outer_pad - 2 * m.panel_pad;
     let board = if side_by_side() {
         (width - 6) / 2
     } else {
@@ -141,12 +211,14 @@ fn tile_width() -> i32 {
 }
 
 fn tile_height() -> i32 {
+    let m = metrics();
+    let header_h = if m.tall_header { 32 } else { 26 };
     let h = if side_by_side() {
-        metrics().studio
+        m.studio
     } else {
-        (metrics().studio - 6) / 2
+        (m.studio - 6) / 2
     };
-    (h - 26 - 3 * theme::GAP_XS) / 3
+    (h - header_h - 3 * theme::GAP_XS) / 3
 }
 
 fn tile_art() -> i32 {
@@ -158,15 +230,25 @@ fn tile_art() -> i32 {
     }
 }
 
-pub(super) fn offer_tags(game: &GameHandle, index: usize) -> String {
+pub(super) fn offer_tags(game: &GameHandle, index: usize) -> (String, ColorToken) {
     let tier = offer_tier(game.offers()[index]).max(1);
-    let set = offer_set_badge(game, index).0;
+    let (set, set_color) = offer_set_badge(game, index);
     let meta = offer_meta_badge(game, index).0;
-    if meta.is_empty() {
-        format!("T{tier} · {set}")
-    } else {
-        format!("T{tier} · {set} · {meta}")
+    let mut out = format!("T{tier}");
+    if !set.is_empty() {
+        out.push_str(" · ");
+        out.push_str(&set);
     }
+    if !meta.is_empty() {
+        out.push_str(" · ");
+        out.push_str(&meta);
+    }
+    let color = if !set.is_empty() {
+        set_color
+    } else {
+        theme::tier(tier)
+    };
+    (out, color)
 }
 
 fn item(game: &GameHandle) -> Option<usize> {
@@ -335,14 +417,14 @@ pub(super) fn mobile_studio(game: model!(Game)) -> Entity {
 fn board_header(game: model!(Game)) -> Entity {
     ui! {
         Row (
-            height: Dimension::px(26),
+            height: ${ Dimension::px(if metrics().tall_header { 32 } else { 26 }) },
             width: Dimension::FULL,
             gap: 4,
             shrink: 0,
             align: AlignItems::Stretch
         ) {
             View (
-                width: Dimension::px(46),
+                width: Dimension::px(50),
                 justify: JustifyContent::Center,
                 align: AlignItems::Center
             ) [
@@ -359,7 +441,7 @@ fn board_header(game: model!(Game)) -> Entity {
                 )
             } on Tap { game.update(|g| g.plan_open(None)); }
             View (
-                width: Dimension::px(40),
+                width: Dimension::px(44),
                 visible: ${ game.undo_order().is_some() },
                 justify: JustifyContent::Center,
                 align: AlignItems::Center
@@ -381,7 +463,7 @@ fn board_header(game: model!(Game)) -> Entity {
                 min_width: 0,
                 justify: JustifyContent::Center,
                 align: AlignItems::Center,
-                border_width: 1,
+                border_width: ${ if item(&game).is_none() { 2 } else { 1 } },
                 border_color: ${ if item(&game).is_none() { theme::METER_SHIELD } else { theme::EDGE_SOFT } }
             ) [
                 Surface {
@@ -408,7 +490,7 @@ fn board_header(game: model!(Game)) -> Entity {
                 min_width: 0,
                 justify: JustifyContent::Center,
                 align: AlignItems::Center,
-                border_width: 1,
+                border_width: ${ if item(&game).is_some() { 2 } else { 1 } },
                 border_color: ${ if item(&game).is_some() { theme::COIN } else { theme::EDGE_SOFT } }
             ) [
                 Surface {
@@ -731,7 +813,7 @@ fn inspector(game: model!(Game)) -> Entity {
             View (
                 visible: ${ item(&game).is_none() && ring_slot_can_unsafe_cast(&game, selected(&game)) },
                 width: Dimension::FULL,
-                height: Dimension::px(26),
+                height: ${ Dimension::px(if metrics().tall_header { 32 } else { 26 }) },
                 shrink: 0,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
@@ -751,10 +833,10 @@ fn inspector(game: model!(Game)) -> Entity {
             } on Tap { game.unsafe_cast_ring_slot(selected(&game)); }
             Row (
                 visible: ${ item(&game).is_none() && ring_slot_occupied(&game, selected(&game)) },
-                height: Dimension::px(28),
+                height: ${ Dimension::px(if metrics().tall_header { 34 } else { 28 }) },
                 width: Dimension::FULL,
                 shrink: 0,
-                gap: 3,
+                gap: 4,
                 align: AlignItems::Stretch
             ) {
                 walk ${ 0..2usize } with i by i {
@@ -812,7 +894,7 @@ fn inspector(game: model!(Game)) -> Entity {
             }
             Row (
                 visible: ${ item(&game).is_some() },
-                height: Dimension::px(28),
+                height: ${ Dimension::px(if metrics().tall_header { 34 } else { 28 }) },
                 width: Dimension::FULL,
                 shrink: 0,
                 gap: 4,

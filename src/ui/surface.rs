@@ -1105,10 +1105,11 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
         }
     }
 
-    // 8. Chunky pixel-art corner rivets & inner hardware seam on panels & HUD plates.
-    if look.rivets && body.w >= Fixed::from_int(80) && body.h >= Fixed::from_int(44) {
-        let pad = Fixed::from_int(6);
-        let pin = Fixed::from_int(4);
+    // 8. Crisp pixel-art corner rivets tucked close to the outer bevel so they
+    // never bleed into compact panel content.
+    if look.rivets && body.w >= Fixed::from_int(120) && body.h >= Fixed::from_int(64) {
+        let pad = Fixed::from_int(4);
+        let pin = Fixed::from_int(3);
         let corners = [
             (body.x + pad, body.y + pad),
             (body.x + body.w - pad - pin, body.y + pad),
@@ -1126,19 +1127,14 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             fill_linear(
                 &mut *paint,
                 transform,
-                Rect::new(rx, ry, Fixed::from_int(2), Fixed::from_int(2)),
+                Rect::new(rx, ry, Fixed::ONE, Fixed::ONE),
                 Color::rgba(255, 250, 232, 165),
                 Fixed::ZERO,
             );
             fill_linear(
                 &mut *paint,
                 transform,
-                Rect::new(
-                    rx + Fixed::from_int(2),
-                    ry,
-                    Fixed::from_int(2),
-                    Fixed::from_int(2),
-                ),
+                Rect::new(rx + Fixed::ONE, ry, Fixed::from_int(2), Fixed::ONE),
                 alpha(edge, 175),
                 Fixed::ZERO,
             );

@@ -25,6 +25,7 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::PointerCursor;
 use mirui::prelude::*;
+use mirui::ui::layout::FlexDirection;
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
 use mirui::ui::{ComputedRect, HitTarget, IgnoreHitTest, InteractionFeedback};
 
@@ -92,8 +93,6 @@ const ITEMS_DECK_H_WIDE: i32 = 226;
 const ITEM_TILE_H_WIDE: i32 = 76;
 const INSPECTOR_H_WIDE: i32 = 76;
 const SECTION_RAIL_W_WIDE: i32 = 96;
-const REROLL_W_COMPACT: i32 = 108;
-const NEXT_W_COMPACT: i32 = 142;
 const FOOT_W_WIDE: i32 = 220;
 const CAP_SLOT_W: i32 = 46;
 const SLOT_WIDE: i32 = 64;
@@ -105,6 +104,18 @@ const OFFER_ACTION: StylePreset<Text> = style! {
     font_size: FontSize::pixels(theme::TEXT_CAPTION),
     text_color: ColorToken::OnSurface,
     paragraph: ParagraphStyle::label().with_overflow(TextOverflow::Ellipsis),
+};
+
+/// Compact 2-line centered offer description for landscape phone cards so text
+/// never touches the bottom action row.
+const OFFER_NOTE_2LINE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(2)
+        .with_overflow(TextOverflow::Ellipsis),
 };
 
 /// Spacious 3-line centered offer description inside desktop `246px` offer cards.
@@ -482,12 +493,15 @@ fn choose<T>(small: T, wide: T) -> T {
 }
 
 fn card_padding() -> Padding {
-    let inset = choose(3, 10);
+    if compact() {
+        let (hx, vy) = mobile::card_inset();
+        return Padding::hv_px(hx, vy);
+    }
     Padding {
-        top: Dimension::px(inset),
-        right: Dimension::px(inset),
-        bottom: Dimension::px(inset),
-        left: Dimension::px(choose(inset, TEXT_LEFT_WIDE)),
+        top: Dimension::px(10),
+        right: Dimension::px(10),
+        bottom: Dimension::px(10),
+        left: Dimension::px(TEXT_LEFT_WIDE),
     }
 }
 
@@ -1037,21 +1051,68 @@ fn item_tier_at(game: &GameHandle, idx: usize) -> u8 {
     game.items().get(idx).map(|i| i.tier).unwrap_or(1)
 }
 
+fn compact_box_label(game: &GameHandle) -> String {
+    let cost = game.hud().clearance_cost;
+    if crate::ui::safe_area::current().content_width() < 400 {
+        format!("{} {cost}", Phrase::new("Box", "盲盒").get())
+    } else {
+        format!("{} {cost}", i18n::CLEARANCE_BOX.get())
+    }
+}
+
+fn compact_refactor_label(game: &GameHandle) -> String {
+    let hud = game.hud();
+    if hud.debt_pct == 0 {
+        Phrase::new("Refactor 0%", "重构(无债)").get().to_string()
+    } else if crate::ui::safe_area::current().content_width() < 400 {
+        format!(
+            "{} {}",
+            Phrase::new("Ref -20%", "降债").get(),
+            hud.refactor_cost
+        )
+    } else {
+        format!("{} ({})", i18n::REFACTOR_DEBT.get(), hud.refactor_cost)
+    }
+}
+
+fn compact_merge_label(game: &GameHandle) -> String {
+    if game.hud().refactor_merge_ready {
+        merge_bench_label(game)
+    } else if crate::ui::safe_area::current().content_width() < 400 {
+        Phrase::new("3→1 Merge", "三合一(需3同)").get().to_string()
+    } else {
+        Phrase::new("3→1 Merge (0/3)", "三合一重构(需3同)")
+            .get()
+            .to_string()
+    }
+}
+
 #[compose]
 fn compact_refactor_bar(game: model!(Game)) -> Entity {
     ui! {
         Row (
             visible: ${ compact() },
             width: Dimension::FULL,
+            height: ${ Dimension::px(mobile::metrics().workbench) },
             gap: theme::GAP_XS,
-            align: AlignItems::Center,
-            justify: JustifyContent::FlexStart
+            align: AlignItems::Stretch
         ) {
+            // Workbench 1: Blind Box (`清仓盲盒`).
             View (
-                height: ${ Dimension::px(mobile::metrics().workbench) },
-                padding: (Dimension::px(6), Dimension::px(0)),
+                grow: 1,
+                min_width: 0,
+                height: Dimension::FULL,
+                padding: Padding::hv_px(4, 0),
                 align: AlignItems::Center,
-                justify: JustifyContent::Center
+                justify: JustifyContent::Center,
+                border_width: 1,
+                border_color: ${
+                    if game.hud().materials >= game.hud().clearance_cost {
+                        theme::COIN
+                    } else {
+                        theme::EDGE_SOFT
+                    }
+                }
             ) [
                 Surface {
                     skin: Skin::Quiet,
@@ -1059,9 +1120,25 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                 },
                 InteractionFeedback,
             ] {
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::px(2),
+                    bg_color: ${
+                        if game.hud().materials >= game.hud().clearance_cost {
+                            theme::COIN
+                        } else {
+                            theme::EDGE_SOFT
+                        }
+                    }
+                ) [
+                    IgnoreHitTest,
+                ]
                 Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
+                    style: OFFER_ACTION,
+                    width: Dimension::FULL,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${
                         if game.hud().materials >= game.hud().clearance_cost {
@@ -1070,16 +1147,30 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                             ColorToken::OnSurfaceVariant
                         }
                     },
-                    text: ${ format_args!("{} ({})", i18n::CLEARANCE_BOX.get(), game.hud().clearance_cost) },
-                    capacity: 24
+                    text: ${ compact_box_label(&game) },
+                    capacity: 28
                 )
             } on Tap { game.buy_clearance_box(); }
+
+            // Workbench 2: Refactor Tech Debt (`重构降债`) — always visible so players
+            // immediately know where Refactor lives even at 0% debt.
             View (
-                visible: ${ game.hud().debt_pct > 0 },
-                height: ${ Dimension::px(mobile::metrics().workbench) },
-                padding: (Dimension::px(6), Dimension::px(0)),
+                grow: 1,
+                min_width: 0,
+                height: Dimension::FULL,
+                padding: Padding::hv_px(4, 0),
                 align: AlignItems::Center,
-                justify: JustifyContent::Center
+                justify: JustifyContent::Center,
+                border_width: 1,
+                border_color: ${
+                    if game.hud().debt_pct > 0 && game.hud().materials >= game.hud().refactor_cost {
+                        ColorToken::Secondary
+                    } else if game.hud().debt_pct > 0 {
+                        theme::METER_SHIELD
+                    } else {
+                        theme::EDGE_SOFT
+                    }
+                }
             ) [
                 Surface {
                     skin: Skin::Quiet,
@@ -1087,41 +1178,82 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                 },
                 InteractionFeedback,
             ] {
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::px(2),
+                    bg_color: ${
+                        if game.hud().debt_pct > 0 && game.hud().materials >= game.hud().refactor_cost {
+                            ColorToken::Secondary
+                        } else if game.hud().debt_pct > 0 {
+                            theme::METER_SHIELD
+                        } else {
+                            theme::EDGE_SOFT
+                        }
+                    }
+                ) [
+                    IgnoreHitTest,
+                ]
                 Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
+                    style: OFFER_ACTION,
+                    width: Dimension::FULL,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${
-                        if game.hud().materials >= game.hud().refactor_cost {
+                        if game.hud().debt_pct > 0 && game.hud().materials >= game.hud().refactor_cost {
                             ColorToken::Secondary
+                        } else if game.hud().debt_pct > 0 {
+                            ColorToken::OnSurface
                         } else {
                             ColorToken::OnSurfaceVariant
                         }
                     },
-                    text: ${ format_args!("{} ({})", i18n::REFACTOR_DEBT.get(), game.hud().refactor_cost) },
-                    capacity: 28
+                    text: ${ compact_refactor_label(&game) },
+                    capacity: 32
                 )
             } on Tap { game.refactor_debt(); }
+
+            // Workbench 3: 3-in-1 Merge (`三合一重构`) — always visible and lights up gold when ready.
             View (
-                visible: ${ game.hud().refactor_merge_ready },
-                height: ${ Dimension::px(mobile::metrics().workbench) },
-                padding: (Dimension::px(6), Dimension::px(0)),
+                grow: 1,
+                min_width: 0,
+                height: Dimension::FULL,
+                padding: Padding::hv_px(4, 0),
                 align: AlignItems::Center,
-                justify: JustifyContent::Center
+                justify: JustifyContent::Center,
+                border_width: 1,
+                border_color: ${ if game.hud().refactor_merge_ready { theme::COIN } else { theme::EDGE_SOFT } }
             ) [
                 Surface {
                     skin: Skin::Quiet,
-                    accent: ColorToken::Primary,
+                    accent: theme::COIN,
                 },
                 InteractionFeedback,
             ] {
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::px(2),
+                    bg_color: ${ if game.hud().refactor_merge_ready { theme::COIN } else { theme::EDGE_SOFT } }
+                ) [
+                    IgnoreHitTest,
+                ]
                 Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
+                    style: OFFER_ACTION,
+                    width: Dimension::FULL,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: theme::COIN,
-                    text: ${ merge_bench_label(&game) },
-                    capacity: 28
+                    text_color: ${
+                        if game.hud().refactor_merge_ready {
+                            theme::COIN
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
+                    text: ${ compact_merge_label(&game) },
+                    capacity: 32
                 )
             } on Tap { game.refactor_merge_three(); }
         }
@@ -1131,63 +1263,279 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
 #[compose]
 fn compact_shop_tabs(game: model!(Game)) -> Entity {
     ui! {
-        Row (
+        Column (
             visible: ${ compact() },
             width: Dimension::FULL,
-            gap: theme::GAP_XS,
-            align: AlignItems::Center,
-            justify: JustifyContent::SpaceBetween
+            row_gap: 4,
+            align: AlignItems::Stretch
         ) {
-            Row (gap: theme::GAP_XS, align: AlignItems::Center) {
-                View (
-                    height: ${ Dimension::px(mobile::metrics().header) },
-                    padding: Padding::hv_px(8, 0),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface {
-                        skin: Skin::Quiet,
-                        accent: ColorToken::Primary,
-                    },
-                    InteractionFeedback,
-                ] {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
-                        text: ${ i18n::SHOP_TAB_MARKET }
-                    )
-                } on Tap { game.switch_shop_tab(0); }
-                View (
-                    height: ${ Dimension::px(mobile::metrics().header) },
-                    padding: Padding::hv_px(8, 0),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface {
-                        skin: Skin::Quiet,
-                        accent: ColorToken::Primary,
-                    },
-                    InteractionFeedback,
-                ] {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${ if shop_tab_signal().get() == 1 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
-                        text: ${ i18n::SHOP_TAB_LOADOUT }
-                    )
-                } on Tap { game.switch_shop_tab(1); }
+            // Portrait / Tall compact: dedicated top Economy Strip pairing Currency & Tech Debt
+            // in one scannable bar above bold full-width segmented mode tabs.
+            Row (
+                visible: ${ mobile::metrics().tall_header },
+                width: Dimension::FULL,
+                height: ${ Dimension::px(mobile::metrics().economy.max(1)) },
+                padding: Padding::hv_px(10, 0),
+                gap: theme::GAP_SM,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) [
+                Surface {
+                    skin: Skin::Well,
+                    accent: theme::COIN,
+                },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: FIGURE,
+                    font_size: theme::TEXT_BODY,
+                    height: Dimension::px(line_box(theme::TEXT_BODY)),
+                    text_color: theme::COIN,
+                    text: ${ format_args!("{} {}", i18n::MATERIALS.get(), game.hud().materials) },
+                    capacity: 32
+                )
+                Text (
+                    visible: ${ game.hud().shop_discount_pct > 0 },
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ i18n::SHOP_DISCOUNT }
+                )
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_BODY,
+                    height: Dimension::px(line_box(theme::TEXT_BODY)),
+                    text_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
+                    text: ${ format_args!("{} {}%", i18n::TECH_DEBT.get(), game.hud().debt_pct) },
+                    capacity: 28
+                )
             }
-            Text (
-                style: LABEL,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
-                text: ${ format_args!("{} {}%", i18n::TECH_DEBT.get(), game.hud().debt_pct) },
-                capacity: 24
-            )
+
+            // Segmented Tabs row (+ inline Economy pill on short landscape screens).
+            Row (
+                width: Dimension::FULL,
+                height: ${ Dimension::px(mobile::metrics().header) },
+                gap: theme::GAP_XS,
+                align: AlignItems::Stretch,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                Row (
+                    grow: 1,
+                    min_width: 0,
+                    height: Dimension::FULL,
+                    gap: theme::GAP_XS,
+                    align: AlignItems::Stretch
+                ) {
+                    // Tab 0: Market (`商店货架`)
+                    View (
+                        grow: 1,
+                        min_width: 0,
+                        height: Dimension::FULL,
+                        border_width: ${ if shop_tab_signal().get() == 0 { 2 } else { 1 } },
+                        border_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { theme::EDGE } }
+                    ) [
+                        InteractionFeedback,
+                    ] on Tap { game.switch_shop_tab(0); } {
+                        View (
+                            visible: ${ shop_tab_signal().get() == 0 },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL
+                        ) [
+                            Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                            IgnoreHitTest,
+                        ]
+                        View (
+                            visible: ${ shop_tab_signal().get() != 0 },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL
+                        ) [
+                            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                            IgnoreHitTest,
+                        ]
+                        View (
+                            visible: ${ shop_tab_signal().get() == 0 },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::px(3),
+                            bg_color: theme::COIN
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                        Row (
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            padding: Padding::hv_px(6, 0),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            Text (
+                                style: OFFER_ACTION,
+                                font_size: ${ if mobile::metrics().tall_header { theme::TEXT_BODY } else { theme::TEXT_CAPTION } },
+                                height: ${ Dimension::px(line_box(if mobile::metrics().tall_header { theme::TEXT_BODY } else { theme::TEXT_CAPTION })) },
+                                text_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                                text: ${ i18n::SHOP_TAB_MARKET }
+                            )
+                        }
+                    }
+
+                    // Tab 1: 6-Ring Loadout (`构型编排 N/6`)
+                    View (
+                        grow: 1,
+                        min_width: 0,
+                        height: Dimension::FULL,
+                        border_width: ${ if shop_tab_signal().get() == 1 { 2 } else { 1 } },
+                        border_color: ${
+                            if shop_tab_signal().get() == 1 {
+                                theme::METER_SHIELD
+                            } else if unlinked_middleware_count(&game) > 0 {
+                                ColorToken::Error
+                            } else {
+                                theme::EDGE
+                            }
+                        }
+                    ) [
+                        InteractionFeedback,
+                    ] on Tap { game.switch_shop_tab(1); } {
+                        View (
+                            visible: ${ shop_tab_signal().get() == 1 },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL
+                        ) [
+                            Surface { skin: Skin::Secondary, accent: ColorToken::Secondary },
+                            IgnoreHitTest,
+                        ]
+                        View (
+                            visible: ${ shop_tab_signal().get() != 1 },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL
+                        ) [
+                            Surface { skin: Skin::Well, accent: ColorToken::Secondary },
+                            IgnoreHitTest,
+                        ]
+                        View (
+                            visible: ${ shop_tab_signal().get() == 1 || unlinked_middleware_count(&game) > 0 },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::px(3),
+                            bg_color: ${
+                                if shop_tab_signal().get() == 1 {
+                                    theme::METER_SHIELD
+                                } else {
+                                    ColorToken::Error
+                                }
+                            }
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                        Row (
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            padding: Padding::hv_px(6, 0),
+                            gap: 4,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            Text (
+                                style: OFFER_ACTION,
+                                font_size: ${ if mobile::metrics().tall_header { theme::TEXT_BODY } else { theme::TEXT_CAPTION } },
+                                height: ${ Dimension::px(line_box(if mobile::metrics().tall_header { theme::TEXT_BODY } else { theme::TEXT_CAPTION })) },
+                                text_color: ${
+                                    if shop_tab_signal().get() == 1 {
+                                        theme::METER_SHIELD
+                                    } else if unlinked_middleware_count(&game) > 0 {
+                                        ColorToken::Error
+                                    } else {
+                                        ColorToken::OnSurface
+                                    }
+                                },
+                                text: ${ i18n::SHOP_TAB_LOADOUT }
+                            )
+                            Text (
+                                visible: ${ mobile::metrics().tall_header || crate::ui::safe_area::current().content_width() >= 380 },
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ColorToken::OnSurfaceVariant,
+                                text: ${ format_args!("{}/6", occupied_ring_count(&game)) },
+                                capacity: 8
+                            )
+                            Text (
+                                visible: ${ unlinked_middleware_count(&game) > 0 },
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ColorToken::Error,
+                                text: "!"
+                            )
+                        }
+                    }
+                }
+
+                // Short-landscape inline Economy Cluster (Currency + Tech Debt side-by-side).
+                Row (
+                    visible: ${ !mobile::metrics().tall_header },
+                    shrink: 0,
+                    height: Dimension::FULL,
+                    padding: Padding::hv_px(6, 0),
+                    gap: 6,
+                    align: AlignItems::Center
+                ) [
+                    Surface {
+                        skin: Skin::Well,
+                        accent: theme::COIN,
+                    },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: FIGURE,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${
+                            if crate::ui::safe_area::current().content_width() >= 500 {
+                                format!("{} {}", i18n::MATERIALS.get(), game.hud().materials)
+                            } else {
+                                format!("${}", game.hud().materials)
+                            }
+                        },
+                        capacity: 28
+                    )
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
+                        text: ${
+                            if crate::ui::safe_area::current().content_width() >= 500 {
+                                format!("{} {}%", i18n::TECH_DEBT.get(), game.hud().debt_pct)
+                            } else {
+                                format!("{}%", game.hud().debt_pct)
+                            }
+                        },
+                        capacity: 24
+                    )
+                }
+            }
         }
     }
 }
@@ -1226,15 +1574,15 @@ fn shop_content(game: model!(Game)) -> Entity {
             height: ${ crate::ui::safe_area::current().height() },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            padding: @width { Padding::px(choose(theme::GAP_XS, 0)) },
+            padding: @width { Padding::px(choose(mobile::metrics().outer_pad, 0)) },
             container: true
         ) {
             Column (
                 width: ${ choose(Dimension::FULL, Dimension::px(PANEL_W_WIDE)) },
                 min_width: 0,
-                padding: @width { Padding::px(choose(theme::GAP_XS, 10)) },
-                row_gap: ${ Dimension::px(choose(theme::GAP_XS, 8)) },
-                column_gap: ${ Dimension::px(choose(theme::GAP_XS, 8)) },
+                padding: @width { Padding::px(choose(mobile::metrics().panel_pad, 10)) },
+                row_gap: ${ Dimension::px(choose(mobile::metrics().band_gap, 8)) },
+                column_gap: ${ Dimension::px(choose(mobile::metrics().band_gap, 8)) },
                 align: AlignItems::Stretch,
                 container: true
             ) [
@@ -1309,8 +1657,8 @@ fn shop_content(game: model!(Game)) -> Entity {
                 Column (
                     visible: ${ compact() },
                     width: Dimension::FULL,
-                    row_gap: theme::GAP_XS,
-                    column_gap: theme::GAP_XS,
+                    row_gap: ${ Dimension::px(mobile::metrics().band_gap) },
+                    column_gap: ${ Dimension::px(mobile::metrics().band_gap) },
                     align: AlignItems::Stretch,
                     container: true
                 ) {
@@ -1353,11 +1701,9 @@ fn shop_content(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween
                 ) {
-                    Row (align: AlignItems::Center, visible: ${ compact() }) {
-                        purse (game.clone())
-                    }
                     View (
-                        width: ${ Dimension::px(choose(REROLL_W_COMPACT, FOOT_W_WIDE)) },
+                        min_width: 0,
+                        width: ${ Dimension::px(choose(mobile::metrics().footer_btn_w, FOOT_W_WIDE)) },
                         height: Dimension::FULL
                     ) {
                         View (
@@ -1386,7 +1732,13 @@ fn shop_content(game: model!(Game)) -> Entity {
                             text: ${ shop_footer_hint(&game) }
                         )
                     }
-                    next_wave_button (game.clone())
+                    View (
+                        min_width: 0,
+                        width: ${ Dimension::px(choose(mobile::metrics().footer_btn_w, FOOT_W_WIDE)) },
+                        height: Dimension::FULL
+                    ) {
+                        next_wave_button (game.clone())
+                    }
                 }
             }
         }
@@ -3240,8 +3592,8 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
             width: Dimension::FULL,
             height: Dimension::FULL,
             padding: @width { card_padding() },
-            row_gap: ${ Dimension::px(choose(2, 5)) },
-            column_gap: ${ Dimension::px(choose(2, 5)) },
+            row_gap: ${ Dimension::px(choose(if mobile::large_art() { 3 } else { 2 }, 5)) },
+            column_gap: ${ Dimension::px(choose(if mobile::large_art() { 3 } else { 2 }, 5)) },
             align: AlignItems::Stretch
         ) {
             // Top bar: Tier pips + TechIcon + 3-Piece Set Tag progress + keyboard digit cap.
@@ -3284,7 +3636,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
             Row (
                 width: Dimension::FULL,
                 shrink: 0,
-                height: ${ Dimension::px(if mobile::large_art() { 26 } else { SLOT_COMPACT }) },
+                height: ${ Dimension::px(if mobile::large_art() { 24 } else { SLOT_COMPACT }) },
                 gap: theme::GAP_XS,
                 align: AlignItems::Center,
                 visible: ${ compact() }
@@ -3321,16 +3673,25 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                 justify: JustifyContent::Center
             ) {
                 Text (
-                    visible: ${ mobile::metrics().card >= 114 },
+                    visible: ${ mobile::metrics().card >= 90 },
                     style: OFFER_ACTION,
-                    text_color: ${ offer_set_badge(&game, index).1 },
-                    height: 16,
+                    text_color: ${ mobile::offer_tags(&game, index).1 },
+                    height: 15,
                     shrink: 0,
-                    text: ${ mobile::offer_tags(&game, index) },
+                    text: ${ mobile::offer_tags(&game, index).0 },
                     capacity: 128
                 )
                 Text (
+                    visible: ${ mobile::large_art() },
                     style: OFFER_NOTE_3LINE,
+                    width: Dimension::FULL,
+                    min_height: 0,
+                    text: ${ offer_inspect_detail(&game, index) },
+                    capacity: 512
+                )
+                Text (
+                    visible: ${ !mobile::large_art() },
+                    style: OFFER_NOTE_2LINE,
                     width: Dimension::FULL,
                     min_height: 0,
                     text: ${ offer_inspect_detail(&game, index) },
@@ -3378,20 +3739,64 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                 grow: 1,
                 visible: ${ !compact() || mobile::metrics().card < 74 || game.offers()[index].sold }
             )
-            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) {
+            Row (
+                width: Dimension::FULL,
+                height: ${ Dimension::px(choose(mobile::metrics().action_total, ACTION_H_WIDE)) },
+                direction: ${
+                    if compact() && mobile::metrics().stacked_actions {
+                        FlexDirection::Column
+                    } else {
+                        FlexDirection::Row
+                    }
+                },
+                row_gap: theme::GAP_XS,
+                column_gap: theme::GAP_XS,
+                align: AlignItems::Stretch,
+                shrink: 0
+            ) {
                 View (
                     grow: 1,
                     min_width: 0,
-                    height: ${ Dimension::px(choose(mobile::metrics().action, ACTION_H_WIDE)) },
+                    min_height: 0,
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface {
-                        skin: Skin::Quiet,
-                        accent: ColorToken::Primary,
-                    },
                     InteractionFeedback,
                 ] {
+                    View (
+                        visible: ${
+                            let o = game.offers()[index];
+                            !o.sold && (game.hud().materials >= o.price || needs_trade_in(&game, index))
+                        },
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) [
+                        Surface {
+                            skin: Skin::Secondary,
+                            accent: theme::COIN,
+                        },
+                        IgnoreHitTest,
+                    ]
+                    View (
+                        visible: ${
+                            let o = game.offers()[index];
+                            o.sold || (game.hud().materials < o.price && !needs_trade_in(&game, index))
+                        },
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) [
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Error,
+                        },
+                        IgnoreHitTest,
+                    ]
                     Text (
                         style: OFFER_ACTION,
                         font_size: theme::TEXT_CAPTION,
@@ -3400,8 +3805,10 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             let o = game.offers()[index];
                             if !o.sold && game.hud().materials < o.price && !needs_trade_in(&game, index) {
                                 ColorToken::Error
+                            } else if !o.sold {
+                                theme::COIN
                             } else {
-                                ColorToken::OnSurface
+                                ColorToken::OnSurfaceVariant
                             }
                         },
                         text: ${
@@ -3424,38 +3831,97 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         capacity: 32
                     )
                 } on Tap { game.smart_buy(index); }
-                View (
-                    visible: ${ compact() && can_preview(&game, index) },
-                    width: ${ Dimension::px(if mobile::narrow() { 36 } else { 48 }) },
-                    height: ${ Dimension::px(mobile::metrics().action) },
-                    shrink: 0,
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface {
-                        skin: Skin::Quiet,
-                        accent: theme::METER_SHIELD,
-                    },
-                    InteractionFeedback,
-                ] {
-                    Text (
-                        style: OFFER_ACTION,
-                        text_color: theme::METER_SHIELD,
-                        text: ${ Phrase::new("Try", "试装") }
-                    )
-                } on Tap { game.update(|g| g.plan_open(Some(index))); }
-                View (
+                Row (
                     grow: 1,
                     min_width: 0,
-                    height: ${ Dimension::px(choose(mobile::metrics().action, ACTION_H_WIDE)) }
+                    min_height: 0,
+                    gap: theme::GAP_XS,
+                    align: AlignItems::Stretch
                 ) {
                     View (
-                        visible: ${ game.offers()[index].locked },
-                        width: Dimension::FULL,
+                        visible: ${ compact() && can_preview(&game, index) },
+                        width: ${ Dimension::px(mobile::try_btn_w()) },
+                        height: Dimension::FULL,
+                        shrink: 0,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: theme::METER_SHIELD,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (
+                            style: OFFER_ACTION,
+                            text_color: theme::METER_SHIELD,
+                            text: ${ Phrase::new("Try", "试装") }
+                        )
+                    } on Tap { game.update(|g| g.plan_open(Some(index))); }
+                    View (
+                        grow: 1,
+                        min_width: 0,
                         height: Dimension::FULL
                     ) {
                         View (
-                            visible: ${ !compact() },
+                            visible: ${ game.offers()[index].locked },
+                            width: Dimension::FULL,
+                            height: Dimension::FULL
+                        ) {
+                            View (
+                                visible: ${ !compact() },
+                                width: Dimension::FULL,
+                                height: Dimension::FULL,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center
+                            ) [
+                                Surface {
+                                    skin: Skin::Quiet,
+                                    accent: ColorToken::Primary,
+                                },
+                                Glint {
+                                    game: game.clone(),
+                                    period_ms: GLINT_MS,
+                                },
+                                InteractionFeedback,
+                            ] {
+                                Row (gap: 4, align: AlignItems::Center) {
+                                    Text (
+                                        style: OFFER_ACTION,
+                                        font_size: theme::TEXT_CAPTION,
+                                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                        text: ${ i18n::LOCKED }
+                                    )
+                                    View (
+                                        visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }
+                                    ) {
+                                        prompt_cap (game.clone(), lock_prompt)
+                                    }
+                                }
+                            } on Tap { game.toggle_lock(index); }
+                            View (
+                                visible: ${ compact() },
+                                width: Dimension::FULL,
+                                height: Dimension::FULL,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center
+                            ) [
+                                Surface {
+                                    skin: Skin::Quiet,
+                                    accent: ColorToken::Primary,
+                                },
+                                InteractionFeedback,
+                            ] {
+                                Text (
+                                    style: OFFER_ACTION,
+                                    font_size: theme::TEXT_CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text: ${ i18n::LOCKED }
+                                )
+                            } on Tap { game.toggle_lock(index); }
+                        }
+                        View (
+                            visible: ${ !game.offers()[index].locked },
                             width: Dimension::FULL,
                             height: Dimension::FULL,
                             align: AlignItems::Center,
@@ -3464,10 +3930,6 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             Surface {
                                 skin: Skin::Quiet,
                                 accent: ColorToken::Primary,
-                            },
-                            Glint {
-                                game: game.clone(),
-                                period_ms: GLINT_MS,
                             },
                             InteractionFeedback,
                         ] {
@@ -3476,65 +3938,18 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                                     style: OFFER_ACTION,
                                     font_size: theme::TEXT_CAPTION,
                                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                    text: ${ i18n::LOCKED }
+                                    text: ${ i18n::LOCK }
                                 )
-                                View (
-                                    visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }
-                                ) {
-                                    prompt_cap (game.clone(), lock_prompt)
+                                View (visible: ${ !compact() }) {
+                                    View (
+                                        visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }
+                                    ) {
+                                        prompt_cap (game.clone(), lock_prompt)
+                                    }
                                 }
                             }
-                        } on Tap { game.toggle_lock(index); }
-                        View (
-                            visible: ${ compact() },
-                            width: Dimension::FULL,
-                            height: Dimension::FULL,
-                            align: AlignItems::Center,
-                            justify: JustifyContent::Center
-                        ) [
-                            Surface {
-                                skin: Skin::Quiet,
-                                accent: ColorToken::Primary,
-                            },
-                            InteractionFeedback,
-                        ] {
-                            Text (
-                                style: OFFER_ACTION,
-                                font_size: theme::TEXT_CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: ${ i18n::LOCKED }
-                            )
                         } on Tap { game.toggle_lock(index); }
                     }
-                    View (
-                        visible: ${ !game.offers()[index].locked },
-                        width: Dimension::FULL,
-                        height: Dimension::FULL,
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface {
-                            skin: Skin::Quiet,
-                            accent: ColorToken::Primary,
-                        },
-                        InteractionFeedback,
-                    ] {
-                        Row (gap: 4, align: AlignItems::Center) {
-                            Text (
-                                style: OFFER_ACTION,
-                                font_size: theme::TEXT_CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: ${ i18n::LOCK }
-                            )
-                            View (visible: ${ !compact() }) {
-                                View (
-                                    visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }
-                                ) {
-                                    prompt_cap (game.clone(), lock_prompt)
-                                }
-                            }
-                        }
-                    } on Tap { game.toggle_lock(index); }
                 }
             }
         }
@@ -3798,8 +4213,8 @@ fn reroll_label(game: model!(Game)) -> Entity {
 fn next_wave_button(game: model!(Game)) -> Entity {
     ui! {
         View (
-            width: ${ Dimension::px(choose(if mobile::narrow() { 104 } else { NEXT_W_COMPACT }, FOOT_W_WIDE)) },
-            height: ${ Dimension::px(choose(mobile::metrics().footer, theme::CONTROL_H)) },
+            width: Dimension::FULL,
+            height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [

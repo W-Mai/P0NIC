@@ -18,6 +18,7 @@ use drag::{Board, RingCell, drag_outline};
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
+use mirui::ui::layout::FlexDirection;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{MiddlewareScope, TransformTag, weapon_transform_tag};
@@ -30,8 +31,8 @@ use crate::ui::live::{Glint, Pulse};
 use crate::ui::shop::{ShopHoverTarget, shop_hover};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, CARD_NAME, LABEL, SECTION_LABEL, TechIcon, is_compact, line_box,
-    tier_pips, weapon_damage, weapon_range,
+    CAPTION, CARD_NAME, LABEL, SECTION_LABEL, TechIcon, is_compact, line_box, tier_pips,
+    weapon_damage, weapon_range,
 };
 
 /// Base `Game::focus_index` for the 6-Ring slots (`10..=15`) in Shop & Pause.
@@ -107,7 +108,7 @@ fn has_active_ring_synergies(game: &GameHandle) -> bool {
 
 const SLOT_H_WIDE: i32 = 54;
 const SLOT_H_STUDIO: i32 = 104;
-const SLOT_H_COMPACT: i32 = 24;
+const SLOT_H_COMPACT: i32 = 30;
 
 pub fn occupied_ring_count(game: &GameHandle) -> usize {
     let _ = game.revision();
@@ -704,7 +705,16 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         },
                         InteractionFeedback,
                     ] {
-                        Text (style: CAPTION, text: ${ Phrase::new("Undo Z", "撤销 Z") })
+                        Text (
+                            style: CAPTION,
+                            text: ${
+                                if game.input_mode() == InputMode::Touch {
+                                    Phrase::new("Undo", "撤销")
+                                } else {
+                                    Phrase::new("Undo Z", "撤销 Z")
+                                }
+                            }
+                        )
                     } on Tap { game.update(Game::undo_swap); }
                     View (
                         height: Dimension::px(24),
@@ -721,10 +731,10 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                             style: CAPTION,
                             text_color: theme::METER_SHIELD,
                             text: ${
-                                if game.input_mode() == InputMode::Gamepad {
-                                    Phrase::new("Preview L3", "试排 L3")
-                                } else {
-                                    Phrase::new("Preview B", "试排 B")
+                                match game.input_mode() {
+                                    InputMode::Touch => Phrase::new("Preview", "试排"),
+                                    InputMode::Gamepad => Phrase::new("Preview L3", "试排 L3"),
+                                    InputMode::Keyboard => Phrase::new("Preview B", "试排 B"),
                                 }
                             }
                         )
@@ -829,11 +839,12 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                 }
             }
 
-            // Fixed-height live compiled AST synergy strip (never vanishes/jumps layout).
+            // Live compiled AST synergy strip (wraps cleanly on narrow mobile Pause modal).
             Row (
                 width: Dimension::FULL,
-                height: Dimension::px(20),
-                gap: theme::GAP_XS,
+                wrap: FlexWrap::Wrap,
+                row_gap: 3,
+                column_gap: theme::GAP_XS,
                 align: AlignItems::Center
             ) [
                 IgnoreHitTest,
@@ -887,13 +898,13 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                 }
             }
 
-            // Structured 2-Row Circuit Inspector Deck (fixed height in Pause; hidden in Shop
-            // where Shop's Unified Fixed Inspector Dock takes over).
+            // Structured Circuit Inspector Deck (fixed height on desktop; wraps actions cleanly
+            // onto their own row on compact mobile Pause modals so nothing overflows).
             Column (
                 visible: ${ show_inline_inspector },
                 width: Dimension::FULL,
-                height: Dimension::px(58),
-                padding: (Dimension::px(10), Dimension::px(6)),
+                height: @width { if is_compact(width) { Dimension::Auto } else { Dimension::px(58) } },
+                padding: @width { if is_compact(width) { Padding::hv_px(6, 5) } else { Padding::hv_px(10, 6) } },
                 row_gap: 4,
                 column_gap: 4,
                 justify: JustifyContent::Center,
@@ -909,20 +920,25 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                 Text (
                     visible: ${ !selected_slot_occupied(&game) },
                     width: Dimension::FULL,
-                    style: CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    paragraph: mirui::ui::widgets::ParagraphStyle::new()
+                        .with_align(mirui::ui::widgets::TextAlign::Center)
+                        .with_max_lines(2)
+                        .with_overflow(mirui::ui::widgets::TextOverflow::Ellipsis),
+                    font_size: theme::TEXT_CAPTION,
                     text_color: ColorToken::OnSurfaceVariant,
                     text: ${ i18n::RING_INSPECT_EMPTY }
                 )
-                // Row 1: Identity + Core Stats + Tactile 24px Action Bar (when slot occupied).
+                // Row 1: Identity + Core Stats + Tactile Action Bar (stacks vertically on compact).
                 Row (
                     visible: ${ selected_slot_occupied(&game) },
                     width: Dimension::FULL,
-                    gap: theme::GAP_SM,
+                    direction: @width { if is_compact(width) { FlexDirection::Column } else { FlexDirection::Row } },
+                    row_gap: 4,
+                    column_gap: theme::GAP_SM,
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween
                 ) {
-                    Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    Row (gap: theme::GAP_XS, align: AlignItems::Center, wrap: FlexWrap::Wrap) {
                         View (
                             visible: ${ selected_is_middleware(&game) },
                             width: Dimension::px(20),
@@ -982,10 +998,10 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                             capacity: 48
                         )
                     }
-                    Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    Row (gap: theme::GAP_XS, align: AlignItems::Center, wrap: FlexWrap::Wrap) {
                         // Move 1 step counter-clockwise (`< Left`, wraps #1 -> #6).
                         View (
-                            height: Dimension::px(24),
+                            height: @width { Dimension::px(if is_compact(width) { 28 } else { 24 }) },
                             padding: (Dimension::px(8), Dimension::px(0)),
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
@@ -1002,7 +1018,7 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         }
                         // Move 1 step clockwise (`Right >`, wraps #6 -> #1).
                         View (
-                            height: Dimension::px(24),
+                            height: @width { Dimension::px(if is_compact(width) { 28 } else { 24 }) },
                             padding: (Dimension::px(8), Dimension::px(0)),
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
@@ -1053,7 +1069,7 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         // Deterministic Unsafe Cast with exact partner & mitigated debt preview.
                         View (
                             visible: ${ selected_can_unsafe_cast(&game) },
-                            height: Dimension::px(24),
+                            height: @width { Dimension::px(if is_compact(width) { 28 } else { 24 }) },
                             padding: (Dimension::px(8), Dimension::px(0)),
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
@@ -1073,7 +1089,7 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         // Explicit Sell with exact coin refund value (`Sell +N`).
                         View (
                             visible: ${ selected_can_sell(&game) },
-                            height: Dimension::px(24),
+                            height: @width { Dimension::px(if is_compact(width) { 28 } else { 24 }) },
                             padding: (Dimension::px(8), Dimension::px(0)),
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
@@ -1100,8 +1116,11 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                 Text (
                     visible: ${ selected_slot_occupied(&game) },
                     width: Dimension::FULL,
-                    style: CAPTION_START,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    paragraph: mirui::ui::widgets::ParagraphStyle::new()
+                        .with_align(mirui::ui::widgets::TextAlign::Start)
+                        .with_max_lines(2)
+                        .with_overflow(mirui::ui::widgets::TextOverflow::Ellipsis),
+                    font_size: theme::TEXT_CAPTION,
                     text_color: ${ selected_signal_flow(&game).1 },
                     text: ${ selected_signal_flow(&game).0 },
                     capacity: 320
@@ -1604,7 +1623,8 @@ fn ring_node_compact(game: model!(Game), slot: usize, studio: bool) -> Entity {
                 style: CARD_NAME,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ ring_slot_phrase(game.ring_slots()[slot]) }
+                text: ${ format!("#{} {}", slot + 1, ring_slot_phrase(game.ring_slots() [slot]).get()) },
+                capacity: 36
             )
             drag_outline (game.clone(), slot, studio)
         }
