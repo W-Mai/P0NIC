@@ -510,6 +510,13 @@
         window.visualViewport.addEventListener("resize", fit);
         window.visualViewport.addEventListener("scroll", fit);
       }
+      const inIframe = (() => {
+        try {
+          return window.top !== window.self;
+        } catch (_) {
+          return true;
+        }
+      })();
       canvas.addEventListener("pointerdown", () => canvas.focus());
       // Tab switches in-game panels. Let the canvas receive the key without
       // moving focus to browser chrome. Shift+Tab still leaves the game.
@@ -519,6 +526,22 @@
           event.preventDefault();
         }
       });
+      // When embedded in an itch.io or third-party iframe, prevent Space and
+      // Arrow keys from scrolling the host page while playing.
+      if (inIframe) {
+        window.addEventListener("keydown", (event) => {
+          if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+          if (
+            event.code === "Space" ||
+            event.code === "ArrowUp" ||
+            event.code === "ArrowDown" ||
+            event.code === "ArrowLeft" ||
+            event.code === "ArrowRight"
+          ) {
+            event.preventDefault();
+          }
+        });
+      }
 
       async function fetchWasmWithProgress(url, cacheMode) {
         const resp = await fetch(url, { cache: cacheMode });
@@ -642,6 +665,7 @@
       startWithAutoRetry(false);
 
       if (
+        !inIframe &&
         "serviceWorker" in navigator &&
         location.hostname !== "p0nic.local" &&
         (location.protocol === "https:" ||

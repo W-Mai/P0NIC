@@ -395,3 +395,37 @@ jobs:
               --title "P0NIC ${REL_TAG}" \
               --notes-file "$NOTES_FILE"
           fi
+
+  itch:
+    name: Publish to itch.io (butler)
+    needs: [macos, windows, linux, web, android, publish]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Push release channels via itch.io butler
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          REL_TAG: ${{ inputs.tag || github.ref_name }}
+          ITCH_TARGET: w-mai/p0nic
+        run: |
+          if [ -z "${BUTLER_API_KEY:-}" ]; then
+            echo "BUTLER_API_KEY secret is not configured; skipping itch.io publish."
+            exit 0
+          fi
+          VER="${REL_TAG#v}"
+          curl -fsSL -o /tmp/butler.zip "https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default"
+          unzip -oq /tmp/butler.zip -d /tmp/butler
+          chmod +x /tmp/butler/butler
+          /tmp/butler/butler -V
+
+          /tmp/butler/butler push artifacts/P0NIC-web-wasm.zip "${ITCH_TARGET}:html5" --userversion "$VER"
+          /tmp/butler/butler push artifacts/P0NIC-windows-x86_64-portable.zip "${ITCH_TARGET}:windows" --userversion "$VER"
+          /tmp/butler/butler push artifacts/P0NIC-macos-aarch64.app.zip "${ITCH_TARGET}:macos-arm64" --userversion "$VER"
+          /tmp/butler/butler push artifacts/P0NIC-macos-x86_64.app.zip "${ITCH_TARGET}:macos-intel" --userversion "$VER"
+          /tmp/butler/butler push artifacts/P0NIC-linux-x86_64-portable.tar.gz "${ITCH_TARGET}:linux" --userversion "$VER"
+          /tmp/butler/butler push artifacts/P0NIC-android-arm64.apk "${ITCH_TARGET}:android" --userversion "$VER"
+          /tmp/butler/butler status "${ITCH_TARGET}"
