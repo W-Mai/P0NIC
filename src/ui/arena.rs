@@ -385,6 +385,7 @@ fn combat_hud(game: model!(Game)) -> Entity {
             boss_arrow (game.clone())
             virtual_joystick (game.clone())
             touch_action_arc (game.clone())
+            touch_context_card (game.clone())
             wave_banner (game.clone())
             transform_banner (game.clone())
             clean_arch_banner (game.clone())
@@ -3809,12 +3810,151 @@ fn show_context(game: &crate::model::GameHandle) -> bool {
         && !game.read(|g| g.fx.floor_panning())
 }
 
-/// Keep the approach clear in low windows, including the frame before the
-/// first touch swaps out keyboard/gamepad controls on a hybrid device.
+/// Keep the approach clear in low keyboard/gamepad windows when facing a vault
+/// door; Touch mode uses the elevated floating `touch_context_card` in the
+/// focal zone instead of hiding prompts at the bottom bezel.
 fn context_docked(game: &crate::model::GameHandle) -> bool {
     show_context(game)
         && is_compact(game.read(|g| g.input.viewport[0]))
-        && (game.input_mode() == InputMode::Touch || gate_prompt(game))
+        && game.input_mode() != InputMode::Touch
+        && gate_prompt(game)
+}
+
+fn show_touch_context(game: &crate::model::GameHandle) -> bool {
+    show_context(game) && game.input_mode() == InputMode::Touch
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TouchPromptBox {
+    left: i32,
+    width: i32,
+    height: i32,
+    tight: bool,
+    show_subtitle: bool,
+}
+
+fn touch_prompt_box(game: &crate::model::GameHandle) -> TouchPromptBox {
+    let _ = game.revision();
+    let area = crate::ui::safe_area::current();
+    let cw = area.content_width().max(240);
+    let ch = area.content_height().max(200);
+    let hud = game.hud();
+
+    if area.portrait() {
+        // Float prominently in the lower-mid focal zone directly below the hero
+        // and cleanly above the Touch Action Arc (Dash + Artifact) & Joystick.
+        let arc_bottom = if ch >= 340 { 66 } else { 54 };
+        let arc_h = 66
+            + if hud.active_artifact.is_some() {
+                8 + 54
+            } else {
+                0
+            };
+        let bottom_clear = (arc_bottom + arc_h + 10).min(ch - 140).max(140);
+        let side = 12;
+        return TouchPromptBox {
+            left: side,
+            width: (cw - side * 2).max(200),
+            height: (ch - bottom_clear).max(120),
+            tight: cw < 340,
+            show_subtitle: ch >= 520,
+        };
+    }
+
+    // Landscape: float right inside the open thumb corridor between the left
+    // Virtual Joystick and right Touch Action Arc, elevated above `hud_bottom`.
+    let compact_arc = is_compact(Fixed::from_int(cw));
+    let narrow_arc = area.short_landscape() && cw < 410;
+    let right_margin = if compact_arc { 10 } else { 20 };
+    let gap = if narrow_arc { 4 } else { 8 };
+    let dash_w = if !compact_arc {
+        78
+    } else if narrow_arc {
+        56
+    } else {
+        66
+    };
+    let row_arc = area.short_landscape() || (cw >= 500 && crate::ui::widgets::viewport_is_short());
+    let active_w = if hud.active_artifact.is_some() && row_arc {
+        (if !compact_arc {
+            64
+        } else if narrow_arc {
+            50
+        } else {
+            54
+        }) + gap
+    } else {
+        0
+    };
+    let macro_w = if hud.macro_slot.is_some() {
+        (if !compact_arc {
+            58
+        } else if narrow_arc {
+            44
+        } else {
+            48
+        }) + gap
+    } else {
+        0
+    };
+    let left_clear = if compact_arc { 96 } else { 148 };
+    let right_clear = right_margin + dash_w + active_w + macro_w + 8;
+    let corridor = cw - left_clear - right_clear;
+
+    if corridor >= 220 {
+        let bottom_clear = 52;
+        TouchPromptBox {
+            left: left_clear,
+            width: corridor,
+            height: (ch - bottom_clear).max(110),
+            tight: corridor < 300 || ch < 380,
+            show_subtitle: ch >= 390 && corridor >= 320,
+        }
+    } else {
+        let side = 8;
+        TouchPromptBox {
+            left: side,
+            width: (cw - side * 2).max(200),
+            height: (ch - 8).max(110),
+            tight: true,
+            show_subtitle: false,
+        }
+    }
+}
+
+fn touch_gate_slot_width(prompt: ContextPrompt, index: u8, tight: bool) -> Dimension {
+    let ContextPrompt::VaultGate { pay_cost, .. } = prompt else {
+        return Dimension::Auto;
+    };
+    let extra_digits = i32::from(pay_cost >= 1000) + i32::from(pay_cost >= 10000);
+    let width = if tight {
+        if index == 0 {
+            96 + 6 * extra_digits
+        } else {
+            96
+        }
+    } else if index == 0 {
+        118 + 8 * extra_digits
+    } else {
+        112
+    };
+    Dimension::px(width)
+}
+
+fn touch_action_label(prompt: ContextPrompt, index: u8) -> String {
+    let short_rift = matches!(prompt, ContextPrompt::GlitchRift { .. });
+    context_action_label(prompt, InputMode::Touch, index, short_rift)
+}
+
+fn touch_primary_min_width(prompt: ContextPrompt, tight: bool) -> Dimension {
+    if matches!(prompt, ContextPrompt::VaultGate { .. }) {
+        return Dimension::Auto;
+    }
+    if !context_has_secondary(prompt) {
+        Dimension::px(if tight { 112 } else { 148 })
+    } else {
+        Dimension::px(if tight { 82 } else { 100 })
+    }
 }
 
 fn narrow_dock(game: &crate::model::GameHandle) -> bool {
@@ -3972,7 +4112,10 @@ fn context_dock(game: model!(Game)) -> Entity {
 fn context_hover_card(game: model!(Game)) -> Entity {
     ui! {
         Row (
-            visible: ${ show_context(&game) && !context_docked(&game) },
+            visible: ${
+                show_context(&game) && !context_docked(&game)
+                    && game.input_mode() != InputMode::Touch
+            },
             // Use the gap between the two docks for the single shop action.
             // Above both docks it hides the player on short chase screens.
             translate_y: ${
@@ -4273,6 +4416,276 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
                     capacity: 32
                 )
             } on Tap { game.interact_tertiary(); }
+        }
+    }
+}
+
+#[compose]
+fn touch_locked_gate_slot(game: model!(Game), index: u8) -> Entity {
+    ui! {
+        View (
+            visible: ${ gate_slot_locked(game.hud().context_prompt, index) },
+            width: ${
+                touch_gate_slot_width(
+                    game.hud().context_prompt,
+                    index,
+                    touch_prompt_box(&game).tight,
+                )
+            },
+            height: ${ Dimension::px(if touch_prompt_box(&game).tight { 34 } else { 38 }) },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface {
+                skin: Skin::CardMuted,
+                accent: theme::EDGE_SOFT,
+            },
+            CombatButton,
+            IgnoreHitTest,
+        ] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurfaceVariant,
+                text: ${ touch_action_label(game.hud().context_prompt, index) },
+                capacity: 32
+            )
+        }
+    }
+}
+
+#[compose]
+fn touch_context_actions(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${
+                !matches!(
+                    game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None
+                )
+            },
+            shrink: 0,
+            gap: theme::GAP_SM,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) {
+            touch_locked_gate_slot (game.clone(), 0)
+            View (
+                visible: ${ !gate_slot_locked(game.hud().context_prompt, 0) },
+                width: ${ touch_gate_slot_width(game.hud().context_prompt, 0, touch_prompt_box(&game).tight) },
+                min_width: ${ touch_primary_min_width(game.hud().context_prompt, touch_prompt_box(&game).tight) },
+                height: ${ Dimension::px(if touch_prompt_box(&game).tight { 34 } else { 38 }) },
+                padding: Padding::hv_px(10, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Primary,
+                    accent: ColorToken::Primary,
+                },
+                Glint {
+                    game: game.clone(),
+                    period_ms: 1700,
+                },
+                InteractionFeedback,
+                CombatButton,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: ${ if touch_prompt_box(&game).tight { theme::TEXT_CAPTION } else { theme::TEXT_BODY } },
+                    height: ${
+                        Dimension::px(
+                            line_box(
+                                if touch_prompt_box(&game).tight {
+                                    theme::TEXT_CAPTION
+                                } else {
+                                    theme::TEXT_BODY
+                                },
+                            ),
+                        )
+                    },
+                    text_color: ColorToken::OnPrimary,
+                    text: ${ touch_action_label(game.hud().context_prompt, 0) },
+                    capacity: 32
+                )
+            } on Tap { game.interact_primary(); }
+            touch_locked_gate_slot (game.clone(), 1)
+            View (
+                visible: ${ context_has_secondary(game.hud().context_prompt) },
+                width: ${ touch_gate_slot_width(game.hud().context_prompt, 1, touch_prompt_box(&game).tight) },
+                height: ${ Dimension::px(if touch_prompt_box(&game).tight { 34 } else { 38 }) },
+                padding: Padding::hv_px(10, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Error,
+                },
+                InteractionFeedback,
+                CombatButton,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ touch_action_label(game.hud().context_prompt, 1) },
+                    capacity: 32
+                )
+            } on Tap { game.interact_secondary(); }
+            View (
+                visible: ${ context_has_tertiary(game.hud().context_prompt) },
+                height: ${ Dimension::px(if touch_prompt_box(&game).tight { 34 } else { 38 }) },
+                padding: Padding::hv_px(10, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Success,
+                },
+                InteractionFeedback,
+                CombatButton,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Success,
+                    text: ${ touch_action_label(game.hud().context_prompt, 2) },
+                    capacity: 32
+                )
+            } on Tap { game.interact_tertiary(); }
+        }
+    }
+}
+
+/// Prominent, pulsing floating interaction card for mobile Touch mode.
+/// Sits directly in the focal zone (above the thumb arc in portrait, centered
+/// in the open thumb corridor in landscape) instead of hiding at the bottom bezel.
+#[compose]
+fn touch_context_card(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            visible: ${ show_touch_context(&game) && !game.cine().hides_hud() },
+            position: Position::Absolute,
+            top: 0,
+            left: ${ touch_prompt_box(&game).left },
+            width: ${ Dimension::px(touch_prompt_box(&game).width) },
+            height: ${ Dimension::px(touch_prompt_box(&game).height) },
+            justify: JustifyContent::FlexEnd,
+            align: AlignItems::Center
+        ) [
+            IgnoreHitTest,
+        ] {
+            Column (
+                max_width: ${ Dimension::px(touch_prompt_box(&game).width.min(344)) },
+                padding: Padding::hv_px(10, 6),
+                row_gap: 4,
+                column_gap: 6,
+                align: AlignItems::Center
+            ) [
+                Surface {
+                    skin: Skin::Panel,
+                    accent: theme::COIN,
+                },
+            ] {
+                View (
+                    visible: ${ game.hud().context_prompt != ContextPrompt::ShopBenchRobbed },
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL
+                ) [
+                    Pulse {
+                        game: game.clone(),
+                        accent: theme::COIN,
+                        period_ms: 950,
+                    },
+                    IgnoreHitTest,
+                ]
+                Row (
+                    gap: 6,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    View (visible: ${ gate_prompt(&game) }, shrink: 0) {
+                        vault_seal ()
+                    }
+                    View (
+                        visible: ${ context_has_tech_icon(game.hud().context_prompt) },
+                        width: Dimension::px(18),
+                        height: Dimension::px(18),
+                        shrink: 0
+                    ) [
+                        TechIcon {
+                            game: game.clone(),
+                            slot: 0,
+                            resolve: context_tech_icon,
+                        },
+                        IgnoreHitTest,
+                    ]
+                    View (
+                        visible: ${ !gate_prompt(&game) && !context_has_tech_icon(game.hud().context_prompt) },
+                        width: Dimension::px(6),
+                        height: Dimension::px(6),
+                        bg_color: ${ context_accent(game.hud().context_prompt) },
+                        shrink: 0
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                    Text (
+                        style: LABEL,
+                        font_size: ${ if touch_prompt_box(&game).tight { theme::TEXT_CAPTION } else { theme::TEXT_BODY } },
+                        height: ${
+                            Dimension::px(
+                                line_box(
+                                    if touch_prompt_box(&game).tight {
+                                        theme::TEXT_CAPTION
+                                    } else {
+                                        theme::TEXT_BODY
+                                    },
+                                ),
+                            )
+                        },
+                        text_color: ${ context_accent(game.hud().context_prompt) },
+                        text: ${ context_title(game.hud().context_prompt) }
+                    )
+                    View (visible: ${ context_pedestal_tier(game.hud().context_prompt) > 0 }) {
+                        tier_pips (${ context_pedestal_tier(game.hud().context_prompt) })
+                    }
+                    Text (
+                        visible: ${ context_middleware_scope(game.hud().context_prompt).is_some() },
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::TIER[2],
+                        text: ${ context_middleware_scope(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
+                    )
+                    Text (
+                        visible: ${ !context_pedestal_synergy_badge(&game).0.is_empty() },
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${ context_pedestal_synergy_badge(&game).1 },
+                        text: ${ context_pedestal_synergy_badge(&game).0 },
+                        capacity: 48
+                    )
+                }
+                Text (
+                    visible: ${
+                        touch_prompt_box(&game).show_subtitle
+                            && context_subtitle(game.hud().context_prompt).is_some()
+                    },
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
+                )
+                touch_context_actions (game.clone())
+            }
         }
     }
 }

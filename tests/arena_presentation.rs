@@ -463,8 +463,42 @@ fn touch_interaction_stays_below_skills_and_is_tappable() {
             })
             .expect("buy price in the touch dock");
         let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
-        assert!(button.y >= Fixed::from(h) - Fixed::from_int(52));
-        assert!(button.x + button.w <= Fixed::from(w));
+        // Elevated prominently above the bottom bezel so mobile players immediately
+        // notice pickups/shops without overlapping the Touch Action Arc (Dash/Macro).
+        assert!(
+            button.y + button.h <= Fixed::from(h) - Fixed::from_int(52),
+            "{w}x{h}: touch prompt {button:?} should be elevated above the bottom bezel"
+        );
+        assert!(button.x >= Fixed::ZERO && button.x + button.w <= Fixed::from(w));
+        assert!(button.y >= Fixed::ZERO);
+        let dash = app
+            .world
+            .query::<Text>()
+            .iter()
+            .find_map(|(e, t)| {
+                let rect = app.world.get::<ComputedRect>(e)?.0;
+                (rect.w > Fixed::ZERO && t.resolve(None) == "Dash").then_some(rect)
+            })
+            .expect("touch dash button");
+        let macro_btn = app
+            .world
+            .query::<Text>()
+            .iter()
+            .find_map(|(e, t)| {
+                let rect = app.world.get::<ComputedRect>(e)?.0;
+                (rect.w > Fixed::ZERO && t.resolve(None) == "Macro").then_some(rect)
+            })
+            .expect("touch macro button");
+        for other in [dash, macro_btn] {
+            let disjoint = button.x + button.w <= other.x
+                || other.x + other.w <= button.x
+                || button.y + button.h <= other.y
+                || other.y + other.h <= button.y;
+            assert!(
+                disjoint,
+                "{w}x{h}: touch prompt {button:?} overlaps combat button {other:?}"
+            );
+        }
         assert!(!game.read(|g| p0nic::touch::should_capture_combat_touch(g, x, y)));
         let kind = PointerKind::Touch;
         for event in [
@@ -613,14 +647,31 @@ fn a_vault_panel_stays_targetable_after_switching_from_keys_to_touch() {
         };
         let debt = label("Debt");
         let title = label("Vault");
-        assert!(
-            (title.y + title.h / 2 - debt.y - debt.h / 2).abs() <= Fixed::ONE,
-            "{w}x{h}: {title:?} not centred on {debt:?}"
-        );
-        assert!(title.x >= Fixed::from_int(9));
-        assert!(title.x + title.w < label("Need").x);
-        assert!(debt.y >= Fixed::from(h) - Fixed::from_int(52));
-        assert!(debt.x + debt.w <= Fixed::from(w));
+        let need = label("Need");
+        if mode == InputMode::Touch {
+            assert!(
+                title.y + title.h <= debt.y,
+                "{w}x{h}: touch vault header {title:?} should sit above action row {debt:?}"
+            );
+            assert!(
+                need.x + need.w <= debt.x,
+                "{w}x{h}: vault pay {need:?} and debt {debt:?} must stay side-by-side"
+            );
+            assert!(
+                debt.y + debt.h <= Fixed::from(h) - Fixed::from_int(52),
+                "{w}x{h}: touch vault card {debt:?} should float above bottom bezel"
+            );
+            assert!(title.x >= Fixed::ZERO && debt.x + debt.w <= Fixed::from(w));
+        } else {
+            assert!(
+                (title.y + title.h / 2 - debt.y - debt.h / 2).abs() <= Fixed::ONE,
+                "{w}x{h}: {title:?} not centred on {debt:?}"
+            );
+            assert!(title.x >= Fixed::from_int(9));
+            assert!(title.x + title.w < need.x);
+            assert!(debt.y >= Fixed::from(h) - Fixed::from_int(52));
+            assert!(debt.x + debt.w <= Fixed::from(w));
+        }
         game.update(|g| {
             let t = TouchSample {
                 phase: TouchPhase::Down,
