@@ -127,7 +127,9 @@ pub fn paint_readouts(
     let mut p = ArenaPainter::new(paint);
     p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
     rooms::label(&mut p, cam, view, game);
+    interactable_beacon(&mut p, cam, view, game);
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
+    player_overhead_hud(&mut p, cam, view, game);
     route_bearings(&mut p, cam, view, game);
     if let Some(mark) = intercept(&game.sim) {
         intercept_bearing(&mut p, cam, view, &game.sim.player, mark);
@@ -6628,6 +6630,617 @@ fn health_bars(
                     Fixed::ZERO,
                 );
             }
+        }
+    }
+}
+
+/// World-space bobbing pixel-art beacon (`▼` chevron + accent ping) hovered
+/// directly over the currently active interactable (Shop desk, Pedestal,
+/// Vault Gate, Elevator, Glitch Rift, Vending Shredder) so mobile and desktop
+/// players immediately connect the nearby 3D object to the action prompt.
+fn interactable_beacon(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
+    use crate::model::ContextPrompt;
+    use crate::sim::{OfferKind, Phase, PropKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
+
+    let prompt = game.hud.context_prompt;
+    if prompt == ContextPrompt::None
+        || game.sim.phase != Phase::Arena
+        || game.fx.floor_panning()
+        || game.cine.hides_hud()
+    {
+        return;
+    }
+    let sim = &game.sim;
+    let target: Option<([Fixed; 3], Color)> = match prompt {
+        ContextPrompt::Pedestal { kind, .. } => sim.nearest_pedestal().map(|pi| {
+            let ped = sim.world_props.pedestals[pi];
+            let col = if ped.is_angel {
+                Color::rgb(255, 242, 152)
+            } else if ped.is_vault {
+                Color::rgb(255, 206, 72)
+            } else {
+                match kind {
+                    OfferKind::Middleware(_, _) => Color::rgb(198, 138, 255),
+                    OfferKind::ActiveArtifact(_) => Color::rgb(92, 236, 255),
+                    OfferKind::Weapon(_, t) | OfferKind::Item(_, t) if t >= 4 => {
+                        Color::rgb(255, 196, 68)
+                    }
+                    OfferKind::Weapon(_, 3) | OfferKind::Item(_, 3) => Color::rgb(186, 128, 255),
+                    OfferKind::Weapon(_, 2) | OfferKind::Item(_, 2) => Color::rgb(96, 196, 255),
+                    _ => Color::rgb(112, 236, 152),
+                }
+            };
+            ([fixed(ped.x), Fixed::from_int(38), fixed(ped.y)], col)
+        }),
+        ContextPrompt::ShopBench => {
+            let (px, py) = (sim.player.x, sim.player.y);
+            sim.world_props
+                .props
+                .iter()
+                .filter(|pr| pr.active && pr.kind == PropKind::Shopkeeper)
+                .min_by_key(|pr| {
+                    let dx = pr.x - px;
+                    let dy = pr.y - py;
+                    dx * dx + dy * dy
+                })
+                .map(|pr| {
+                    (
+                        [fixed(pr.x), Fixed::from_int(42), fixed(pr.y)],
+                        Color::rgb(255, 214, 78),
+                    )
+                })
+        }
+        ContextPrompt::ShopBenchRobbed => {
+            let (cx, cy) = sim.tower.rooms[0].center_world();
+            Some((
+                [
+                    fixed(cx),
+                    Fixed::from_int(40),
+                    fixed(cy + Fixed::from_int(75)),
+                ],
+                Color::rgb(248, 86, 102),
+            ))
+        }
+        ContextPrompt::VaultGate { .. } => {
+            let (px, py) = (sim.player.x, sim.player.y);
+            let (pc, pr) = crate::sim::TowerState::world_to_tile(px, py);
+            let mut best: Option<(Fixed, Fixed, Fixed)> = None;
+            for r in pr.saturating_sub(2)..=(pr + 2).min(TOWER_ROWS - 1) {
+                for c in pc.saturating_sub(2)..=(pc + 2).min(TOWER_COLS - 1) {
+                    if sim.tower.tile(c, r) == TileKind::DoorVault {
+                        let tx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
+                        let ty = Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2);
+                        let d = (tx - px) * (tx - px) + (ty - py) * (ty - py);
+                        if best.is_none_or(|b| d < b.0) {
+                            best = Some((d, tx, ty));
+                        }
+                    }
+                }
+            }
+            best.map(|(_, tx, ty)| {
+                (
+                    [fixed(tx), Fixed::from_int(44), fixed(ty)],
+                    Color::rgb(255, 206, 72),
+                )
+            })
+        }
+        ContextPrompt::Elevator { .. } => Some((
+            [
+                fixed(sim.tower.elevator_x),
+                Fixed::from_int(44),
+                fixed(sim.tower.elevator_y),
+            ],
+            Color::rgb(96, 246, 186),
+        )),
+        ContextPrompt::GlitchRift { .. } => Some((
+            [
+                fixed(sim.tower.glitch_rift_x),
+                Fixed::from_int(42),
+                fixed(sim.tower.glitch_rift_y),
+            ],
+            Color::rgb(202, 132, 255),
+        )),
+        ContextPrompt::BlackMarketRift => Some((
+            [
+                fixed(sim.tower.black_market_rift_x),
+                Fixed::from_int(42),
+                fixed(sim.tower.black_market_rift_y),
+            ],
+            Color::rgb(255, 86, 148),
+        )),
+        ContextPrompt::VendingShredder { .. } => sim.near_vending_shredder().map(|idx| {
+            let pr = sim.world_props.props[idx];
+            (
+                [fixed(pr.x), Fixed::from_int(40), fixed(pr.y)],
+                Color::rgb(224, 152, 255),
+            )
+        }),
+        ContextPrompt::TrialWave | ContextPrompt::None => None,
+    };
+
+    let Some((mut anchor, col)) = target else {
+        return;
+    };
+    if cam.focal_distance.is_some() {
+        anchor[1] = (anchor[1] - Fixed::from_int(8)).max(Fixed::from_int(24));
+    }
+    if p.occluded([anchor[0], Fixed::from_int(18), anchor[2]]) {
+        return;
+    }
+    let Some(pt) = project(cam, view, anchor) else {
+        return;
+    };
+    if !on_screen(view, pt) {
+        return;
+    }
+
+    let phase = Fixed::from_ratio((game.clock_ms % 900) as i32, 900);
+    let wave = Fixed::sin_rad(phase * Fixed::PI * 2);
+    let bob = (wave * Fixed::from_int(3)).round().to_int();
+    let cx = pt.x.round().to_int();
+    let tip_y = pt.y.round().to_int() - 8 + bob;
+    let f = Fixed::from_int;
+    let ink = Color::rgba(10, 8, 22, 236);
+    let hi = Color::rgb(255, 250, 214);
+
+    // Subtle translucent downward guide beam connecting the chevron to the prop crown.
+    p.fill(
+        Rect::new(f(cx - 1), f(tip_y + 2), f(2), f(7)),
+        Color { a: 88, ..col },
+        Fixed::ZERO,
+    );
+
+    // Stepped pixel downward chevron (`▼`) with crisp 1px obsidian outline.
+    // Rows from top to tip: widths 10, 8, 6, 4, 2.
+    for (row, half_w) in [(0, 5), (1, 4), (2, 3), (3, 2), (4, 1)] {
+        let y = tip_y - 5 + row;
+        p.fill(
+            Rect::new(f(cx - half_w - 1), f(y - 1), f(half_w * 2 + 2), f(3)),
+            ink,
+            Fixed::ZERO,
+        );
+    }
+    for (row, half_w) in [(0, 5), (1, 4), (2, 3), (3, 2), (4, 1)] {
+        let y = tip_y - 5 + row;
+        p.fill(
+            Rect::new(f(cx - half_w), f(y), f(half_w * 2), f(1)),
+            col,
+            Fixed::ZERO,
+        );
+    }
+    // Crisp sunlit top highlight & shimmering crown pip above the chevron.
+    p.fill(
+        Rect::new(f(cx - 4), f(tip_y - 5), f(8), f(1)),
+        hi,
+        Fixed::ZERO,
+    );
+    p.fill(
+        Rect::new(f(cx - 2), f(tip_y - 4), f(4), f(1)),
+        Color::rgba(255, 252, 230, 175),
+        Fixed::ZERO,
+    );
+    let pulse_a = if wave > Fixed::ZERO { 235 } else { 140 };
+    p.fill(
+        Rect::new(f(cx - 2), f(tip_y - 10), f(4), f(4)),
+        Color::rgba(10, 8, 22, (u16::from(pulse_a) * 4 / 5) as u8),
+        Fixed::ZERO,
+    );
+    p.fill(
+        Rect::new(f(cx - 1), f(tip_y - 9), f(2), f(2)),
+        Color { a: pulse_a, ..hi },
+        Fixed::ZERO,
+    );
+}
+
+/// Compact, jewel-like overhead hero vitals (HP + damage trail, Blue Slack
+/// Shield when active, Dash hairline, and dynamic 5×5 micro status pips)
+/// projected cleanly above the hero's 3D head in both top-down and chase cams.
+fn player_overhead_hud(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
+    use crate::model::{
+        SURFACE_BUFF_AMERICANO, SURFACE_BUFF_COFFEE, SURFACE_BUFF_CRYO, SURFACE_BUFF_STEAM,
+    };
+    use crate::sim::{Mobility, Phase};
+
+    let sim = &game.sim;
+    if sim.phase != Phase::Arena
+        || !sim.player.alive
+        || game.cine.hides_hud()
+        || game.aftermath.falling()
+    {
+        return;
+    }
+
+    let player = &sim.player;
+    let chase = cam.focal_distance.is_some();
+    let head = if chase {
+        super::stage::hero_crown_height(game) + Fixed::from_int(1)
+    } else {
+        super::stage::hero_crown_height(game) * Fixed::from_ratio(106, 100) + Fixed::from_int(4)
+    };
+    if p.occluded([player.x, (head - Fixed::from_int(4)) / 2, player.y]) {
+        return;
+    }
+    let base = [fixed(player.x), head, fixed(player.y)];
+    let Some(top) = project(cam, view, base) else {
+        return;
+    };
+    if top.y < view.y - Fixed::from_int(16) {
+        return;
+    }
+
+    let compact = view.w < Fixed::from_int(560) || view.h < Fixed::from_int(420);
+    let diam = radius_px(cam, view, base, fixed(player.radius)) * 2;
+    let w_i = if compact {
+        (diam * Fixed::from_ratio(115, 100)).to_int().clamp(30, 38)
+    } else {
+        (diam * Fixed::from_ratio(110, 100)).to_int().clamp(36, 46)
+    };
+    let hp_h = if view.h < Fixed::from_int(300) { 3 } else { 4 };
+    let has_shield = player.shield > Fixed::ZERO && player.max_shield > Fixed::ZERO;
+    let shield_h = if has_shield { 2 } else { 0 };
+    let shield_sep = if has_shield { 1 } else { 0 };
+    let dash_h = if compact { 1 } else { 2 };
+    let dash_sep = 1;
+    let inner_h = shield_h + shield_sep + hp_h + dash_sep + dash_h;
+
+    let area = crate::ui::safe_area::current();
+    let min_x = view.x.to_int() + area.left + 4;
+    let max_x = (view.x.to_int() + view.w.to_int() - area.right - w_i - 4).max(min_x);
+    let min_y = view.y.to_int() + area.top + 10;
+    let max_y = (view.y.to_int() + view.h.to_int() - area.bottom - inner_h - 4).max(min_y);
+    let gap_above = if chase { 2 } else { 6 };
+    let x_i = (top.x.round().to_int() - w_i / 2).clamp(min_x, max_x);
+    let y_i = (top.y.round().to_int() - gap_above - inner_h).clamp(min_y, max_y);
+
+    let f = Fixed::from_int;
+    let blink_fast = ((game.clock_ms / 130) & 1) == 0;
+    let blink_med = ((game.clock_ms / 240) & 1) == 0;
+
+    // 1. Subtle 1px drop shadow & crisp 1px obsidian outer jewel frame.
+    p.fill(
+        Rect::new(f(x_i - 1), f(y_i + inner_h + 1), f(w_i + 2), f(1)),
+        Color::rgba(4, 3, 12, 150),
+        Fixed::ZERO,
+    );
+    let frame_col = if player.hurt_flash > Fixed::ZERO {
+        Color::rgba(255, 210, 198, 245)
+    } else if sim.active.rollback_shield_timer > Fixed::ZERO
+        || sim.active.root_mode_timer > Fixed::ZERO
+    {
+        Color::rgba(116, 242, 255, 242)
+    } else {
+        Color::rgba(10, 8, 22, 238)
+    };
+    p.fill(
+        Rect::new(f(x_i - 1), f(y_i - 1), f(w_i + 2), f(inner_h + 2)),
+        frame_col,
+        Fixed::ZERO,
+    );
+    // Tiny metallic corner glint pixels matching the game's riveted Steel/Cyan plates.
+    let rim_col = if has_shield {
+        Color::rgba(136, 238, 255, 145)
+    } else {
+        Color::rgba(186, 178, 224, 78)
+    };
+    p.fill(
+        Rect::new(f(x_i), f(y_i - 1), f(w_i), f(1)),
+        rim_col,
+        Fixed::ZERO,
+    );
+
+    // 2. Blue Slack Shield micro-bar stacked seamlessly above HP when shield > 0.
+    if has_shield {
+        let sy = y_i;
+        p.fill(
+            Rect::new(f(x_i), f(sy), f(w_i), f(shield_h)),
+            Color::rgba(14, 24, 42, 230),
+            Fixed::ZERO,
+        );
+        let s_frac = (player.shield / player.max_shield).clamp(Fixed::ZERO, Fixed::ONE);
+        let s_fill = (f(w_i) * s_frac).round().to_int().clamp(2, w_i);
+        p.fill(
+            Rect::new(f(x_i), f(sy), f(s_fill), f(shield_h)),
+            Color::rgb(78, 222, 255),
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(f(x_i), f(sy), f(s_fill), f(1)),
+            Color::rgba(224, 252, 255, 150),
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(f(x_i + s_fill - 1), f(sy), f(1), f(shield_h)),
+            Color::rgba(244, 254, 255, 230),
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(f(x_i), f(sy + shield_h), f(w_i), f(1)),
+            Color::rgba(8, 7, 18, 240),
+            Fixed::ZERO,
+        );
+    }
+
+    // 3. Primary HP bar with damage-drain ghost trail & subtle quarter ticks.
+    let hy = y_i + shield_h + shield_sep;
+    p.fill(
+        Rect::new(f(x_i), f(hy), f(w_i), f(hp_h)),
+        Color::rgba(20, 14, 28, 232),
+        Fixed::ZERO,
+    );
+    let hp_frac = if player.max_hp > Fixed::ZERO {
+        (player.hp / player.max_hp).clamp(Fixed::ZERO, Fixed::ONE)
+    } else {
+        Fixed::ZERO
+    };
+    let hp_fill = if player.hp > Fixed::ZERO {
+        (f(w_i) * hp_frac).round().to_int().clamp(2, w_i)
+    } else {
+        0
+    };
+    let trail_frac = game.fx.hero_hp_trail.clamp(hp_frac, Fixed::ONE);
+    if trail_frac > hp_frac {
+        let trail_fill = (f(w_i) * trail_frac).round().to_int().clamp(hp_fill, w_i);
+        if trail_fill > hp_fill {
+            p.fill(
+                Rect::new(f(x_i + hp_fill), f(hy), f(trail_fill - hp_fill), f(hp_h)),
+                Color::rgba(255, 224, 174, 220),
+                Fixed::ZERO,
+            );
+        }
+    }
+    if hp_fill > 0 {
+        let hp_col = if hp_frac > Fixed::HALF {
+            Color::rgb(74, 224, 124)
+        } else if hp_frac > Fixed::from_ratio(1, 4) {
+            Color::rgb(248, 186, 56)
+        } else if blink_med {
+            Color::rgb(255, 82, 98)
+        } else {
+            Color::rgb(218, 42, 62)
+        };
+        p.fill(
+            Rect::new(f(x_i), f(hy), f(hp_fill), f(hp_h)),
+            hp_col,
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(f(x_i), f(hy), f(hp_fill), f(1)),
+            Color::rgba(255, 255, 240, 96),
+            Fixed::ZERO,
+        );
+    }
+    for q in [1, 2, 3] {
+        let tx = x_i + (w_i * q) / 4;
+        if tx > x_i && tx < x_i + w_i {
+            p.fill(
+                Rect::new(f(tx), f(hy), f(1), f(hp_h)),
+                Color::rgba(10, 8, 22, 64),
+                Fixed::ZERO,
+            );
+        }
+    }
+
+    // 4. Thin Dash readiness micro-hairline tucked along the bottom edge.
+    let dy = hy + hp_h + 1;
+    p.fill(
+        Rect::new(f(x_i), f(hy + hp_h), f(w_i), f(1)),
+        Color::rgba(8, 7, 18, 240),
+        Fixed::ZERO,
+    );
+    p.fill(
+        Rect::new(f(x_i), f(dy), f(w_i), f(dash_h)),
+        Color::rgba(16, 14, 26, 224),
+        Fixed::ZERO,
+    );
+    let dash_pct = game.hud.dash_ready_pct.clamp(0, 100);
+    let d_fill = (w_i * dash_pct / 100).clamp(0, w_i);
+    if d_fill > 0 {
+        let d_col = if sim.dash.timer > Fixed::ZERO || sim.dash.just_window > Fixed::ZERO {
+            Color::rgba(255, 248, 190, 248)
+        } else if dash_pct >= 100 {
+            Color::rgba(252, 206, 82, 228)
+        } else {
+            Color::rgba(212, 148, 52, 198)
+        };
+        p.fill(
+            Rect::new(f(x_i), f(dy), f(d_fill), f(dash_h)),
+            d_col,
+            Fixed::ZERO,
+        );
+    }
+
+    // 5. Dynamic 5×5 jewel micro status pips centered 3px above the bar (zero clutter when idle).
+    // `(body_color, highlight_color, motif)`: 0=plus, 1=chevron, 2=bolt, 3=alert, 4=diamond.
+    let mut pips = [(Color::rgba(0, 0, 0, 0), Color::rgba(0, 0, 0, 0), 0u8); 5];
+    let mut n = 0usize;
+    let mut push_pip = |col: Color, hi: Color, motif: u8| {
+        if n < pips.len() {
+            pips[n] = (col, hi, motif);
+            n += 1;
+        }
+    };
+
+    if sim.active.root_mode_timer > Fixed::ZERO {
+        push_pip(Color::rgb(255, 212, 82), Color::rgb(255, 250, 212), 0);
+    } else if sim.active.rollback_shield_timer > Fixed::ZERO
+        || player.invuln > Fixed::from_ratio(25, 100)
+    {
+        push_pip(Color::rgb(92, 238, 255), Color::rgb(232, 254, 255), 0);
+    }
+
+    if game.hud.mobility != Mobility::Ground || game.hud.resign_tenths > 0 {
+        if (1..=15).contains(&game.hud.flight_tenths) {
+            let col = if blink_fast {
+                Color::rgb(255, 78, 92)
+            } else {
+                Color::rgb(255, 186, 72)
+            };
+            push_pip(col, Color::rgb(255, 242, 214), 1);
+        } else {
+            push_pip(Color::rgb(172, 148, 255), Color::rgb(238, 230, 255), 1);
+        }
+    }
+
+    let sb = game.hud.surface_buffs;
+    if (sb & (SURFACE_BUFF_COFFEE | SURFACE_BUFF_AMERICANO)) != 0 {
+        push_pip(Color::rgb(255, 198, 66), Color::rgb(255, 248, 204), 2);
+    }
+    if (sb & SURFACE_BUFF_CRYO) != 0 {
+        push_pip(Color::rgb(112, 228, 255), Color::rgb(236, 254, 255), 4);
+    }
+    if (sb & SURFACE_BUFF_STEAM) != 0 {
+        push_pip(Color::rgb(110, 244, 192), Color::rgb(228, 255, 244), 4);
+    }
+
+    if game.hud.lock_pct > 0 {
+        let col = if blink_fast {
+            Color::rgb(255, 92, 62)
+        } else {
+            Color::rgb(224, 58, 48)
+        };
+        push_pip(col, Color::rgb(255, 230, 178), 3);
+    }
+
+    if game.hud.boss_in_cool_zone {
+        push_pip(Color::rgb(92, 234, 255), Color::rgb(232, 252, 255), 4);
+    } else if game.hud.boss_heat_pct >= 55 {
+        let col = if game.hud.boss_heat_pct >= 85 && blink_fast {
+            Color::rgb(255, 68, 76)
+        } else {
+            Color::rgb(255, 138, 52)
+        };
+        push_pip(col, Color::rgb(255, 236, 152), 2);
+    }
+
+    if game.hud.debt_pct >= 70 || game.hud.collector_eta.is_some() {
+        let urgent = game.hud.debt_pct >= 100 || game.hud.collector_eta.is_some();
+        let col = if urgent && blink_fast {
+            Color::rgb(255, 64, 108)
+        } else {
+            Color::rgb(232, 86, 196)
+        };
+        push_pip(col, Color::rgb(255, 218, 244), 3);
+    }
+
+    if n > 0 {
+        let pip_sz = if compact { 6 } else { 7 };
+        let pip_gap = 2;
+        let total_w = n as i32 * pip_sz + (n as i32 - 1) * pip_gap;
+        let mut px = x_i + (w_i - total_w) / 2;
+        let py = (y_i - 1 - 2 - pip_sz).max(view.y.to_int() + area.top + 2);
+        let outline = Color::rgba(10, 8, 22, 240);
+        let core = pip_sz - 2;
+        let mid = pip_sz / 2;
+        for &(col, hi, motif) in &pips[..n] {
+            p.fill(
+                Rect::new(f(px), f(py), f(pip_sz), f(pip_sz)),
+                outline,
+                Fixed::ZERO,
+            );
+            // Crisp dark-tinted recessed jewel bed so each micro-glyph pops over bright floors.
+            p.fill(
+                Rect::new(f(px + 1), f(py + 1), f(core), f(core)),
+                Color { a: 72, ..col },
+                Fixed::ZERO,
+            );
+            match motif {
+                0 => {
+                    // `+` shield/invuln cross
+                    p.fill(
+                        Rect::new(f(px + mid - 1), f(py + 1), f(2), f(core)),
+                        col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + 1), f(py + mid - 1), f(core), f(2)),
+                        col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + mid - 1), f(py + mid - 1), f(2), f(1)),
+                        hi,
+                        Fixed::ZERO,
+                    );
+                }
+                1 => {
+                    // `^` flight/hover wing chevron
+                    p.fill(
+                        Rect::new(f(px + mid - 1), f(py + 1), f(2), f(1)),
+                        hi,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + 1), f(py + 2), f(core), f(2)),
+                        col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + 1), f(py + core), f(1), f(1)),
+                        col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + core), f(py + core), f(1), f(1)),
+                        col,
+                        Fixed::ZERO,
+                    );
+                }
+                2 => {
+                    // Speed / heat spark bolt
+                    p.fill(
+                        Rect::new(f(px + 2), f(py + 1), f(core - 1), f(1)),
+                        hi,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + 1), f(py + 2), f(core), f(2)),
+                        col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + 1), f(py + core), f(core - 1), f(1)),
+                        col,
+                        Fixed::ZERO,
+                    );
+                }
+                3 => {
+                    // Warning / lock / debt alert badge (`!`)
+                    p.fill(
+                        Rect::new(f(px + 1), f(py + 1), f(core), f(core)),
+                        col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + mid - 1), f(py + 1), f(2), f(2)),
+                        hi,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + mid - 1), f(py + core), f(2), f(1)),
+                        hi,
+                        Fixed::ZERO,
+                    );
+                }
+                _ => {
+                    // Crystal / mist diamond
+                    p.fill(
+                        Rect::new(f(px + mid - 1), f(py + 1), f(2), f(core)),
+                        col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + 1), f(py + mid - 1), f(core), f(2)),
+                        col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(f(px + mid - 1), f(py + 1), f(2), f(1)),
+                        hi,
+                        Fixed::ZERO,
+                    );
+                }
+            }
+            px += pip_sz + pip_gap;
         }
     }
 }

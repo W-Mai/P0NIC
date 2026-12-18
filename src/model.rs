@@ -1751,6 +1751,12 @@ impl Game {
             if !self.save.read(|s| s.shake) {
                 self.fx.shake = 0.0;
             }
+            let hp_frac = if self.sim.player.max_hp > Fixed::ZERO {
+                self.sim.player.hp / self.sim.player.max_hp
+            } else {
+                Fixed::ZERO
+            };
+            self.fx.sync_hero_hp_trail(hp_frac, elapsed_ms);
             self.sync_hud();
             if self.sim.phase == Phase::Arena
                 && !hp_damaged

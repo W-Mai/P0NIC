@@ -403,6 +403,8 @@ pub struct Fx {
     pub visible_count: usize,
     pub(super) actors: Vec<super::stage::Actor>,
     pub hurt: Fixed,
+    /// Smooth trailing HP fraction (`0..=1`) for the refined overhead hero bar.
+    pub hero_hp_trail: Fixed,
     pub level: Fixed,
     bsod_window: Fixed,
     spells: [Spell; SPELLS],
@@ -489,6 +491,7 @@ impl Default for Fx {
             visible_count: 0,
             actors: Vec::with_capacity(super::stage::CAP),
             hurt: Fixed::ZERO,
+            hero_hp_trail: Fixed::ONE,
             level: Fixed::ZERO,
             bsod_window: Fixed::ZERO,
             spells: [SPELL; SPELLS],
@@ -555,6 +558,17 @@ impl Fx {
         &self,
     ) -> impl ExactSizeIterator<Item = &mirui_sprite_stack::PreparedSpriteStack<'static>> {
         self.actors.iter().map(|a| a.stack)
+    }
+
+    /// Smoothly decay the overhead hero HP damage trail toward `hp_frac`.
+    pub fn sync_hero_hp_trail(&mut self, hp_frac: Fixed, dt_ms: u32) {
+        let clamped = hp_frac.clamp(Fixed::ZERO, Fixed::ONE);
+        if clamped >= self.hero_hp_trail {
+            self.hero_hp_trail = clamped;
+        } else {
+            let step = Fixed::from_ratio(dt_ms.min(250) as i32, 900);
+            self.hero_hp_trail = (self.hero_hp_trail - step).max(clamped);
+        }
     }
 
     /// Advance effect lifetimes and decay the screen flashes. Called by the model.

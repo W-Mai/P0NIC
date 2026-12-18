@@ -1102,6 +1102,22 @@ impl HeroFrame {
     }
 }
 
+/// World-space crown elevation (`y`) of the player hero including model height,
+/// walk/hover/flight lift, scale, and worn headgear so overhead readouts float
+/// tightly above the hero's head in both top-down and third-person views.
+pub(crate) fn hero_crown_height(game: &Game) -> Fixed {
+    let frame = HeroFrame::of(game);
+    let hero = models::model(ModelKind::Player(frame.character));
+    let spacing = Fixed::from_ratio(hero.stack.spacing_q8(), 256);
+    let body_top = Fixed::from_int(i32::from(hero.layers)) * spacing * frame.look.scale;
+    let hat_extra = if frame.look.head.is_some() || frame.look.transformations != 0 {
+        Fixed::from_int(5)
+    } else {
+        Fixed::ZERO
+    };
+    frame.motion.bob + body_top + hat_extra
+}
+
 /// The hero itself: its model at the look's scale, in the look's tint, moving
 /// the look's gait.
 fn body_stack(frame: &HeroFrame) -> Actor {
