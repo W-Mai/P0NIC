@@ -191,6 +191,34 @@ pub fn settings(game: model!(Game)) -> Entity {
     }
 }
 
+fn settings_row_h(compact_w: bool) -> i32 {
+    if !compact_w {
+        return 32;
+    }
+    let h = crate::ui::safe_area::current().content_height();
+    if h >= 480 {
+        34
+    } else if h >= 320 {
+        28
+    } else {
+        22
+    }
+}
+
+fn settings_ctrl_h(compact_w: bool) -> i32 {
+    if !compact_w {
+        return 24;
+    }
+    let h = crate::ui::safe_area::current().content_height();
+    if h >= 480 {
+        28
+    } else if h >= 320 {
+        24
+    } else {
+        17
+    }
+}
+
 #[compose]
 fn settings_content(game: model!(Game)) -> Entity {
     ui! {
@@ -202,14 +230,14 @@ fn settings_content(game: model!(Game)) -> Entity {
             height: ${ crate::ui::safe_area::current().height() },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            padding: @width { pad(width, 4, 24) },
+            padding: @width { pad(width, 6, 24) },
             container: true
         ) {
             Column (
                 width: @width { pick(width, Dimension::FULL, Dimension::px(540)) },
-                padding: @width { pad(width, 8, 18) },
-                row_gap: @width { gap(width, 2, 4) },
-                column_gap: @width { gap(width, 2, 4) },
+                padding: @width { pad(width, 10, 18) },
+                row_gap: @width { gap(width, 3, 4) },
+                column_gap: @width { gap(width, 3, 4) },
                 align: AlignItems::Stretch
             ) [
                 Surface {
@@ -231,7 +259,13 @@ fn settings_content(game: model!(Game)) -> Entity {
                         text: ${ i18n::SETTINGS }
                     )
                     View (
-                        height: @width { pick(width, Dimension::px(22), Dimension::px(28)) },
+                        height: ${
+                            Dimension::px(
+                                settings_row_h(
+                                    is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                                ),
+                            )
+                        },
                         padding: (Dimension::px(10), Dimension::px(0)),
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
@@ -403,7 +437,13 @@ fn level_row(
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { pick(width, Dimension::px(22), Dimension::px(32)) },
+            height: ${
+                Dimension::px(
+                    settings_row_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             padding: (Dimension::px(6), Dimension::px(0)),
             border_radius: Fixed::from_int(theme::RADIUS_CHIP),
             bg_color: ${ row_focus_bg(&game, row) },
@@ -460,8 +500,25 @@ fn row_label(label: prop!(Phrase)) -> Entity {
 fn step(game: model!(Game), action: prop!(Action), up: prop!(bool)) -> Entity {
     ui! {
         View (
-            width: @width { pick(width, Dimension::px(20), Dimension::px(26)) },
-            height: @width { pick(width, Dimension::px(17), Dimension::px(22)) },
+            width: ${
+                let compact_w = is_compact(
+                    Fixed::from_int(crate::ui::safe_area::current().content_width()),
+                );
+                Dimension::px(
+                    if !compact_w || crate::ui::safe_area::current().content_height() >= 320 {
+                        28
+                    } else {
+                        20
+                    },
+                )
+            },
+            height: ${
+                Dimension::px(
+                    settings_ctrl_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
@@ -542,7 +599,13 @@ fn toggle_row(
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { pick(width, Dimension::px(22), Dimension::px(32)) },
+            height: ${
+                Dimension::px(
+                    settings_row_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             padding: (Dimension::px(6), Dimension::px(0)),
             border_radius: Fixed::from_int(theme::RADIUS_CHIP),
             bg_color: ${ row_focus_bg(&game, row) },
@@ -587,7 +650,13 @@ fn fps_row(game: model!(Game), row: u8, cap: prop!(u8)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { pick(width, Dimension::px(22), Dimension::px(32)) },
+            height: ${
+                Dimension::px(
+                    settings_row_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             padding: (Dimension::px(6), Dimension::px(0)),
             border_radius: Fixed::from_int(theme::RADIUS_CHIP),
             bg_color: ${ row_focus_bg(&game, row) },
@@ -630,15 +699,21 @@ fn res_row(game: model!(Game), row: u8, index: prop!(u8)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { pick(width, Dimension::px(22), Dimension::px(32)) },
-            padding: (Dimension::px(6), Dimension::px(0)),
+            min_height: ${
+                Dimension::px(
+                    settings_row_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
+            padding: (Dimension::px(6), Dimension::px(2)),
             border_radius: Fixed::from_int(theme::RADIUS_CHIP),
             bg_color: ${ row_focus_bg(&game, row) },
             gap: theme::GAP_SM,
             align: AlignItems::Center
         ) {
             row_label (${ i18n::RENDER_RES })
-            Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
+            Row (padding: Padding::px(2), gap: 2, wrap: FlexWrap::Wrap, align: AlignItems::Center) [
                 Surface {
                     skin: Skin::Well,
                     accent: ColorToken::Primary,
@@ -685,7 +760,13 @@ fn lang_row(game: model!(Game), row: u8, lang: prop!(Lang)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { pick(width, Dimension::px(22), Dimension::px(32)) },
+            height: ${
+                Dimension::px(
+                    settings_row_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             padding: (Dimension::px(6), Dimension::px(0)),
             border_radius: Fixed::from_int(theme::RADIUS_CHIP),
             bg_color: ${ row_focus_bg(&game, row) },
@@ -727,7 +808,13 @@ fn chip(
 ) -> Entity {
     ui! {
         View (
-            height: @width { pick(width, Dimension::px(17), Dimension::px(22)) },
+            height: ${
+                Dimension::px(
+                    settings_ctrl_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             min_width: Dimension::px(34),
             padding: (Dimension::px(7), Dimension::px(0)),
             align: AlignItems::Center,

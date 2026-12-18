@@ -611,10 +611,12 @@ fn splash_labels(game: model!(Game)) -> Entity {
                         style: SKIP_STYLE,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text: ${
-                            if game.input_mode() == crate::input::InputMode::Gamepad {
-                                i18n::SPLASH_SKIP_PAD
-                            } else {
-                                i18n::SPLASH_SKIP
+                            match game.input_mode() {
+                                crate::input::InputMode::Touch => {
+                                    mirui::core::i18n::Phrase::new("Tap to skip", "轻触跳过")
+                                }
+                                crate::input::InputMode::Gamepad => i18n::SPLASH_SKIP_PAD,
+                                crate::input::InputMode::Keyboard => i18n::SPLASH_SKIP,
                             }
                         }
                     )

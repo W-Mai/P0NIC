@@ -831,13 +831,17 @@ fn title_controls(game: model!(Game)) -> Entity {
                 }
             }
 
-            // 3. Compact Landscape / Headless Layout (left 58% compact menu, right 42% live 3D Hero).
+            // 3. Compact Landscape / Headless Layout (left compact menu, right live 3D Hero).
             Column (
                 visible: @width { is_compact(width) && !is_portrait() },
                 position: Position::Absolute,
                 top: 0,
                 left: 8,
-                width: Dimension::px(228),
+                width: ${
+                    Dimension::px(
+                        if crate::ui::safe_area::current().content_width() >= 600 { 264 } else { 228 },
+                    )
+                },
                 height: Dimension::FULL,
                 align: AlignItems::Stretch,
                 justify: JustifyContent::Center,
@@ -1403,8 +1407,19 @@ fn title_controls(game: model!(Game)) -> Entity {
                 View (
                     visible: ${ stage_bubble().get().visible },
                     position: Position::Absolute,
-                    left: ${ Fixed::from_int(stage_bubble().get().x) },
-                    top: ${ Fixed::from_int(stage_bubble().get().y) },
+                    left: ${
+                        let area = crate::ui::safe_area::current();
+                        Fixed::from_int(
+                            (stage_bubble().get().x - area.left)
+                                .clamp(0, (area.content_width() - 196).max(0)),
+                        )
+                    },
+                    top: ${
+                        let area = crate::ui::safe_area::current();
+                        Fixed::from_int(
+                            (stage_bubble().get().y - area.top).clamp(0, (area.content_height() - 28).max(0)),
+                        )
+                    },
                     width: Dimension::px(196),
                     height: Dimension::px(28),
                     padding: (Dimension::px(10), Dimension::px(0)),
@@ -1449,6 +1464,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 Text (
+                    visible: ${ game.input_mode() != InputMode::Touch },
                     style: FOOTER_RIGHT,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${
@@ -1711,7 +1727,12 @@ fn compact_mode_tab(
     ui! {
         View (
             grow: 1,
-            height: Dimension::px(22),
+            min_width: 0,
+            height: ${
+                Dimension::px(
+                    if crate::ui::safe_area::current().content_height() >= 300 { 28 } else { 22 },
+                )
+            },
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
@@ -2449,7 +2470,12 @@ fn compact_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
     ui! {
         View (
             grow: 1,
-            height: Dimension::px(22),
+            min_width: 0,
+            height: ${
+                Dimension::px(
+                    if crate::ui::safe_area::current().content_height() >= 300 { 28 } else { 22 },
+                )
+            },
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [

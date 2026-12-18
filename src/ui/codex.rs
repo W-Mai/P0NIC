@@ -126,6 +126,10 @@ const CODEX_IDLE_PROMPT: Phrase = Phrase::new(
     "Hover or tap a card (Space / A) to inspect full stats & set synergy",
     "悬停、点击卡片或按 Space / A 查看完整属性与套装归属",
 );
+const CODEX_IDLE_PROMPT_TOUCH: Phrase = Phrase::new(
+    "Tap any card to inspect full stats & set synergy",
+    "轻触任意卡片查看完整属性与套装归属",
+);
 const CODEX_UNMET_HINT: Phrase = Phrase::new(
     "Not yet encountered - discover in battle or tower runs to unlock record",
     "尚未遭遇 - 深入战斗或探索楼层即可解锁图鉴记录",
@@ -1053,7 +1057,12 @@ fn detail_badge(game: &GameHandle) -> String {
 /// Body text inside the framed Codex Inspector Well.
 fn detail_body_text(game: &GameHandle) -> String {
     let Some(index) = focused_index(game) else {
-        return CODEX_IDLE_PROMPT.get().to_string();
+        let prompt = if game.input_mode() == InputMode::Touch {
+            CODEX_IDLE_PROMPT_TOUCH
+        } else {
+            CODEX_IDLE_PROMPT
+        };
+        return prompt.get().to_string();
     };
     if !entry_met(game, index) {
         return CODEX_UNMET_HINT.get().to_string();
@@ -1150,7 +1159,13 @@ pub fn codex(game: model!(Game)) -> Entity {
                 Column (
                     width: Dimension::FULL,
                     max_width: 1040,
-                    padding: @width { pad(width, 4, 16) },
+                    padding: @width {
+                        pad(
+                            width,
+                            if crate::ui::safe_area::current().content_height() >= 340 { 8 } else { 4 },
+                            16,
+                        )
+                    },
                     row_gap: @width { gap(width, 3, 8) },
                     column_gap: @width { gap(width, 3, 8) },
                     align: AlignItems::Stretch,
@@ -1248,6 +1263,20 @@ fn codex_head(game: model!(Game)) -> Entity {
     }
 }
 
+fn codex_btn_h(compact_w: bool) -> i32 {
+    if !compact_w {
+        return 26;
+    }
+    let h = crate::ui::safe_area::current().content_height();
+    if h >= 340 {
+        28
+    } else if h >= 280 {
+        24
+    } else {
+        18
+    }
+}
+
 /// One full-width equal tab with bottom active highlight bar and tab count.
 #[compose]
 fn codex_tab(game: model!(Game), index: usize) -> Entity {
@@ -1262,7 +1291,13 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
         View (
             grow: 1,
             min_width: 0,
-            height: @width { Dimension::px(if is_compact(width) { 18 } else { 24 }) },
+            height: ${
+                Dimension::px(
+                    codex_btn_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             border_width: ${ if meta_ui().get().tab == index as u8 { 2 } else { 1 } },
@@ -1317,7 +1352,13 @@ fn codex_filters(game: model!(Game)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { Dimension::px(if is_compact(width) { 18 } else { 24 }) },
+            height: ${
+                Dimension::px(
+                    codex_btn_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             gap: theme::GAP_XS,
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween
@@ -1381,7 +1422,13 @@ fn tier_chip_color(tier: usize) -> ColorToken {
 fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
     ui! {
         View (
-            height: @width { Dimension::px(if is_compact(width) { 18 } else { 22 }) },
+            height: ${
+                Dimension::px(
+                    codex_btn_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             padding: (Dimension::px(8), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
@@ -1431,7 +1478,13 @@ fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
 fn exclusive_chip(game: model!(Game)) -> Entity {
     ui! {
         View (
-            height: @width { Dimension::px(if is_compact(width) { 18 } else { 22 }) },
+            height: ${
+                Dimension::px(
+                    codex_btn_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             padding: (Dimension::px(10), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
@@ -1464,16 +1517,27 @@ fn exclusive_chip(game: model!(Game)) -> Entity {
     }
 }
 
-/// Framed 2-line Codex Inspector Well: shows entry title + context badge on row 1,
-/// and full description or idle prompt on row 2 without shifting the grid.
+/// Framed Codex Inspector Well: shows entry title + context badge on row 1,
+/// and full description on desktop and mobile phones (`h >= 300`).
 #[compose]
 fn codex_detail(game: model!(Game)) -> Entity {
     ui! {
         Column (
             width: Dimension::FULL,
-            height: @width { Dimension::px(if is_compact(width) { 20 } else { 48 }) },
-            padding: @width { if is_compact(width) { Padding::hv_px(6, 2) } else { Padding::hv_px(10, 5) } },
-            row_gap: 4,
+            height: ${
+                let safe = crate::ui::safe_area::current();
+                if !is_compact(Fixed::from_int(safe.content_width())) {
+                    Dimension::px(48)
+                } else if safe.content_height() >= 480 {
+                    Dimension::px(64)
+                } else if safe.content_height() >= 300 {
+                    Dimension::px(44)
+                } else {
+                    Dimension::px(20)
+                }
+            },
+            padding: @width { if is_compact(width) { Padding::hv_px(8, 4) } else { Padding::hv_px(10, 5) } },
+            row_gap: 3,
             column_gap: 4,
             align: AlignItems::Stretch,
             justify: JustifyContent::Center
@@ -1507,10 +1571,16 @@ fn codex_detail(game: model!(Game)) -> Entity {
                 )
             }
             Text (
-                visible: @width { !is_compact(width) },
+                visible: ${
+                    let safe = crate::ui::safe_area::current();
+                    !is_compact(Fixed::from_int(safe.content_width())) || safe.content_height() >= 300
+                },
                 width: Dimension::FULL,
-                style: CAPTION_START,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                paragraph: mirui::ui::widgets::ParagraphStyle::new()
+                    .with_align(mirui::ui::widgets::TextAlign::Start)
+                    .with_max_lines(2)
+                    .with_overflow(mirui::ui::widgets::TextOverflow::Ellipsis),
+                font_size: theme::TEXT_CAPTION,
                 text_color: ColorToken::OnSurface,
                 text: ${ detail_body_text(&game) },
                 capacity: 220
@@ -1793,8 +1863,14 @@ fn codex_foot(game: model!(Game)) -> Entity {
             justify: JustifyContent::SpaceBetween
         ) {
             View (
-                height: @width { Dimension::px(if is_compact(width) { 18 } else { 24 }) },
-                padding: (Dimension::px(8), Dimension::px(0)),
+                height: ${
+                    Dimension::px(
+                        codex_btn_h(
+                            is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                        ),
+                    )
+                },
+                padding: (Dimension::px(10), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
                 gap: theme::GAP_XS
@@ -1910,8 +1986,14 @@ fn codex_jump_btn(game: model!(Game), delta: i32) -> Entity {
 fn page_arrow(game: model!(Game), forward: bool) -> Entity {
     ui! {
         View (
-            width: Dimension::px(28),
-            height: @width { Dimension::px(if is_compact(width) { 18 } else { 24 }) },
+            width: Dimension::px(32),
+            height: ${
+                Dimension::px(
+                    codex_btn_h(
+                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
+                    ),
+                )
+            },
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
@@ -1926,7 +2008,14 @@ fn page_arrow(game: model!(Game), forward: bool) -> Entity {
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ${
-                    let (cur, max_p) = page_label(&game, WIDE_PER_PAGE);
+                    let per_page = if is_compact(
+                        Fixed::from_int(crate::ui::safe_area::current().content_width()),
+                    ) {
+                        COMPACT_PER_PAGE
+                    } else {
+                        WIDE_PER_PAGE
+                    };
+                    let (cur, max_p) = page_label(&game, per_page);
                     let enabled = if forward { cur < max_p } else { cur > 1 };
                     if enabled { ColorToken::OnSurface } else { ColorToken::OnSurfaceVariant }
                 },

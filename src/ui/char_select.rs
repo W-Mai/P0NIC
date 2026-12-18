@@ -39,8 +39,8 @@ const CARD_H_WIDE: i32 = 104;
 /// Danger segment width.
 const SEGMENT_W: i32 = 34;
 /// Action button geometry.
-const ACTION_W_COMPACT: i32 = 156;
-const ACTION_W_PORTRAIT: i32 = 176;
+const ACTION_W_COMPACT: i32 = 152;
+const ACTION_W_PORTRAIT: i32 = 156;
 const ACTION_W_WIDE: i32 = 200;
 const ACTION_H_COMPACT: i32 = 28;
 const ACTION_H_PORTRAIT: i32 = 42;
@@ -286,16 +286,90 @@ pub fn char_select(game: model!(Game)) -> Entity {
                     height: @width { Dimension::px(line_box(title_size(width))) },
                     text: ${ i18n::CHOOSE_CHARACTER }
                 )
-                // The compact landscape cards clip a long name, and the detail panel is
-                // hidden at that size, so the heading carries the full name of
-                // the hero under the cursor there.
-                Text (
-                    style: TITLE,
+                // Compact landscape carries the hero name, trait, and Tainted (`里世界`)
+                // toggle right in the header row so mobile landscape players never lose
+                // access to Tainted heroes or trait context.
+                Row (
                     visible: @width { is_compact(width) && !is_portrait() },
-                    font_size: @width { title_size(width) },
-                    height: @width { Dimension::px(line_box(title_size(width))) },
-                    text: ${ i18n::phrase(game.selected_character().def().name) }
-                )
+                    width: Dimension::FULL,
+                    gap: theme::GAP_SM,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) {
+                    Text (
+                        style: TITLE,
+                        font_size: @width { title_size(width) },
+                        height: @width { Dimension::px(line_box(title_size(width))) },
+                        text_color: ${ if game.selected_tainted() { ColorToken::Tertiary } else { ColorToken::OnSurface } },
+                        text: ${
+                            if game.selected_tainted() {
+                                tainted_phrase(game.selected_character()).0
+                            } else {
+                                i18n::phrase(game.selected_character().def().name)
+                            }
+                        }
+                    )
+                    Text (
+                        visible: ${ crate::ui::safe_area::current().content_width() >= 520 },
+                        style: CAPTION_START,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${ i18n::phrase(game.selected_character().def().trait_id.name()) }
+                    )
+                    View (
+                        height: Dimension::px(24),
+                        padding: Padding::hv_px(8, 0),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        shrink: 0
+                    ) [
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Tertiary,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        View (
+                            visible: ${ game.selected_tainted() },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL
+                        ) [
+                            Surface {
+                                skin: Skin::Secondary,
+                                accent: ColorToken::Tertiary,
+                            },
+                            IgnoreHitTest,
+                        ]
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                if game.selected_tainted() {
+                                    ColorToken::Tertiary
+                                } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
+                                    ColorToken::OnSurface
+                                } else {
+                                    ColorToken::OnSurfaceVariant
+                                }
+                            },
+                            text: ${
+                                if game.selected_tainted() {
+                                    i18n::TAINTED_HUD_PILL
+                                } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
+                                    i18n::TAINTED_NORMAL
+                                } else {
+                                    i18n::TAINTED_HUD_PILL
+                                }
+                            }
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap { game.toggle_tainted(); }
+                }
                 Text (
                     style: CAPTION,
                     visible: @width { !is_compact(width) || is_portrait() },
@@ -838,11 +912,22 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                 justify: JustifyContent::SpaceBetween,
                 gap: 8
             ) {
-                Row (gap: 8, align: AlignItems::Center, grow: 1) {
+                Row (gap: 8, align: AlignItems::Center, grow: 1, min_width: 0) {
                     big_swatch (${ game.selected_character().def().look.palette() })
-                    Column (align: AlignItems::FlexStart, row_gap: 2, column_gap: 2) {
+                    Column (
+                        grow: 1,
+                        min_width: 0,
+                        align: AlignItems::FlexStart,
+                        row_gap: 2,
+                        column_gap: 2
+                    ) {
                         Text (
-                            style: LABEL,
+                            width: Dimension::FULL,
+                            paragraph: ParagraphStyle::new()
+                                .with_align(TextAlign::Start)
+                                .with_vertical_align(TextVerticalAlign::Center)
+                                .with_max_lines(1)
+                                .with_overflow(TextOverflow::Ellipsis),
                             font_size: theme::TEXT_HEADLINE,
                             height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                             text_color: ${ if game.selected_tainted() { ColorToken::Tertiary } else { ColorToken::OnSurface } },
@@ -855,6 +940,7 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                             }
                         )
                         Text (
+                            width: Dimension::FULL,
                             style: CAPTION_START,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: ${ i18n::phrase(game.selected_character().def().trait_id.name()) }
@@ -862,8 +948,9 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                     }
                 }
                 View (
-                    height: Dimension::px(30),
+                    height: Dimension::px(32),
                     padding: (Dimension::px(10), Dimension::px(0)),
+                    shrink: 0,
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
@@ -939,6 +1026,7 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
             Row (
                 width: Dimension::FULL,
                 gap: theme::GAP_XS,
+                wrap: FlexWrap::Wrap,
                 align: AlignItems::Center,
                 justify: JustifyContent::FlexStart
             ) {
@@ -1120,7 +1208,7 @@ fn danger_segment(game: model!(Game), level: u8) -> Entity {
                 } else if is_portrait() {
                     Dimension::px(34)
                 } else {
-                    Dimension::px(20)
+                    Dimension::px(26)
                 }
             }
         ) {
@@ -1206,7 +1294,11 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                 InteractionFeedback,
             ] {
                 Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
-                    View (width: Dimension::px(KEY_SLOT_W), height: Dimension::px(1))
+                    View (
+                        visible: ${ game.input_mode() != InputMode::Touch },
+                        width: Dimension::px(KEY_SLOT_W),
+                        height: Dimension::px(1)
+                    )
                     Text (
                         grow: 1,
                         style: LABEL,
@@ -1221,6 +1313,7 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                         text: ${ i18n::BACK }
                     )
                     View (
+                        visible: ${ game.input_mode() != InputMode::Touch },
                         width: Dimension::px(KEY_SLOT_W),
                         height: Dimension::px(20),
                         align: AlignItems::Center,
@@ -1257,7 +1350,11 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                 InteractionFeedback,
             ] {
                 Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
-                    View (width: Dimension::px(KEY_SLOT_W), height: Dimension::px(1))
+                    View (
+                        visible: ${ game.input_mode() != InputMode::Touch },
+                        width: Dimension::px(KEY_SLOT_W),
+                        height: Dimension::px(1)
+                    )
                     Text (
                         grow: 1,
                         style: LABEL,
@@ -1273,6 +1370,7 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                         text: ${ i18n::CONFIRM }
                     )
                     View (
+                        visible: ${ game.input_mode() != InputMode::Touch },
                         width: Dimension::px(KEY_SLOT_W),
                         height: Dimension::px(20),
                         align: AlignItems::Center,

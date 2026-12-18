@@ -50,7 +50,7 @@ pub(super) fn receipt(game: model!(Game), small: bool) -> Entity {
         Row (
             width: ${
                 if small {
-                    Dimension::px(if safe_area::current().content_width() < 420 { 76 } else { 110 })
+                    Dimension::px(if safe_area::current().content_width() < 420 { 104 } else { 114 })
                 } else {
                     Dimension::FULL
                 }

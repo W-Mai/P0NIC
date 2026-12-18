@@ -170,7 +170,7 @@ pub fn records(game: model!(Game)) -> Entity {
                         }
                     }
 
-                    // Section 1: Lifetime telemetry strip.
+                    // Section 1: Lifetime telemetry strip (shows Tower Best & Tainted on desktop + tall portrait).
                     Row (
                         width: Dimension::FULL,
                         row_gap: @width { gap(width, 4, 8) },
@@ -227,6 +227,31 @@ pub fn records(game: model!(Game)) -> Entity {
                                 tertiary
                             )
                         }
+                    }
+
+                    // Portrait Row 2: Tower Best + Tainted Awakened summary strip.
+                    Row (
+                        visible: ${ crate::ui::widgets::is_portrait() },
+                        width: Dimension::FULL,
+                        gap: theme::GAP_XS,
+                        align: AlignItems::Stretch
+                    ) {
+                        stat_box (
+                            ${
+                                let _ = game.revision();
+                                tower_floor_badge(game.read(|g| g.sim.meta.tower_best_floor)).to_string()
+                            },
+                            ${ i18n::TOWER_BEST },
+                            secondary
+                        )
+                        stat_box (
+                            ${
+                                let _ = game.revision();
+                                format!("{}/{}", game.read(| g | g.sim.meta.tainted_count()), CharacterId::COUNT)
+                            },
+                            ${ i18n::TAINTED_AWAKENED },
+                            tertiary
+                        )
                     }
 
                     // Section 2: 3 Signature Ending Seals + Today's Daily Tower Status (wide desktop).
@@ -382,15 +407,28 @@ pub fn records(game: model!(Game)) -> Entity {
                                         }
                                     }
                                 }
-                                Column (
+                                Scroll (
                                     visible: @width { is_compact(width) },
                                     width: Dimension::FULL,
-                                    row_gap: 3,
-                                    column_gap: 3,
-                                    align: AlignItems::Stretch
+                                    height: ${
+                                        let h = crate::ui::safe_area::current().content_height();
+                                        Dimension::px(
+                                            (h - if crate::ui::widgets::is_portrait() { 248 } else { 154 }).clamp(80, 420),
+                                        )
+                                    },
+                                    clip_children: true
                                 ) {
-                                    walk ${ 0..5usize } with idx by idx {
-                                        history_run_card (game.clone(), idx)
+                                    Column (
+                                        width: Dimension::FULL,
+                                        height: Dimension::Content,
+                                        row_gap: 4,
+                                        column_gap: 4,
+                                        align: AlignItems::Stretch,
+                                        shrink: 0
+                                    ) {
+                                        walk ${ 0..HISTORY_CAP } with idx by idx {
+                                            history_run_card (game.clone(), idx)
+                                        }
                                     }
                                 }
                             }
@@ -758,7 +796,11 @@ fn history_subline(entry: RunHistoryEntry) -> String {
 fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
     ui! {
         View (
-            height: Dimension::px(22),
+            height: ${
+                Dimension::px(
+                    if crate::ui::safe_area::current().content_height() >= 340 { 28 } else { 22 },
+                )
+            },
             padding: Padding::hv_px(10, 0),
             align: AlignItems::Center,
             justify: JustifyContent::Center

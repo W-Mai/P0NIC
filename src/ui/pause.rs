@@ -50,8 +50,14 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center
         ) {
             View (
-                width: Dimension::px(76),
-                height: Dimension::px(22),
+                width: Dimension::px(92),
+                height: ${
+                    Dimension::px(
+                        if crate::ui::safe_area::current().content_height() >= 340 { 32 } else { 24 },
+                    )
+                },
+                border_width: ${ if pause_compact_tab().get() == 0 { 2 } else { 1 } },
+                border_color: ${ if pause_compact_tab().get() == 0 { theme::COIN } else { theme::EDGE_SOFT } },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
@@ -79,14 +85,20 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                 pause_compact_tab().set(0);
             }
             View (
-                width: Dimension::px(88),
-                height: Dimension::px(22),
+                width: Dimension::px(104),
+                height: ${
+                    Dimension::px(
+                        if crate::ui::safe_area::current().content_height() >= 340 { 32 } else { 24 },
+                    )
+                },
+                border_width: ${ if pause_compact_tab().get() == 1 { 2 } else { 1 } },
+                border_color: ${ if pause_compact_tab().get() == 1 { theme::METER_SHIELD } else { theme::EDGE_SOFT } },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
                 Surface {
                     skin: Skin::Quiet,
-                    accent: ColorToken::Primary,
+                    accent: ColorToken::Secondary,
                 },
                 InteractionFeedback,
             ] {
@@ -96,7 +108,7 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${
                         if pause_compact_tab().get() == 1 {
-                            theme::COIN
+                            theme::METER_SHIELD
                         } else {
                             ColorToken::OnSurfaceVariant
                         }
@@ -182,7 +194,13 @@ fn pause_content(game: model!(Game)) -> Entity {
                 ) {
                     View (
                         width: Dimension::px(ACTION_W),
-                        height: @width { control_height(width) },
+                        height: ${
+                            Dimension::px(if crate::ui::widgets::is_portrait() {
+                                40
+                            } else {
+                                control_height(Fixed::from_int(crate::ui::safe_area::current().content_width()))
+                            })
+                        },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
@@ -192,7 +210,11 @@ fn pause_content(game: model!(Game)) -> Entity {
                         InteractionFeedback,
                     ] on Tap { game.toggle_pause(); } {
                         Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
-                            View (width: Dimension::px(46), height: Dimension::px(1))
+                            View (
+                                visible: ${ game.input_mode() != InputMode::Touch },
+                                width: Dimension::px(46),
+                                height: Dimension::px(1)
+                            )
                             Text (
                                 grow: 1,
                                 style: LABEL,
@@ -206,7 +228,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                                 height: Dimension::px(20),
                                 align: AlignItems::Center,
                                 justify: JustifyContent::Center,
-                                visible: ${ game.input_mode() != InputMode::Gamepad || game.focus_index() == 0 }
+                                visible: ${ game.input_mode() != InputMode::Touch && (game.input_mode() != InputMode::Gamepad || game.focus_index() == 0) }
                             ) {
                                 prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                             }
@@ -214,7 +236,13 @@ fn pause_content(game: model!(Game)) -> Entity {
                     }
                     View (
                         width: Dimension::px(ACTION_W),
-                        height: @width { control_height(width) },
+                        height: ${
+                            Dimension::px(if crate::ui::widgets::is_portrait() {
+                                38
+                            } else {
+                                control_height(Fixed::from_int(crate::ui::safe_area::current().content_width()))
+                            })
+                        },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
@@ -247,7 +275,13 @@ fn pause_content(game: model!(Game)) -> Entity {
                         View (
                             visible: ${ game.can_resume() },
                             grow: 1,
-                            height: @width { control_height(width) },
+                            height: ${
+                                Dimension::px(if crate::ui::widgets::is_portrait() {
+                                    38
+                                } else {
+                                    control_height(Fixed::from_int(crate::ui::safe_area::current().content_width()))
+                                })
+                            },
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
@@ -275,7 +309,13 @@ fn pause_content(game: model!(Game)) -> Entity {
                         }
                         View (
                             grow: 1,
-                            height: @width { control_height(width) },
+                            height: ${
+                                Dimension::px(if crate::ui::widgets::is_portrait() {
+                                    38
+                                } else {
+                                    control_height(Fixed::from_int(crate::ui::safe_area::current().content_width()))
+                                })
+                            },
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
@@ -301,7 +341,14 @@ fn pause_content(game: model!(Game)) -> Entity {
                             )
                         }
                     }
-                    Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                    Row (
+                        width: Dimension::FULL,
+                        wrap: FlexWrap::Wrap,
+                        row_gap: 6,
+                        column_gap: theme::GAP_SM,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) {
                         language_switch (game.clone())
                         // 1x / 2x combat speed toggle (accessible on Gamepad/Touch too!).
                         View (

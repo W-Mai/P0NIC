@@ -496,7 +496,14 @@ pub fn achievement_banner(game: model!(Game)) -> Entity {
                     && !meta_ui().get().open
             },
             position: Position::Absolute,
-            top: ${ crate::ui::safe_area::current().top + 14 },
+            top: ${
+                let top = crate::ui::safe_area::current().top;
+                if game.screen() == Screen::Arena && game.hud().phase == crate::sim::Phase::Arena {
+                    top + crate::ui::arena::arena_overlay_banner_top(&game)
+                } else {
+                    top + 14
+                }
+            },
             left: ${ crate::ui::safe_area::current().left },
             width: ${ crate::ui::safe_area::current().width() },
             align: AlignItems::Center,
@@ -820,8 +827,11 @@ fn achievements_detail(game: model!(Game)) -> Entity {
             }
             Text (
                 width: Dimension::FULL,
-                style: CAPTION_START,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                paragraph: mirui::ui::widgets::ParagraphStyle::new()
+                    .with_align(mirui::ui::widgets::TextAlign::Start)
+                    .with_max_lines(2)
+                    .with_overflow(mirui::ui::widgets::TextOverflow::Ellipsis),
+                font_size: theme::TEXT_CAPTION,
                 text_color: ColorToken::OnSurface,
                 text: ${ detail_body_text(&game) },
                 capacity: 220
