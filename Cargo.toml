@@ -112,14 +112,8 @@ opt-level = 1
 debug = "line-tables-only"
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-
-[profile.release.package.mirui]
-opt-level = 3
-
-[profile.release.package.mirui-sprite-stack]
-opt-level = 3

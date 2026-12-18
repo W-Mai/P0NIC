@@ -8,10 +8,11 @@
 //! publish live notch / cutout safe-area insets, and persist records inside
 //! each OS's app sandbox.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use mirui::app::App;
 use mirui::core::cache::InspectCaches;
@@ -21,7 +22,8 @@ use mirui::input::event::input::PointerKind;
 use mirui::render::RenderError;
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::surface::wgpu_surface::{
-    MobileEventFlow, MobileHost, MobileSurface, MobileSurfaceError, SoftwareRenderScale, WgpuConfig,
+    MobileEventFlow, MobileHost, MobileSurface, MobileSurfaceError, PowerPreference, PresentMode,
+    SoftwareRenderScale, WgpuConfig,
 };
 use mirui::surface::wgpu_upload::{SoftwareUploadConfig, SoftwareUploadSurface};
 use mirui::surface::{
@@ -32,20 +34,35 @@ use winit::event::WindowEvent;
 use winit::window::Window;
 
 use crate::model::GameHandle;
+use crate::settings::MobileBudget;
 use crate::touch::{self, TouchPhase};
 
-/// Bounded RGBA framebuffer storage on high-DPI phones/tablets (~6 MB keeps
-/// text crisp at ~2x while leaving generous CPU headroom for 60 FPS combat).
-const MOBILE_FRAMEBUFFER_BUDGET_BYTES: usize = 6 * 1024 * 1024;
+/// Bounded 1:1 RGBA software framebuffer (~1.19 MiB = 311,296 px).
+///
+/// Sized so portrait phones up to 21:9 keep logical width >= 360 px
+/// (e.g. `374×831` on 20:9, `365×852` on 21:9) while landscape phones
+/// (`831×374` on 20:9, `743×418` on 16:9) stay in compact mobile layout
+/// with exact `scale = 1.0` — eliminating `OffscreenRender`, CPU
+/// `blit_fractional` resampling, and 6 MiB/frame GPU texture uploads.
+const MOBILE_FRAMEBUFFER_BUDGET_BYTES: usize = 1_216 * 1024;
 
-/// Compute P0NIC's compact mobile logical viewport from the host window's
-/// logical point dimensions (`css`), keeping the camera stable in landscape
-/// and giving portrait menus enough logical width (`>= 360px`).
-fn mobile_logical_size(css: (u16, u16)) -> (u16, u16) {
-    let (w, h) = crate::settings::fit_size(css, 640, 320);
-    let zoom = (360.0 / f64::from(w)).max(225.0 / f64::from(h)).max(1.0);
-    let scale = |n| (f64::from(n) * zoom).round().clamp(1., 1024.) as u16;
-    (scale(w), scale(h))
+thread_local! {
+    static REDUCED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn reduced() -> bool {
+    REDUCED.with(Cell::get)
+}
+
+/// Map the backing software framebuffer physical size directly to a crisp 1:1
+/// logical viewport (`scale == Fixed::ONE`). Every bitmap glyph, HUD panel,
+/// and 2× voxel blit stays pixel-aligned while the mobile GPU performs the
+/// final fullscreen stretch in hardware.
+fn mobile_logical_from_physical(phys: (u32, u32)) -> (u16, u16) {
+    (
+        phys.0.clamp(1, u32::from(u16::MAX)) as u16,
+        phys.1.clamp(1, u32::from(u16::MAX)) as u16,
+    )
 }
 
 /// Shared state connecting the mobile surface wrapper to the live `GameHandle`
@@ -67,15 +84,31 @@ impl MobileBridge {
     }
 }
 
-/// Wraps `mirui`'s `SoftwareUploadSurface` to provide P0NIC's mobile logical
-/// viewport scaling, notch/cutout `SafeArea` publishing, dual-thumb touch
-/// steering capture, and suspend-time autosave.
+#[derive(Clone, Copy, Default)]
+struct CachedSafeArea {
+    css: (u16, u16),
+    logical: (u16, u16),
+    insets: SafeAreaInsets,
+}
+
+/// Wraps `mirui`'s `SoftwareUploadSurface` to provide P0NIC's 1:1 mobile
+/// logical viewport, cached notch/cutout `SafeArea` publishing, dual-thumb
+/// touch steering capture, live CPU frame-budget throttling, and suspend-time
+/// autosave.
 struct MobileGameSurface {
     inner: SoftwareUploadSurface,
     bridge: MobileBridge,
     /// Touch pointer IDs currently owned by the combat joystick / camera drag
     /// so their move/up/cancel events stay isolated from mirui's tap recognizer.
     captured_touches: [Option<u8>; 8],
+    /// Cached logical safe-area insets to avoid redundant JNI/NDK `content_rect`
+    /// queries across multiple `display_info()` calls per frame.
+    cached_safe_area: Cell<CachedSafeArea>,
+    safe_area_dirty: Cell<bool>,
+    /// Start timestamp of pure CPU frame rasterization + texture upload
+    /// (`begin_flush` → entry of `end_flush`, strictly excluding VSync wait).
+    render_start: Option<Instant>,
+    budget: MobileBudget,
 }
 
 impl MobileGameSurface {
@@ -84,6 +117,10 @@ impl MobileGameSurface {
             inner,
             bridge,
             captured_touches: [None; 8],
+            cached_safe_area: Cell::new(CachedSafeArea::default()),
+            safe_area_dirty: Cell::new(true),
+            render_start: None,
+            budget: MobileBudget::default(),
         }
     }
 
@@ -110,8 +147,8 @@ impl MobileGameSurface {
     fn geometry(&self) -> ((u16, u16), (u16, u16), (u32, u32)) {
         let base = self.inner.display_info();
         let css = (base.width.max(1), base.height.max(1));
-        let logical = mobile_logical_size(css);
         let phys = self.inner.physical_size();
+        let logical = mobile_logical_from_physical(phys);
         (css, logical, phys)
     }
 
@@ -123,6 +160,10 @@ impl MobileGameSurface {
     }
 
     fn scaled_safe_area(&self, css: (u16, u16), logical: (u16, u16)) -> SafeAreaInsets {
+        let cached = self.cached_safe_area.get();
+        if !self.safe_area_dirty.get() && cached.css == css && cached.logical == logical {
+            return cached.insets;
+        }
         let raw = self.inner.safe_area_insets();
         let edges = crate::ui::safe_area::logical_edges(
             css,
@@ -135,12 +176,19 @@ impl MobileGameSurface {
             ],
         );
         crate::ui::safe_area::publish(logical, edges);
-        SafeAreaInsets {
+        let insets = SafeAreaInsets {
             top: Fixed::from_int(edges[0]),
             right: Fixed::from_int(edges[1]),
             bottom: Fixed::from_int(edges[2]),
             left: Fixed::from_int(edges[3]),
-        }
+        };
+        self.cached_safe_area.set(CachedSafeArea {
+            css,
+            logical,
+            insets,
+        });
+        self.safe_area_dirty.set(false);
+        insets
     }
 
     fn route_event(&mut self, event: InputEvent) -> Option<InputEvent> {
@@ -230,12 +278,15 @@ impl InspectCaches for MobileGameSurface {}
 
 impl MobileSurface for MobileGameSurface {
     fn resume_window(&mut self, window: Arc<Window>) -> Result<(), MobileSurfaceError> {
+        self.safe_area_dirty.set(true);
         self.inner.resume_window(window)
     }
 
     fn suspend_window(&mut self) {
         self.bridge.save_progress();
         self.captured_touches = [None; 8];
+        self.render_start = None;
+        self.safe_area_dirty.set(true);
         self.inner.suspend_window();
     }
 
@@ -247,6 +298,15 @@ impl MobileSurface for MobileGameSurface {
         &mut self,
         event: WindowEvent,
     ) -> Result<MobileEventFlow, MobileSurfaceError> {
+        if matches!(
+            event,
+            WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Focused(true)
+                | WindowEvent::Occluded(false)
+        ) {
+            self.safe_area_dirty.set(true);
+        }
         self.inner.handle_window_event(event)
     }
 }
@@ -275,21 +335,13 @@ impl Surface for MobileGameSurface {
     }
 
     fn display_info(&self) -> DisplayInfo {
-        let (css, logical, phys) = self.geometry();
+        let (css, logical, _) = self.geometry();
         let _ = self.scaled_safe_area(css, logical);
         crate::ui::widgets::publish_viewport_size(logical.0, logical.1);
-        let sx = Fixed::from_bits(
-            ((i64::from(phys.0) * i64::from(Fixed::ONE.to_bits())) / i64::from(logical.0.max(1)))
-                .clamp(1, i64::from(i32::MAX)) as i32,
-        );
-        let sy = Fixed::from_bits(
-            ((i64::from(phys.1) * i64::from(Fixed::ONE.to_bits())) / i64::from(logical.1.max(1)))
-                .clamp(1, i64::from(i32::MAX)) as i32,
-        );
         DisplayInfo {
             width: logical.0,
             height: logical.1,
-            scale: sx.min(sy).max(Fixed::from_ratio(1, 4)),
+            scale: Fixed::ONE,
             format: ColorFormat::RGBA8888,
         }
     }
@@ -304,7 +356,9 @@ impl Surface for MobileGameSurface {
     }
 
     fn begin_flush(&mut self) -> Result<(), RenderError> {
-        self.inner.begin_flush()
+        self.inner.begin_flush()?;
+        self.render_start = Some(Instant::now());
+        Ok(())
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {
@@ -312,10 +366,18 @@ impl Surface for MobileGameSurface {
     }
 
     fn end_flush(&mut self) -> Result<(), RenderError> {
+        // Measure pure CPU rasterization + `write_texture` upload strictly
+        // before `present()`, which blocks on hardware VSync.
+        if let Some(start) = self.render_start.take() {
+            let work_ms = start.elapsed().as_secs_f64() * 1000.0;
+            self.budget.record(work_ms);
+            REDUCED.with(|flag| flag.set(self.budget.reduced));
+        }
         self.inner.end_flush()
     }
 
     fn abort_flush(&mut self) {
+        self.render_start = None;
         self.inner.abort_flush();
     }
 
@@ -358,8 +420,10 @@ fn build_mobile_host(
     let create_bridge = bridge.clone();
     let config = SoftwareUploadConfig {
         gpu: WgpuConfig {
+            present_mode: Some(PresentMode::AutoVsync),
+            power_preference: PowerPreference::HighPerformance,
+            maximum_frame_latency: 2,
             samples: 1,
-            ..Default::default()
         },
         render_scale: SoftwareRenderScale::Device,
         framebuffer_budget_bytes: MOBILE_FRAMEBUFFER_BUDGET_BYTES,

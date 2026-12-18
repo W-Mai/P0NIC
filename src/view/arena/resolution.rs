@@ -39,6 +39,31 @@ fn world_scale(size: (u16, u16), choice: RenderChoice, mobile: bool, reduced: bo
         .max(Fixed::ONE / 8)
 }
 
+/// Max logical pixel area on a 1:1 native mobile surface that renders directly
+/// without allocating a fractional `OffscreenRender` intermediate buffer.
+const DIRECT_MOBILE_PIXELS: u32 = 320_000;
+
+fn desired_offscreen_scale(
+    display: &DisplayInfo,
+    choice: RenderChoice,
+    mobile: bool,
+    reduced: bool,
+) -> Option<Fixed> {
+    if mobile && choice == RenderChoice::Window && display.scale <= Fixed::ONE {
+        let pixels = u32::from(display.width) * u32::from(display.height);
+        if !reduced && pixels <= DIRECT_MOBILE_PIXELS {
+            return None;
+        }
+        if reduced {
+            // Exact 1/2 scale stays aligned to `SwRenderer::blit_2to2_fast`
+            // instead of falling into slow fractional resampling on mobile CPUs.
+            return Some(Fixed::HALF);
+        }
+    }
+    let scale = world_scale((display.width, display.height), choice, mobile, reduced);
+    (scale < display.scale).then_some(scale)
+}
+
 #[system(order = Normal)]
 fn sync_resolution(
     display: res!(DisplayInfo),
@@ -47,12 +72,7 @@ fn sync_resolution(
     commands: commands!(),
 ) {
     let (mobile, reduced) = (crate::is_mobile_host(), crate::is_reduced_mobile_budget());
-    let scale = world_scale(
-        (display.width, display.height),
-        render_choice(),
-        mobile,
-        reduced,
-    );
+    let target = desired_offscreen_scale(&display, render_choice(), mobile, reduced);
     let Some((root, _)) = roots.into_iter().next() else {
         return;
     };
@@ -61,18 +81,23 @@ fn sync_resolution(
         .find(|(entity, _)| *entity == root)
         .map(|(_, layer)| layer.scale);
     // No extra buffer or copy when a direct draw is already within budget.
-    if scale >= display.scale {
-        if current.is_some() {
-            commands.remove::<OffscreenRender>(root);
+    match target {
+        None => {
+            if current.is_some() {
+                commands.remove::<OffscreenRender>(root);
+            }
         }
-    } else if current != Some(scale) {
-        commands.insert(root, OffscreenRender::with_scale(scale));
+        Some(scale) if current != Some(scale) => {
+            commands.insert(root, OffscreenRender::with_scale(scale));
+        }
+        Some(_) => {}
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mirui::render::texture::ColorFormat;
 
     #[test]
     fn mobile_budget_bounds_the_world_only_in_both_orientations() {
@@ -89,5 +114,36 @@ mod tests {
                 world_scale((w, h), RenderChoice::Height(360), true, true)
             );
         }
+    }
+
+    #[test]
+    fn direct_1x_mobile_skips_offscreen_and_reduced_uses_half_scale() {
+        for (width, height) in [(831, 374), (374, 831), (743, 418)] {
+            let info = DisplayInfo {
+                width,
+                height,
+                scale: Fixed::ONE,
+                format: ColorFormat::RGBA8888,
+            };
+            assert_eq!(
+                desired_offscreen_scale(&info, RenderChoice::Window, true, false),
+                None
+            );
+            assert_eq!(
+                desired_offscreen_scale(&info, RenderChoice::Window, true, true),
+                Some(Fixed::HALF)
+            );
+        }
+        // High-DPI mobile canvas (e.g. Web DPR 3x) still caps world via OffscreenRender.
+        let hidpi = DisplayInfo {
+            width: 640,
+            height: 294,
+            scale: Fixed::from_int(3),
+            format: ColorFormat::RGBA8888,
+        };
+        assert_eq!(
+            desired_offscreen_scale(&hidpi, RenderChoice::Window, true, false),
+            Some(Fixed::ONE)
+        );
     }
 }

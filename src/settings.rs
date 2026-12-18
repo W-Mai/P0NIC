@@ -207,14 +207,22 @@ pub fn take_fullscreen_toggle() -> bool {
 
 /// Use sustained game work, not RAF spacing (a 30 Hz display can be idle
 /// between frames). Recovery requires much more headroom than downshifting.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(
+    target_arch = "wasm32",
+    all(feature = "mobile", any(target_os = "android", target_os = "ios")),
+    test
+))]
 #[derive(Default)]
 pub(crate) struct MobileBudget {
     pub reduced: bool,
     pressure: u16,
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(
+    target_arch = "wasm32",
+    all(feature = "mobile", any(target_os = "android", target_os = "ios")),
+    test
+))]
 impl MobileBudget {
     pub fn record(&mut self, work_ms: f64) {
         let switch = if self.reduced {

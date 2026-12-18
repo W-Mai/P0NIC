@@ -47,7 +47,14 @@ pub(crate) fn is_reduced_mobile_budget() -> bool {
     {
         web::reduced()
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "mobile", any(target_os = "android", target_os = "ios")))]
+    {
+        mobile::reduced()
+    }
+    #[cfg(not(any(
+        target_arch = "wasm32",
+        all(feature = "mobile", any(target_os = "android", target_os = "ios"))
+    )))]
     {
         false
     }
