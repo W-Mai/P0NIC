@@ -72,7 +72,7 @@ impl Layers {
 
     fn light(&mut self, optics: Option<&OpticsField>, w: usize, h: usize) -> &[u8] {
         let rows = self.rows.start * w * 4..self.rows.end * w * 4;
-        if let Some(field) = optics {
+        if let Some(field) = optics.filter(|f| !f.is_noop()) {
             self.lit.resize(self.base.len(), 0);
             self.lit[rows.clone()].copy_from_slice(&self.base[rows.clone()]);
             field.apply_to_buffer(&mut self.lit, w, h, self.rows.start, self.rows.end);

@@ -374,3 +374,191 @@ fn frame_cost_tower_and_bosses_1x() {
         println!("{label}, 1x: {mean:?} per frame, p95: {:?}", times[56]);
     }
 }
+
+/// Compare Android mobile framebuffer layouts under Touch combat (VirtualJoystick
+/// active + combat + optional OffscreenRender) so mobile FPS gains are measured
+/// directly rather than guessed.
+#[test]
+#[ignore = "perf probe"]
+fn frame_cost_mobile_profiles() {
+    use p0nic::input::InputMode;
+    use p0nic::view::arena::resolution;
+
+    let cases: &[(&str, u16, u16, Fixed, bool, i32, i32)] = &[
+        // Current Android v1.1.0 (6 MB budget on 2400x1080 dpr=3): 1864x839 @ 2.9125x + OffscreenRender
+        (
+            "old android 1864x839@2.91x (classic)",
+            1864,
+            839,
+            Fixed::from_ratio(1864, 640),
+            true,
+            0,
+            0,
+        ),
+        (
+            "old android 1864x839@2.91x (danmaku)",
+            1864,
+            839,
+            Fixed::from_ratio(1864, 640),
+            true,
+            240,
+            120,
+        ),
+        // Alternative 2x integer: 1280x576 @ 2.0x + OffscreenRender
+        (
+            "alt android 1280x576@2.00x (classic)",
+            1280,
+            576,
+            Fixed::from_int(2),
+            true,
+            0,
+            0,
+        ),
+        (
+            "alt android 1280x576@2.00x (danmaku)",
+            1280,
+            576,
+            Fixed::from_int(2),
+            true,
+            240,
+            120,
+        ),
+        // Proposed 1x exact integer: 831x374 @ 1.0x, direct draw (no OffscreenRender)
+        (
+            "new android 831x374@1.00x (classic)",
+            831,
+            374,
+            Fixed::ONE,
+            false,
+            0,
+            0,
+        ),
+        (
+            "new android 831x374@1.00x (danmaku)",
+            831,
+            374,
+            Fixed::ONE,
+            false,
+            240,
+            120,
+        ),
+        // Proposed 1x portrait: 374x831 @ 1.0x, direct draw
+        (
+            "new android 374x831@1.00x (portrait)",
+            374,
+            831,
+            Fixed::ONE,
+            false,
+            240,
+            120,
+        ),
+    ];
+
+    for &(label, pw, ph, scale, use_offscreen, bullets, foes) in cases {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
+        let mut app = App::builder(FramebufSurface::with_scale(pw, ph, scale, flush))
+            .with_config(resolution::app_config())
+            .build();
+        if use_offscreen {
+            resolution::enable(&mut app);
+        }
+        let game = install(&mut app);
+        game.set_mode(p0nic::sim::RunMode::Classic);
+        game.select_weapon(WeaponId::Missile);
+        game.start_run();
+        game.set_autoplay(if bullets > 0 {
+            Autoplay::Off
+        } else {
+            Autoplay::All
+        });
+        game.update(|g| {
+            g.set_input_mode(InputMode::Touch);
+            g.input.stick.active = true;
+            g.input.stick.origin = [Fixed::from_int(90), Fixed::from_int(200)];
+            g.input.stick.current = [Fixed::from_int(118), Fixed::from_int(188)];
+            g.input.stick.axis = [Fixed::from_ratio(8, 10), Fixed::from_ratio(-3, 10)];
+        });
+        for _ in 0..10 {
+            mock::advance_ms(16);
+            app.tick();
+        }
+        if bullets > 0 || foes > 0 {
+            game.update(|state| {
+                state.sim.enemies.clear();
+                state.sim.projectiles.clear();
+                let (px, py) = (state.sim.player.x, state.sim.player.y);
+                for i in 0..foes {
+                    let gx = (i % 15) * 40 - 280;
+                    let gz = (i / 15) * 40 - 160;
+                    state.sim.enemies.push(foe(
+                        920_000 + i as u32,
+                        EnemyId::Hakimi,
+                        px + Fixed::from_int(gx),
+                        py + Fixed::from_int(gz),
+                    ));
+                }
+                let styles = [
+                    ProjStyle::Rice,
+                    ProjStyle::Kunai,
+                    ProjStyle::Star,
+                    ProjStyle::BigOrb,
+                    ProjStyle::Laser,
+                ];
+                for i in 0..bullets {
+                    let a = Fixed::from_int(i * 137 % 360);
+                    let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
+                    let d = Fixed::from_int(40 + (i * 29) % 96);
+                    let style = styles[(i as usize) % styles.len()];
+                    state.sim.projectiles.push(Projectile {
+                        x: px + cs * d,
+                        y: py + sn * d,
+                        vx: cs * Fixed::from_int(30),
+                        vy: sn * Fixed::from_int(30),
+                        radius: Fixed::from_int(if style == ProjStyle::BigOrb { 8 } else { 4 }),
+                        damage: Fixed::from_int(5),
+                        crit: false,
+                        pierce_left: 0,
+                        life: Fixed::from_int(10),
+                        from_player: true,
+                        weapon: None,
+                        style,
+                        explosion: Fixed::ZERO,
+                        burn: Fixed::ZERO,
+                        chill: Fixed::ZERO,
+                        chain: 0,
+                        last_hit: 0,
+                        hit_count: 0,
+                        len: Fixed::ZERO,
+                        path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                        path_n: 0,
+                        accel: Fixed::ZERO,
+                        sway: Fixed::ZERO,
+                        delay: Fixed::ZERO,
+                        ast: p0nic::sim::AstFlags::EMPTY,
+                        slot: 0,
+                        recurse_depth: 0,
+                        bounce_left: 0,
+                        orbit_timer: Fixed::ZERO,
+                        orbit_angle: Fixed::ZERO,
+                    });
+                }
+            });
+        }
+        let mut times = [std::time::Duration::ZERO; 60];
+        for dt in &mut times {
+            mock::advance_ms(16);
+            let start = std::time::Instant::now();
+            app.tick();
+            *dt = start.elapsed();
+        }
+        times.sort_unstable();
+        let mean = times.iter().sum::<std::time::Duration>() / times.len() as u32;
+        println!(
+            "{label}: mean {mean:?}, p95 {:?} (fb {:.2} MB)",
+            times[56],
+            f64::from(pw) * f64::from(ph) * 4.0 / (1024.0 * 1024.0),
+        );
+    }
+}

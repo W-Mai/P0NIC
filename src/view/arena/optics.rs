@@ -145,6 +145,16 @@ impl OpticsField {
     }
 
     #[inline]
+    pub fn is_noop(&self) -> bool {
+        !self.vignette
+            && self.light_n == 0
+            && self.heat_n == 0
+            && self.shock_n == 0
+            && self.lens_n == 0
+            && self.glitch.intensity == 0
+    }
+
+    #[inline]
     fn push_light(&mut self, l: PointLight) {
         if self.light_n < self.lights.len() && l.rx > 2 && l.ry > 2 && l.intensity > 0 {
             self.lights[self.light_n] = l;
@@ -196,13 +206,10 @@ impl OpticsField {
         let to_buf =
             |wx: Fixed, wy: Fixed, wz: Fixed, world_r: Fixed| -> Option<(i32, i32, i32, i32)> {
                 let base = [wx, wy, wz];
-                let pt = project(cam, view, base)?;
+                let [right, up, depth] = to_camera(cam, base);
+                let (pt, scale) = project_camera_space(cam, view, right, up, depth)?;
                 let bx = ((pt.x - origin.x) / sx).to_int();
                 let by = ((pt.y - origin.y) / sy).to_int();
-                let [right, up, depth] = to_camera(cam, base);
-                let scale = project_camera_space(cam, view, right, up, depth)
-                    .map(|(_, s)| s)
-                    .unwrap_or(Fixed::ONE);
                 let rp = (world_r * scale).max(Fixed::from_int(2));
                 let brx = (rp / sx).to_int().clamp(2, fw);
                 let bry = ((rp * squash) / sy).to_int().clamp(2, fh);
@@ -1283,6 +1290,17 @@ impl OpticsField {
             tick: (clock / 52) as u32,
         };
 
+        // Under sustained mobile frame pressure, shed expensive full-buffer
+        // floor warps and corner vignette while keeping primary dynamic lights.
+        if crate::is_reduced_mobile_budget() {
+            out.vignette = false;
+            out.light_n = out.light_n.min(6);
+            out.heat_n = 0;
+            out.shock_n = 0;
+            out.lens_n = 0;
+            out.glitch.intensity = 0;
+        }
+
         out
     }
 
@@ -1347,7 +1365,7 @@ impl OpticsField {
                             continue;
                         }
                         let excess = (d2 - 168).min(340) as i32;
-                        let raw = (excess * 64) / 340;
+                        let raw = (excess * 193) >> 10;
                         let dither = (raw + ((brow[px & 3] - 7) >> 1)).clamp(0, 68);
                         let keep = 256 - ((dither & !7).max(0));
                         dst[0] = ((i32::from(dst[0]) * keep) >> 8) as u8;
@@ -1377,7 +1395,10 @@ impl OpticsField {
                 }
                 let row = &mut buf[py * fw * 4..(py + 1) * fw * 4];
                 let brow = &BAYER4[py & 3];
-                for px in cols.clone() {
+                let rem_x = (((256 - dy_q8) << 16) / inv_rx2).isqrt() as i32 + 1;
+                let px_lo = (l.cx - rem_x).clamp(cols.start as i32, cols.end as i32) as usize;
+                let px_hi = (l.cx + rem_x + 1).clamp(cols.start as i32, cols.end as i32) as usize;
+                for px in px_lo..px_hi {
                     let dx = (px as i32 - l.cx).unsigned_abs() as u64;
                     let d2 = ((dx * dx * inv_rx2) >> 16) + dy_q8;
                     if d2 >= 256 {
@@ -1411,20 +1432,53 @@ impl OpticsField {
             return;
         }
 
+        let (copy_y0, copy_y1) = if self.glitch.intensity > 0 {
+            (y_min, y_hi)
+        } else {
+            let mut wy0 = y_hi as i32;
+            let mut wy1 = y_min as i32;
+            for g in &self.lenses[..self.lens_n] {
+                if let Some((_, rows)) = clip(g.cx, g.cy, g.rx, g.ry) {
+                    wy0 = wy0.min(rows.start as i32 - 16);
+                    wy1 = wy1.max(rows.end as i32 + 16);
+                }
+            }
+            for s in &self.shocks[..self.shock_n] {
+                let pad_x = s.rx + s.band + 2;
+                let pad_y = s.ry + s.band + 2;
+                if let Some((_, rows)) = clip(s.cx, s.cy, pad_x, pad_y) {
+                    wy0 = wy0.min(rows.start as i32 - 12);
+                    wy1 = wy1.max(rows.end as i32 + 12);
+                }
+            }
+            for h in &self.heats[..self.heat_n] {
+                if let Some((_, rows)) = clip(h.cx, h.cy, h.rx, h.ry) {
+                    wy0 = wy0.min(rows.start as i32);
+                    wy1 = wy1.max(rows.end as i32);
+                }
+            }
+            let c0 = wy0.clamp(y_min as i32, y_hi as i32) as usize;
+            let c1 = wy1.clamp(y_min as i32, y_hi as i32) as usize;
+            if c0 >= c1 {
+                return;
+            }
+            (c0, c1)
+        };
+
         let needed = fw * fh * 4;
         OPTICS_SCRATCH.with(|cell| {
             let mut scratch = cell.borrow_mut();
             if scratch.len() < needed {
                 scratch.resize(needed, 0);
             }
-            let slice_start = y_min * fw * 4;
-            let slice_end = y_hi * fw * 4;
+            let slice_start = copy_y0 * fw * 4;
+            let slice_end = copy_y1 * fw * 4;
             scratch[slice_start..slice_end].copy_from_slice(&buf[slice_start..slice_end]);
             let src = &scratch[..needed];
 
             let sample_rgb = |sx_i: i32, sy_i: i32| -> [u8; 4] {
                 let cx = sx_i.clamp(0, fw_i - 1) as usize;
-                let cy = sy_i.clamp(y_min as i32, y_hi as i32 - 1) as usize;
+                let cy = sy_i.clamp(copy_y0 as i32, copy_y1 as i32 - 1) as usize;
                 let idx = (cy * fw + cx) * 4;
                 [src[idx], src[idx + 1], src[idx + 2], src[idx + 3]]
             };
@@ -1710,36 +1764,38 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
     }
 
     // 2. Rising 2px aerodynamic heat-shimmer glint bars over active BurningOil puddles!
-    let heat_tick = (clock / 32) as i32;
-    for patch in &sim.world_props.patches {
-        if !patch.active
-            || patch.kind != SurfaceKind::BurningOil
-            || !sim.tower.live_at(patch.x, patch.y)
-        {
-            continue;
-        }
-        let seed = patch.x.to_int() ^ (patch.y.to_int() * 3);
-        for k in 0..3i32 {
-            let phase = (heat_tick + k * 19 + seed).rem_euclid(42);
-            let lift = Fixed::from_int(12 + phase);
-            let sway =
-                Fixed::from_int(i32::from(SIN256[((phase * 9 + k * 70) & 255) as usize]) / 24);
-            let wx = fixed(patch.x) + Fixed::from_int((k - 1) * 22) + sway;
-            let wz = fixed(patch.y) + Fixed::from_int(((k * 17) % 24) - 12);
-            if let Some(pt) = project(cam, view, [wx, lift, wz]) {
-                let a = ((42 - phase) * 3).clamp(18, 96) as u8;
-                let px = (pt.x.to_int() & !1) - 4;
-                let py = pt.y.to_int() & !1;
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(px),
-                        Fixed::from_int(py),
-                        Fixed::from_int(8),
-                        Fixed::from_int(2),
-                    ),
-                    Color::rgba(255, 224, 152, a),
-                    Fixed::ZERO,
-                );
+    if !crate::is_reduced_mobile_budget() {
+        let heat_tick = (clock / 32) as i32;
+        for patch in &sim.world_props.patches {
+            if !patch.active
+                || patch.kind != SurfaceKind::BurningOil
+                || !sim.tower.live_at(patch.x, patch.y)
+            {
+                continue;
+            }
+            let seed = patch.x.to_int() ^ (patch.y.to_int() * 3);
+            for k in 0..3i32 {
+                let phase = (heat_tick + k * 19 + seed).rem_euclid(42);
+                let lift = Fixed::from_int(12 + phase);
+                let sway =
+                    Fixed::from_int(i32::from(SIN256[((phase * 9 + k * 70) & 255) as usize]) / 24);
+                let wx = fixed(patch.x) + Fixed::from_int((k - 1) * 22) + sway;
+                let wz = fixed(patch.y) + Fixed::from_int(((k * 17) % 24) - 12);
+                if let Some(pt) = project(cam, view, [wx, lift, wz]) {
+                    let a = ((42 - phase) * 3).clamp(18, 96) as u8;
+                    let px = (pt.x.to_int() & !1) - 4;
+                    let py = pt.y.to_int() & !1;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px),
+                            Fixed::from_int(py),
+                            Fixed::from_int(8),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(255, 224, 152, a),
+                        Fixed::ZERO,
+                    );
+                }
             }
         }
     }
@@ -1796,7 +1852,7 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
     }) {
         fg_glitch = fg_glitch.max(145);
     }
-    if fg_glitch > 0 && crate::settings::shake() {
+    if fg_glitch > 0 && crate::settings::shake() && !crate::is_reduced_mobile_budget() {
         let gt = (clock / 56) as u32;
         let vw = view.w.to_int().max(64);
         let vh = view.h.to_int().max(64);
@@ -1916,6 +1972,26 @@ mod tests {
         let before = buf;
         field.apply_to_buffer(&mut buf, 8, 8, 9, 12);
         assert_eq!(buf, before);
+
+        // Off-left / off-right ellipse centers whose upper/lower scanline chords
+        // fall completely outside [0, fw) must clamp cleanly without underflow.
+        let mut edge = OpticsField::empty();
+        edge.vignette = false;
+        for cx in [-10, 42] {
+            edge.push_light(PointLight {
+                cx,
+                cy: 16,
+                rx: 16,
+                ry: 16,
+                r: 120,
+                intensity: 240,
+                ..Default::default()
+            });
+        }
+        let mut wide = [128u8; 32 * 32 * 4];
+        edge.apply_to_buffer(&mut wide, 32, 32, 0, 32);
+        assert!(wide[16 * 32 * 4] > 128);
+        assert!(wide[(16 * 32 + 31) * 4] > 128);
     }
 
     #[test]
