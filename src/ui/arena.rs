@@ -148,6 +148,35 @@ impl BannerLayout {
     }
 }
 
+/// Shared vertical anchor for non-blocking Arena celebration / story banners
+/// (`Cine::StoryBeat`, 3-Piece Transform, Clean Architecture, Shop Robbed,
+/// Tainted Unlock, and in-combat Achievement banners) so they always sit cleanly
+/// below `hud_top`, the portrait Tower minimap, and compact boss strips.
+pub(crate) fn arena_overlay_banner_top(game: &crate::model::GameHandle) -> i32 {
+    let area = crate::ui::safe_area::current();
+    let w = area.content_width();
+    let h = area.content_height();
+    let width = Fixed::from_int(w);
+    if !is_compact(width) {
+        return 154;
+    }
+    if area.portrait() || (w < 460 && h >= 420) {
+        if game.hud().tower_active {
+            144
+        } else if plate_visible(game) {
+            110
+        } else {
+            72
+        }
+    } else if plate_visible(game) {
+        106
+    } else if game.hud().tower_active && area.map_beside_timer() {
+        80
+    } else {
+        74
+    }
+}
+
 fn banner_layout(game: &crate::model::GameHandle) -> BannerLayout {
     let area = crate::ui::safe_area::current();
     let w = area.content_width();
@@ -155,7 +184,7 @@ fn banner_layout(game: &crate::model::GameHandle) -> BannerLayout {
     let mut layout = BannerLayout {
         left: 0,
         width: w,
-        top: pick(width, 46, 154),
+        top: pick(width, 64, 154),
         size: crate::ui::widgets::title_size(width),
         stacked: false,
     };
@@ -169,14 +198,14 @@ fn banner_layout(game: &crate::model::GameHandle) -> BannerLayout {
         let (left, right, top) = if beside {
             // "Materials" replaces "Mats" at the compact width breakpoint.
             let margin = if w < crate::ui::widgets::COMPACT_WIDTH {
-                272
+                298
             } else {
-                296
+                326
             };
-            (136, w - margin, 8)
+            (132, w - margin, 8)
         } else {
             // Below the timer, between vitals and the map.
-            (136, w - 94, 60)
+            (134, w - 94, 60)
         };
         let span = right - left;
         return BannerLayout {
@@ -192,10 +221,10 @@ fn banner_layout(game: &crate::model::GameHandle) -> BannerLayout {
         };
     }
     (layout.top, layout.size) = match w {
-        // In portrait the map sits below the timer, ending at y=132.
-        ..=459 => (142, theme::TEXT_CAPTION),
-        460..=519 => (60, theme::TEXT_CAPTION),
-        520..=959 => (pick(width, 56, 132), theme::TEXT_BODY),
+        // In portrait the map sits below the timer, ending at y=136.
+        ..=459 => (144, theme::TEXT_CAPTION),
+        460..=519 => (64, theme::TEXT_CAPTION),
+        520..=959 => (pick(width, 62, 132), theme::TEXT_BODY),
         960..=1119 => (HUD_EDGE, theme::TEXT_BODY),
         _ => (HUD_EDGE, theme::TEXT_HEADLINE),
     };
@@ -396,7 +425,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 View (
-                    width: @width { Dimension::px(header_pick(width, 124, 304)) },
+                    width: @width { Dimension::px(header_pick(width, 120, 304)) },
                     padding: @width {
                         Padding {
                             top: Dimension::px(header_pick(width, 4, theme::GAP_SM)),
@@ -453,7 +482,15 @@ fn hud_top(game: model!(Game)) -> Entity {
                     tower_minimap (game.clone(), true)
                     // Quick 1x / 2x combat speed toggle pill (`[T]` hotkey or click).
                     View (
-                        height: @width { header_pick(width, 22, 28) },
+                        height: ${
+                            Dimension::px(if crate::ui::widgets::is_portrait() {
+                                28
+                            } else if compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) {
+                                24
+                            } else {
+                                28
+                            })
+                        },
                         padding: @width {
                             Padding {
                                 top: Dimension::px(0),
@@ -508,7 +545,15 @@ fn hud_top(game: model!(Game)) -> Entity {
                     }
                     Column (gap: theme::GAP_XS, align: AlignItems::Stretch) {
                         View (
-                            height: @width { header_pick(width, 22, 28) },
+                            height: ${
+                                Dimension::px(if crate::ui::widgets::is_portrait() {
+                                    26
+                                } else if compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) {
+                                    23
+                                } else {
+                                    28
+                                })
+                            },
                             padding: @width {
                                 Padding {
                                     top: Dimension::px(0),
@@ -536,7 +581,15 @@ fn hud_top(game: model!(Game)) -> Entity {
                             }
                         }
                         View (
-                            height: @width { header_pick(width, 22, 28) },
+                            height: ${
+                                Dimension::px(if crate::ui::widgets::is_portrait() {
+                                    26
+                                } else if compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) {
+                                    23
+                                } else {
+                                    28
+                                })
+                            },
                             padding: @width {
                                 Padding {
                                     top: Dimension::px(0),
@@ -1120,7 +1173,8 @@ fn boss_title(game: &crate::model::GameHandle) -> Phrase {
 // The full plate obscures the player on a short phone and clips into
 // the minimap on a tall one. Use the opening title's space during fights.
 fn boss_below_timer() -> bool {
-    crate::ui::safe_area::current().content_width() < 398
+    let area = crate::ui::safe_area::current();
+    area.portrait() || area.content_width() < 398
 }
 
 fn boss_strip_width(game: &crate::model::GameHandle) -> i32 {
@@ -1130,14 +1184,14 @@ fn boss_strip_width(game: &crate::model::GameHandle) -> i32 {
         return 0;
     }
     if boss_below_timer() {
-        return (w - if game.hud().tower_active { 230 } else { 146 }).clamp(1, 228);
+        return (w - if game.hud().tower_active { 230 } else { 146 }).clamp(1, 208);
     }
     let beside =
         game.hud().tower_active && game.input_mode() == InputMode::Touch && area.map_beside_timer();
     let groups = if w < crate::ui::widgets::COMPACT_WIDTH {
-        330
+        334
     } else {
-        360
+        366
     };
     (w - groups - if beside { 86 } else { 0 }).min(228)
 }
@@ -2248,7 +2302,19 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                 ]
             }
             View (
-                height: @width { pick(width, 22, 24) },
+                height: ${
+                    Dimension::px(
+                        if game.input_mode() == InputMode::Touch {
+                            if crate::ui::widgets::is_portrait() { 30 } else { 26 }
+                        } else if is_compact(
+                            Fixed::from_int(crate::ui::safe_area::current().content_width()),
+                        ) {
+                            22
+                        } else {
+                            24
+                        },
+                    )
+                },
                 padding: @width { Padding::hv_px(pick(width, 6, 8), 0) },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
@@ -2397,7 +2463,9 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
     ui! {
         Column (
             width: @width {
-                if is_compact(width) {
+                if width < Fixed::from_int(420) {
+                    Dimension::px(42)
+                } else if is_compact(width) {
                     Dimension::px(46)
                 } else if width < Fixed::from_int(1120) {
                     Dimension::px(82)
@@ -2626,11 +2694,6 @@ fn stats_panel(game: model!(Game)) -> Entity {
                 justify: JustifyContent::SpaceBetween
             ) {
                 Row (
-                    visible: ${
-                        !matches!(
-                            game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None
-                        )
-                    },
                     gap: theme::GAP_SM,
                     align: AlignItems::Center
                 ) {
@@ -4235,20 +4298,12 @@ fn transform_banner(game: model!(Game)) -> Entity {
     ui! {
         Column (
             position: Position::Absolute,
-            top: 0,
+            top: ${ arena_overlay_banner_top(&game) },
             left: 0,
             width: Dimension::FULL,
-            height: Dimension::FULL,
+            padding: Padding::hv_px(12, 0),
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            padding: @width {
-                Padding {
-                    top: Dimension::px(pick(width, 64, 174)),
-                    right: Dimension::px(12),
-                    bottom: Dimension::px(0),
-                    left: Dimension::px(12),
-                }
-            },
             visible: ${
                 game.transform_banner_tag().is_some() && !game.cine().hides_hud()
                     && game.clock_ms().saturating_sub(game.transform_banner_ms())
@@ -4309,10 +4364,12 @@ fn transform_banner(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: theme::COIN,
                     text: ${
-                        if game.input_mode() == InputMode::Gamepad {
-                            i18n::XFORM_INSPECT_HINT_PAD
-                        } else {
-                            i18n::XFORM_INSPECT_HINT
+                        match game.input_mode() {
+                            InputMode::Touch => {
+                                Phrase::new("Tap Stats to inspect", "点击 [属性] 查看变身详情")
+                            }
+                            InputMode::Gamepad => i18n::XFORM_INSPECT_HINT_PAD,
+                            InputMode::Keyboard => i18n::XFORM_INSPECT_HINT,
                         }
                     }
                 )
@@ -4330,20 +4387,12 @@ fn clean_arch_banner(game: model!(Game)) -> Entity {
     ui! {
         Column (
             position: Position::Absolute,
-            top: 0,
+            top: ${ arena_overlay_banner_top(&game) },
             left: 0,
             width: Dimension::FULL,
-            height: Dimension::FULL,
+            padding: Padding::hv_px(12, 0),
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            padding: @width {
-                Padding {
-                    top: Dimension::px(pick(width, 64, 174)),
-                    right: Dimension::px(12),
-                    bottom: Dimension::px(0),
-                    left: Dimension::px(12),
-                }
-            },
             visible: ${
                 game.clean_arch_banner_ms() > 0 && !game.cine().hides_hud()
                     && game.clock_ms().saturating_sub(game.clean_arch_banner_ms())
@@ -4426,20 +4475,12 @@ fn shop_robbed_banner(game: model!(Game)) -> Entity {
     ui! {
         Column (
             position: Position::Absolute,
-            top: 0,
+            top: ${ arena_overlay_banner_top(&game) },
             left: 0,
             width: Dimension::FULL,
-            height: Dimension::FULL,
+            padding: Padding::hv_px(12, 0),
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            padding: @width {
-                Padding {
-                    top: Dimension::px(pick(width, 64, 174)),
-                    right: Dimension::px(12),
-                    bottom: Dimension::px(0),
-                    left: Dimension::px(12),
-                }
-            },
             visible: ${
                 game.shop_robbed_banner_ms() > 0 && !game.cine().hides_hud()
                     && game.clock_ms().saturating_sub(game.shop_robbed_banner_ms())
@@ -4500,20 +4541,12 @@ fn tainted_unlock_banner(game: model!(Game)) -> Entity {
     ui! {
         Column (
             position: Position::Absolute,
-            top: 0,
+            top: ${ arena_overlay_banner_top(&game) },
             left: 0,
             width: Dimension::FULL,
-            height: Dimension::FULL,
+            padding: Padding::hv_px(12, 0),
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            padding: @width {
-                Padding {
-                    top: Dimension::px(pick(width, 64, 174)),
-                    right: Dimension::px(12),
-                    bottom: Dimension::px(0),
-                    left: Dimension::px(12),
-                }
-            },
             visible: ${
                 game.tainted_unlock_ms() > 0 && !game.cine().hides_hud()
                     && game.clock_ms().saturating_sub(game.tainted_unlock_ms())

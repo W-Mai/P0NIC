@@ -113,13 +113,23 @@ pub fn paint_virtual_joystick(
             pct.clamp(0, 100),
         )
     } else {
-        // Subtle idle anchor hint in bottom-left combat margin.
+        // Clear idle anchor hint strictly above the bottom HUD / context dock
+        // (`52px` tall) so the joystick ring never clips behind bottom buttons.
         let r = Fixed::from_int(if compact { 32 } else { 44 });
         let ax = rect.x + Fixed::from_int(if compact { 58 } else { 96 });
-        let ay = rect.y + rect.h - Fixed::from_int(if compact { 66 } else { 118 });
+        let bottom_offset = if compact {
+            if rect.h >= Fixed::from_int(340) {
+                104
+            } else {
+                88
+            }
+        } else {
+            124
+        };
+        let ay = rect.y + rect.h - Fixed::from_int(bottom_offset);
         let phase = Fixed::from_ratio((game.clock_ms % 2200) as i32, 2200);
         let pulse = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
-        let pct = 28 + (pulse * Fixed::from_int(14)).to_int();
+        let pct = 44 + (pulse * Fixed::from_int(18)).to_int();
         (ax, ay, ax, ay, r, pct)
     };
 
@@ -297,7 +307,15 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 Padding {
                     top: Dimension::px(0),
                     right: Dimension::px(pick(width, 10, 20)),
-                    bottom: Dimension::px(pick(width, 54, 72)),
+                    bottom: Dimension::px(
+                        if !crate::ui::widgets::is_compact(width) {
+                            78
+                        } else if crate::ui::safe_area::current().content_height() >= 340 {
+                            66
+                        } else {
+                            54
+                        },
+                    ),
                     left: Dimension::px(0),
                 }
             },

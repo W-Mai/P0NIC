@@ -481,15 +481,17 @@ fn minimap_content(game: model!(Game)) -> Entity {
                     IgnoreHitTest,
                 ]
                 Text (
-                    style: CAPTION,
+                    width: Dimension::FULL,
+                    paragraph: mirui::ui::widgets::ParagraphStyle::new()
+                        .with_align(mirui::ui::widgets::TextAlign::Center),
                     font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ i18n::MAP_LEGEND }
                 )
                 Text (
-                    style: CAPTION,
+                    width: Dimension::FULL,
+                    paragraph: mirui::ui::widgets::ParagraphStyle::new()
+                        .with_align(mirui::ui::widgets::TextAlign::Center),
                     font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::Tertiary,
                     text: ${
                         if crate::ui::safe_area::current().content_width() < 500 {
@@ -505,10 +507,15 @@ fn minimap_content(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurfaceVariant,
                     text: ${
-                        if game.input_mode() == crate::input::InputMode::Gamepad {
-                            i18n::MAP_HINT_PAD
-                        } else {
-                            i18n::MAP_HINT
+                        match game.input_mode() {
+                            crate::input::InputMode::Touch => {
+                                mirui::core::i18n::Phrase::new(
+                                    "Tap anywhere to close",
+                                    "轻触任意处关闭地图",
+                                )
+                            }
+                            crate::input::InputMode::Gamepad => i18n::MAP_HINT_PAD,
+                            crate::input::InputMode::Keyboard => i18n::MAP_HINT,
                         }
                     }
                 )

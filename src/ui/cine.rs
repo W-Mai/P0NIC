@@ -7,6 +7,7 @@ use mirui::core::i18n::{Locale, Phrase};
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
+use mirui::ui::widgets::{ParagraphStyle, TextAlign};
 
 use crate::data::{EnemyId, TransformTag};
 use crate::i18n::{self, Lang};
@@ -411,7 +412,18 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         && game.cine_ms() >= TRANSFORM_ORBIT_LOCK_MS.saturating_sub(140)
                 },
                 position: Position::Absolute,
-                top: @width { Dimension::Percent(Fixed::from_int(pick(width, 60, 66))) },
+                top: ${
+                    let h = crate::ui::safe_area::current().content_height();
+                    if h < 340 {
+                        Dimension::Percent(Fixed::from_int(48))
+                    } else if crate::ui::widgets::is_compact(
+                        Fixed::from_int(crate::ui::safe_area::current().content_width()),
+                    ) {
+                        Dimension::Percent(Fixed::from_int(58))
+                    } else {
+                        Dimension::Percent(Fixed::from_int(66))
+                    }
+                },
                 left: 0,
                 width: Dimension::FULL,
                 padding: (Dimension::px(12), Dimension::px(0)),
@@ -421,7 +433,8 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 Column (
-                    padding: (Dimension::px(20), Dimension::px(10)),
+                    max_width: @width { Dimension::px((width.to_int() - 24).clamp(180, 560)) },
+                    padding: @width { Padding::hv_px(pick(width, 12, 20), 10) },
                     align: AlignItems::Center,
                     row_gap: 4,
                     column_gap: 4
@@ -454,9 +467,9 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         }
                     )
                     Text (
-                        style: LABEL,
+                        width: Dimension::FULL,
+                        paragraph: ParagraphStyle::new().with_align(TextAlign::Center),
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${ transform_typed_desc(game.cine(), game.cine_ms(), game.lang()) },
                         capacity: 160
@@ -475,11 +488,11 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 }
             }
 
-            // Act I non-blocking P0 Dispatch story banner (top-center, clear of HUD).
+            // Act I non-blocking P0 Dispatch story banner (strictly clear of Top HUD & Tower Minimap).
             Column (
                 visible: ${ matches!(game.cine(), Cine::StoryBeat { .. }) },
                 position: Position::Absolute,
-                top: @width { Dimension::px(pick(width, 64, 96)) },
+                top: ${ crate::ui::arena::arena_overlay_banner_top(&game) },
                 left: 0,
                 width: Dimension::FULL,
                 padding: (Dimension::px(12), Dimension::px(0)),
@@ -490,6 +503,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
             ] {
                 Column (
                     width: @width { pick(width, Dimension::FULL, Dimension::px(540)) },
+                    max_width: 520,
                     padding: (Dimension::px(12), Dimension::px(8)),
                     align: AlignItems::Center,
                     row_gap: 3,
@@ -508,9 +522,9 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         text: ${ i18n::ACT_1_TITLE }
                     )
                     Text (
-                        style: LABEL,
+                        width: Dimension::FULL,
+                        paragraph: ParagraphStyle::new().with_align(TextAlign::Center),
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurface,
                         text: ${
                             typed_of(
@@ -585,7 +599,8 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 Column (
-                    padding: (Dimension::px(18), Dimension::px(10)),
+                    max_width: @width { Dimension::px((width.to_int() - 24).clamp(180, 560)) },
+                    padding: @width { Padding::hv_px(pick(width, 12, 18), 10) },
                     align: AlignItems::Center,
                     row_gap: 4,
                     column_gap: 4
@@ -621,9 +636,9 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         capacity: 48
                     )
                     Text (
-                        style: LABEL,
+                        width: Dimension::FULL,
+                        paragraph: ParagraphStyle::new().with_align(TextAlign::Center),
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${
                             typed_of(
