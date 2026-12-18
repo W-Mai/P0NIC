@@ -102,6 +102,7 @@ fn foe(uid: u32, kind: EnemyId, x: Fixed, y: Fixed) -> Enemy {
         phase_invuln: Fixed::ZERO,
         charge_combo: 0,
         charge_total: 0,
+        prop_ambush: false,
     }
 }
 

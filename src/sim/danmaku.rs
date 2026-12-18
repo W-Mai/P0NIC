@@ -521,6 +521,7 @@ impl Sim {
             kind,
             sky,
             palm,
+            prop_ambush: false,
         });
     }
 

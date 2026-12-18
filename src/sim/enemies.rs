@@ -81,6 +81,8 @@ pub struct Enemy {
     pub charge_combo: u8,
     /// Total charges in the current chained boss rush combo (`3` for Butcher P2+, `1` normal).
     pub charge_total: u8,
+    /// True when this foe emerged from a smashed office prop ambush (awards bonus kill bounty).
+    pub prop_ambush: bool,
 }
 
 impl Enemy {
@@ -246,6 +248,7 @@ impl Sim {
             phase_invuln: Fixed::ZERO,
             charge_combo: 0,
             charge_total: 0,
+            prop_ambush: false,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -569,6 +572,7 @@ impl Sim {
                                     kind: HazardKind::Explosion,
                                     sky: None,
                                     palm: false,
+                                    prop_ambush: false,
                                 });
                                 self.enemies[i].hp = Fixed::ZERO;
                             }
@@ -716,6 +720,7 @@ impl Sim {
                                         kind: HazardKind::Slam,
                                         sky: None,
                                         palm: false,
+                                        prop_ambush: false,
                                     });
                                     self.enemies[i].state = AiState::Recover;
                                     self.enemies[i].state_time = Fixed::ZERO;
@@ -786,6 +791,7 @@ impl Sim {
                                         kind: HazardKind::Laugh,
                                         sky: None,
                                         palm: false,
+                                        prop_ambush: false,
                                     });
                                     self.enemies[i].attack_cd = Fixed::from_int(4);
                                 }
@@ -822,6 +828,7 @@ impl Sim {
                                 kind: HazardKind::Slam,
                                 sky: None,
                                 palm: false,
+                                prop_ambush: false,
                             });
                             self.enemies[i].attack_cd = Fixed::from_int(4);
                         }
@@ -902,6 +909,7 @@ impl Sim {
                                 kind: HazardKind::BossRing,
                                 sky: Some(SkyKind::Calendar),
                                 palm: false,
+                                prop_ambush: false,
                             });
                             self.emit(SimEvent::BossAccent {
                                 kind: EnemyId::TheDeadline,
@@ -1011,6 +1019,7 @@ impl Sim {
                                         kind: HazardKind::Spore,
                                         sky: None,
                                         palm: false,
+                                        prop_ambush: false,
                                     });
                                     self.enemies[i].attack_cd = Fixed::from_ratio(27, 10);
                                 }
@@ -1157,6 +1166,7 @@ impl Sim {
                                         kind: HazardKind::Slam,
                                         sky: None,
                                         palm: false,
+                                        prop_ambush: false,
                                     });
                                     self.boss_bulldoze_furniture(ex, ey, er + Fixed::from_int(32));
                                     self.enemies[i].attack_cd = Fixed::from_ratio(28, 10);
@@ -1365,6 +1375,7 @@ impl Sim {
                                             kind: HazardKind::BossRing,
                                             sky: None,
                                             palm: false,
+                                            prop_ambush: false,
                                         });
                                         for side in [-1i32, 1i32] {
                                             self.spawn_enemy_shot(
@@ -1555,6 +1566,7 @@ impl Sim {
                                             kind: HazardKind::BossRing,
                                             sky: Some(SkyKind::Sword),
                                             palm: false,
+                                            prop_ambush: false,
                                         });
                                         self.enemies[i].attack_cd = Fixed::from_ratio(21, 10);
                                     }
@@ -1707,6 +1719,7 @@ impl Sim {
                                             kind: HazardKind::Laugh,
                                             sky: None,
                                             palm: false,
+                                            prop_ambush: false,
                                         });
                                         self.emit(SimEvent::BossAccent {
                                             kind: EnemyId::MilkFrogKing,
@@ -1797,6 +1810,7 @@ impl Sim {
                                         kind: HazardKind::BossRing,
                                         sky: None,
                                         palm: false,
+                                        prop_ambush: false,
                                     });
                                     if phase >= 1 {
                                         self.spawn_enemy_shot(
@@ -1824,6 +1838,7 @@ impl Sim {
                                     kind: HazardKind::BossRing,
                                     sky: Some(SkyKind::PieSlice),
                                     palm: false,
+                                    prop_ambush: false,
                                 });
                                 self.emit(SimEvent::BossAccent {
                                     kind: EnemyId::PieChartOverlord,
@@ -2288,6 +2303,7 @@ impl Sim {
                                 kind: HazardKind::Slam,
                                 sky: None,
                                 palm: false,
+                                prop_ambush: false,
                             });
                             self.boss_bulldoze_furniture(
                                 bx,
@@ -2591,7 +2607,7 @@ impl Sim {
                     i += 1;
                     continue;
                 }
-                let (uid, kind, x, y, elite, radius, role) = (
+                let (uid, kind, x, y, elite, radius, role, prop_ambush) = (
                     self.enemies[i].uid,
                     self.enemies[i].kind,
                     self.enemies[i].x,
@@ -2599,6 +2615,7 @@ impl Sim {
                     self.enemies[i].elite,
                     self.enemies[i].radius,
                     self.enemies[i].boss_role,
+                    self.enemies[i].prop_ambush,
                 );
                 if role == BossRole::MergeIncoming {
                     self.remove_enemy_slot(i);
@@ -2654,6 +2671,23 @@ impl Sim {
                     && self.rng.chance(Fixed::HALF))
                 {
                     self.drop_loot(kind, x, y, elite);
+                }
+                if prop_ambush {
+                    if elite {
+                        self.spawn_pickup(super::PickupKind::Crate, x, y, 1);
+                        for _ in 0..3 {
+                            self.spawn_pickup(super::PickupKind::Material, x, y, 4);
+                        }
+                        self.emit(SimEvent::PropSurprise {
+                            kind: super::PropSurpriseKind::GearCrate,
+                            x,
+                            y,
+                        });
+                    } else {
+                        for _ in 0..2 {
+                            self.spawn_pickup(super::PickupKind::Material, x, y, 3);
+                        }
+                    }
                 }
                 // Tech Debt >= 30%: Legacy Bug Mutant elites carry double bounty & Blue Shield!
                 if elite && !def.boss && self.debt.pct >= 30 {
@@ -2796,6 +2830,7 @@ impl Sim {
             phase_invuln: Fixed::ZERO,
             charge_combo: 0,
             charge_total: 0,
+            prop_ambush: false,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;

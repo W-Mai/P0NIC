@@ -329,6 +329,7 @@ fn strike_hits_eggs_cooler_and_the_approval_zone_without_hitting_the_protected_p
             kind: HazardKind::Intercept(s.enemies[0].uid),
             sky: None,
             palm: false,
+            prop_ambush: false,
         };
         s.hazards.push(h);
         s.update_hazards(Fixed::HALF);

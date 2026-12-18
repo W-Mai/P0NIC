@@ -71,7 +71,7 @@ pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
 pub use enemies::{AiState, Enemy};
 pub(crate) use events::{Contact, Surface};
-pub use events::{ElementReactionKind, SimEvent};
+pub use events::{ElementReactionKind, PropSurpriseKind, SimEvent};
 pub use meta::{
     DailySpec, HIST_FLAG_DAILY, HIST_FLAG_TAINTED, HIST_FLAG_TOWER, HIST_FLAG_VICTORY, HISTORY_CAP,
     MetaState, RunCtx, RunHistoryEntry, UNLOCKS_SHOWN, Unlock, Unlocks, daily_challenge_spec,
@@ -82,7 +82,8 @@ pub use player::Player;
 pub use projectiles::{ProjStyle, Projectile};
 pub use props::{
     ElementStimulus, FloorZone, FloorZoneKind, MAX_FLOOR_ZONES, MAX_PATCHES, MAX_PEDESTALS,
-    MAX_PROPS, Pedestal, Prop, PropKind, SurfaceKind, SurfacePatch, WorldPropsState,
+    MAX_PROPS, PROP_AMBUSH_DELAY, Pedestal, Prop, PropKind, ScavengeBudget, SurfaceKind,
+    SurfacePatch, WorldPropsState,
 };
 pub use rng::Rng;
 pub use route_fork::{RouteForkKind, RouteForkState};

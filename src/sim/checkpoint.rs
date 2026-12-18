@@ -31,7 +31,8 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v18 adds 3 meme Bosses (KunIdol, MilkFrogKing, PieChartOverlord), 3 SkyKinds,
 // 3 BossNodeKinds, and appends 4 BossArenaState runtime cycle fields.
 // v19 expands MAX_FLOOR_ZONES from 32 to 64 for 13-14 room Tower floors.
-const VERSION: u16 = 19;
+// v20 appends WorldPropsState::scavenge budget counters and prop_ambush flags on Enemy & Hazard.
+const VERSION: u16 = 20;
 const V17_MAX_FLOOR_ZONES: usize = 32;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
@@ -631,6 +632,7 @@ record!(Enemy {
 } reset {
     charge_combo: 0,
     charge_total: 0,
+    prop_ambush: false,
 });
 record!(Hazard {
     x,
@@ -642,6 +644,8 @@ record!(Hazard {
     kind,
     sky,
     palm,
+} reset {
+    prop_ambush: false,
 });
 record!(ItemInst { def, tier });
 record!(MiddlewareInst { id, tier });
@@ -900,6 +904,12 @@ record!(FloorZone {
     w,
     h,
 });
+record!(ScavengeBudget {
+    materials,
+    gear_drops,
+    recovery_drops,
+    ambushes,
+});
 
 impl Wire for WorldPropsState {
     fn put(&self, out: &mut Vec<u8>) {
@@ -930,6 +940,7 @@ impl Wire for WorldPropsState {
             player_steam_dodge: Wire::get(input)?,
             player_iced_americano: Wire::get(input)?,
             shop_robbed: Wire::get(input)?,
+            scavenge: ScavengeBudget::default(),
         })
     }
 }
@@ -1100,6 +1111,13 @@ impl Sim {
         for z in &self.world_props.zones[V17_MAX_FLOOR_ZONES..] {
             z.put(out);
         }
+        self.world_props.scavenge.put(out);
+        for e in &self.enemies {
+            e.prop_ambush.put(out);
+        }
+        for h in &self.hazards {
+            h.prop_ambush.put(out);
+        }
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1229,6 +1247,15 @@ impl Sim {
         if version >= 19 {
             for z in &mut sim.world_props.zones[V17_MAX_FLOOR_ZONES..] {
                 *z = FloorZone::get(&mut payload)?;
+            }
+        }
+        if version >= 20 {
+            sim.world_props.scavenge = ScavengeBudget::get(&mut payload)?;
+            for e in &mut sim.enemies {
+                e.prop_ambush = bool::get(&mut payload)?;
+            }
+            for h in &mut sim.hazards {
+                h.prop_ambush = bool::get(&mut payload)?;
             }
         }
         sim.refresh_traversal();
@@ -1496,6 +1523,13 @@ mod tests {
         s.boss_arena.step_tick_cd.put(&mut suffix);
         for z in &s.world_props.zones[V17_MAX_FLOOR_ZONES..] {
             z.put(&mut suffix);
+        }
+        s.world_props.scavenge.put(&mut suffix);
+        for e in &s.enemies {
+            e.prop_ambush.put(&mut suffix);
+        }
+        for h in &s.hazards {
+            h.prop_ambush.put(&mut suffix);
         }
         saved.truncate(saved.len() - suffix.len() - 5 - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&11u16.to_le_bytes());
@@ -1775,6 +1809,7 @@ mod tests {
                 kind: HazardKind::Spawn(EnemyId::Hakimi, true),
                 sky: Some(crate::data::SkyKind::Pager),
                 palm: true,
+                prop_ambush: false,
             },
         );
         let mut bytes = Vec::new();
@@ -2115,6 +2150,13 @@ mod tests {
         for z in &s16.world_props.zones[V17_MAX_FLOOR_ZONES..] {
             z.put(&mut v17_tail);
         }
+        s16.world_props.scavenge.put(&mut v17_tail);
+        for e in &s16.enemies {
+            e.prop_ambush.put(&mut v17_tail);
+        }
+        for h in &s16.hazards {
+            h.prop_ambush.put(&mut v17_tail);
+        }
         saved.truncate(saved.len() - v17_tail.len() - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&16u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -2160,6 +2202,13 @@ mod tests {
         s15.boss_arena.step_tick_cd.put(&mut v16_plus_tail);
         for z in &s15.world_props.zones[V17_MAX_FLOOR_ZONES..] {
             z.put(&mut v16_plus_tail);
+        }
+        s15.world_props.scavenge.put(&mut v16_plus_tail);
+        for e in &s15.enemies {
+            e.prop_ambush.put(&mut v16_plus_tail);
+        }
+        for h in &s15.hazards {
+            h.prop_ambush.put(&mut v16_plus_tail);
         }
         saved15.truncate(saved15.len() - v16_plus_tail.len() - 8);
         saved15[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&15u16.to_le_bytes());
@@ -2253,6 +2302,13 @@ mod tests {
         for z in &s17.world_props.zones[V17_MAX_FLOOR_ZONES..] {
             z.put(&mut v18_tail);
         }
+        s17.world_props.scavenge.put(&mut v18_tail);
+        for e in &s17.enemies {
+            e.prop_ambush.put(&mut v18_tail);
+        }
+        for h in &s17.hazards {
+            h.prop_ambush.put(&mut v18_tail);
+        }
         saved.truncate(saved.len() - v18_tail.len() - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&17u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -2278,5 +2334,78 @@ mod tests {
         let loaded19 = resume(&s19);
         assert!(loaded19.world_props.zones[48].active);
         assert_eq!(loaded19.world_props.zones[48].x, 100 + 48 * 4);
+    }
+
+    #[test]
+    fn v20_roundtrips_scavenge_budget_and_prop_ambush_and_loads_v19_checkpoints() {
+        let mut s = run(RunMode::Tower);
+        let (px, py) = (s.player.x, s.player.y);
+        s.world_props.scavenge = ScavengeBudget {
+            materials: 27,
+            gear_drops: 1,
+            recovery_drops: 2,
+            ambushes: 3,
+        };
+        let u1 = s.spawn_enemy(EnemyId::MilkFrog, px, py, true);
+        let u2 = s.spawn_enemy(EnemyId::Swarm, px, py, false);
+        s.enemies
+            .iter_mut()
+            .find(|e| e.uid == u1)
+            .unwrap()
+            .prop_ambush = true;
+        s.enemies
+            .iter_mut()
+            .find(|e| e.uid == u2)
+            .unwrap()
+            .prop_ambush = false;
+        s.add_hazard(Hazard {
+            x: px,
+            y: py,
+            radius: Fixed::from_int(22),
+            delay: PROP_AMBUSH_DELAY,
+            total: PROP_AMBUSH_DELAY,
+            damage: Fixed::ZERO,
+            kind: HazardKind::Spawn(EnemyId::Capybara, true),
+            sky: None,
+            palm: false,
+            prop_ambush: true,
+        });
+        s.add_hazard(Hazard {
+            x: px,
+            y: py,
+            radius: Fixed::from_int(18),
+            delay: Fixed::ONE,
+            total: Fixed::ONE,
+            damage: Fixed::ZERO,
+            kind: HazardKind::Spawn(EnemyId::Chaser, false),
+            sky: None,
+            palm: false,
+            prop_ambush: false,
+        });
+
+        let loaded = resume(&s);
+        assert_eq!(loaded.world_props.scavenge, s.world_props.scavenge);
+        assert!(loaded.enemies[0].prop_ambush);
+        assert!(!loaded.enemies[1].prop_ambush);
+        assert!(loaded.hazards[0].prop_ambush);
+        assert!(!loaded.hazards[1].prop_ambush);
+
+        // Strip the v20 tail and rewrite header version to 19 -> must load cleanly with defaults.
+        let mut saved19 = bytes(&s);
+        let mut v20_tail = Vec::new();
+        s.world_props.scavenge.put(&mut v20_tail);
+        for e in &s.enemies {
+            e.prop_ambush.put(&mut v20_tail);
+        }
+        for h in &s.hazards {
+            h.prop_ambush.put(&mut v20_tail);
+        }
+        saved19.truncate(saved19.len() - v20_tail.len() - 8);
+        saved19[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&19u16.to_le_bytes());
+        checksum(&saved19).put(&mut saved19);
+        let from_v19 = Sim::load_checkpoint(&saved19).expect("v19 checkpoint must load cleanly");
+        assert_eq!(from_v19.world_props.scavenge, ScavengeBudget::default());
+        assert!(from_v19.enemies.iter().all(|e| !e.prop_ambush));
+        assert!(from_v19.hazards.iter().all(|h| !h.prop_ambush));
     }
 }

@@ -53,6 +53,8 @@ pub struct Hazard {
     pub sky: Option<crate::data::SkyKind>,
     /// True for a palm slam: pulls the player toward the centre on hit.
     pub palm: bool,
+    /// True when this `HazardKind::Spawn` was triggered by smashing office furniture.
+    pub prop_ambush: bool,
 }
 
 impl Hazard {

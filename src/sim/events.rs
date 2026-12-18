@@ -64,6 +64,18 @@ pub enum ElementReactionKind {
     CryoShatter,
 }
 
+/// High-level category of a surprise outcome from smashing destructible office furniture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PropSurpriseKind {
+    Coins,
+    Jackpot,
+    Recovery,
+    GearCrate,
+    GearPedestal,
+    Ambush,
+    AmbushElite,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SimEvent {
     WaveStarted {
@@ -301,6 +313,12 @@ pub enum SimEvent {
     /// A destructible 3D office prop shattered.
     PropDestroyed {
         kind: PropKind,
+        x: Fixed,
+        y: Fixed,
+    },
+    /// A shattered office prop yielded a surprise drop, free gear cache, or hidden ambush monster.
+    PropSurprise {
+        kind: PropSurpriseKind,
         x: Fixed,
         y: Fixed,
     },

@@ -909,6 +909,7 @@ fn make_test_enemy(uid: u32, kind: p0nic::data::EnemyId, x: i32, y: i32) -> p0ni
         phase_invuln: Fixed::ZERO,
         charge_combo: 0,
         charge_total: 0,
+        prop_ambush: false,
     }
 }
 

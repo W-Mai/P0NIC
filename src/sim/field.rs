@@ -283,6 +283,7 @@ impl Sim {
             kind: HazardKind::Field(event),
             sky: None,
             palm: false,
+            prop_ambush: false,
         });
         if !same {
             self.emit(SimEvent::FieldWarning);

@@ -936,6 +936,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 g.sim.boss_uid = Some(uid);
             });
@@ -1353,6 +1354,7 @@ fn main() {
                         kind: sim::HazardKind::Spawn(kind, elite),
                         sky: None,
                         palm: false,
+                        prop_ambush: false,
                     });
                 }
                 g.sim.step(
@@ -1435,6 +1437,7 @@ fn main() {
                         kind: sim::HazardKind::Spawn(kind, false),
                         sky: None,
                         palm: false,
+                        prop_ambush: false,
                     });
                 }
                 let (x, y) = match scene.trim_end_matches("_3d") {
@@ -1595,6 +1598,7 @@ fn main() {
                         phase_invuln: Fixed::ZERO,
                         charge_combo: 0,
                         charge_total: 0,
+                        prop_ambush: false,
                     });
                 }
                 // Stage 4 staggered elemental explosions so we inspect multiple animation frames simultaneously!
@@ -1857,6 +1861,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 // Two DbShard emerald pylons streaming live energy tethers into LegacyMonolith!
                 g.sim.boss_arena.nodes[0] = p0nic::sim::BossNode {
@@ -2079,6 +2084,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 g.sim.boss_uid = Some(uid);
                 g.sim.boss_arena.blackout = true;
@@ -2177,6 +2183,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 g.sim.boss_uid = Some(uid);
                 let pillars = [
@@ -2364,6 +2371,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 g.sim.boss_uid = Some(uid);
                 g.skip_cine();
@@ -2783,6 +2791,7 @@ fn main() {
                         phase_invuln: Fixed::ZERO,
                         charge_combo: 0,
                         charge_total: 0,
+                        prop_ambush: false,
                     });
                 }
                 g.toasts = Default::default();
@@ -3688,6 +3697,7 @@ fn main() {
                         kind,
                         sky: None,
                         palm: false,
+                        prop_ambush: false,
                     });
                     s.step(
                         FIXED_DT,
@@ -3873,6 +3883,7 @@ fn main() {
                         phase_invuln: Fixed::ZERO,
                         charge_combo: 0,
                         charge_total: 0,
+                        prop_ambush: false,
                     });
                 }
             });
@@ -3932,6 +3943,7 @@ fn main() {
                         phase_invuln: Fixed::ZERO,
                         charge_combo: 0,
                         charge_total: 0,
+                        prop_ambush: false,
                     });
                 }
             });
@@ -4327,6 +4339,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 };
                 // Left: Butcher winding up a long crimson hazard bull-rush corridor.
                 let mut charger = make_boss(
@@ -4434,6 +4447,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 2,
                     charge_total: 3,
+                    prop_ambush: false,
                 };
                 butcher.facing = Fixed::atan2(butcher.dash_y, butcher.dash_x);
                 s.enemies.push(butcher);
@@ -4465,6 +4479,7 @@ fn main() {
                         kind: HazardKind::Slam,
                         sky: Some(SkyKind::Cleaver),
                         palm: false,
+                        prop_ambush: false,
                     });
                 }
             });
@@ -4542,6 +4557,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 s.boss_uid = Some(9102);
                 s.boss_arena.board = BossCheckerboard {
@@ -4571,6 +4587,7 @@ fn main() {
                     kind: HazardKind::Field(FieldEvent::Row(f(480), f(1040))),
                     sky: None,
                     palm: false,
+                    prop_ambush: false,
                 });
                 s.hazards.push(Hazard {
                     x: f(940),
@@ -4582,6 +4599,7 @@ fn main() {
                     kind: HazardKind::Field(FieldEvent::Carrier(0)),
                     sky: None,
                     palm: false,
+                    prop_ambush: false,
                 });
                 s.hazards.push(Hazard {
                     x: f(880),
@@ -4593,6 +4611,7 @@ fn main() {
                     kind: HazardKind::Field(FieldEvent::Echo),
                     sky: None,
                     palm: false,
+                    prop_ambush: false,
                 });
             });
             for _ in 0..2 {
@@ -4657,6 +4676,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 s.boss_uid = Some(9103);
                 s.boss_arena.blackout = true;
@@ -4741,6 +4761,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 s.boss_uid = Some(9104);
                 s.boss_arena.heat_pct = f(88);
@@ -4832,6 +4853,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 s.boss_uid = Some(9105);
                 for (i, (px, py)) in [(650, 480), (880, 490), (760, 520)].into_iter().enumerate() {
@@ -4930,6 +4952,7 @@ fn main() {
                         kind: HazardKind::Slam,
                         sky,
                         palm,
+                        prop_ambush: false,
                     });
                 }
             });
@@ -5018,6 +5041,7 @@ fn main() {
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 };
 
                 match scene.as_str() {
@@ -5053,6 +5077,7 @@ fn main() {
                             kind: sim::HazardKind::Slam,
                             sky: Some(sim::SkyKind::Basketball),
                             palm: false,
+                            prop_ambush: false,
                         });
                     }
                     "boss_milkfrog_king" => {
@@ -5092,6 +5117,7 @@ fn main() {
                             kind: sim::HazardKind::Slam,
                             sky: Some(sim::SkyKind::FrogCrown),
                             palm: false,
+                            prop_ambush: false,
                         });
                     }
                     "boss_pie" => {
@@ -5130,6 +5156,7 @@ fn main() {
                             kind: sim::HazardKind::Slam,
                             sky: Some(sim::SkyKind::PieSlice),
                             palm: false,
+                            prop_ambush: false,
                         });
                     }
                     "boss_merge_tether" => {

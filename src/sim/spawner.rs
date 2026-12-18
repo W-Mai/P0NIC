@@ -79,6 +79,7 @@ impl Sim {
                         kind: HazardKind::Spawn(boss, false),
                         sky: None,
                         palm: false,
+                        prop_ambush: false,
                     });
                 }
             } else if let Some(base_boss) = wdef.boss {
@@ -107,6 +108,7 @@ impl Sim {
                     kind: HazardKind::Spawn(boss, false),
                     sky: None,
                     palm: false,
+                    prop_ambush: false,
                 });
             }
             self.boss_pending = false;
@@ -245,6 +247,7 @@ impl Sim {
                 kind: HazardKind::Spawn(kind, elite),
                 sky: None,
                 palm: false,
+                prop_ambush: false,
             });
             pending += 1;
 
@@ -287,6 +290,7 @@ impl Sim {
                         kind: HazardKind::Spawn(kind, false),
                         sky: None,
                         palm: false,
+                        prop_ambush: false,
                     });
                     pending += 1;
                 }
@@ -379,7 +383,19 @@ impl Sim {
             let h = self.hazards[i];
             match h.kind {
                 HazardKind::Spawn(kind, elite) => {
-                    self.spawn_enemy(kind, h.x, h.y, elite);
+                    let uid = self.spawn_enemy(kind, h.x, h.y, elite);
+                    if h.prop_ambush
+                        && uid != 0
+                        && let Some(idx) = self.enemies.iter().position(|e| e.uid == uid)
+                    {
+                        self.enemies[idx].prop_ambush = true;
+                        if self.tower.active && self.tower.active_combat_room.is_none() {
+                            let r = self.enemies[idx].radius;
+                            let (sx, sy) = self.floor_drop(h.x, h.y, r);
+                            self.enemies[idx].x = sx;
+                            self.enemies[idx].y = sy;
+                        }
+                    }
                 }
                 HazardKind::Laugh => {
                     let d = dist(self.player.x, self.player.y, h.x, h.y);

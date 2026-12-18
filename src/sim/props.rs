@@ -5,17 +5,22 @@
 
 use mirui::types::Fixed;
 
-use super::events::ElementReactionKind;
+use super::events::{ElementReactionKind, PropSurpriseKind};
+use super::pickups::{Hazard, HazardKind, PickupKind};
 use super::projectiles::{ProjStyle, Projectile};
 use super::shop::{OfferKind, debt_cost_for_tier, offer_effective_tier};
 use super::synergy::AstFlags;
-use super::{MAX_PROJECTILES, Sim, SimEvent, dist};
-use crate::data::{ActiveArtifactId, HotfixMacroId, ItemPool, MiddlewareId, TransformTag};
+use super::{
+    MAX_ENEMIES, MAX_HAZARDS, MAX_PICKUPS, MAX_PROJECTILES, Phase, RoomKind, Sim, SimEvent, dist,
+};
+use crate::data::{ActiveArtifactId, EnemyId, HotfixMacroId, ItemPool, MiddlewareId, TransformTag};
 
 pub const MAX_PROPS: usize = 512;
 pub const MAX_FLOOR_ZONES: usize = 64;
 pub const MAX_PATCHES: usize = 32;
 pub const MAX_PEDESTALS: usize = 16;
+/// Telegraphed warning window (`0.45s`) before a furniture ambush enemy materializes.
+pub const PROP_AMBUSH_DELAY: Fixed = Fixed::from_ratio(45, 100);
 
 /// Destructible / interactive 3D world props.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -218,6 +223,19 @@ pub struct FloorZone {
     pub h: i16,
 }
 
+/// Per-floor (Tower) or per-wave (Classic) anti-farm furniture scavenge budget.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScavengeBudget {
+    /// Total materials dropped by furniture this floor (Tower) or wave (Classic).
+    pub materials: u8,
+    /// Number of gear drops (Crate or Free 3D Pedestal) this floor / wave.
+    pub gear_drops: u8,
+    /// Number of health/shield recovery drops this floor / wave.
+    pub recovery_drops: u8,
+    /// Number of ambush monsters triggered this floor / wave.
+    pub ambushes: u8,
+}
+
 /// Consolidated zero-alloc world-prop, floor-zone, surface-reaction & pedestal container.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldPropsState {
@@ -232,6 +250,8 @@ pub struct WorldPropsState {
     pub player_iced_americano: bool,
     /// Shop robbery easter egg: attacking the Atrium shopkeeper >= 3 times turns all shop pedestals free!
     pub shop_robbed: bool,
+    /// Anti-farm budget counters for destructible furniture scavenge & ambushes.
+    pub scavenge: ScavengeBudget,
 }
 
 impl Default for WorldPropsState {
@@ -246,6 +266,7 @@ impl Default for WorldPropsState {
             player_steam_dodge: false,
             player_iced_americano: false,
             shop_robbed: false,
+            scavenge: ScavengeBudget::default(),
         }
     }
 }
@@ -261,6 +282,7 @@ impl WorldPropsState {
         self.player_steam_dodge = false;
         self.player_iced_americano = false;
         self.shop_robbed = false;
+        self.scavenge = ScavengeBudget::default();
     }
 }
 
@@ -1391,21 +1413,15 @@ impl Sim {
         if self.lost_switch(kind, x, y, room_id) {
             return;
         }
+        let mut macro_already_granted = false;
         match kind {
-            PropKind::CubicleDesk => {
-                self.earn_wave_income(4);
-                // 35% chance smashing an office desk drops a free Cat* CatalogMicro item!
-                if self.rng.chance(Fixed::from_ratio(35, 100)) {
-                    let id = self.meta_pick_item_pool(ItemPool::CatalogMicro);
-                    self.grant_crate(id, 1);
-                }
-            }
             PropKind::LootServerBlue => {
                 self.add_shield(Fixed::from_int(16));
                 if self.active.macro_slot.is_none() && self.rng.chance(Fixed::from_ratio(4, 10)) {
                     let pick = self.rng.below(HotfixMacroId::COUNT as u32) as usize;
                     let mid = HotfixMacroId::ALL[pick];
                     self.active.macro_slot = Some(mid);
+                    macro_already_granted = true;
                     self.emit(SimEvent::MacroGained { macro_id: mid });
                 }
             }
@@ -1512,6 +1528,435 @@ impl Sim {
             _ => {}
         }
         self.emit(SimEvent::PropDestroyed { kind, x, y });
+        self.scavenge_destroyed_prop(kind, x, y, room_id, macro_already_granted);
+    }
+
+    /// Hard per-floor (Tower) or per-wave (Classic) anti-farm furniture scavenge caps.
+    pub(crate) fn scavenge_caps(&self) -> ScavengeBudget {
+        if self.tower.active {
+            let floor = self.tower.floor.max(1);
+            let gear_drops = if floor >= 3 || self.tower.lap >= 1 {
+                2
+            } else {
+                1
+            };
+            let materials = (42u16 + u16::from(floor.saturating_sub(1)) * 6).min(60) as u8;
+            ScavengeBudget {
+                materials,
+                gear_drops,
+                recovery_drops: 3,
+                ambushes: 3,
+            }
+        } else {
+            let gear_drops = if self.wave >= 2 { 1 } else { 0 };
+            ScavengeBudget {
+                materials: 18,
+                gear_drops,
+                recovery_drops: 2,
+                ambushes: 2,
+            }
+        }
+    }
+
+    fn can_scavenge_ambush(&self, room_id: u8, caps: ScavengeBudget) -> bool {
+        if self.phase != Phase::Arena
+            || self.cinematic
+            || self.world_props.scavenge.ambushes >= caps.ambushes
+            || self.enemies.len() >= MAX_ENEMIES - 4
+            || self.hazards.len() >= MAX_HAZARDS - 4
+        {
+            return false;
+        }
+        if self.tower.active {
+            let idx = usize::from(room_id);
+            let room_kind = self
+                .tower
+                .rooms
+                .get(idx)
+                .filter(|r| r.active)
+                .or_else(|| self.tower.rooms.get(usize::from(self.tower.current_room)))
+                .map(|r| r.kind);
+            !matches!(
+                room_kind,
+                Some(RoomKind::Atrium | RoomKind::Vault | RoomKind::Secret)
+            )
+        } else {
+            self.wave_time + Fixed::from_int(4) < self.wave_len
+        }
+    }
+
+    fn can_scavenge_gear(&mut self, caps: ScavengeBudget) -> bool {
+        if self.world_props.scavenge.gear_drops >= caps.gear_drops {
+            return false;
+        }
+        // Classic odd waves use a 50% softer chance so ~1 crate/pedestal drops every 2 waves.
+        if !self.tower.active && !self.wave.is_multiple_of(2) && self.rng.below(2) != 0 {
+            return false;
+        }
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scavenge_spawn_coins(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        min_total: u8,
+        max_total: u8,
+        min_pieces: usize,
+        max_pieces: usize,
+        jackpot: bool,
+        caps: ScavengeBudget,
+    ) -> bool {
+        let rem = caps
+            .materials
+            .saturating_sub(self.world_props.scavenge.materials);
+        let free_pickups = MAX_PICKUPS.saturating_sub(self.pickups.len());
+        if rem == 0 || free_pickups == 0 {
+            return false;
+        }
+        let span = u32::from(max_total.saturating_sub(min_total)) + 1;
+        let raw = min_total.saturating_add(self.rng.below(span) as u8);
+        let actual = raw.min(rem);
+        if actual == 0 {
+            return false;
+        }
+        let piece_span = max_pieces.saturating_sub(min_pieces) + 1;
+        let pieces = min_pieces + self.rng.below(piece_span as u32) as usize;
+        let n = pieces.min(usize::from(actual)).min(free_pickups).max(1);
+        let (sx, sy) = self.floor_drop(x, y, Fixed::from_int(14));
+        let base = i32::from(actual) / n as i32;
+        let extra = usize::from(actual) % n;
+        for idx in 0..n {
+            let val = base + i32::from(idx < extra);
+            self.spawn_pickup(PickupKind::Material, sx, sy, val);
+        }
+        self.world_props.scavenge.materials =
+            self.world_props.scavenge.materials.saturating_add(actual);
+        let kind = if jackpot && actual >= 8 {
+            PropSurpriseKind::Jackpot
+        } else {
+            PropSurpriseKind::Coins
+        };
+        self.emit(SimEvent::PropSurprise { kind, x: sx, y: sy });
+        true
+    }
+
+    fn scavenge_spawn_recovery(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        health: i32,
+        shield: i32,
+        caps: ScavengeBudget,
+    ) -> bool {
+        if self.world_props.scavenge.recovery_drops >= caps.recovery_drops {
+            return false;
+        }
+        if health > 0 && shield <= 0 && self.pickups.len() >= MAX_PICKUPS {
+            return false;
+        }
+        let (sx, sy) = self.floor_drop(x, y, Fixed::from_int(14));
+        if health > 0 && self.pickups.len() < MAX_PICKUPS {
+            self.spawn_pickup(PickupKind::Health, sx, sy, health);
+        }
+        if shield > 0 {
+            self.add_shield(Fixed::from_int(shield));
+        }
+        self.world_props.scavenge.recovery_drops =
+            self.world_props.scavenge.recovery_drops.saturating_add(1);
+        self.emit(SimEvent::PropSurprise {
+            kind: PropSurpriseKind::Recovery,
+            x: sx,
+            y: sy,
+        });
+        true
+    }
+
+    fn scavenge_gear_downgrade(&mut self, x: Fixed, y: Fixed, caps: ScavengeBudget) {
+        if self.scavenge_spawn_coins(x, y, 4, 7, 2, 3, false, caps) {
+            return;
+        }
+        if self.player.hp < self.player.max_hp || self.player.shield < self.player.max_shield {
+            self.scavenge_spawn_recovery(x, y, 6, 0, caps);
+        }
+    }
+
+    fn scavenge_spawn_crate(&mut self, x: Fixed, y: Fixed, caps: ScavengeBudget) -> bool {
+        if !self.can_scavenge_gear(caps) || self.pickups.len() >= MAX_PICKUPS {
+            self.scavenge_gear_downgrade(x, y, caps);
+            return false;
+        }
+        let (sx, sy) = self.floor_drop(x, y, Fixed::from_int(14));
+        self.world_props.scavenge.gear_drops =
+            self.world_props.scavenge.gear_drops.saturating_add(1);
+        self.spawn_pickup(PickupKind::Crate, sx, sy, 1);
+        self.emit(SimEvent::PropSurprise {
+            kind: PropSurpriseKind::GearCrate,
+            x: sx,
+            y: sy,
+        });
+        true
+    }
+
+    fn scavenge_spawn_pedestal(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        room_id: u8,
+        caps: ScavengeBudget,
+    ) -> bool {
+        if !self.can_scavenge_gear(caps) {
+            self.scavenge_gear_downgrade(x, y, caps);
+            return false;
+        }
+        let high_stage = if self.tower.active {
+            self.tower.floor >= 2 || self.tower.lap >= 1
+        } else {
+            self.wave >= 7
+        };
+        let wep_tier = if high_stage { 2 } else { 1 };
+        let gear_tier = if high_stage {
+            if self.rng.below(100) < 65 { 2 } else { 1 }
+        } else if self.rng.below(100) < 30 {
+            2
+        } else {
+            1
+        };
+        let offer_roll = self.rng.below(100);
+        let offer = if offer_roll < 35 {
+            OfferKind::Weapon(self.meta_pick_weapon(), wep_tier)
+        } else if offer_roll < 70 {
+            let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+            OfferKind::Middleware(mw, gear_tier)
+        } else {
+            let pool = if self.rng.below(2) == 0 {
+                ItemPool::CatalogMicro
+            } else {
+                ItemPool::RuleBreaker
+            };
+            OfferKind::Item(self.meta_pick_item_pool(pool), gear_tier)
+        };
+        let (sx, sy) = self.floor_drop(x, y, Fixed::from_int(20));
+        if self.spawn_pedestal(offer, sx, sy, 0, room_id, false, false) {
+            self.world_props.scavenge.gear_drops =
+                self.world_props.scavenge.gear_drops.saturating_add(1);
+            self.emit(SimEvent::PropSurprise {
+                kind: PropSurpriseKind::GearPedestal,
+                x: sx,
+                y: sy,
+            });
+            return true;
+        }
+        // All 16 pedestal slots occupied: fall back cleanly to a bouncing Crate.
+        if self.pickups.len() < MAX_PICKUPS {
+            self.world_props.scavenge.gear_drops =
+                self.world_props.scavenge.gear_drops.saturating_add(1);
+            self.spawn_pickup(PickupKind::Crate, sx, sy, 1);
+            self.emit(SimEvent::PropSurprise {
+                kind: PropSurpriseKind::GearCrate,
+                x: sx,
+                y: sy,
+            });
+            return true;
+        }
+        self.scavenge_gear_downgrade(x, y, caps);
+        false
+    }
+
+    fn scavenge_spawn_ambush(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        room_id: u8,
+        enemy: EnemyId,
+        elite: bool,
+        caps: ScavengeBudget,
+    ) -> bool {
+        if !self.can_scavenge_ambush(room_id, caps) {
+            return false;
+        }
+        let r = enemy.def().radius
+            * if elite {
+                super::enemies::ELITE_SCALE
+            } else {
+                Fixed::ONE
+            };
+        let (sx, sy) = self.floor_drop(x, y, r.max(Fixed::from_int(14)));
+        self.world_props.scavenge.ambushes = self.world_props.scavenge.ambushes.saturating_add(1);
+        self.add_hazard(Hazard {
+            x: sx,
+            y: sy,
+            radius: r.max(Fixed::from_int(18)),
+            delay: PROP_AMBUSH_DELAY,
+            total: PROP_AMBUSH_DELAY,
+            damage: Fixed::ZERO,
+            kind: HazardKind::Spawn(enemy, elite),
+            sky: None,
+            palm: false,
+            prop_ambush: true,
+        });
+        self.emit(SimEvent::PropSurprise {
+            kind: if elite {
+                PropSurpriseKind::AmbushElite
+            } else {
+                PropSurpriseKind::Ambush
+            },
+            x: sx,
+            y: sy,
+        });
+        true
+    }
+
+    /// 4-tier office furniture scavenge & telegraphed ambush table.
+    fn scavenge_destroyed_prop(
+        &mut self,
+        kind: PropKind,
+        x: Fixed,
+        y: Fixed,
+        room_id: u8,
+        macro_already_granted: bool,
+    ) {
+        let (tier, trigger_pct) = match kind {
+            PropKind::TaskChair | PropKind::Bollard | PropKind::CubiclePartition => (1u8, 10u32),
+            PropKind::Planter
+            | PropKind::Couch
+            | PropKind::TeaCart
+            | PropKind::WaterDispenser
+            | PropKind::CoffeeMachine => (2u8, 20u32),
+            PropKind::CubicleDesk | PropKind::Whiteboard | PropKind::CableReel => (3u8, 24u32),
+            PropKind::LootServerBlue => (3u8, 14u32),
+            PropKind::Archive | PropKind::ConferenceTable | PropKind::ReceptionDesk => (4u8, 38u32),
+            PropKind::ExplosiveBattery
+            | PropKind::OilDrum
+            | PropKind::CryoTank
+            | PropKind::StonePillar
+            | PropKind::VendingShredder
+            | PropKind::Shopkeeper
+            | PropKind::GlitchRift
+            | PropKind::ElevatorPortal
+            | PropKind::TaintedCloset => return,
+        };
+        if self.rng.below(100) >= trigger_pct {
+            return;
+        }
+        let caps = self.scavenge_caps();
+        let roll = self.rng.below(100);
+        match tier {
+            // Tier 1 — Light Clutter: 60% Loose Coins, 20% Mini Snack Heal, 20% Desk Bug Ambush
+            1 => {
+                if roll < 60 {
+                    self.scavenge_spawn_coins(x, y, 2, 4, 1, 2, false, caps);
+                } else if roll < 80 {
+                    self.scavenge_spawn_recovery(x, y, 4, 0, caps);
+                } else {
+                    let bug = if self.rng.below(2) == 0 {
+                        EnemyId::Swarm
+                    } else {
+                        EnemyId::Todo
+                    };
+                    if !self.scavenge_spawn_ambush(x, y, room_id, bug, false, caps) {
+                        self.scavenge_spawn_coins(x, y, 2, 4, 1, 2, false, caps);
+                    }
+                }
+            }
+            // Tier 2 — Lounge & Pantry: 42% Recovery, 33% Couch-Cushion Coins, 25% Napping Slacker Ambush
+            2 => {
+                if roll < 42 {
+                    if self.player.shield < self.player.max_shield && self.rng.below(100) < 30 {
+                        self.scavenge_spawn_recovery(x, y, 0, 5, caps);
+                    } else {
+                        let heal = 6 + self.rng.below(5) as i32;
+                        self.scavenge_spawn_recovery(x, y, heal, 0, caps);
+                    }
+                } else if roll < 75 {
+                    self.scavenge_spawn_coins(x, y, 5, 8, 2, 3, false, caps);
+                } else {
+                    const SLACKERS: [EnemyId; 3] =
+                        [EnemyId::MilkFrog, EnemyId::Capybara, EnemyId::Hakimi];
+                    let critter = SLACKERS[self.rng.below(SLACKERS.len() as u32) as usize];
+                    let elite = self.rng.below(100) < 15;
+                    if !self.scavenge_spawn_ambush(x, y, room_id, critter, elite, caps) {
+                        self.scavenge_spawn_coins(x, y, 5, 8, 2, 3, false, caps);
+                    }
+                }
+            }
+            // Tier 3 — Workstations & Tech
+            3 => {
+                if kind == PropKind::LootServerBlue {
+                    // Biased toward coins & tech-debt ambush; never double-grants macro.
+                    if roll < 48 {
+                        self.scavenge_spawn_coins(x, y, 4, 8, 2, 3, false, caps);
+                    } else if roll < 60 {
+                        self.scavenge_spawn_crate(x, y, caps);
+                    } else {
+                        const NET_BUGS: [EnemyId; 3] = [EnemyId::Lag, EnemyId::Ping, EnemyId::Leak];
+                        let enemy = NET_BUGS[self.rng.below(NET_BUGS.len() as u32) as usize];
+                        if !self.scavenge_spawn_ambush(x, y, room_id, enemy, false, caps) {
+                            self.scavenge_spawn_coins(x, y, 4, 8, 2, 3, false, caps);
+                        }
+                    }
+                } else if roll < 42 {
+                    self.scavenge_spawn_coins(x, y, 4, 8, 2, 3, false, caps);
+                } else if roll < 58 {
+                    if !macro_already_granted
+                        && self.active.macro_slot.is_none()
+                        && self.rng.below(100) < 35
+                    {
+                        let pick = self.rng.below(HotfixMacroId::COUNT as u32) as usize;
+                        let mid = HotfixMacroId::ALL[pick];
+                        self.active.macro_slot = Some(mid);
+                        self.emit(SimEvent::MacroGained { macro_id: mid });
+                    } else {
+                        self.scavenge_spawn_crate(x, y, caps);
+                    }
+                } else if roll < 72 {
+                    if self.player.shield < self.player.max_shield {
+                        self.scavenge_spawn_recovery(x, y, 0, 5, caps);
+                    } else {
+                        self.scavenge_spawn_recovery(x, y, 6, 0, caps);
+                    }
+                } else {
+                    const DESK_BUGS: [EnemyId; 3] =
+                        [EnemyId::Todo, EnemyId::Ticket, EnemyId::Burrower];
+                    const CABLE_BUGS: [EnemyId; 3] = [EnemyId::Lag, EnemyId::Ping, EnemyId::Leak];
+                    let pool = if kind == PropKind::CableReel {
+                        &CABLE_BUGS
+                    } else {
+                        &DESK_BUGS
+                    };
+                    let enemy = pool[self.rng.below(pool.len() as u32) as usize];
+                    if !self.scavenge_spawn_ambush(x, y, room_id, enemy, false, caps) {
+                        self.scavenge_spawn_coins(x, y, 4, 8, 2, 3, false, caps);
+                    }
+                }
+            }
+            // Tier 4 — Executive / Heavy Furniture: 38% Jackpot, 24% Gear Cache, 14% Recovery, 24% Backlog Ambush
+            _ => {
+                if roll < 38 {
+                    self.scavenge_spawn_coins(x, y, 12, 18, 4, 6, true, caps);
+                } else if roll < 62 {
+                    if self.rng.below(100) < 60 {
+                        self.scavenge_spawn_pedestal(x, y, room_id, caps);
+                    } else {
+                        self.scavenge_spawn_crate(x, y, caps);
+                    }
+                } else if roll < 76 {
+                    self.scavenge_spawn_recovery(x, y, 10, 6, caps);
+                } else {
+                    const BACKLOG: [EnemyId; 3] =
+                        [EnemyId::ZombieProc, EnemyId::OrphanProc, EnemyId::Leak];
+                    const PAID_ELITES: [EnemyId; 3] =
+                        [EnemyId::MilkFrog, EnemyId::Capybara, EnemyId::ZombieProc];
+                    let elite = self.rng.below(100) < 25;
+                    let pool = if elite { &PAID_ELITES } else { &BACKLOG };
+                    let enemy = pool[self.rng.below(pool.len() as u32) as usize];
+                    if !self.scavenge_spawn_ambush(x, y, room_id, enemy, elite, caps) {
+                        self.scavenge_spawn_coins(x, y, 6, 10, 2, 4, false, caps);
+                    }
+                }
+            }
+        }
     }
 
     /// Return the index of a nearby intact `VendingShredder` prop (`<= 96u`)

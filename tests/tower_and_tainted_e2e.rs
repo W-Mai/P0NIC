@@ -386,7 +386,7 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
             // 3. Walk into secret host room -> fight -> breach WallCracked via Auto-Aim -> Secret!
             let host_idx = usize::from(sim.tower.secret_host_room);
             let (hx, hy) = sim.tower.rooms[host_idx].center_world();
-            walk_and_fight_to(&mut sim, hx, hy, 2800, &ctx);
+            walk_and_fight_to(&mut sim, hx, hy, 4200, &ctx);
             assert!(
                 sim.tower.rooms[host_idx].cleared,
                 "{ctx}: secret host must clear"
@@ -599,6 +599,7 @@ fn tower_edge_cases_git_revert_hazards_and_sudo_rm_rf() {
         kind: HazardKind::Laugh,
         sky: None,
         palm: false,
+        prop_ambush: false,
     });
     sim.hazards.push(Hazard {
         x: bx + Fixed::from_int(10),
@@ -610,6 +611,7 @@ fn tower_edge_cases_git_revert_hazards_and_sudo_rm_rf() {
         kind: HazardKind::Slam,
         sky: None,
         palm: true,
+        prop_ambush: false,
     });
     sim.step(FIXED_DT, zero_input());
     assert!(

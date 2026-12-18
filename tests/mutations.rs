@@ -366,6 +366,7 @@ fn a_full_arena_with_the_hero_parts_stays_inside_the_stage() {
                 phase_invuln: Fixed::ZERO,
                 charge_combo: 0,
                 charge_total: 0,
+                prop_ambush: false,
             });
         }
     });

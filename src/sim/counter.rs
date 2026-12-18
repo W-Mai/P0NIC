@@ -80,6 +80,7 @@ impl Sim {
             kind: HazardKind::Intercept(uid),
             sky: Some(SkyKind::StickyNote),
             palm: false,
+            prop_ambush: false,
         });
         self.emit(SimEvent::StampLocked);
     }

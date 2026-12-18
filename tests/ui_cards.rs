@@ -59,6 +59,7 @@ fn stage_boss(game: &p0nic::model::GameHandle) {
             phase_invuln: Fixed::ZERO,
             charge_combo: 0,
             charge_total: 0,
+            prop_ambush: false,
         });
         state.sim.boss_uid = Some(900_002);
     });

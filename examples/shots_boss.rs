@@ -405,6 +405,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                         phase_invuln: Fixed::ZERO,
                         charge_combo: 0,
                         charge_total: 0,
+                        prop_ambush: false,
                     });
                 }
             });
@@ -521,6 +522,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
             });
             let styles = [
@@ -674,6 +676,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                         phase_invuln: Fixed::ZERO,
                         charge_combo: 0,
                         charge_total: 0,
+                        prop_ambush: false,
                     });
                 }
                 let skies = [
@@ -700,6 +703,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                         kind: HazardKind::Slam,
                         sky: Some(kind),
                         palm: false,
+                        prop_ambush: false,
                     });
                 }
                 for s in [-1i32, 1] {
@@ -713,6 +717,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                         kind: HazardKind::Slam,
                         sky: None,
                         palm: true,
+                        prop_ambush: false,
                     });
                 }
             });
@@ -965,6 +970,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 state.sim.boss_uid = Some(900_001);
             });
@@ -1025,6 +1031,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     phase_invuln: Fixed::ZERO,
                     charge_combo: 0,
                     charge_total: 0,
+                    prop_ambush: false,
                 });
                 state.sim.boss_uid = Some(900_002);
             });
@@ -1090,6 +1097,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                         phase_invuln: Fixed::ZERO,
                         charge_combo: 0,
                         charge_total: 0,
+                        prop_ambush: false,
                     });
                 }
             });
@@ -1220,6 +1228,7 @@ fn stage_meme_arsenal(game: &GameHandle) -> [(Fixed, Fixed); 9] {
                 phase_invuln: Fixed::ZERO,
                 charge_combo: 0,
                 charge_total: 0,
+                prop_ambush: false,
             });
         }
     });

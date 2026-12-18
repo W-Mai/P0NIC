@@ -533,6 +533,7 @@ impl Sim {
             phase_invuln: Fixed::ZERO,
             charge_combo: 0,
             charge_total: 0,
+            prop_ambush: false,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -624,6 +625,7 @@ impl Sim {
             phase_invuln: Fixed::ZERO,
             charge_combo: 0,
             charge_total: 0,
+            prop_ambush: false,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -693,6 +695,7 @@ impl Sim {
             phase_invuln: Fixed::ZERO,
             charge_combo: 0,
             charge_total: 0,
+            prop_ambush: false,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -756,6 +759,7 @@ impl Sim {
             phase_invuln: Fixed::ZERO,
             charge_combo: 0,
             charge_total: 0,
+            prop_ambush: false,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -1393,6 +1397,7 @@ impl Sim {
                         kind: HazardKind::BossRing,
                         sky: None,
                         palm: false,
+                        prop_ambush: false,
                     });
                 }
             }
@@ -1488,6 +1493,7 @@ impl Sim {
                     kind: HazardKind::Laugh,
                     sky: None,
                     palm: false,
+                    prop_ambush: false,
                 });
             }
             (EnemyId::PieChartOverlord, 1) => {
@@ -1549,6 +1555,7 @@ impl Sim {
             phase_invuln: Fixed::from_ratio(1, 2),
             charge_combo: 0,
             charge_total: 0,
+            prop_ambush: false,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::from_int(2);
@@ -1595,6 +1602,7 @@ impl Sim {
             phase_invuln: Fixed::ZERO,
             charge_combo: 0,
             charge_total: 0,
+            prop_ambush: false,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::from_int(2);
@@ -1797,6 +1805,7 @@ impl Sim {
                         kind: HazardKind::Slam,
                         sky: None,
                         palm: false,
+                        prop_ambush: false,
                     });
                 }
                 self.add_shield(Fixed::from_int(6));
@@ -2979,6 +2988,7 @@ impl Sim {
                             kind: HazardKind::Explosion,
                             sky: None,
                             palm: false,
+                            prop_ambush: false,
                         });
                     }
                 }
@@ -3404,6 +3414,7 @@ impl Sim {
             kind: HazardKind::BossRing,
             sky: Some(sky),
             palm: false,
+            prop_ambush: false,
         });
     }
 

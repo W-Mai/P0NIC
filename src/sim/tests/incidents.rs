@@ -126,6 +126,7 @@ fn hazards_replay_with_the_original_player_position_and_radius() {
         kind: HazardKind::Intercept(43),
         sky: None,
         palm: false,
+        prop_ambush: false,
     };
     s.hazards.push(hazard);
     s.step(FIXED_DT, WAIT);

@@ -18,6 +18,7 @@ mod field;
 mod incidents;
 mod interiors;
 mod rooms;
+mod scavenge;
 mod traversal;
 mod vault;
 
@@ -65,6 +66,7 @@ fn push_enemy(sim: &mut Sim, kind: EnemyId, x: Fixed, y: Fixed, hp: Fixed) {
         phase_invuln: Fixed::ZERO,
         charge_combo: 0,
         charge_total: 0,
+        prop_ambush: false,
     });
 }
 
@@ -2652,6 +2654,7 @@ fn boss_counterplay_deadline_safe_zone_brood_beams_burnout_tyrant_phantoms_and_4
         kind: HazardKind::BossRing,
         sky: None,
         palm: false,
+        prop_ambush: false,
     });
     dl.step(FIXED_DT, idle);
     assert_eq!(

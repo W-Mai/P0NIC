@@ -615,6 +615,7 @@ fn lift_only_evades_floor_effects_while_skyfalls_palms_and_projectiles_still_hit
                     kind: HazardKind::Slam,
                     sky: (attack == 1).then_some(crate::data::SkyKind::Pager),
                     palm: attack == 2,
+                    prop_ambush: false,
                 });
                 s.update_hazards(STEP);
             }
