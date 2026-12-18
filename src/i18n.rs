@@ -1129,3 +1129,9 @@ pub const SHOP_HINT_WB_PAD: Phrase = Phrase::new(
     "D-Pad Service · A Execute · X Reroll · RB Loadout · B Exit",
     "方向键工坊 · A 执行 · X 刷新 · RB 构型 · B 退出",
 );
+// Destructible office prop surprise toasts (high-impact moments only).
+pub const PROP_SURPRISE_JACKPOT: Phrase = Phrase::new("Petty cash jackpot!", "爆出私房钱!");
+pub const PROP_SURPRISE_PEDESTAL: Phrase = Phrase::new("Hidden office gear!", "翻出隐藏装备!");
+pub const PROP_SURPRISE_AMBUSH: Phrase = Phrase::new("Startled office critter!", "惊出摸鱼怪!");
+pub const PROP_SURPRISE_AMBUSH_ELITE: Phrase =
+    Phrase::new("Paid slacker ambush!", "惊出带薪精英怪!");

@@ -21,7 +21,7 @@ use crate::model::{
     ContextPrompt, Game, RingSlotKind, SURFACE_BUFF_AMERICANO, SURFACE_BUFF_COFFEE,
     SURFACE_BUFF_CRYO, SURFACE_BUFF_STEAM, Screen, ToastEntry, ToastKind,
 };
-use crate::sim::{ElementReactionKind, OfferKind, Phase};
+use crate::sim::{ElementReactionKind, OfferKind, Phase, PropSurpriseKind};
 use crate::theme;
 use crate::ui::circuit::{ring_slot_accent, ring_slot_phrase};
 use crate::ui::levelup::levelup;
@@ -5377,6 +5377,62 @@ pub(super) fn toast_parts(
                 ),
             };
             (badge, title, desc, ColorToken::Secondary)
+        }
+        ToastKind::PropSurprise(kind) => {
+            let (badge, title, desc, col) = match kind {
+                PropSurpriseKind::Jackpot => (
+                    match lang {
+                        Lang::Zh => "私房钱",
+                        Lang::En => "JACKPOT",
+                    },
+                    i18n::PROP_SURPRISE_JACKPOT.get().to_string(),
+                    String::new(),
+                    theme::COIN,
+                ),
+                PropSurpriseKind::GearPedestal => (
+                    match lang {
+                        Lang::Zh => "隐藏装备",
+                        Lang::En => "LOOT",
+                    },
+                    i18n::PROP_SURPRISE_PEDESTAL.get().to_string(),
+                    match lang {
+                        Lang::Zh => String::from("免费3D展台已落地!"),
+                        Lang::En => String::from("Free 3D pedestal ready!"),
+                    },
+                    theme::COIN,
+                ),
+                PropSurpriseKind::Ambush => (
+                    match lang {
+                        Lang::Zh => "突袭!",
+                        Lang::En => "AMBUSH!",
+                    },
+                    i18n::PROP_SURPRISE_AMBUSH.get().to_string(),
+                    String::new(),
+                    ColorToken::Error,
+                ),
+                PropSurpriseKind::AmbushElite => (
+                    match lang {
+                        Lang::Zh => "精英突袭!",
+                        Lang::En => "ELITE!",
+                    },
+                    i18n::PROP_SURPRISE_AMBUSH_ELITE.get().to_string(),
+                    match lang {
+                        Lang::Zh => String::from("击败必掉补给箱!"),
+                        Lang::En => String::from("Guaranteed crate on kill!"),
+                    },
+                    ColorToken::Error,
+                ),
+                _ => (
+                    match lang {
+                        Lang::Zh => "惊喜",
+                        Lang::En => "LOOT",
+                    },
+                    String::new(),
+                    String::new(),
+                    theme::COIN,
+                ),
+            };
+            (badge.to_string(), title, desc, col)
         }
     }
 }

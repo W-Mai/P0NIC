@@ -2531,6 +2531,20 @@ fn equipment_and_pickups_have_distinct_feedback_at_every_volume() {
             Some(expected)
         );
     }
+    for (kind, expected) in [
+        (crate::sim::PropSurpriseKind::Coins, PICKUP),
+        (crate::sim::PropSurpriseKind::Jackpot, CRATE),
+        (crate::sim::PropSurpriseKind::Recovery, HEAL),
+        (crate::sim::PropSurpriseKind::GearCrate, CRATE),
+        (crate::sim::PropSurpriseKind::GearPedestal, CRATE),
+        (crate::sim::PropSurpriseKind::Ambush, GRAZE_D),
+        (crate::sim::PropSurpriseKind::AmbushElite, WEAKPOINT),
+    ] {
+        assert_eq!(
+            cue_at(&SimEvent::PropSurprise { kind, x: z, y: z }, 0),
+            Some(expected)
+        );
+    }
     let (_app, game, _audio, _trace, _clock) = traced!();
     set_volumes(100, 50);
     game.update(|state| {

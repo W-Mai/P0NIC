@@ -3010,6 +3010,7 @@ fn hazards_ground(
 ) {
     let mut drawn = 0;
     let spin = (clock_ms as f64) * 0.0028;
+    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
     for hazard in &sim.hazards {
         if !sim.tower.live_at(hazard.x, hazard.y) {
             continue;
@@ -3126,6 +3127,12 @@ fn hazards_ground(
         } else {
             let (rim_rgb, fill_rgb, dark_rgb, motif): ([u8; 3], [u8; 3], [u8; 3], u8) =
                 match hazard.kind {
+                    HazardKind::Spawn(_, true) if hazard.prop_ambush => {
+                        ([255, 206, 62], [232, 126, 28], [40, 18, 10], 5)
+                    }
+                    HazardKind::Spawn(_, false) if hazard.prop_ambush => {
+                        ([255, 118, 52], [224, 52, 42], [38, 10, 14], 5)
+                    }
                     HazardKind::Spawn(_, true) => ([238, 128, 255], [176, 56, 228], [26, 9, 42], 1),
                     HazardKind::Spawn(_, false) => ([255, 108, 86], [212, 46, 56], [28, 10, 18], 1),
                     HazardKind::Explosion => ([255, 176, 72], [238, 76, 48], [28, 10, 16], 2),
@@ -3164,8 +3171,15 @@ fn hazards_ground(
                     if rn > 0.95 || rn < 0.88 {
                         return [dark_rgb[0], dark_rgb[1], dark_rgb[2], 238];
                     }
-                    let ang = sz.atan2(sx) + if motif == 1 { spin } else { 0.0 };
-                    let segs = if motif == 4 { 8.0 } else { 12.0 };
+                    let ang = sz.atan2(sx)
+                        + if motif == 5 {
+                            spin * 1.8
+                        } else if motif == 1 {
+                            spin
+                        } else {
+                            0.0
+                        };
+                    let segs = if motif == 4 || motif == 5 { 8.0 } else { 12.0 };
                     let seg = ((ang * segs / core::f64::consts::TAU).rem_euclid(1.0)) < 0.82;
                     return if seg {
                         if urgent {
@@ -3213,6 +3227,13 @@ fn hazards_ground(
                             return [255, 232, 152, 224];
                         }
                     }
+                    5 => {
+                        // Prop Ambush: sharp caution crosshair inside the landing circle.
+                        if (sx.abs() < 1.1 && sz.abs() < 4.5) || (sz.abs() < 1.1 && sx.abs() < 4.5)
+                        {
+                            return [255, 240, 168, 236];
+                        }
+                    }
                     _ => {
                         // Spore: bubbling toxic pixel stipples.
                         let h = floor_shader::hash2(tx, tz) & 31;
@@ -3238,6 +3259,108 @@ fn hazards_ground(
                     [0, 0, 0, 0]
                 }
             });
+            if hazard.prop_ambush
+                && let HazardKind::Spawn(_, elite) = hazard.kind
+            {
+                // Distinct pixel-stepped amber-gold (elite) or crimson-orange (normal)
+                // warning bracket + pulsing pixel `!` sign over the 0.45s landing zone.
+                let r_px = radius_px(cam, view, base, fixed(hazard.radius));
+                let pulse_step = ((clock_ms / 75) % 4) as i32;
+                let pulse_px = if pulse_step == 1 || pulse_step == 2 {
+                    2
+                } else {
+                    0
+                };
+                let br = r_px * Fixed::from_ratio(118, 100) + Fixed::from_int(pulse_px);
+                let bracket_col = if elite {
+                    Color::rgba(255, 212, 68, 248)
+                } else {
+                    Color::rgba(255, 104, 48, 245)
+                };
+                pixel_floor_pad(
+                    p,
+                    center,
+                    br,
+                    br * pad_squash,
+                    bracket_col,
+                    if elite { 4 } else { 2 },
+                );
+                let cx_px = center.x.to_int() & !1;
+                let cy_px = (center.y.to_int() & !1) - 10 - pulse_px;
+                let ink = Color::rgba(26, 8, 14, 240);
+                let fill = if elite {
+                    Color::rgb(255, 224, 78)
+                } else {
+                    Color::rgb(255, 118, 52)
+                };
+                let hi = Color::rgb(255, 250, 216);
+                // Dark pixel outline for `!` stem and dot.
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx_px - 4),
+                        Fixed::from_int(cy_px - 14),
+                        Fixed::from_int(8),
+                        Fixed::from_int(14),
+                    ),
+                    ink,
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx_px - 4),
+                        Fixed::from_int(cy_px + 2),
+                        Fixed::from_int(8),
+                        Fixed::from_int(8),
+                    ),
+                    ink,
+                    Fixed::ZERO,
+                );
+                // Bright `!` fill + specular cap.
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx_px - 2),
+                        Fixed::from_int(cy_px - 12),
+                        Fixed::from_int(4),
+                        Fixed::from_int(10),
+                    ),
+                    fill,
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx_px - 2),
+                        Fixed::from_int(cy_px - 12),
+                        Fixed::from_int(4),
+                        Fixed::from_int(4),
+                    ),
+                    hi,
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx_px - 2),
+                        Fixed::from_int(cy_px + 4),
+                        Fixed::from_int(4),
+                        Fixed::from_int(4),
+                    ),
+                    fill,
+                    Fixed::ZERO,
+                );
+                if elite {
+                    for side in [-8i32, 6i32] {
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(cx_px + side),
+                                Fixed::from_int(cy_px - 10),
+                                Fixed::from_int(2),
+                                Fixed::from_int(4),
+                            ),
+                            hi,
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
         }
     }
 }

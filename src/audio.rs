@@ -368,6 +368,15 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::CollectorSpawned { .. } => BOSS_SPAWN,
         SimEvent::CollectorDefeated { .. } => VICTORY,
         SimEvent::PropDestroyed { .. } => MELEE_HIT,
+        SimEvent::PropSurprise { kind, .. } => match kind {
+            crate::sim::PropSurpriseKind::Coins => PICKUP,
+            crate::sim::PropSurpriseKind::Jackpot => CRATE,
+            crate::sim::PropSurpriseKind::Recovery => HEAL,
+            crate::sim::PropSurpriseKind::GearCrate
+            | crate::sim::PropSurpriseKind::GearPedestal => CRATE,
+            crate::sim::PropSurpriseKind::Ambush => GRAZE_D,
+            crate::sim::PropSurpriseKind::AmbushElite => WEAKPOINT,
+        },
         SimEvent::PedestalClaimed { .. } => SHOP_BUY,
         SimEvent::FloorEntered { .. } => WAVE_START,
         SimEvent::VaultEntered => VAULT_ENTER,

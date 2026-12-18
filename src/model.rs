@@ -28,8 +28,8 @@ use crate::i18n::Lang;
 use crate::input::{self, InputMode, InputState, NavDir, UiAction};
 use crate::save::SaveHandle;
 use crate::sim::{
-    AimInput, AimMode, ElementReactionKind, MetaState, OfferKind, Phase, RingEntry, RouteForkKind,
-    RunConfig, RunMode, RunSummary, Sim, SimEvent, Unlocks, UpgradeKind,
+    AimInput, AimMode, ElementReactionKind, MetaState, OfferKind, Phase, PropSurpriseKind,
+    RingEntry, RouteForkKind, RunConfig, RunMode, RunSummary, Sim, SimEvent, Unlocks, UpgradeKind,
 };
 use crate::view::Fx;
 use crate::view::arena::camera::Threat;
@@ -289,6 +289,7 @@ pub enum ToastKind {
     CheckpointFailed,
     VoidAbsorbed(ActiveArtifactId),
     VoidBoosted(u8),
+    PropSurprise(PropSurpriseKind),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1535,6 +1536,20 @@ impl Game {
                                 if pending_toast_n < pending_toasts.len() {
                                     pending_toasts[pending_toast_n] =
                                         ToastKind::MacroGained { id: macro_id };
+                                    pending_toast_n += 1;
+                                }
+                            }
+                            SimEvent::PropSurprise { kind, .. }
+                                if matches!(
+                                    kind,
+                                    PropSurpriseKind::Jackpot
+                                        | PropSurpriseKind::GearPedestal
+                                        | PropSurpriseKind::Ambush
+                                        | PropSurpriseKind::AmbushElite
+                                ) =>
+                            {
+                                if pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] = ToastKind::PropSurprise(kind);
                                     pending_toast_n += 1;
                                 }
                             }

@@ -7,7 +7,7 @@ use mirui::prelude::*;
 use mirui::types::Fixed64;
 
 use crate::model::fixed;
-use crate::sim::{Contact, PickupKind, SimEvent, Surface};
+use crate::sim::{Contact, PickupKind, PropSurpriseKind, SimEvent, Surface};
 
 use super::camera::CameraRig;
 use super::impact::{Impacts, Weight};
@@ -2276,6 +2276,106 @@ impl Fx {
                 self.burst(x, y, top, 5, fixed(115.0));
                 self.add_shake(0.45);
             }
+            SimEvent::PropSurprise { kind, x, y } => {
+                let (x, y) = (fixed(x), fixed(y));
+                match kind {
+                    PropSurpriseKind::Coins => {
+                        self.ring(
+                            x,
+                            y,
+                            fixed(32.0),
+                            Color::rgb(255, 212, 74),
+                            Fixed::from_ratio(35, 100),
+                        );
+                        self.burst(x, y, Color::rgb(255, 224, 96), 6, fixed(115.0));
+                    }
+                    PropSurpriseKind::Jackpot => {
+                        self.ring(
+                            x,
+                            y,
+                            fixed(76.0),
+                            Color::rgb(255, 214, 68),
+                            Fixed::from_ratio(55, 100),
+                        );
+                        self.ring(
+                            x,
+                            y,
+                            fixed(44.0),
+                            Color::rgb(255, 246, 188),
+                            Fixed::from_ratio(4, 10),
+                        );
+                        self.burst(x, y, Color::rgb(255, 216, 72), 8, fixed(165.0));
+                        self.burst(x, y, Color::rgb(255, 246, 188), 6, fixed(120.0));
+                        self.add_shake(0.9);
+                    }
+                    PropSurpriseKind::Recovery => {
+                        self.ring(
+                            x,
+                            y,
+                            fixed(54.0),
+                            Color::rgb(78, 242, 198),
+                            Fixed::from_ratio(45, 100),
+                        );
+                        self.burst(x, y, Color::rgb(112, 248, 178), 4, fixed(115.0));
+                        self.burst(x, y, Color::rgb(122, 238, 255), 4, fixed(105.0));
+                    }
+                    PropSurpriseKind::GearCrate | PropSurpriseKind::GearPedestal => {
+                        self.ring(
+                            x,
+                            y,
+                            fixed(88.0),
+                            Color::rgb(255, 222, 86),
+                            Fixed::from_ratio(6, 10),
+                        );
+                        self.ring(
+                            x,
+                            y,
+                            fixed(52.0),
+                            Color::rgb(96, 238, 255),
+                            Fixed::from_ratio(45, 100),
+                        );
+                        for i in 0..12 {
+                            let col = if i % 2 == 0 {
+                                Color::rgb(255, 224, 96)
+                            } else {
+                                Color::rgb(104, 242, 255)
+                            };
+                            self.bit(x, y, col, 0, fixed(95.0 + (i as f32) * 6.0));
+                        }
+                        self.boom = self.boom.max(Fixed::from_ratio(22, 100));
+                        self.add_shake(0.75);
+                    }
+                    PropSurpriseKind::Ambush | PropSurpriseKind::AmbushElite => {
+                        let ring_col = if kind == PropSurpriseKind::AmbushElite {
+                            Color::rgb(255, 196, 56)
+                        } else {
+                            Color::rgb(255, 92, 64)
+                        };
+                        self.ring(x, y, fixed(68.0), ring_col, Fixed::from_ratio(45, 100));
+                        self.burst(x, y, ring_col, 6, fixed(145.0));
+                        self.burst(x, y, Color::rgb(255, 234, 136), 4, fixed(110.0));
+                        for k in 0..4i32 {
+                            let (dx, dz) = match k {
+                                0 => (Fixed::from_int(42), Fixed::from_int(14)),
+                                1 => (Fixed::from_int(-42), Fixed::from_int(14)),
+                                2 => (Fixed::from_int(14), Fixed::from_int(-42)),
+                                _ => (Fixed::from_int(-14), Fixed::from_int(42)),
+                            };
+                            self.dust_puff(
+                                x,
+                                y,
+                                dx,
+                                dz,
+                                Fixed::from_int(16),
+                                360,
+                                4,
+                                kind == PropSurpriseKind::AmbushElite,
+                            );
+                        }
+                        self.add_shake(0.85);
+                    }
+                }
+            }
             SimEvent::WaveStarted { .. } | SimEvent::PlayerDied => {
                 self.combo_count = 0;
                 self.combo_ms = 0;
@@ -2870,5 +2970,40 @@ mod tests {
             y: Fixed::from_int(320),
         });
         assert!(fx.hitstop_ms >= 40);
+
+        // PropSurprise VFX emit rings, sparks, bits, dust puffs, and camera punch.
+        for kind in [
+            PropSurpriseKind::Coins,
+            PropSurpriseKind::Jackpot,
+            PropSurpriseKind::Recovery,
+            PropSurpriseKind::GearCrate,
+            PropSurpriseKind::GearPedestal,
+            PropSurpriseKind::Ambush,
+            PropSurpriseKind::AmbushElite,
+        ] {
+            let mut pfx = Fx::new();
+            pfx.ingest(&SimEvent::PropSurprise {
+                kind,
+                x: Fixed::from_int(420),
+                y: Fixed::from_int(360),
+            });
+            assert!(pfx.rings().count() >= 1, "{kind:?} must emit a ring");
+            if matches!(
+                kind,
+                PropSurpriseKind::GearCrate | PropSurpriseKind::GearPedestal
+            ) {
+                assert!(pfx.bits().count() >= 12);
+                assert!(pfx.shake > 0.0);
+            } else {
+                assert!(pfx.sparks().count() >= 6, "{kind:?} must emit sparks");
+            }
+            if matches!(
+                kind,
+                PropSurpriseKind::Ambush | PropSurpriseKind::AmbushElite
+            ) {
+                assert!(pfx.dusts().count() >= 4);
+                assert!(pfx.shake > 0.0);
+            }
+        }
     }
 }
