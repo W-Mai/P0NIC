@@ -562,3 +562,113 @@ fn frame_cost_mobile_profiles() {
         );
     }
 }
+
+/// Compare fractional-DPI desktop laptops (Windows 150%), MacBook Pro 14"
+/// fullscreen, and 4K@200% fullscreen before vs after integer `for_ui` snap.
+#[test]
+#[ignore = "perf probe"]
+fn frame_cost_desktop_dpi_profiles() {
+    use p0nic::surface::ScaledSurface;
+    use p0nic::view::arena::resolution;
+
+    let legacy: &[(&str, u16, u16, Fixed)] = &[
+        (
+            "old Win 1080p@150% (1920x1080@1.50x)",
+            1920,
+            1080,
+            Fixed::from_ratio(3, 2),
+        ),
+        (
+            "old MBP14 full (2217x1440@1.47x)",
+            2217,
+            1440,
+            Fixed::from_ratio(2217, 1512),
+        ),
+        (
+            "old 4K@200% full (2560x1440@1.33x)",
+            2560,
+            1440,
+            Fixed::from_ratio(2560, 1920),
+        ),
+    ];
+    for &(label, pw, ph, scale) in legacy {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
+        let mut app = App::builder(FramebufSurface::with_scale(pw, ph, scale, flush))
+            .with_config(resolution::app_config())
+            .build();
+        resolution::enable(&mut app);
+        let game = install(&mut app);
+        game.set_mode(p0nic::sim::RunMode::Classic);
+        game.select_weapon(WeaponId::Missile);
+        game.start_run();
+        game.set_autoplay(Autoplay::All);
+        for _ in 0..10 {
+            mock::advance_ms(16);
+            app.tick();
+        }
+        let mut times = [std::time::Duration::ZERO; 40];
+        for dt in &mut times {
+            mock::advance_ms(16);
+            let start = std::time::Instant::now();
+            app.tick();
+            *dt = start.elapsed();
+        }
+        times.sort_unstable();
+        let mean = times.iter().sum::<std::time::Duration>() / times.len() as u32;
+        println!("{label}: mean {mean:?}, p95 {:?}", times[37]);
+    }
+
+    // New `ScaledSurface::for_ui` integer-snapped + full nearest/2x flush cost!
+    let modern: &[(&str, u16, u16, Fixed)] = &[
+        (
+            "new Win 1080p@150% (for_ui -> 1280x720@1x + flush)",
+            1920,
+            1080,
+            Fixed::from_ratio(3, 2),
+        ),
+        (
+            "new MBP14 full (for_ui -> 1512x982@1x + 2x flush)",
+            3024,
+            1964,
+            Fixed::from_int(2),
+        ),
+        (
+            "new 4K@200% full (for_ui -> 1920x1080@1x + 2x flush)",
+            3840,
+            2160,
+            Fixed::from_int(2),
+        ),
+    ];
+    for &(label, pw, ph, scale) in modern {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
+        let inner = FramebufSurface::with_scale(pw, ph, scale, flush);
+        let surface = ScaledSurface::for_ui(inner, None);
+        let mut app = App::builder(surface)
+            .with_config(resolution::app_config())
+            .build();
+        resolution::enable(&mut app);
+        let game = install(&mut app);
+        game.set_mode(p0nic::sim::RunMode::Classic);
+        game.select_weapon(WeaponId::Missile);
+        game.start_run();
+        game.set_autoplay(Autoplay::All);
+        for _ in 0..10 {
+            mock::advance_ms(16);
+            app.tick();
+        }
+        let mut times = [std::time::Duration::ZERO; 40];
+        for dt in &mut times {
+            mock::advance_ms(16);
+            let start = std::time::Instant::now();
+            app.tick();
+            *dt = start.elapsed();
+        }
+        times.sort_unstable();
+        let mean = times.iter().sum::<std::time::Duration>() / times.len() as u32;
+        println!("{label}: mean {mean:?}, p95 {:?}", times[37]);
+    }
+}

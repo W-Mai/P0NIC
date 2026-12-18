@@ -306,7 +306,15 @@ impl Surface for GameCanvas {
             crate::ui::safe_area::logical_edges(css, (width, height), [top, right, bottom, left])
         });
         crate::ui::safe_area::publish((width, height), edges);
-        let dpr = web_sys::window().map_or(1.0, |window| window.device_pixel_ratio());
+        let raw_dpr = web_sys::window().map_or(1.0, |window| window.device_pixel_ratio());
+        // Cap touch/mobile Web & HarmonyOS NEXT ArkWeb canvases at 2x Retina
+        // instead of 3x (cutting 2D Canvas backing-store fill by 2.25x while
+        // keeping bitmap text crisp).
+        let dpr = if self.touch {
+            raw_dpr.min(2.0)
+        } else {
+            raw_dpr
+        };
         let (w, h) = settings::ui_pixels(css, (width, height), dpr);
         self.inner.set_logical_size(Some((width, height)));
         // Responsive bindings may run during input layout, before step_game.

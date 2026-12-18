@@ -49,7 +49,14 @@ fn desired_offscreen_scale(
     mobile: bool,
     reduced: bool,
 ) -> Option<Fixed> {
-    if mobile && choice == RenderChoice::Window && display.scale <= Fixed::ONE {
+    if choice == RenderChoice::Window && display.scale <= Fixed::ONE {
+        if !mobile {
+            // Desktop `grid::Grid` already bounds the 3D world to <= 640×640
+            // integer-locked pixels and presents via aligned integer blit.
+            // Attaching a fractional <1.0 OffscreenRender on 1080p/MBP/4K
+            // 1x surfaces would only add an extra buffer + slow blit_fractional.
+            return None;
+        }
         let pixels = u32::from(display.width) * u32::from(display.height);
         if !reduced && pixels <= DIRECT_MOBILE_PIXELS {
             return None;
@@ -145,5 +152,23 @@ mod tests {
             desired_offscreen_scale(&hidpi, RenderChoice::Window, true, false),
             Some(Fixed::ONE)
         );
+        // Desktop 1x fullscreen (1080p, MBP 14", 4K@200% snapped to 1x) draws directly
+        // without fractional OffscreenRender, while explicit presets still engage it.
+        for (width, height) in [(1920, 1080), (1512, 982), (1536, 864)] {
+            let desktop = DisplayInfo {
+                width,
+                height,
+                scale: Fixed::ONE,
+                format: ColorFormat::RGBA8888,
+            };
+            assert_eq!(
+                desired_offscreen_scale(&desktop, RenderChoice::Window, false, false),
+                None
+            );
+            assert!(
+                desired_offscreen_scale(&desktop, RenderChoice::Height(360), false, false)
+                    .is_some()
+            );
+        }
     }
 }

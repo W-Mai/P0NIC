@@ -37,7 +37,7 @@ CARGO_PROFILE_RELEASE_STRIP=none "$cargo_bin" build --release --lib --target was
 "$bindgen" --target web --out-dir web-dist \
     target/wasm32-unknown-unknown/release/p0nic.wasm
 if command -v wasm-opt >/dev/null 2>&1; then
-    wasm-opt -Os --strip-debug --strip-producers \
+    wasm-opt -O3 --strip-debug --strip-producers \
         web-dist/p0nic_bg.wasm -o web-dist/p0nic_bg.wasm
 fi
 

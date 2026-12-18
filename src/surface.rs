@@ -222,12 +222,13 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
         {
             return;
         }
+        let logical = self.logical.unwrap_or((info.width, info.height));
         let (w, h) = if let Some(preset) = self.preset {
             preset.render_size((info.width, info.height))
         } else if let Some(fixed) = self.fixed {
             fixed
         } else if self.ui_only {
-            crate::settings::fit_size((ow, oh), 2560, 1440)
+            ui_surface_size((ow, oh), logical)
         } else {
             (ow.div_ceil(self.divisor), oh.div_ceil(self.divisor))
         };
@@ -506,6 +507,24 @@ impl<S: FramebufferAccess> FramebufferAccess for ScaledSurface<S> {
             ColorFormat::RGBA8888,
         )
         .expect("scaled framebuffer")
+    }
+}
+
+/// Pick a bounded UI framebuffer size (`<= 2560×1440`) that prefers an exact
+/// integer multiple (`1×` or `2×`) of the logical viewport. This prevents
+/// Windows 125%/150% DPI laptops, MacBook Pro 14"/16" fullscreen, and 4K
+/// fullscreen windows from landing on fractional `display.scale` values that
+/// force `SwRenderer::blit_fractional` every frame, while preserving crisp
+/// integer bitmap glyphs and unlocking `ScaledSurface`'s 2× Retina fast path.
+fn ui_surface_size(physical: (u16, u16), logical: (u16, u16)) -> (u16, u16) {
+    let (cw, ch) = crate::settings::fit_size(physical, 2560, 1440);
+    let (lw, lh) = (logical.0.max(1), logical.1.max(1));
+    let scale = (cw / lw).min(ch / lh).clamp(1, 2);
+    let (sw, sh) = (lw.saturating_mul(scale), lh.saturating_mul(scale));
+    if sw <= cw && sh <= ch {
+        (sw, sh)
+    } else {
+        (cw, ch)
     }
 }
 
@@ -816,5 +835,22 @@ mod tests {
             .flush(PhysicalRect::new(0, 0, 8, 4).expect("rect"))
             .expect("flush");
         assert_eq!(seen.borrow()[..4], [9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn for_ui_snaps_fractional_desktop_dpi_and_fullscreen_to_integer_scale() {
+        // Retina 1280x720 window (2x) stays passthrough at 2560x1440.
+        assert_eq!(ui_surface_size((2560, 1440), (1280, 720)), (2560, 1440));
+        // 1080p @ 100% DPI stays passthrough.
+        assert_eq!(ui_surface_size((1920, 1080), (1920, 1080)), (1920, 1080));
+        // Windows 1080p @ 150% / 125% DPI snaps to crisp 1x instead of fractional 1.5x / 1.25x.
+        assert_eq!(ui_surface_size((1920, 1080), (1280, 720)), (1280, 720));
+        assert_eq!(ui_surface_size((1920, 1080), (1536, 864)), (1536, 864));
+        // MacBook Pro 14"/16" and 4K @ 200% fullscreen snap to 1x, unlocking exact 2x flush.
+        assert_eq!(ui_surface_size((3024, 1964), (1512, 982)), (1512, 982));
+        assert_eq!(ui_surface_size((3456, 2234), (1728, 1117)), (1728, 1117));
+        assert_eq!(ui_surface_size((3840, 2160), (1920, 1080)), (1920, 1080));
+        // 4K @ 100% DPI remains capped at 2560x1440.
+        assert_eq!(ui_surface_size((3840, 2160), (3840, 2160)), (2560, 1440));
     }
 }
