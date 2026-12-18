@@ -201,6 +201,7 @@ jobs:
           P0NIC_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.P0NIC_ANDROID_KEYSTORE_PASSWORD }}
           P0NIC_ANDROID_KEY_ALIAS: ${{ secrets.P0NIC_ANDROID_KEY_ALIAS }}
           P0NIC_ANDROID_KEY_PASSWORD: ${{ secrets.P0NIC_ANDROID_KEY_PASSWORD }}
+          IS_RELEASE_PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '') }}
         run: |
           if [ -z "${ANDROID_NDK_HOME:-}" ]; then
             if [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -d "$ANDROID_NDK_ROOT" ]; then
@@ -213,8 +214,20 @@ jobs:
           if [ -n "${P0NIC_ANDROID_KEYSTORE_B64:-}" ]; then
             printf '%s' "$P0NIC_ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             export P0NIC_ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          elif [ "${IS_RELEASE_PUBLISH:-false}" = "true" ]; then
+            echo "ERROR: P0NIC_ANDROID_KEYSTORE_B64 secret is missing for a release build; refusing to fall back to ephemeral debug signing!" >&2
+            exit 1
           fi
           sh tools/build_android.sh
+          apksigner="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$apksigner" ] && [ -x "$apksigner" ]; then
+            certs="$("$apksigner" verify --print-certs dist/P0NIC-android-arm64.apk)"
+            echo "$certs"
+            if [ "${IS_RELEASE_PUBLISH:-false}" = "true" ] && printf '%s' "$certs" | grep -q "CN=Android Debug"; then
+              echo "ERROR: release APK is still signed with Android Debug certificate!" >&2
+              exit 1
+            fi
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: P0NIC-android-arm64.apk
