@@ -393,32 +393,7 @@ impl Sim {
         self.spell_cd[i] = Fixed::from_int(base_cd);
         let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
         let dmg = self.enemy_damage(&self.enemies[i]);
-        self.cast_move(card.mv, ex, ey, dmg, phase);
-        // MergeHell P3 ("Force Push" / "强推主干"): radial pushback shockwave + knockback!
-        if role == super::boss_ai::BossRole::Standard && kind == EnemyId::MergeHell && phase >= 2 {
-            self.emit(super::SimEvent::Explosion {
-                x: ex,
-                y: ey,
-                radius: Fixed::from_int(180),
-            });
-            let (px, py) = (self.player.x, self.player.y);
-            let d = super::dist(ex, ey, px, py);
-            if d > Fixed::from_int(8) && d < Fixed::from_int(240) {
-                let ux = (px - ex) / d;
-                let uy = (py - ey) / d;
-                let push = Fixed::from_int(96);
-                let (bw, bh) = self.world_bounds();
-                let pr = self.player.radius;
-                let tx = (px + ux * push).clamp(pr, bw - pr);
-                let ty = (py + uy * push).clamp(pr, bh - pr);
-                if self.tower.shot_path_clear(px, py, tx, ty)
-                    && self.tower.fits(tx, ty, pr, self.mobility())
-                {
-                    self.player.x = tx;
-                    self.player.y = ty;
-                }
-            }
-        }
+        self.cast_move(card.mv, i, ex, ey, dmg, phase);
         // Repeat Debt Collectors unlock an extra high-tier spell move per prior defeat!
         if role == super::boss_ai::BossRole::DebtCollector && self.debt.collectors_defeated >= 1 {
             let extra = match (self.rng.below(4) + u32::from(self.debt.collectors_defeated)) % 4 {
@@ -427,7 +402,7 @@ impl Sim {
                 2 => MoveKind::MergeConflict,
                 _ => MoveKind::SkyFall(SkyKind::AuditStamp),
             };
-            self.cast_move(extra, ex, ey, dmg, phase);
+            self.cast_move(extra, i, ex, ey, dmg, phase);
         }
     }
 
@@ -526,8 +501,46 @@ impl Sim {
         });
     }
 
+    /// Emit `lines` radial ground magma fissure lines racing outward from `(ex, ey)`.
+    /// Each fissure line places 3 staggered `HazardKind::Slam` quake eruptions at
+    /// `95u / 185u / 275u` with `0.50s / 0.72s / 0.94s` cascading delays.
+    fn cast_magma_fissures(&mut self, ex: Fixed, ey: Fixed, dmg: Fixed, lines: i32) {
+        let f = Fixed::from_int;
+        let base = Fixed::atan2(self.player.y - ey, self.player.x - ex);
+        let steps: [(i32, Fixed, i32); 3] = [
+            (95, Fixed::HALF, 38),                // 95u @ 0.50s
+            (185, Fixed::from_ratio(18, 25), 42), // 185u @ 0.72s
+            (275, Fixed::from_ratio(47, 50), 46), // 275u @ 0.94s
+        ];
+        let quake_dmg = dmg * Fixed::from_ratio(11, 20);
+        for line in 0..lines {
+            let a = base + tau() * f(line) / f(lines);
+            let (ca, sa) = (Fixed::cos_rad(a), Fixed::sin_rad(a));
+            for &(dist_u, delay, rad) in &steps {
+                self.push_hazard(
+                    ex + ca * f(dist_u),
+                    ey + sa * f(dist_u),
+                    f(rad),
+                    delay,
+                    quake_dmg,
+                    HazardKind::Slam,
+                    None,
+                    false,
+                );
+            }
+        }
+    }
+
     /// Resolve a spell card's signature move into telegraphed hazards or signature projectiles.
-    fn cast_move(&mut self, mv: MoveKind, ex: Fixed, ey: Fixed, dmg: Fixed, phase: u8) {
+    fn cast_move(
+        &mut self,
+        mv: MoveKind,
+        boss_idx: usize,
+        ex: Fixed,
+        ey: Fixed,
+        dmg: Fixed,
+        phase: u8,
+    ) {
         let (px, py) = (self.player.x, self.player.y);
         let f = Fixed::from_int;
         match mv {
@@ -1052,6 +1065,242 @@ impl Sim {
                     }
                 }
                 self.emit(SimEvent::EnemyShot { x: ex, y: ey });
+            }
+            MoveKind::MagmaFissure => {
+                // Golem P1/P2: 4–6 radial ground magma fissure lines racing outward across the room!
+                let lines = if phase >= 2 {
+                    6
+                } else if phase >= 1 {
+                    5
+                } else {
+                    4
+                };
+                self.cast_magma_fissures(ex, ey, dmg, lines);
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::Golem,
+                });
+            }
+            MoveKind::ShatterQuake => {
+                // Golem P3: pre-telegraphed 1.10s fracture warning on existing StonePillars
+                // + 4 radial magma fissure lines racing outward!
+                self.start_pillar_shatter_warn(ex, ey);
+                self.cast_magma_fissures(ex, ey, dmg, 4);
+            }
+            MoveKind::MirrorSlash => {
+                // MergeHell P1: symmetrical red/blue pincer double-slash from BOTH MergeHell
+                // AND exact mirror reflection `(2*px - ex, 2*py - ey)` across the player!
+                let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                let pad = f(48);
+                let mx = (px * 2 - ex).clamp(rx0 + pad, rx0 + rw - pad);
+                let my = (py * 2 - ey).clamp(ry0 + pad, ry0 + rh - pad);
+                self.boss_arena.merge_mirror_flash = Fixed::from_ratio(11, 20); // 0.55s
+                self.boss_arena.merge_mirror_pos = (mx, my);
+                let aim_r = Fixed::atan2(py - ey, px - ex);
+                let aim_b = Fixed::atan2(py - my, px - mx);
+                let cut_dmg = dmg * Fixed::from_ratio(11, 20);
+                for k in -1..=1i32 {
+                    let off = Fixed::from_ratio(k * 22, 100);
+                    self.spawn_enemy_shot(ex, ey, aim_r + off, f(325), cut_dmg, ProjStyle::Kunai);
+                    self.spawn_enemy_shot(mx, my, aim_b + off, f(325), cut_dmg, ProjStyle::Merge);
+                }
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::MergeHell,
+                });
+            }
+            MoveKind::ForcePush => {
+                // MergeHell P3 ("Force Push" / "强推主干"): radial pushback shockwave + knockback
+                // + converging red/blue twin burst (zero generic spiral circles!).
+                self.emit(SimEvent::Explosion {
+                    x: ex,
+                    y: ey,
+                    radius: f(180),
+                });
+                let d = dist(ex, ey, px, py);
+                if d > f(8) && d < f(240) {
+                    let ux = (px - ex) / d;
+                    let uy = (py - ey) / d;
+                    let push = f(96);
+                    let (bw, bh) = self.world_bounds();
+                    let pr = self.player.radius;
+                    let tx = (px + ux * push).clamp(pr, bw - pr);
+                    let ty = (py + uy * push).clamp(pr, bh - pr);
+                    if self.tower.shot_path_clear(px, py, tx, ty)
+                        && self.tower.fits(tx, ty, pr, self.mobility())
+                    {
+                        self.player.x = tx;
+                        self.player.y = ty;
+                    }
+                }
+                let (npx, npy) = (self.player.x, self.player.y);
+                let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                let pad = f(48);
+                let mx = (npx * 2 - ex).clamp(rx0 + pad, rx0 + rw - pad);
+                let my = (npy * 2 - ey).clamp(ry0 + pad, ry0 + rh - pad);
+                self.boss_arena.merge_mirror_flash = Fixed::from_ratio(9, 20); // 0.45s
+                self.boss_arena.merge_mirror_pos = (mx, my);
+                let aim_r = Fixed::atan2(npy - ey, npx - ex);
+                let aim_b = Fixed::atan2(npy - my, npx - mx);
+                let burst_dmg = dmg * Fixed::from_ratio(11, 20);
+                for k in -2..=2i32 {
+                    self.spawn_enemy_shot(
+                        ex,
+                        ey,
+                        aim_r + Fixed::from_ratio(k * 17, 100),
+                        f(335),
+                        burst_dmg,
+                        ProjStyle::Kunai,
+                    );
+                }
+                for k in -1..=1i32 {
+                    self.spawn_enemy_delayed_shot(
+                        mx,
+                        my,
+                        aim_b + Fixed::from_ratio(k * 20, 100),
+                        f(315),
+                        burst_dmg,
+                        ProjStyle::Merge,
+                        Fixed::from_ratio(9, 50), // 0.18s converging echo
+                        Fixed::ZERO,
+                    );
+                }
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::MergeHell,
+                });
+            }
+            MoveKind::BlackoutSnipe => {
+                // ProdOutage: shadow-flank blink + high-priority crimson Rollback Disruptor burst
+                // aimed at any burning ServerRack under repair, or 3 narrow crimson alert beams
+                // sweeping cleanly across the player's flashlight position!
+                let repairing_rack = self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .filter(|n| {
+                        n.active
+                            && n.kind == super::BossNodeKind::ServerRack
+                            && n.aux < Fixed::ONE
+                            && n.timer > Fixed::ZERO
+                    })
+                    .max_by_key(|n| n.timer)
+                    .map(|n| (n.x, n.y));
+                let snipe_dmg = dmg * Fixed::from_ratio(11, 20);
+                if let Some((rx, ry)) = repairing_rack {
+                    let aim = Fixed::atan2(ry - ey, rx - ex);
+                    let half = if phase >= 2 { 2i32 } else { 1i32 };
+                    for k in -half..=half {
+                        self.spawn_enemy_shot(
+                            ex,
+                            ey,
+                            aim + Fixed::from_ratio(k * 9, 100),
+                            f(355),
+                            snipe_dmg,
+                            ProjStyle::Laser,
+                        );
+                    }
+                } else {
+                    let aim = Fixed::atan2(py - ey, px - ex);
+                    let offsets: [(i32, Fixed); 3] = [
+                        (-18, Fixed::ZERO),
+                        (0, Fixed::from_ratio(7, 50)),   // 0.14s
+                        (18, Fixed::from_ratio(14, 50)), // 0.28s
+                    ];
+                    for &(ang_c, delay) in &offsets {
+                        self.spawn_enemy_delayed_shot(
+                            ex,
+                            ey,
+                            aim + Fixed::from_ratio(ang_c, 100),
+                            f(340),
+                            snipe_dmg,
+                            ProjStyle::Laser,
+                            delay,
+                            Fixed::ZERO,
+                        );
+                    }
+                    if phase >= 2 {
+                        for side in [-34i32, 34i32] {
+                            self.spawn_enemy_delayed_shot(
+                                ex,
+                                ey,
+                                aim + Fixed::from_ratio(side, 100),
+                                f(340),
+                                snipe_dmg,
+                                ProjStyle::Laser,
+                                Fixed::from_ratio(21, 100),
+                                Fixed::ZERO,
+                            );
+                        }
+                    }
+                    self.emit(SimEvent::EnemyShot { x: ex, y: ey });
+                }
+                if boss_idx < self.enemies.len()
+                    && self.enemies[boss_idx].kind == EnemyId::ProdOutage
+                    && self.enemies[boss_idx].state == super::AiState::Chase
+                {
+                    let _ = self.try_start_boss_blink(boss_idx);
+                }
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::ProdOutage,
+                });
+            }
+            MoveKind::SwordRecall => {
+                // Tyrant P1/P3: drops 4 (P1) or 5 (P3) Judgment Swords (`HazardKind::Slam` +
+                // `SkyKind::Sword`) around the player; each plants into the floor for 1.65s
+                // before launching straight back toward Tyrant as `ProjStyle::Sword`!
+                let count = if phase >= 2 { 5i32 } else { 4i32 };
+                let base = Fixed::atan2(ey - py, ex - px) + Fixed::PI / f(count);
+                let slam_dmg = dmg * Fixed::from_ratio(11, 20);
+                for k in 0..count {
+                    let a = base + tau() * f(k) / f(count);
+                    let sx = px + Fixed::cos_rad(a) * f(148);
+                    let sy = py + Fixed::sin_rad(a) * f(148);
+                    let delay = Fixed::from_ratio(11, 20) + f(k) * 8 / 100;
+                    self.push_hazard(
+                        sx,
+                        sy,
+                        f(38),
+                        delay,
+                        slam_dmg,
+                        HazardKind::Slam,
+                        Some(SkyKind::Sword),
+                        false,
+                    );
+                }
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::Tyrant,
+                });
+            }
+            MoveKind::KpiVerdict => {
+                // Tyrant P2: accelerates the 4×3 KPI Checkerboard parity flip + fires Tyrant's
+                // Golden Scepter 7-bolt fan arc (zero generic purple MultiRing clutter!).
+                if self.boss_arena.board.active {
+                    self.boss_arena.board.warn_timer = self
+                        .boss_arena
+                        .board
+                        .warn_timer
+                        .min(Fixed::from_ratio(7, 20));
+                } else {
+                    self.boss_arena.board = super::BossCheckerboard {
+                        active: true,
+                        parity: 0,
+                        warn_timer: Fixed::from_ratio(11, 20),
+                        fire_flash: Fixed::ZERO,
+                    };
+                }
+                let aim = Fixed::atan2(py - ey, px - ex);
+                let bolt_dmg = dmg * Fixed::HALF;
+                for k in -3..=3i32 {
+                    self.spawn_enemy_shot(
+                        ex,
+                        ey,
+                        aim + Fixed::from_ratio(k * 15, 100),
+                        f(295),
+                        bolt_dmg,
+                        ProjStyle::Star,
+                    );
+                }
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::Tyrant,
+                });
             }
         }
     }

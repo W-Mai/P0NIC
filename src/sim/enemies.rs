@@ -1388,17 +1388,13 @@ impl Sim {
                                         let fx = (px * 2 - ex).clamp(rx0 + pad, rx0 + rw - pad);
                                         let fy = (py * 2 - ey).clamp(ry0 + pad, ry0 + rh - pad);
                                         let faim = Fixed::atan2(py - fy, px - fx);
-                                        self.add_hazard(Hazard {
+                                        self.boss_arena.merge_mirror_flash =
+                                            Fixed::from_ratio(9, 20);
+                                        self.boss_arena.merge_mirror_pos = (fx, fy);
+                                        self.emit(SimEvent::Explosion {
                                             x: fx,
                                             y: fy,
-                                            radius: Fixed::from_int(56),
-                                            delay: Fixed::from_ratio(11, 20),
-                                            total: Fixed::from_ratio(11, 20),
-                                            damage: dmg,
-                                            kind: HazardKind::BossRing,
-                                            sky: None,
-                                            palm: false,
-                                            prop_ambush: false,
+                                            radius: Fixed::from_int(52),
                                         });
                                         for side in [-1i32, 1i32] {
                                             self.spawn_enemy_shot(
@@ -1574,7 +1570,8 @@ impl Sim {
                                         }
                                     }
                                     _ => {
-                                        // Beat 3: Redline Layoff Strike ahead of player!
+                                        // Beat 3: Redline Layoff Strike ahead of player (drops a
+                                        // Judgment Sword Slam that plants into the floor for recall!).
                                         let (tx, ty) = self.boss_target(
                                             px + self.player.vx * Fixed::from_ratio(2, 5),
                                             py + self.player.vy * Fixed::from_ratio(2, 5),
@@ -1582,11 +1579,11 @@ impl Sim {
                                         self.add_hazard(Hazard {
                                             x: tx,
                                             y: ty,
-                                            radius: Fixed::from_int(115),
-                                            delay: Fixed::from_ratio(9, 10),
-                                            total: Fixed::from_ratio(9, 10),
+                                            radius: Fixed::from_int(96),
+                                            delay: Fixed::from_ratio(17, 20),
+                                            total: Fixed::from_ratio(17, 20),
                                             damage: dmg * Fixed::from_ratio(4, 5),
-                                            kind: HazardKind::BossRing,
+                                            kind: HazardKind::Slam,
                                             sky: Some(SkyKind::Sword),
                                             palm: false,
                                             prop_ambush: false,

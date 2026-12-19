@@ -62,6 +62,29 @@ impl Sim {
         Some([find(BossRole::Standard)?, find(BossRole::MergeIncoming)?])
     }
 
+    /// Returns `(survivor_xy, downed_xy, progress_0_to_1)` whenever one MergeHell twin
+    /// is frozen/downed at its P2 sync-kill floor and the surviving twin is actively
+    /// channeling the 5-second `git rebase` revival beam!
+    #[allow(clippy::type_complexity)]
+    pub fn merge_revival_link(&self) -> Option<((Fixed, Fixed), (Fixed, Fixed), Fixed)> {
+        let [head, incoming] = self.merge_pair()?;
+        let h = &self.enemies[head];
+        let inc = &self.enemies[incoming];
+        let (survivor, downed) = match (h.merge_frozen(), inc.merge_frozen()) {
+            (true, false) => (inc, h),
+            (false, true) => (h, inc),
+            _ => return None,
+        };
+        let total = Fixed::from_int(5);
+        let rem = self.boss_arena.merge_rebase_timer;
+        let progress = if rem <= Fixed::ZERO {
+            Fixed::ZERO
+        } else {
+            ((total - rem) / total).clamp(Fixed::ZERO, Fixed::ONE)
+        };
+        Some(((survivor.x, survivor.y), (downed.x, downed.y), progress))
+    }
+
     pub(super) fn sync_branches(&mut self, dt: Fixed) {
         let Some([head, incoming]) = self.merge_pair() else {
             // Saves from the independent phase gates may already have sent

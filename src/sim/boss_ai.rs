@@ -58,6 +58,21 @@ pub const FROG_INHALE_RADIUS: Fixed = Fixed::from_int(360);
 pub const STICKY_PATCH_RADIUS: Fixed = Fixed::from_int(72);
 /// TheBurnout `CryoCooler` shatter frost-burst radius extinguishing `BurningOil` patches.
 pub const CRYO_EXTINGUISH_RADIUS: Fixed = Fixed::from_int(260);
+/// Golem pre-telegraphed `StonePillar` red-fracture warning duration before shatter (`1.10s`).
+pub const PILLAR_SHATTER_WARN: Fixed = Fixed::from_ratio(11, 10);
+/// ProdOutage fluorescent lights-on flashbang duration when all 3 `ServerRack`s come online (`0.65s`).
+pub const LIGHTS_ON_FLASH: Fixed = Fixed::from_ratio(13, 20);
+/// ProdOutage green power-surge arc flash when an individual `ServerRack` finishes rolling back (`0.40s`).
+pub const RACK_REPAIRED_FLASH: Fixed = Fixed::from_ratio(2, 5);
+/// Maximum simultaneous floor-planted Tyrant Judgment Swords (zero heap).
+pub const MAX_PLANTED_SWORDS: usize = 6;
+/// Tyrant Judgment Sword floor-plant duration (`1.65s`; last `0.55s` glows crimson-gold warning).
+pub const PLANTED_SWORD_DURATION: Fixed = Fixed::from_ratio(33, 20);
+/// Final crimson-gold recall warning window on a `PlantedSword` (`0.55s`).
+pub const PLANTED_SWORD_WARN: Fixed = Fixed::from_ratio(11, 20);
+/// Tyrant P3 `PayRaisePack` golden counter-shockwave visual duration (`0.45s`) & bullet-wipe radius (`180u`).
+pub const PAY_RAISE_BLAST_FLASH: Fixed = Fixed::from_ratio(9, 20);
+pub const PAY_RAISE_BLAST_RADIUS: Fixed = Fixed::from_int(180);
 /// Full-strength damage available over a second of sustained fire.
 pub const BOSS_DPS_CAP_PCT: i32 = 5;
 const OPEN_DPS_PCT: i32 = 12;
@@ -347,6 +362,17 @@ impl Default for BossSpotlight {
     }
 }
 
+/// Tyrant's Judgment Greatsword planted into the arena floor for `1.65s` (last `0.55s`
+/// glows crimson-gold warning) before launching straight back toward Tyrant as `ProjStyle::Sword`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlantedSword {
+    pub active: bool,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub timer: Fixed,
+    pub total: Fixed,
+}
+
 /// Consolidated zero-alloc arena state for whichever boss fight is live.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BossArenaState {
@@ -420,6 +446,24 @@ pub struct BossArenaState {
     pub cryo_shatter_flash: Fixed,
     /// World origin `(x, y)` of the shattered `CryoCooler` for the frost nova animation.
     pub cryo_shatter_origin: (Fixed, Fixed),
+    /// Golem pre-telegraphed `StonePillar` fracture warning countdown (`1.10s -> 0` before shatter).
+    pub pillar_shatter_warn: Fixed,
+    /// MergeHell translucent blue mirror-phantom slash silhouette flash (`0.55s -> 0`).
+    pub merge_mirror_flash: Fixed,
+    /// World coordinates `(x, y)` of MergeHell's mirror-phantom reflection across the player.
+    pub merge_mirror_pos: (Fixed, Fixed),
+    /// ProdOutage fluorescent lights-on flashbang duration (`0.65s`) when 3/3 racks come online.
+    pub lights_on_flash: Fixed,
+    /// ProdOutage green power-surge arc flash (`0.40s`) when any individual rack finishes rollback.
+    pub rack_repaired_flash: Fixed,
+    /// World origin `(x, y)` of the just-repaired `ServerRack` for the green power-surge arc.
+    pub rack_repaired_origin: (Fixed, Fixed),
+    /// Tyrant floor-planted Judgment Greatswords awaiting crimson-gold recall toward Tyrant.
+    pub planted_swords: [PlantedSword; MAX_PLANTED_SWORDS],
+    /// Tyrant P3 golden `PayRaisePack` counter-shockwave flash (`0.45s`).
+    pub pay_raise_blast_flash: Fixed,
+    /// World origin `(x, y)` of the collected `PayRaisePack` counter-wave.
+    pub pay_raise_blast_origin: (Fixed, Fixed),
 }
 
 impl Default for BossArenaState {
@@ -462,6 +506,15 @@ impl Default for BossArenaState {
             cool_quench_flash: Fixed::ZERO,
             cryo_shatter_flash: Fixed::ZERO,
             cryo_shatter_origin: (Fixed::ZERO, Fixed::ZERO),
+            pillar_shatter_warn: Fixed::ZERO,
+            merge_mirror_flash: Fixed::ZERO,
+            merge_mirror_pos: (Fixed::ZERO, Fixed::ZERO),
+            lights_on_flash: Fixed::ZERO,
+            rack_repaired_flash: Fixed::ZERO,
+            rack_repaired_origin: (Fixed::ZERO, Fixed::ZERO),
+            planted_swords: [PlantedSword::default(); MAX_PLANTED_SWORDS],
+            pay_raise_blast_flash: Fixed::ZERO,
+            pay_raise_blast_origin: (Fixed::ZERO, Fixed::ZERO),
         }
     }
 }
@@ -502,6 +555,15 @@ impl BossArenaState {
         self.cool_quench_flash = Fixed::ZERO;
         self.cryo_shatter_flash = Fixed::ZERO;
         self.cryo_shatter_origin = (Fixed::ZERO, Fixed::ZERO);
+        self.pillar_shatter_warn = Fixed::ZERO;
+        self.merge_mirror_flash = Fixed::ZERO;
+        self.merge_mirror_pos = (Fixed::ZERO, Fixed::ZERO);
+        self.lights_on_flash = Fixed::ZERO;
+        self.rack_repaired_flash = Fixed::ZERO;
+        self.rack_repaired_origin = (Fixed::ZERO, Fixed::ZERO);
+        self.planted_swords = [PlantedSword::default(); MAX_PLANTED_SWORDS];
+        self.pay_raise_blast_flash = Fixed::ZERO;
+        self.pay_raise_blast_origin = (Fixed::ZERO, Fixed::ZERO);
     }
 }
 
@@ -1624,10 +1686,10 @@ impl Sim {
                 self.start_golem_laser(idx);
             }
             (EnemyId::Golem, 2) => {
-                // Shatter Quake (碎石震爆): immediately shatter existing StonePillars with quake
-                // shockwaves + respawn fresh cover boulders for P3!
-                self.shatter_golem_boulders(true);
-                self.spawn_golem_boulders(bx, by);
+                // Shatter Quake (碎石震爆): start 1.10s pre-telegraphed red fracture warning
+                // on existing StonePillars before shattering them into radial shockwaves &
+                // dropping fresh StonePillar cover in rotated spots!
+                self.start_pillar_shatter_warn(bx, by);
             }
             (EnemyId::ProdOutage, 1) => {
                 // Server Rollback (着火机柜回滚): retire already-repaired racks so P2 never
@@ -2132,10 +2194,14 @@ impl Sim {
     }
 
     fn spawn_golem_boulders(&mut self, bx: Fixed, by: Fixed) {
+        self.spawn_golem_boulders_offset(bx, by, Fixed::from_ratio(1, 2));
+    }
+
+    fn spawn_golem_boulders_offset(&mut self, bx: Fixed, by: Fixed, angle_offset: Fixed) {
         let (rx0, ry0, rw, rh) = self.boss_arena_rect();
         let pad = Fixed::from_int(80);
         for k in 0..3 {
-            let a = Fixed::from_int(k * 2) * Fixed::PI / 3 + Fixed::from_ratio(1, 2);
+            let a = Fixed::from_int(k * 2) * Fixed::PI / 3 + angle_offset;
             let rx =
                 (bx + Fixed::cos_rad(a) * Fixed::from_int(180)).clamp(rx0 + pad, rx0 + rw - pad);
             let ry =
@@ -2151,6 +2217,53 @@ impl Sim {
                 timer: Fixed::ZERO,
                 aux: Fixed::ZERO,
             });
+        }
+    }
+
+    /// Begin Golem's `1.10s` pre-telegraphed `StonePillar` fracture warning so cover
+    /// visibly cracks and glows red before shattering into shockwaves & respawning elsewhere.
+    pub(crate) fn start_pillar_shatter_warn(&mut self, bx: Fixed, by: Fixed) {
+        let has_pillars = self
+            .boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::StonePillar);
+        if has_pillars {
+            if self.boss_arena.pillar_shatter_warn <= Fixed::ZERO {
+                self.boss_arena.pillar_shatter_warn = PILLAR_SHATTER_WARN;
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::Golem,
+                });
+            }
+        } else {
+            self.spawn_golem_boulders(bx, by);
+        }
+    }
+
+    /// Plant one of Tyrant's Judgment Greatswords into the arena floor for `1.65s`
+    /// before it recalls straight back toward Tyrant as a fast `ProjStyle::Sword`.
+    pub(crate) fn plant_judgment_sword(&mut self, x: Fixed, y: Fixed) {
+        let slot = self
+            .boss_arena
+            .planted_swords
+            .iter()
+            .position(|s| !s.active)
+            .or_else(|| {
+                self.boss_arena
+                    .planted_swords
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, s)| s.timer)
+                    .map(|(idx, _)| idx)
+            });
+        if let Some(si) = slot {
+            self.boss_arena.planted_swords[si] = PlantedSword {
+                active: true,
+                x,
+                y,
+                timer: PLANTED_SWORD_DURATION,
+                total: PLANTED_SWORD_DURATION,
+            };
         }
     }
 
@@ -3006,6 +3119,14 @@ impl Sim {
             (self.boss_arena.cool_quench_flash - dt).max(Fixed::ZERO);
         self.boss_arena.cryo_shatter_flash =
             (self.boss_arena.cryo_shatter_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.merge_mirror_flash =
+            (self.boss_arena.merge_mirror_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.lights_on_flash =
+            (self.boss_arena.lights_on_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.rack_repaired_flash =
+            (self.boss_arena.rack_repaired_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.pay_raise_blast_flash =
+            (self.boss_arena.pay_raise_blast_flash - dt).max(Fixed::ZERO);
         // 1. Tech Debt 100% OVERFLOW -> Debt Collector spawns after 3s alarm countdown!
         if self.debt.pct < 100 || self.live_collector() {
             self.boss_arena.collector_countdown = Fixed::ZERO;
@@ -3036,6 +3157,8 @@ impl Sim {
         let mut pie_idx = None;
         let mut kun_idx = None;
         let mut milk_frog_idx = None;
+        let mut golem_idx = None;
+        let mut tyrant_idx = None;
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive || self.enemies[i].hp <= Fixed::ZERO {
                 continue;
@@ -3055,6 +3178,8 @@ impl Sim {
                 (BossRole::Standard, EnemyId::PieChartOverlord) => pie_idx = Some(i),
                 (BossRole::Standard, EnemyId::KunIdol) => kun_idx = Some(i),
                 (BossRole::Standard, EnemyId::MilkFrogKing) => milk_frog_idx = Some(i),
+                (BossRole::Standard, EnemyId::Golem) => golem_idx = Some(i),
+                (BossRole::Standard, EnemyId::Tyrant) => tyrant_idx = Some(i),
                 _ => {}
             }
             // The phase shield overlaps the camera move. Beyond that shield,
@@ -3144,6 +3269,8 @@ impl Sim {
                 || self.boss_arena.board.active
                 || self.boss_arena.pie.active
                 || self.boss_arena.spotlight.active
+                || self.boss_arena.pillar_shatter_warn > Fixed::ZERO
+                || self.boss_arena.planted_swords.iter().any(|s| s.active)
             {
                 self.reset_boss_arena();
             }
@@ -3398,7 +3525,7 @@ impl Sim {
                             .iter()
                             .filter(|n| n.active && n.kind == BossNodeKind::StonePillar)
                             .count();
-                        if pillars < 3 {
+                        if pillars < 3 && self.boss_arena.pillar_shatter_warn <= Fixed::ZERO {
                             self.spawn_golem_boulders(bx, by);
                         } else if phase >= 1 && !self.boss_arena.laser.active {
                             self.start_golem_laser(bi);
@@ -3524,6 +3651,7 @@ impl Sim {
         let (px, py) = (self.player.x, self.player.y);
         let mut in_cool_zone = false;
         let mut repaired_rack_pos: Option<(Fixed, Fixed)> = None;
+        let mut pay_raise_blast_pos: Option<(Fixed, Fixed)> = None;
         for ni in 0..MAX_BOSS_NODES {
             if !self.boss_arena.nodes[ni].active {
                 continue;
@@ -3609,6 +3737,10 @@ impl Sim {
                         self.boss_arena.nodes[ni].y,
                     ) <= self.boss_arena.nodes[ni].radius + self.player.radius
                     {
+                        pay_raise_blast_pos = Some((
+                            self.boss_arena.nodes[ni].x,
+                            self.boss_arena.nodes[ni].y,
+                        ));
                         self.boss_arena.nodes[ni].active = false;
                         self.player.shield = self.player.max_shield;
                         self.active.root_mode_timer = Fixed::from_int(5);
@@ -3712,6 +3844,8 @@ impl Sim {
         if let Some((rx, ry)) = repaired_rack_pos
             && let Some(bi) = self.boss_node_owner(BossNodeKind::ServerRack)
         {
+            self.boss_arena.rack_repaired_flash = RACK_REPAIRED_FLASH;
+            self.boss_arena.rack_repaired_origin = (rx, ry);
             self.emit(SimEvent::Explosion {
                 x: rx,
                 y: ry,
@@ -3721,8 +3855,100 @@ impl Sim {
             self.counter_damage(bi, chunk);
             if self.unfixed_server_racks() == 0 {
                 self.boss_arena.blackout = false;
+                self.boss_arena.lights_on_flash = LIGHTS_ON_FLASH;
                 self.trigger_boss_stagger(bi, Fixed::from_int(4));
             }
+        }
+        if let Some((prx, pry)) = pay_raise_blast_pos {
+            // Golden Executive Counter-Wave: wipes nearby enemy bullets within 180u
+            // and chunks -6% HP & +35 posture on live Bosses!
+            self.boss_arena.pay_raise_blast_flash = PAY_RAISE_BLAST_FLASH;
+            self.boss_arena.pay_raise_blast_origin = (prx, pry);
+            self.emit(SimEvent::Explosion {
+                x: prx,
+                y: pry,
+                radius: PAY_RAISE_BLAST_RADIUS,
+            });
+            let mut pi = 0;
+            while pi < self.projectiles.len() {
+                if !self.projectiles[pi].from_player
+                    && dist(prx, pry, self.projectiles[pi].x, self.projectiles[pi].y)
+                        <= PAY_RAISE_BLAST_RADIUS
+                {
+                    self.projectiles.swap_remove(pi);
+                } else {
+                    pi += 1;
+                }
+            }
+            let mut hit_bosses = [0usize; 4];
+            let mut hn = 0usize;
+            for (ei, e) in self.enemies.iter().enumerate() {
+                if e.alive && e.hp > Fixed::ZERO && e.guarded_boss() && hn < hit_bosses.len() {
+                    hit_bosses[hn] = ei;
+                    hn += 1;
+                }
+            }
+            for &ei in &hit_bosses[..hn] {
+                let chunk = self.enemies[ei].max_hp * Fixed::from_ratio(6, 100);
+                self.counter_damage(ei, chunk);
+                self.add_boss_posture(ei, Fixed::from_int(35));
+            }
+        }
+
+        // 5b. Golem pre-telegraphed StonePillar fracture countdown -> shatter & respawn in new spots.
+        if self.boss_arena.pillar_shatter_warn > Fixed::ZERO {
+            if let Some(gi) = golem_idx {
+                self.boss_arena.pillar_shatter_warn =
+                    (self.boss_arena.pillar_shatter_warn - dt).max(Fixed::ZERO);
+                if self.boss_arena.pillar_shatter_warn <= Fixed::ZERO {
+                    let (gx, gy) = (self.enemies[gi].x, self.enemies[gi].y);
+                    let prev_angle = self
+                        .boss_arena
+                        .nodes
+                        .iter()
+                        .find(|n| n.active && n.kind == BossNodeKind::StonePillar)
+                        .map(|n| Fixed::atan2(n.y - gy, n.x - gx))
+                        .unwrap_or(Fixed::from_ratio(1, 2));
+                    self.shatter_golem_boulders(true);
+                    self.spawn_golem_boulders_offset(gx, gy, prev_angle + Fixed::PI / 3);
+                }
+            } else {
+                self.boss_arena.pillar_shatter_warn = Fixed::ZERO;
+            }
+        }
+
+        // 5c. Tyrant planted Judgment Greatswords -> crimson-gold recall straight back toward Tyrant!
+        if let Some(ti) = tyrant_idx {
+            let (tx, ty) = (self.enemies[ti].x, self.enemies[ti].y);
+            let sword_dmg = self.enemy_damage(&self.enemies[ti]) * Fixed::from_ratio(3, 5);
+            for si in 0..MAX_PLANTED_SWORDS {
+                if !self.boss_arena.planted_swords[si].active {
+                    continue;
+                }
+                self.boss_arena.planted_swords[si].timer =
+                    (self.boss_arena.planted_swords[si].timer - dt).max(Fixed::ZERO);
+                if self.boss_arena.planted_swords[si].timer <= Fixed::ZERO {
+                    let sx = self.boss_arena.planted_swords[si].x;
+                    let sy = self.boss_arena.planted_swords[si].y;
+                    self.boss_arena.planted_swords[si] = PlantedSword::default();
+                    let aim = Fixed::atan2(ty - sy, tx - sx);
+                    self.spawn_enemy_shot(
+                        sx,
+                        sy,
+                        aim,
+                        Fixed::from_int(460),
+                        sword_dmg,
+                        ProjStyle::Sword,
+                    );
+                    self.emit(SimEvent::Explosion {
+                        x: sx,
+                        y: sy,
+                        radius: Fixed::from_int(48),
+                    });
+                }
+            }
+        } else if self.boss_arena.planted_swords.iter().any(|s| s.active) {
+            self.boss_arena.planted_swords = [PlantedSword::default(); MAX_PLANTED_SWORDS];
         }
 
         // 6. TheBurnout heat buildup / cooling, Brood P2+ violet coupling laser,
@@ -4090,9 +4316,9 @@ impl Sim {
                 if self.boss_arena.laser.active_timer <= Fixed::ZERO {
                     self.boss_arena.laser.active = false;
                     self.boss_arena.laser_uid = None;
-                    // Golem P3 Boulder Shatter loop: shatter old StonePillars into Blue Shield + Coins!
+                    // Golem P3 Boulder Shatter loop: pre-telegraph 1.10s fracture before shattering!
                     if shatter {
-                        self.shatter_golem_boulders(false);
+                        self.start_pillar_shatter_warn(bx, by);
                     }
                 } else if self.boss_arena.laser.tick_cd <= Fixed::ZERO {
                     let (occ_len, hit_dome) = self.laser_clip_distance();
@@ -4198,12 +4424,27 @@ impl Sim {
                         a.frog_inhale_timer = Fixed::ZERO;
                         a.frog_inhale_total = Fixed::ZERO;
                     }
+                    EnemyId::Golem => {
+                        a.pillar_shatter_warn = Fixed::ZERO;
+                    }
                     EnemyId::MergeHell => {
                         a.merge_split_done = false;
                         a.merge_rebase_timer = Fixed::ZERO;
+                        a.merge_mirror_flash = Fixed::ZERO;
+                        a.merge_mirror_pos = (Fixed::ZERO, Fixed::ZERO);
                     }
-                    EnemyId::Tyrant => a.board = BossCheckerboard::default(),
-                    EnemyId::ProdOutage => a.blackout = false,
+                    EnemyId::Tyrant => {
+                        a.board = BossCheckerboard::default();
+                        a.planted_swords = [PlantedSword::default(); MAX_PLANTED_SWORDS];
+                        a.pay_raise_blast_flash = Fixed::ZERO;
+                        a.pay_raise_blast_origin = (Fixed::ZERO, Fixed::ZERO);
+                    }
+                    EnemyId::ProdOutage => {
+                        a.blackout = false;
+                        a.lights_on_flash = Fixed::ZERO;
+                        a.rack_repaired_flash = Fixed::ZERO;
+                        a.rack_repaired_origin = (Fixed::ZERO, Fixed::ZERO);
+                    }
                     EnemyId::PieChartOverlord => a.pie = BossPieState::default(),
                     EnemyId::KunIdol => {
                         a.spotlight = BossSpotlight::default();

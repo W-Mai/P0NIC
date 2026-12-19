@@ -454,6 +454,22 @@ impl Sim {
                         y: h.y,
                         radius: h.radius,
                     });
+                    if h.kind == HazardKind::Slam && h.sky.is_none() && !h.palm {
+                        // Ground magma fissures & seismic quakes crush destructible office furniture!
+                        self.boss_bulldoze_furniture(h.x, h.y, h.radius);
+                    }
+                    if h.kind == HazardKind::Slam
+                        && h.sky == Some(crate::data::SkyKind::Sword)
+                        && self.enemies.iter().any(|e| {
+                            e.alive
+                                && e.hp > Fixed::ZERO
+                                && e.boss_role == super::BossRole::Standard
+                                && e.kind == EnemyId::Tyrant
+                        })
+                    {
+                        // Tyrant's Judgment Swords plant into the floor on impact for crimson recall!
+                        self.plant_judgment_sword(h.x, h.y);
+                    }
                     if h.kind == HazardKind::Spore
                         && h.radius >= Fixed::from_int(50)
                         && h.damage > Fixed::ZERO

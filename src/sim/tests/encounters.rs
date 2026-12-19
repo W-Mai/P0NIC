@@ -916,7 +916,8 @@ fn prod_outage_p2_and_p3_clear_repaired_racks_and_never_softlock_blackout() {
 
 #[test]
 fn golem_core_laser_sweeps_360_and_deadline_pendulum_oscillates_with_alarm_priority() {
-    // 1. Golem P2 Core Meltdown laser sweeps >= 360° (2π) and P3 immediately shatters boulders.
+    // 1. Golem P2 Core Meltdown laser sweeps >= 360° (2π) and P3 pre-telegraphs pillar shatter (1.10s)
+    //    before shattering into shockwaves & respawning fresh cover boulders.
     let mut g = boss_room(EnemyId::Golem);
     assert!(g.boss_arena.laser.active);
     let sweep_rad = g.boss_arena.laser.angular_vel * g.boss_arena.laser.active_timer;
@@ -927,9 +928,17 @@ fn golem_core_laser_sweeps_360_and_deadline_pendulum_oscillates_with_alarm_prior
     g.hazards.clear();
     g.enemies[0].phase = 2;
     g.on_boss_phase_enter(0, 2);
+    assert_eq!(
+        g.boss_arena.pillar_shatter_warn, PILLAR_SHATTER_WARN,
+        "Golem P3 entry must start 1.10s pre-telegraphed pillar fracture warning"
+    );
+    for _ in 0..72 {
+        g.update_boss_arena(FIXED_DT);
+    }
+    assert_eq!(g.boss_arena.pillar_shatter_warn, Fixed::ZERO);
     assert!(
         g.hazards.iter().any(|h| h.kind == HazardKind::Slam),
-        "Golem P3 Shatter Quake must burst boulder shatter shockwaves on entry"
+        "Golem P3 Shatter Quake must burst boulder shatter shockwaves once fracture warning ends"
     );
     let fresh_pillars = g
         .boss_arena
@@ -2462,6 +2471,529 @@ fn batch_2_bosses_have_zero_generic_spell_cards() {
             assert_eq!(
                 card.mv, expected,
                 "{boss:?} phase {phase} must use signature move {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn golem_magma_fissures_crush_furniture_and_pre_telegraphed_pillar_shatter_respawns_new_cover() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
+    s.weapons.clear();
+    s.player.x = f(900);
+    s.player.y = f(500);
+    s.player.invuln = f(10);
+    s.spawn_enemy(EnemyId::Golem, f(600), f(500), false);
+
+    // 1. P1 MagmaFissure: 4 radial lines × 3 staggered Slam quakes (95u/185u/275u @ 0.50s/0.72s/0.94s).
+    s.hazards.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert_eq!(
+        s.hazards.len(),
+        12,
+        "P1 MagmaFissure must spawn 4 radial lines × 3 eruptions = 12 Slam hazards"
+    );
+    assert!(
+        s.hazards
+            .iter()
+            .all(|h| h.kind == HazardKind::Slam && h.sky.is_none()),
+        "MagmaFissure eruptions must be pure ground Slam hazards"
+    );
+    let delays: Vec<Fixed> = s.hazards.iter().map(|h| h.delay).collect();
+    assert!(delays.contains(&Fixed::HALF));
+    assert!(delays.contains(&Fixed::from_ratio(18, 25)));
+    assert!(delays.contains(&Fixed::from_ratio(47, 50)));
+    // Place destructible desk directly along +X fissure at (695, 500) and a StonePillar prop nearby:
+    s.spawn_prop(PropKind::CubicleDesk, f(695), f(500), 0);
+    s.spawn_prop(PropKind::StonePillar, f(695), f(500), 0);
+    s.update_hazards(Fixed::ONE);
+    assert!(
+        !s.world_props.props[0].active,
+        "MagmaFissure eruptions must crush destructible office furniture along the cracks"
+    );
+    assert!(
+        s.world_props.props[1].active,
+        "MagmaFissure eruptions must spare solid StonePillar cover"
+    );
+
+    // 2. P2 MagmaFissure escalates to 5 radial lines (15 Slam quakes).
+    s.enemies[0].phase = 1;
+    s.on_boss_phase_enter(0, 1);
+    s.hazards.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert_eq!(
+        s.hazards.len(),
+        15,
+        "P2 MagmaFissure must escalate to 5 radial lines × 3 eruptions = 15"
+    );
+
+    // 3. P3 ShatterQuake pre-telegraphs pillar_shatter_warn (1.10s), preserves existing pillars
+    //    during warning, then shatters them into radial shockwaves & drops fresh pillars in new spots!
+    let old_pillars: Vec<(Fixed, Fixed)> = s
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::StonePillar)
+        .map(|n| (n.x, n.y))
+        .collect();
+    assert_eq!(old_pillars.len(), 3);
+    s.enemies[0].phase = 2;
+    s.hazards.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert_eq!(s.boss_arena.pillar_shatter_warn, PILLAR_SHATTER_WARN);
+    // Mid-warning (0.5s elapsed): old pillars are still intact and cracking red!
+    for _ in 0..30 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert!(s.boss_arena.pillar_shatter_warn > Fixed::ZERO);
+    let mid_pillars: Vec<(Fixed, Fixed)> = s
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::StonePillar)
+        .map(|n| (n.x, n.y))
+        .collect();
+    assert_eq!(
+        mid_pillars, old_pillars,
+        "StonePillars must remain intact during the 1.10s red fracture telegraph"
+    );
+    // Finish remaining warning -> shatters old pillars into Slam shockwaves + respawns 3 in NEW spots!
+    s.hazards.clear();
+    for _ in 0..45 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert_eq!(s.boss_arena.pillar_shatter_warn, Fixed::ZERO);
+    assert_eq!(
+        s.hazards
+            .iter()
+            .filter(|h| h.kind == HazardKind::Slam)
+            .count(),
+        3,
+        "shattering 3 StonePillars must spawn 3 radial quake shockwaves"
+    );
+    let new_pillars: Vec<(Fixed, Fixed)> = s
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::StonePillar)
+        .map(|n| (n.x, n.y))
+        .collect();
+    assert_eq!(new_pillars.len(), 3);
+    assert_ne!(
+        new_pillars, old_pillars,
+        "respawned StonePillars must drop in fresh rotated cover positions"
+    );
+}
+
+#[test]
+fn merge_hell_mirror_slash_force_push_and_visible_revival_channel_link() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
+    s.weapons.clear();
+    s.player.x = f(700);
+    s.player.y = f(500);
+    s.player.invuln = f(10);
+    s.spawn_enemy(EnemyId::MergeHell, f(500), f(420), false);
+
+    // 1. P1 MirrorSlash: exact reflection `(2*px - ex, 2*py - ey) = (900, 580)` + red/blue cross-cuts!
+    s.projectiles.clear();
+    s.hazards.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert!(s.hazards.is_empty(), "MirrorSlash must emit zero generic floor circles");
+    assert!(s.boss_arena.merge_mirror_flash > Fixed::ZERO);
+    assert_eq!(
+        s.boss_arena.merge_mirror_pos,
+        (f(900), f(580)),
+        "MirrorSlash must reflect across player to (2*px - ex, 2*py - ey)"
+    );
+    assert_eq!(
+        s.projectiles
+            .iter()
+            .filter(|p| !p.from_player && p.style == ProjStyle::Kunai)
+            .count(),
+        3,
+        "HEAD must fire 3 crimson Kunai cross-cuts"
+    );
+    assert_eq!(
+        s.projectiles
+            .iter()
+            .filter(|p| !p.from_player && p.style == ProjStyle::Merge)
+            .count(),
+        3,
+        "Blue phantom mirror must fire 3 symmetrical Merge cross-cuts"
+    );
+
+    // 2. P2 visible revival channel helper `merge_revival_link()` during downed-twin rebase!
+    let mut mh = split();
+    assert_eq!(
+        mh.merge_revival_link(),
+        None,
+        "no revival beam while both twins are active"
+    );
+    mh.enemies[0].x = f(520);
+    mh.enemies[0].y = f(460);
+    mh.enemies[1].x = f(920);
+    mh.enemies[1].y = f(540);
+    // Down incoming twin (index 1) -> HEAD (index 0) channels 5s rebase revival!
+    mh.apply_direct_damage(1, f(300_000), false, None);
+    mh.sync_branches(FIXED_DT);
+    let (surv, down, prog0) = mh
+        .merge_revival_link()
+        .expect("downed incoming twin must expose revival link from HEAD");
+    assert_eq!(surv, (f(520), f(460)));
+    assert_eq!(down, (f(920), f(540)));
+    assert_eq!(prog0, Fixed::ZERO);
+    // Advance 2.5s -> progress reaches 0.50!
+    mh.sync_branches(Fixed::from_ratio(5, 2));
+    let (_, _, prog_half) = mh.merge_revival_link().expect("mid-channel revival link");
+    assert_eq!(prog_half, Fixed::HALF);
+    // Complete rebase (another 2.5s) -> twin revives & link disappears!
+    mh.sync_branches(Fixed::from_ratio(5, 2));
+    assert_eq!(
+        mh.merge_revival_link(),
+        None,
+        "revived twin must clear merge_revival_link"
+    );
+
+    // 3. P3 ForcePush knocks player back & launches red/blue twin burst with zero generic rings!
+    s.enemies[0].phase = 2;
+    s.enemies[0].x = f(600);
+    s.enemies[0].y = f(500);
+    s.player.x = f(720);
+    s.player.y = f(500);
+    s.projectiles.clear();
+    s.hazards.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert!(s.hazards.is_empty(), "ForcePush must not emit generic spiral/ring hazards");
+    assert!(
+        s.player.x >= f(800),
+        "ForcePush shockwave must knock nearby player away, got x={}",
+        s.player.x
+    );
+    assert!(
+        s.projectiles
+            .iter()
+            .any(|p| !p.from_player && p.style == ProjStyle::Kunai)
+            && s.projectiles
+                .iter()
+                .any(|p| !p.from_player && p.style == ProjStyle::Merge),
+        "ForcePush must fire converging red/blue twin burst"
+    );
+}
+
+#[test]
+fn prod_outage_blackout_snipe_rack_surge_and_lights_on_flashbang_stagger() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
+    s.weapons.clear();
+    s.player.x = f(900);
+    s.player.y = f(500);
+    s.player.invuln = f(10);
+    let uid = s.spawn_enemy(EnemyId::ProdOutage, f(500), f(500), false);
+    let bi = s.enemies.iter().position(|e| e.uid == uid).unwrap();
+    s.enemies[bi].state = AiState::Chase;
+
+    // 1. BlackoutSnipe with no rack being repaired: 3 staggered crimson alert Laser beams + blink!
+    s.projectiles.clear();
+    s.hazards.clear();
+    s.spell_cd[bi] = Fixed::ZERO;
+    s.boss_spell(bi);
+    assert!(
+        s.hazards.is_empty(),
+        "BlackoutSnipe must replace SkyFall/ExpandRings/MultiRing with zero floor circles"
+    );
+    let beams: Vec<&Projectile> = s
+        .projectiles
+        .iter()
+        .filter(|p| !p.from_player && p.style == ProjStyle::Laser)
+        .collect();
+    assert_eq!(beams.len(), 3, "P1 BlackoutSnipe must sweep 3 narrow crimson alert beams");
+    assert_eq!(
+        s.enemies[bi].state,
+        AiState::Blink,
+        "BlackoutSnipe should blink ProdOutage through shadow flanks"
+    );
+
+    // 2. Enter P2 blackout, start repairing a rack -> BlackoutSnipe prioritizes sniping the rack!
+    s.enemies[bi].phase = 1;
+    s.enemies[bi].state = AiState::Chase;
+    s.on_boss_phase_enter(bi, 1);
+    assert!(s.boss_arena.blackout);
+    let mut racks = [0usize; 3];
+    let mut rn = 0;
+    for (ni, n) in s.boss_arena.nodes.iter().enumerate() {
+        if n.active && n.kind == BossNodeKind::ServerRack && rn < 3 {
+            racks[rn] = ni;
+            rn += 1;
+        }
+    }
+    assert_eq!(rn, 3);
+    // Position player far south while rack[0] (north-west) has repair progress:
+    s.player.x = f(1400);
+    s.player.y = f(900);
+    s.boss_arena.nodes[racks[0]].timer = Fixed::from_ratio(4, 5);
+    let (rx0, ry0) = (s.boss_arena.nodes[racks[0]].x, s.boss_arena.nodes[racks[0]].y);
+    let expected_aim = Fixed::atan2(ry0 - s.enemies[bi].y, rx0 - s.enemies[bi].x);
+    s.projectiles.clear();
+    s.spell_cd[bi] = Fixed::ZERO;
+    s.boss_spell(bi);
+    let center_beam = s
+        .projectiles
+        .iter()
+        .find(|p| !p.from_player && p.style == ProjStyle::Laser && {
+            let a = Fixed::atan2(p.vy, p.vx);
+            (a - expected_aim).abs() < Fixed::from_ratio(1, 20)
+        });
+    assert!(
+        center_beam.is_some(),
+        "BlackoutSnipe must lock onto any ServerRack actively being repaired"
+    );
+
+    // 3. Finishing rack 1 of 3 triggers rack_repaired_flash + rack_repaired_origin (NOT lights_on_flash yet)!
+    s.boss_arena.nodes[racks[0]].timer = Fixed::from_ratio(145, 100);
+    s.player.x = rx0;
+    s.player.y = ry0;
+    let hp0 = s.enemies[bi].hp;
+    s.update_boss_arena(Fixed::from_ratio(1, 10));
+    assert!(s.enemies[bi].hp < hp0, "repairing 1 rack must chunk -10% Boss HP");
+    assert_eq!(s.boss_arena.rack_repaired_flash, RACK_REPAIRED_FLASH);
+    assert_eq!(s.boss_arena.rack_repaired_origin, (rx0, ry0));
+    assert!(s.boss_arena.blackout, "blackout continues until all 3 racks are online");
+    assert_eq!(s.boss_arena.lights_on_flash, Fixed::ZERO);
+
+    // 4. Mark rack 2 online and finish rack 3 -> restores lights, lights_on_flash = 0.65s, 4s stagger!
+    s.boss_arena.nodes[racks[1]].aux = Fixed::ONE;
+    s.boss_arena.nodes[racks[2]].timer = Fixed::from_ratio(145, 100);
+    let (rx2, ry2) = (s.boss_arena.nodes[racks[2]].x, s.boss_arena.nodes[racks[2]].y);
+    s.player.x = rx2;
+    s.player.y = ry2;
+    s.update_boss_arena(Fixed::from_ratio(1, 10));
+    assert!(!s.boss_arena.blackout, "3/3 racks online must end blackout");
+    assert_eq!(s.boss_arena.lights_on_flash, LIGHTS_ON_FLASH);
+    assert_eq!(s.boss_arena.rack_repaired_flash, RACK_REPAIRED_FLASH);
+    assert_eq!(s.boss_arena.rack_repaired_origin, (rx2, ry2));
+    assert_eq!(
+        s.enemies[bi].stagger_timer,
+        f(4),
+        "fluorescent lights-on flashbang must trigger 4s BSOD Stagger"
+    );
+}
+
+#[test]
+fn tyrant_planted_swords_crimson_recall_kpi_verdict_and_pay_raise_counter_wave() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
+    s.weapons.clear();
+    s.player.x = f(700);
+    s.player.y = f(500);
+    s.player.invuln = f(20);
+    s.spawn_enemy(EnemyId::Tyrant, f(1050), f(500), false);
+
+    // 1. P1 SwordRecall drops 4 SkyKind::Sword Slam hazards -> landing plants 4 PlantedSwords for 1.65s!
+    s.hazards.clear();
+    s.projectiles.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert_eq!(s.hazards.len(), 4, "P1 SwordRecall must drop 4 Judgment Swords");
+    assert!(
+        s.hazards
+            .iter()
+            .all(|h| h.kind == HazardKind::Slam && h.sky == Some(SkyKind::Sword))
+    );
+    // Resolve all 4 falling swords -> they plant into boss_arena.planted_swords!
+    s.update_hazards(Fixed::from_int(2));
+    assert!(s.hazards.is_empty());
+    let planted_count = s
+        .boss_arena
+        .planted_swords
+        .iter()
+        .filter(|sw| sw.active)
+        .count();
+    assert_eq!(planted_count, 4, "landed Judgment Swords must plant into the floor");
+    assert!(
+        s.boss_arena
+            .planted_swords
+            .iter()
+            .filter(|sw| sw.active)
+            .all(|sw| sw.timer == PLANTED_SWORD_DURATION && sw.total == PLANTED_SWORD_DURATION)
+    );
+
+    // Advance 1.15s -> still planted and now inside the final 0.55s crimson-gold glow warning window!
+    for _ in 0..72 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert!(
+        s.boss_arena
+            .planted_swords
+            .iter()
+            .filter(|sw| sw.active)
+            .all(|sw| sw.timer > Fixed::ZERO && sw.timer <= PLANTED_SWORD_WARN)
+    );
+    // Move Tyrant slightly and let the remaining timer expire -> all 4 swords recall toward Tyrant!
+    s.enemies[0].x = f(1150);
+    s.enemies[0].y = f(500);
+    s.projectiles.clear();
+    for _ in 0..45 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert!(
+        s.boss_arena.planted_swords.iter().all(|sw| !sw.active),
+        "recalled swords must clear from planted_swords"
+    );
+    let recalled: Vec<&Projectile> = s
+        .projectiles
+        .iter()
+        .filter(|p| !p.from_player && p.style == ProjStyle::Sword)
+        .collect();
+    assert_eq!(
+        recalled.len(),
+        4,
+        "all 4 planted swords must launch as crimson-gold ProjStyle::Sword recall projectiles"
+    );
+    // Every recalled sword must fly straight toward Tyrant at (1150, 500) -> positive vx!
+    for sw in recalled {
+        let to_tyrant = Fixed::atan2(f(500) - sw.y, f(1150) - sw.x);
+        let vel_ang = Fixed::atan2(sw.vy, sw.vx);
+        assert!(
+            (to_tyrant - vel_ang).abs() < Fixed::from_ratio(1, 20),
+            "recalled sword must fly straight back toward Tyrant"
+        );
+    }
+
+    // 2. P2 KpiVerdict accelerates 4×3 KPI Checkerboard flip + fires 7-bolt Golden Scepter arc (zero MultiRing!).
+    s.enemies[0].phase = 1;
+    s.on_boss_phase_enter(0, 1);
+    assert!(s.boss_arena.board.active);
+    s.boss_arena.board.warn_timer = Fixed::from_ratio(11, 10);
+    s.hazards.clear();
+    s.projectiles.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert!(
+        s.hazards.is_empty(),
+        "KpiVerdict must never spawn generic purple MultiRing hazards"
+    );
+    assert!(
+        s.boss_arena.board.warn_timer <= Fixed::from_ratio(7, 20),
+        "KpiVerdict must accelerate KPI Checkerboard parity flip"
+    );
+    assert_eq!(
+        s.projectiles
+            .iter()
+            .filter(|p| !p.from_player && p.style == ProjStyle::Star)
+            .count(),
+        7,
+        "KpiVerdict must fire Tyrant's 7-bolt Golden Scepter arc"
+    );
+
+    // 3. P3 PayRaisePack pickup fires golden executive counter-wave (-6% HP, +35 posture, wipes bullets <= 180u)!
+    s.enemies[0].phase = 2;
+    s.on_boss_phase_enter(0, 2);
+    let pack = s
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::PayRaisePack)
+        .copied()
+        .expect("Tyrant P3 spawns PayRaisePack");
+    s.projectiles.clear();
+    // Near enemy bullet (100u away -> wiped!) vs far enemy bullet (320u away -> spared!)
+    s.spawn_enemy_shot(pack.x + f(100), pack.y, Fixed::ZERO, f(100), f(5), ProjStyle::Star);
+    s.spawn_enemy_shot(pack.x + f(320), pack.y, Fixed::ZERO, f(100), f(5), ProjStyle::Star);
+    s.player.shield = Fixed::ZERO;
+    s.player.x = pack.x;
+    s.player.y = pack.y;
+    s.enemies[0].phase_invuln = Fixed::ZERO;
+    let hp_before = s.enemies[0].hp;
+    let posture_before = s.enemies[0].posture;
+    s.update_boss_arena(FIXED_DT);
+    assert_eq!(s.player.shield, s.player.max_shield);
+    assert_eq!(s.active.root_mode_timer, f(5));
+    assert_eq!(s.boss_arena.pay_raise_blast_flash, PAY_RAISE_BLAST_FLASH);
+    assert_eq!(s.boss_arena.pay_raise_blast_origin, (pack.x, pack.y));
+    assert!(
+        s.enemies[0].hp < hp_before,
+        "PayRaisePack golden counter-wave must chunk -6% HP on live Boss"
+    );
+    assert!(
+        s.enemies[0].posture >= posture_before + f(35),
+        "PayRaisePack golden counter-wave must slam +35 posture on live Boss"
+    );
+    assert_eq!(
+        s.projectiles.iter().filter(|p| !p.from_player).count(),
+        1,
+        "PayRaisePack counter-wave must wipe enemy bullets within 180u while sparing distant ones"
+    );
+}
+
+#[test]
+fn batch_3_bosses_have_zero_generic_spell_cards() {
+    use crate::data::MoveKind;
+    let expected: [(EnemyId, [MoveKind; 3]); 4] = [
+        (
+            EnemyId::Golem,
+            [
+                MoveKind::MagmaFissure,
+                MoveKind::MagmaFissure,
+                MoveKind::ShatterQuake,
+            ],
+        ),
+        (
+            EnemyId::MergeHell,
+            [
+                MoveKind::MirrorSlash,
+                MoveKind::MergeConflict,
+                MoveKind::ForcePush,
+            ],
+        ),
+        (
+            EnemyId::ProdOutage,
+            [
+                MoveKind::BlackoutSnipe,
+                MoveKind::BlackoutSnipe,
+                MoveKind::BlackoutSnipe,
+            ],
+        ),
+        (
+            EnemyId::Tyrant,
+            [
+                MoveKind::SwordRecall,
+                MoveKind::KpiVerdict,
+                MoveKind::SwordRecall,
+            ],
+        ),
+    ];
+    for (boss, moves) in expected {
+        for (phase, exp_mv) in moves.into_iter().enumerate() {
+            let card = encounter_card(BossRole::Standard, boss, phase as u8)
+                .unwrap_or_else(|| panic!("{boss:?} phase {phase} missing card"));
+            assert!(
+                !matches!(
+                    card.mv,
+                    MoveKind::SkyFall(_)
+                        | MoveKind::ExpandRings
+                        | MoveKind::MultiRing
+                        | MoveKind::LaserSweep(_)
+                        | MoveKind::BoxTrap(_)
+                        | MoveKind::CodeRain
+                        | MoveKind::SweepLine(_)
+                ),
+                "{boss:?} phase {phase} must not use generic move {:?}",
+                card.mv
+            );
+            assert_eq!(
+                card.mv, exp_mv,
+                "{boss:?} phase {phase} must use signature Batch 3 move {exp_mv:?}"
             );
         }
     }

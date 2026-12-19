@@ -1080,7 +1080,8 @@ fn boss_arena_ground_fx(
     arena_sigils::paint_kun_court_and_spotlights(p, cam, view, sim, clock_ms);
 
     // 1. Tyrant P2 / NasdaqBehemoth 4x3 KPI Judgment Checkerboard (single world-locked
-    //    0.6 texel/world pixel shader with diagonal caution trims, Bayer heat & molten flash).
+    //    0.6 texel/world pixel shader with unmistakable contrast: warning GOLD tiles
+    //    heating up across `warn_timer` vs blazing detonating CRIMSON tiles during `fire_flash`!).
     if sim.boss_arena.board.active {
         let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
         let rx0_f = f64::from(rx0.to_f32());
@@ -1089,10 +1090,23 @@ fn boss_arena_ground_fx(
         let rh_f = f64::from(rh.to_f32());
         let cell_w = (rw_f / 4.0).max(16.0);
         let cell_h = (rh_f / 3.0).max(16.0);
-        let parity = sim.boss_arena.board.parity;
-        let flash_t = (sim.boss_arena.board.fire_flash / Fixed::from_ratio(35, 100))
+        let warn_parity = sim.boss_arena.board.parity;
+        // In live combat `parity` flips right when `fire_flash` triggers, so the
+        // tiles that just detonated are `warn_parity ^ 1`; during rehearsal drills
+        // parity stays constant across the detonation flash.
+        let blast_parity = if sim.drill.is_some() {
+            warn_parity
+        } else {
+            warn_parity ^ 1
+        };
+        let warn_prog = (Fixed::ONE
+            - (sim.boss_arena.board.warn_timer / Fixed::from_ratio(11, 10)))
             .clamp(Fixed::ZERO, Fixed::ONE)
             .to_f32() as f64;
+        let flash_t = (sim.boss_arena.board.fire_flash / Fixed::from_ratio(3, 10))
+            .clamp(Fixed::ZERO, Fixed::ONE)
+            .to_f32() as f64;
+        let urgent_warn = warn_prog > 0.68;
         let scroll = ((clock_ms / 34) as i32) % 100_000;
         let tick = (clock_ms / 52) as i32;
         let y_f = Fixed::from_int(2);
@@ -1119,77 +1133,103 @@ fn boss_arena_ground_fx(
             let dx_edge = cx_l.min(cell_w - cx_l) * floor_shader::TEX_PER_WORLD;
             let dz_edge = cz_l.min(cell_h - cz_l) * floor_shader::TEX_PER_WORLD;
             let edge_t = dx_edge.min(dz_edge);
+            let cell_parity = (row + col) % 2;
 
-            if (row + col) % 2 != parity {
-                // Safe cell: crisp recessed mint-slate seam right inside shared border so
-                // safe squares stand out cleanly against blazing red tiles.
+            // A) Detonating CRIMSON molten eruption tile (`fire_flash > 0`).
+            if flash_t > 0.05 && cell_parity == blast_parity {
                 if edge_t < 1.2 {
-                    return [18, 42, 46, 135];
+                    return [32, 6, 12, 248];
+                }
+                if edge_t < 4.6 {
+                    if edge_t > 3.6 {
+                        return [52, 10, 18, 224];
+                    }
+                    return if flash_t > 0.45 {
+                        [255, 246, 198, 252]
+                    } else {
+                        [255, 68, 62, 248]
+                    };
+                }
+                let ember = (floor_shader::hash2(tx + tick, tz ^ tick) & 23) == 0;
+                if ember {
+                    return [255, 250, 212, 250];
+                }
+                let cut = (7.0 + flash_t * 10.0) as i32;
+                if cut > bayer + 4 {
+                    return [255, 134, 48, 216];
+                }
+                if cut > bayer {
+                    return [244, 46, 56, 194];
+                }
+                return [168, 20, 38, 148];
+            }
+
+            // B) Safe tile: crisp recessed cool-slate seam so safe squares stand out cleanly.
+            if cell_parity != warn_parity {
+                if edge_t < 1.2 {
+                    return [22, 52, 62, 142];
                 }
                 return [0, 0, 0, 0];
             }
 
-            // Active danger cell: dark iron outline + scrolling industrial caution border!
+            // C) Active WARNING GOLD tile (intensifying from luminous gold -> fiery amber-crimson
+            //    during the final ~0.35s right before detonation!).
             if edge_t < 1.1 {
-                return [20, 9, 18, 240];
+                return [28, 16, 10, 240];
             }
             if edge_t < 4.4 {
                 if edge_t > 3.5 {
-                    return [32, 13, 24, 212];
+                    return [42, 24, 12, 212];
                 }
                 let phase = (tx + tz - scroll / 2).rem_euclid(10);
                 if phase < 5 {
-                    if flash_t > 0.15 {
-                        return [255, 248, 196, 250];
+                    if urgent_warn {
+                        return if phase <= 1 {
+                            [255, 246, 178, 248]
+                        } else {
+                            [255, 126, 48, 240]
+                        };
                     }
                     return if phase <= 1 {
-                        [255, 198, 92, 240]
+                        [255, 244, 162, 244]
                     } else {
-                        [242, 66, 62, 232]
+                        [248, 194, 52, 236]
                     };
                 }
-                return [38, 17, 28, 224];
+                return [44, 24, 14, 224];
             }
 
-            // Corner industrial bolts inside each active cell.
+            // Corner golden executive bolts inside each warning cell.
             if dx_edge < 7.5 && dz_edge < 7.5 {
                 let d_b = ((dx_edge - 6.0).abs()).max((dz_edge - 6.0).abs());
                 if d_b < 1.3 {
-                    return if flash_t > 0.15 {
-                        [255, 252, 216, 250]
+                    return if urgent_warn {
+                        [255, 250, 204, 250]
                     } else {
-                        [255, 168, 72, 235]
+                        [255, 222, 86, 240]
                     };
                 }
             }
 
-            // Molten flash eruption when the checkerboard detonates (`fire_flash > 0`).
-            if flash_t > 0.05 {
-                let ember = (floor_shader::hash2(tx + tick, tz ^ tick) & 31) == 0;
-                if ember {
-                    return [255, 250, 214, 248];
-                }
-                let cut = (6.0 + flash_t * 11.0) as i32;
-                if cut > bayer + 4 {
-                    return [255, 152, 54, 206];
-                }
-                if cut > bayer {
-                    return [244, 62, 58, 176];
-                }
-                return [156, 24, 42, 128];
-            }
-
-            // Subtle diagonal warning scanline + Bayer crimson floor wash (lets concrete slabs read!).
+            // Subtle diagonal golden warning scanlines + Bayer gold fill intensifying with `warn_prog`.
             let diag = (tx + tz - scroll / 3).rem_euclid(16) < 2;
             if diag && bayer < 10 {
-                return [238, 78, 66, 108];
+                return if urgent_warn {
+                    [255, 134, 54, 132]
+                } else {
+                    [255, 214, 72, 118]
+                };
             }
-            let near_border = (1.0 - (edge_t / 18.0).clamp(0.0, 1.0)) * 5.0;
-            let cut = (3.5 + near_border) as i32;
+            let near_border = (1.0 - (edge_t / 18.0).clamp(0.0, 1.0)) * 4.5;
+            let cut = (2.8 + warn_prog * 4.8 + near_border) as i32;
             if cut > bayer {
-                [188, 28, 48, 96]
+                if urgent_warn {
+                    [236, 118, 42, 118]
+                } else {
+                    [224, 174, 42, 98]
+                }
             } else {
-                [84, 14, 30, 44]
+                [108, 72, 18, 42]
             }
         });
     }
@@ -1306,21 +1346,38 @@ fn boss_arena_ground_fx(
                 );
             }
             BossNodeKind::StonePillar => {
-                arena_sigils::paint_zone_pad(
-                    p,
-                    cam,
-                    view,
-                    sim,
-                    node.x,
-                    node.y,
-                    node.radius * Fixed::from_ratio(115, 100),
-                    [118, 224, 255],
-                    [58, 138, 194],
-                    [14, 22, 34],
-                    None,
-                    false,
-                    clock_ms,
-                );
+                if sim.boss_arena.pillar_shatter_warn > Fixed::ZERO {
+                    let prog = (Fixed::ONE
+                        - (sim.boss_arena.pillar_shatter_warn / crate::sim::PILLAR_SHATTER_WARN))
+                        .clamp(Fixed::ZERO, Fixed::ONE);
+                    arena_sigils::paint_pillar_shatter_pad(
+                        p,
+                        cam,
+                        view,
+                        sim,
+                        node.x,
+                        node.y,
+                        node.radius,
+                        prog,
+                        clock_ms,
+                    );
+                } else {
+                    arena_sigils::paint_zone_pad(
+                        p,
+                        cam,
+                        view,
+                        sim,
+                        node.x,
+                        node.y,
+                        node.radius * Fixed::from_ratio(115, 100),
+                        [118, 224, 255],
+                        [58, 138, 194],
+                        [14, 22, 34],
+                        None,
+                        false,
+                        clock_ms,
+                    );
+                }
             }
             BossNodeKind::CryoCooler => {
                 arena_sigils::paint_zone_pad(
@@ -1571,6 +1628,85 @@ fn boss_arena_ground_fx(
         );
     }
 
+    // 4e. MergeHell P1 holographic mirror-phantom floor footprint (`merge_mirror_flash > 0`).
+    if sim.boss_arena.merge_mirror_flash > Fixed::ZERO {
+        let (mx, my) = sim.boss_arena.merge_mirror_pos;
+        if sim.tower.live_at(mx, my) {
+            let t = (sim.boss_arena.merge_mirror_flash / Fixed::from_ratio(11, 20))
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            let prog = Fixed::ONE - t;
+            arena_sigils::paint_shock_band(
+                p,
+                cam,
+                view,
+                sim,
+                mx,
+                my,
+                Fixed::from_int(28) + prog * Fixed::from_int(44),
+                Color::rgb(68, 226, 255),
+                t * Fixed::from_ratio(85, 100),
+            );
+        }
+    }
+
+    // 4f. MergeHell P2/P3 downed-twin circular filling revival gauge floor ring (`merge_revival_link()`).
+    if let Some((_, (dx, dy), progress)) = sim.merge_revival_link()
+        && sim.tower.live_at(dx, dy)
+    {
+        arena_sigils::paint_merge_revival_ring_ground(p, cam, view, sim, dx, dy, progress, clock_ms);
+    }
+
+    // 4g. Tyrant floor-planted Judgment Greatsword cracked concrete impact sockets & halos.
+    for sw in &sim.boss_arena.planted_swords {
+        if !sw.active || !sim.tower.live_at(sw.x, sw.y) {
+            continue;
+        }
+        let warning = sw.timer <= crate::sim::PLANTED_SWORD_WARN;
+        let warn_prog = if warning {
+            (Fixed::ONE - (sw.timer / crate::sim::PLANTED_SWORD_WARN))
+                .clamp(Fixed::ZERO, Fixed::ONE)
+        } else {
+            Fixed::ZERO
+        };
+        arena_sigils::paint_planted_sword_socket(
+            p, cam, view, sim, sw.x, sw.y, warning, warn_prog, clock_ms,
+        );
+    }
+
+    // 4h. Tyrant P3 Golden PayRaisePack expanding executive counter-shockwave (`0 -> 180u`)!
+    if sim.boss_arena.pay_raise_blast_flash > Fixed::ZERO {
+        let t = (sim.boss_arena.pay_raise_blast_flash / crate::sim::PAY_RAISE_BLAST_FLASH)
+            .clamp(Fixed::ZERO, Fixed::ONE);
+        let prog = Fixed::ONE - t;
+        let (ox, oy) = sim.boss_arena.pay_raise_blast_origin;
+        if sim.tower.live_at(ox, oy) {
+            let wave_r =
+                (crate::sim::PAY_RAISE_BLAST_RADIUS * prog).max(Fixed::from_int(22));
+            arena_sigils::paint_shock_band(
+                p,
+                cam,
+                view,
+                sim,
+                ox,
+                oy,
+                wave_r,
+                Color::rgb(255, 222, 74),
+                t,
+            );
+            arena_sigils::paint_shock_band(
+                p,
+                cam,
+                view,
+                sim,
+                ox,
+                oy,
+                (wave_r * Fixed::from_ratio(72, 100)).max(Fixed::from_int(16)),
+                Color::rgb(255, 250, 198),
+                t * Fixed::from_ratio(82, 100),
+            );
+        }
+    }
+
     // 5. Hand-crafted pixel-art Boss Charge crimson hazard runway, active Dash
     //    scorched skid wake, and Boss Blink spatial rift reality tear.
     mobility::paint_ground(p, cam, view, sim, clock_ms);
@@ -1715,7 +1851,99 @@ fn boss_arena_airborne_fx(
             BossNodeKind::CoolZone => {
                 arena_sigils::paint_cool_zone_airborne(p, cam, view, sim, node, clock_ms);
             }
-            BossNodeKind::PayRaisePack | BossNodeKind::StonePillar => {}
+            BossNodeKind::PayRaisePack => {}
+            BossNodeKind::StonePillar => {
+                // Golem pre-shatter warning (`pillar_shatter_warn > 0`):
+                // intensifying jagged glowing crimson-amber magma fissures, rapid seismic tremor,
+                // and popping incandescent lava sparks across every active StonePillar!
+                if sim.boss_arena.pillar_shatter_warn > Fixed::ZERO {
+                    let prog = (Fixed::ONE
+                        - (sim.boss_arena.pillar_shatter_warn / crate::sim::PILLAR_SHATTER_WARN))
+                        .clamp(Fixed::ZERO, Fixed::ONE);
+                    let tick = ((clock_ms / 24) as i32)
+                        .wrapping_add(node.x.to_int().wrapping_mul(3));
+                    let j_px = (1 + (prog * Fixed::from_int(3)).to_int()).clamp(1, 4);
+                    let jx = Fixed::from_int(if (tick & 1) == 0 { j_px } else { -j_px });
+                    let jy = Fixed::from_int(if (tick & 2) == 0 { j_px / 2 } else { -(j_px / 2) });
+                    let strobe = ((clock_ms / if prog > Fixed::from_ratio(65, 100) { 45 } else { 95 }) & 1) == 0;
+                    if let (Some(bot), Some(low), Some(hi), Some(top)) = (
+                        project(cam, view, [fixed(node.x), Fixed::from_int(6), fixed(node.y)]),
+                        project(cam, view, [fixed(node.x), Fixed::from_int(17), fixed(node.y)]),
+                        project(cam, view, [fixed(node.x), Fixed::from_int(29), fixed(node.y)]),
+                        project(cam, view, [fixed(node.x), Fixed::from_int(41), fixed(node.y)]),
+                    ) {
+                        let ink = Color::rgba(26, 6, 10, 240);
+                        let lava = if prog > Fixed::from_ratio(65, 100) && strobe {
+                            Color::rgba(255, 224, 96, 250)
+                        } else {
+                            Color::rgba(255, 92, 38, 244)
+                        };
+                        let core = Color::rgba(255, 248, 198, (150 + (prog * Fixed::from_int(102)).to_int()).clamp(140, 252) as u8);
+                        let crack_w = Fixed::from_int(if prog > Fixed::from_ratio(55, 100) { 3 } else { 2 });
+
+                        // Primary jagged magma fault climbing the column face!
+                        let p0 = Point::new(bot.x - Fixed::from_int(5) + jx, bot.y + jy);
+                        let p1 = Point::new(low.x + Fixed::from_int(5) + jx, low.y + jy);
+                        let p2 = Point::new(hi.x - Fixed::from_int(6) + jx, hi.y + jy);
+                        let p3 = Point::new(top.x + Fixed::from_int(4) + jx, top.y + jy);
+                        for &(s0, s1) in &[(p0, p1), (p1, p2), (p2, p3)] {
+                            p.line(s0, s1, ink, crack_w + Fixed::from_int(3));
+                            p.line(s0, s1, lava, crack_w);
+                            p.line(s0, s1, core, Fixed::ONE);
+                        }
+                        // Two secondary branching fissure fractures splitting out the sides!
+                        let b1 = Point::new(low.x - Fixed::from_int(10) + jx, low.y - Fixed::from_int(3) + jy);
+                        let b2 = Point::new(hi.x + Fixed::from_int(10) + jx, hi.y + Fixed::from_int(4) + jy);
+                        for &(s0, s1) in &[(p1, b1), (p2, b2)] {
+                            p.line(s0, s1, ink, Fixed::from_int(4));
+                            p.line(s0, s1, lava, Fixed::from_int(2));
+                            if prog > Fixed::from_ratio(45, 100) {
+                                p.line(s0, s1, core, Fixed::ONE);
+                            }
+                        }
+                        // Escalating waist magma eruption pulse ring & flying glowing slag sparks!
+                        let waist = Point::new(
+                            (low.x + hi.x) * Fixed::HALF + jx,
+                            (low.y + hi.y) * Fixed::HALF + jy,
+                        );
+                        let aura_r = Fixed::from_int(10) + prog * Fixed::from_int(16);
+                        p.soft_ring(
+                            waist,
+                            aura_r,
+                            Color::rgba(255, 78, 42, (125 + (prog * Fixed::from_int(115)).to_int()).clamp(110, 240) as u8),
+                            Fixed::from_int(2),
+                        );
+                        let sparks = 4 + (prog * Fixed::from_int(4)).to_int();
+                        let st = (clock_ms / 26) as i32;
+                        for k in 0..sparks {
+                            let life = (st + k * 5 + node.x.to_int()) % 12;
+                            let ang = Fixed::from_int((k * (360 / sparks.max(1)) + st * 9) % 360);
+                            let dist_s = Fixed::from_int(6 + life * 2);
+                            let sx = (waist.x + Fixed::cos_deg(ang) * dist_s).to_int() & !1;
+                            let sy = (waist.y + Fixed::sin_deg(ang) * dist_s - Fixed::from_int(life))
+                                .to_int()
+                                & !1;
+                            let scol = if life < 4 {
+                                Color::rgba(255, 250, 198, 250)
+                            } else if life < 8 {
+                                Color::rgba(255, 142, 42, 232)
+                            } else {
+                                Color::rgba(232, 48, 48, 165)
+                            };
+                            p.fill(
+                                Rect::new(
+                                    Fixed::from_int(sx),
+                                    Fixed::from_int(sy),
+                                    Fixed::from_int(if life < 5 { 4 } else { 2 }),
+                                    Fixed::from_int(2),
+                                ),
+                                scol,
+                                Fixed::ZERO,
+                            );
+                        }
+                    }
+                }
+            }
             BossNodeKind::AlarmNode => {
                 let sz = draw_node_sprite(p, c, r, FX_NODE_ALARM);
                 draw_hp_bar(
@@ -2270,15 +2498,22 @@ fn boss_arena_airborne_fx(
 
     // 2. Golem / Deadline / LegacyMonolith rotating laser beam (shadow cones already on ground).
     //    Uses `sim.laser_clip()` so the beam physically stops right on any ApprovalZone shield dome
-    //    rim and erupts in crackling emerald-white deflection sparks!
+    //    rim and erupts in crackling emerald-white deflection sparks, and renders Golem's 360° beam
+    //    as a thick incandescent molten magma-amber beam with fiery slag sparks off StonePillars!
     if sim.boss_arena.laser.active {
         let l = sim.boss_arena.laser;
         let (len, impact_xy) = sim.laser_clip();
         let ex = l.origin_x + Fixed::cos_rad(l.angle) * len;
         let ey = l.origin_y + Fixed::sin_rad(l.angle) * len;
-        let is_monolith = sim
-            .sweep_caster()
-            .is_some_and(|e| e.boss_role == BossRole::LegacyMonolith);
+        let caster = sim.sweep_caster();
+        let is_monolith = caster.is_some_and(|e| e.boss_role == BossRole::LegacyMonolith);
+        let is_golem = caster.is_some_and(|e| {
+            e.boss_role == BossRole::Standard && e.kind == crate::data::EnemyId::Golem
+        });
+        let hit_pillar = impact_xy.is_none()
+            && sim.laser_cover().any(|(px, py, pr)| {
+                crate::sim::dist(ex, ey, px, py) <= pr + Fixed::from_int(18)
+            });
         if let (Some(a), Some(b)) = (
             project(
                 cam,
@@ -2288,23 +2523,36 @@ fn boss_arena_airborne_fx(
             project(cam, view, [fixed(ex), fixed(16.0), fixed(ey)]),
         ) {
             if l.charge_timer > Fixed::ZERO {
-                let (dark_col, col, core_col, cyan_spark) = if is_monolith {
+                let (dark_col, col, core_col, cyan_spark, w_out, w_mid) = if is_monolith {
                     (
                         Color::rgba(10, 30, 22, 210),
                         Color::rgba(58, 246, 162, 228),
                         Color::rgba(228, 255, 244, 242),
                         true,
+                        8,
+                        4,
+                    )
+                } else if is_golem {
+                    (
+                        Color::rgba(36, 12, 8, 224),
+                        Color::rgba(255, 146, 36, 236),
+                        Color::rgba(255, 248, 186, 248),
+                        false,
+                        10,
+                        6,
                     )
                 } else {
                     (
                         Color::rgba(32, 10, 18, 210),
-                        Color::rgba(255, 118, 72, 226),
-                        Color::rgba(255, 244, 194, 242),
+                        Color::rgba(255, 68, 86, 228),
+                        Color::rgba(255, 234, 232, 242),
                         false,
+                        8,
+                        4,
                     )
                 };
-                p.line(a, b, dark_col, Fixed::from_int(8));
-                p.line(a, b, col, Fixed::from_int(4));
+                p.line(a, b, dark_col, Fixed::from_int(w_out));
+                p.line(a, b, col, Fixed::from_int(w_mid));
                 p.line(a, b, core_col, Fixed::from_int(2));
                 // Marching targeting ticks + crackling pixel flare at charging muzzle!
                 let phase = ((clock_ms / 40) % 10) as i32;
@@ -2334,7 +2582,7 @@ fn boss_arena_airborne_fx(
                     );
                 }
                 let flare_f = ((clock_ms / 34) as usize) % crate::materials::FX_IMPACT_FRAMES;
-                let sz = 24i32;
+                let sz = if is_golem { 28i32 } else { 24i32 };
                 let sx = (a.x.to_int() & !1) - sz / 2;
                 let sy = (a.y.to_int() & !1) - sz / 2;
                 crate::materials::with_impact_fx(cyan_spark, flare_f, |tex| {
@@ -2350,36 +2598,56 @@ fn boss_arena_airborne_fx(
                     );
                 });
             } else {
-                let (outer_col, mid_col, core_col, cyan_spark) = if is_monolith {
+                let (outer_col, mid_col, core_col, cyan_spark, w_out, w_mid, w_core) = if is_monolith
+                {
                     (
                         Color::rgba(28, 224, 138, 120),
                         Color::rgba(52, 248, 168, 225),
                         Color::rgba(232, 255, 244, 252),
                         true,
+                        18,
+                        10,
+                        4,
+                    )
+                } else if is_golem {
+                    // Thick incandescent molten magma-amber Core Meltdown beam!
+                    (
+                        Color::rgba(255, 76, 18, 138),
+                        Color::rgba(255, 168, 38, 238),
+                        Color::rgba(255, 250, 198, 254),
+                        false,
+                        24,
+                        14,
+                        6,
                     )
                 } else {
+                    // Crisp crimson clock-hand laser (TheDeadline).
                     (
-                        Color::rgba(255, 58, 76, 125),
-                        Color::rgba(255, 118, 62, 228),
-                        Color::rgba(255, 248, 226, 252),
+                        Color::rgba(255, 42, 68, 120),
+                        Color::rgba(255, 78, 92, 228),
+                        Color::rgba(255, 238, 236, 252),
                         false,
+                        16,
+                        9,
+                        3,
                     )
                 };
-                p.line(a, b, outer_col, Fixed::from_int(18));
-                p.line(a, b, mid_col, Fixed::from_int(10));
-                p.line(a, b, core_col, Fixed::from_int(4));
-                // Animated travelling plasma energy pulses racing down the beam!
+                p.line(a, b, outer_col, Fixed::from_int(w_out));
+                p.line(a, b, mid_col, Fixed::from_int(w_mid));
+                p.line(a, b, core_col, Fixed::from_int(w_core));
+                // Animated travelling plasma / molten magma pulses racing down the beam!
                 let phase = ((clock_ms / 35) % 10) as i32;
+                let bead_sz = if is_golem { 10i32 } else { 8i32 };
                 for k in 0..4i32 {
                     let frac = Fixed::from_ratio(((k * 25 + phase * 3) % 92) + 4, 100);
                     let px = (a.x + (b.x - a.x) * frac).to_int() & !1;
                     let py = (a.y + (b.y - a.y) * frac).to_int() & !1;
                     p.fill(
                         Rect::new(
-                            Fixed::from_int(px - 4),
-                            Fixed::from_int(py - 4),
-                            Fixed::from_int(8),
-                            Fixed::from_int(8),
+                            Fixed::from_int(px - bead_sz / 2),
+                            Fixed::from_int(py - bead_sz / 2),
+                            Fixed::from_int(bead_sz),
+                            Fixed::from_int(bead_sz),
                         ),
                         core_col,
                         Fixed::ZERO,
@@ -2388,7 +2656,8 @@ fn boss_arena_airborne_fx(
                 // Blazing animated 8-frame pixel impact flare at muzzle & target!
                 let flare_f = ((clock_ms / 32) as usize) % crate::materials::FX_IMPACT_FRAMES;
                 let end_cyan = cyan_spark || impact_xy.is_some();
-                for &(pt, sz, is_c) in &[(a, 24i32, cyan_spark), (b, 34i32, end_cyan)] {
+                let end_sz = if is_golem && hit_pillar { 42i32 } else { 34i32 };
+                for &(pt, sz, is_c) in &[(a, if is_golem { 28i32 } else { 24i32 }, cyan_spark), (b, end_sz, end_cyan)] {
                     let sx = (pt.x.to_int() & !1) - sz / 2;
                     let sy = (pt.y.to_int() & !1) - sz / 2;
                     crate::materials::with_impact_fx(is_c, flare_f, |tex| {
@@ -2402,6 +2671,46 @@ fn boss_arena_airborne_fx(
                             tex,
                         );
                     });
+                }
+                // Molten slag ember spray bouncing off a StonePillar blocking Golem's magma beam!
+                if is_golem && hit_pillar {
+                    let beam_dir = norm([b.x - a.x, b.y - a.y]);
+                    let tang = [-beam_dir[1], beam_dir[0]];
+                    p.disc(b, Fixed::from_int(14), Color::rgba(255, 132, 34, 148));
+                    p.disc(b, Fixed::from_int(7), Color::rgba(255, 250, 198, 248));
+                    let tick = (clock_ms / 22) as i32;
+                    for k in 0..10i32 {
+                        let life = (tick + k * 4) % 10;
+                        let side = if (k & 1) == 0 { Fixed::ONE } else { -Fixed::ONE };
+                        let spread = Fixed::from_int(6 + life * 4 + (k % 3) * 3);
+                        let bounce = Fixed::from_int(4 + life * 3);
+                        let lift = Fixed::from_int(life * 2 - (life * life) / 6);
+                        let sx = ((b.x - beam_dir[0] * bounce + tang[0] * side * spread).to_int()
+                            & !1)
+                            - 1;
+                        let sy = ((b.y - beam_dir[1] * bounce + tang[1] * side * spread - lift)
+                            .to_int()
+                            & !1)
+                            - 1;
+                        let scol = if life < 3 {
+                            Color::rgba(255, 252, 206, 252)
+                        } else if life < 6 {
+                            Color::rgba(255, 182, 48, 240)
+                        } else {
+                            Color::rgba(244, 72, 28, 175)
+                        };
+                        let ssz = if life < 4 { 4 } else { 2 };
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(sx),
+                                Fixed::from_int(sy),
+                                Fixed::from_int(ssz),
+                                Fixed::from_int(ssz),
+                            ),
+                            scol,
+                            Fixed::ZERO,
+                        );
+                    }
                 }
             }
 
@@ -2983,6 +3292,18 @@ fn boss_arena_airborne_fx(
     // 2h. TheBurnout CryoCooler shatter diamond ice shards & freezing cryo cloud nova!
     paint_cryo_shatter_airborne(p, cam, view, sim, clock_ms);
 
+    // 2i. MergeHell P1 translucent cyan-blue phantom mirror silhouette + scissor arcs + symmetry line!
+    paint_merge_mirror_phantom_airborne(p, cam, view, sim, clock_ms);
+
+    // 2j. MergeHell P2/P3 downed-twin rebase revival channel beam + circular 0..360° gauge ring!
+    paint_merge_revival_airborne(p, cam, view, sim, clock_ms);
+
+    // 2k. Tyrant floor-planted Judgment Greatswords (hilt-up pixel blade + crimson-gold recall sightline)!
+    paint_planted_swords_airborne(p, cam, view, sim, clock_ms);
+
+    // 2l. Tyrant P3 Golden PayRaisePack executive shockwave halo & fluttering golden sparkles!
+    paint_pay_raise_blast_airborne(p, cam, view, sim, clock_ms);
+
     // 4. Elevated Boss FX (entrance rubble, 404 chromatic scanlines, Mechanic-Shell
     //    orbiting armor pips, BSOD stagger lightning, and 3D weakpoint antenna).
     //    (Floor-plane Boss role rings now live strictly BELOW actors in `boss_arena_ground_fx`.)
@@ -3401,9 +3722,13 @@ fn boss_arena_airborne_fx(
     // 4b. Airborne Boss Charge embers / sonic plow & Blink glitch dissolve / vertical tear.
     mobility::paint_airborne(p, cam, view, sim, clock_ms);
 
-    // 5. Bayer 4×4 radial ProdOutage Blackout + 3D-anchored ServerRack fire/smoke/arc VFX.
+    // 5. Bayer 4×4 radial ProdOutage Blackout + 3D-anchored ServerRack fire/smoke/arc VFX
+    //    + glowing crimson stalker eyes, emerald rack-repair power surge, & fluorescent lights-on flashbang!
     arena_sigils::paint_blackout_overlay(p, cam, view, sim, clock_ms);
     arena_sigils::paint_server_rack_vfx(p, cam, view, sim, clock_ms);
+    paint_prod_outage_stalker_eyes(p, cam, view, sim, clock_ms);
+    paint_rack_repaired_surge_airborne(p, cam, view, sim, clock_ms);
+    paint_lights_on_flashbang(p, cam, view, sim, clock_ms);
 }
 
 /// MilkFrogKing cheek-inflate vacuum wind vortex: 12 inward-rushing golden-white wind streaks
@@ -3823,6 +4148,1106 @@ fn paint_cryo_shatter_airborne(
                 a,
             );
         });
+    }
+}
+
+/// MergeHell P1/P3 mirror-slash phantom (`merge_mirror_flash > 0`, `merge_mirror_pos`):
+/// translucent cyan-blue holographic phantom silhouette at `merge_mirror_pos`, twin diagonal
+/// scissor-slash arcs, and a thin flickering red-cyan symmetry line across the player!
+fn paint_merge_mirror_phantom_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    if sim.boss_arena.merge_mirror_flash <= Fixed::ZERO {
+        return;
+    }
+    let (mx, my) = sim.boss_arena.merge_mirror_pos;
+    if !sim.tower.live_at(mx, my) {
+        return;
+    }
+    let t = (sim.boss_arena.merge_mirror_flash / Fixed::from_ratio(11, 20))
+        .clamp(Fixed::ZERO, Fixed::ONE);
+    let prog = Fixed::ONE - t;
+    let flicker = ((clock_ms / 28) & 1) == 0;
+    let base_a = (t * Fixed::from_int(232)).to_int().clamp(24, 232) as u8;
+
+    // 1. Thin flickering red-cyan symmetry line connecting MergeHell -> Player -> Mirror Phantom!
+    if sim.player.alive
+        && let (Some(pp), Some(mp)) = (
+            project(
+                cam,
+                view,
+                [fixed(sim.player.x), Fixed::from_int(15), fixed(sim.player.y)],
+            ),
+            project(cam, view, [fixed(mx), Fixed::from_int(15), fixed(my)]),
+        )
+    {
+        let sym_a = if flicker {
+            (u16::from(base_a) * 82 / 100) as u8
+        } else {
+            (u16::from(base_a) * 46 / 100) as u8
+        };
+        // Cyan reflection half: Player -> Mirror Phantom
+        p.line(pp, mp, Color::rgba(64, 224, 255, sym_a / 2), Fixed::from_int(4));
+        p.line(pp, mp, Color::rgba(148, 248, 255, sym_a), Fixed::ONE);
+
+        // Crimson original half: MergeHell -> Player
+        if let Some(boss) = sim.enemies.iter().find(|e| {
+            e.alive
+                && e.boss_role == crate::sim::BossRole::Standard
+                && e.kind == crate::data::EnemyId::MergeHell
+        }) && let Some(bp) =
+            project(cam, view, [fixed(boss.x), Fixed::from_int(15), fixed(boss.y)])
+        {
+            p.line(bp, pp, Color::rgba(255, 62, 86, sym_a / 2), Fixed::from_int(4));
+            p.line(bp, pp, Color::rgba(255, 168, 178, sym_a), Fixed::ONE);
+        }
+
+        // Crisp perpendicular holographic mirror-plane axis tick centered right on the player!
+        let axis_dir = norm([mp.x - pp.x, mp.y - pp.y]);
+        let perp = [-axis_dir[1], axis_dir[0]];
+        let half_axis = Fixed::from_int(22);
+        let a0 = Point::new(pp.x - perp[0] * half_axis, pp.y - perp[1] * half_axis);
+        let a1 = Point::new(pp.x + perp[0] * half_axis, pp.y + perp[1] * half_axis);
+        p.line(a0, a1, Color::rgba(255, 76, 108, sym_a / 2), Fixed::from_int(3));
+        p.line(a0, a1, Color::rgba(132, 246, 255, sym_a), Fixed::ONE);
+    }
+
+    // 2. Translucent cyan-blue holographic phantom silhouette at `merge_mirror_pos`!
+    let base_w = [fixed(mx), Fixed::from_int(4), fixed(my)];
+    if p.occluded(base_w) {
+        return;
+    }
+    let Some(mid) = project(cam, view, [fixed(mx), Fixed::from_int(18), fixed(my)]) else {
+        return;
+    };
+    if !on_screen(view, mid) {
+        return;
+    }
+    let r = radius_px(cam, view, base_w, Fixed::from_int(26))
+        .clamp(Fixed::from_int(16), Fixed::from_int(44));
+    let cx = (mid.x.to_int() & !1) + if flicker { 2 } else { -2 };
+    let cy = mid.y.to_int() & !1;
+    let body_w = ((r.to_int() * 115 / 100) & !1).clamp(18, 44);
+    let body_h = ((r.to_int() * 140 / 100) & !1).clamp(24, 54);
+    let holo_outer = Color::rgba(46, 176, 255, (u16::from(base_a) * 38 / 100) as u8);
+    let holo_body = Color::rgba(72, 224, 255, (u16::from(base_a) * 62 / 100) as u8);
+    let holo_hi = Color::rgba(218, 252, 255, (u16::from(base_a) * 90 / 100) as u8);
+
+    // Outer translucent holographic aura & cloaked torso silhouette.
+    p.fill(
+        Rect::new(
+            Fixed::from_int(cx - body_w / 2 - 4),
+            Fixed::from_int(cy - body_h / 2 - 2),
+            Fixed::from_int(body_w + 8),
+            Fixed::from_int(body_h + 4),
+        ),
+        holo_outer,
+        Fixed::ZERO,
+    );
+    // Broad holographic shoulders + tapered lower phantom cloak.
+    p.fill(
+        Rect::new(
+            Fixed::from_int(cx - body_w / 2),
+            Fixed::from_int(cy - body_h / 3),
+            Fixed::from_int(body_w),
+            Fixed::from_int((body_h * 55 / 100) & !1),
+        ),
+        holo_body,
+        Fixed::ZERO,
+    );
+    let head_w = ((body_w * 58 / 100) & !1).max(12);
+    let head_h = ((body_h * 34 / 100) & !1).max(10);
+    p.fill(
+        Rect::new(
+            Fixed::from_int(cx - head_w / 2),
+            Fixed::from_int(cy - body_h / 2 - head_h / 3),
+            Fixed::from_int(head_w),
+            Fixed::from_int(head_h),
+        ),
+        holo_body,
+        Fixed::ZERO,
+    );
+    //Twin holographic horns / git-branch antennae atop silhouette.
+    for side in [-1i32, 1] {
+        p.fill(
+            Rect::new(
+                Fixed::from_int(cx + side * (head_w / 2) - 2),
+                Fixed::from_int(cy - body_h / 2 - head_h / 3 - 6),
+                Fixed::from_int(4),
+                Fixed::from_int(8),
+            ),
+            holo_hi,
+            Fixed::ZERO,
+        );
+    }
+    // Glowing electric-cyan holographic eyes.
+    let eye_y = cy - body_h / 2 + 2;
+    for side in [-4i32, 2i32] {
+        p.fill(
+            Rect::new(
+                Fixed::from_int(cx + side),
+                Fixed::from_int(eye_y),
+                Fixed::from_int(4),
+                Fixed::from_int(2),
+            ),
+            holo_hi,
+            Fixed::ZERO,
+        );
+    }
+    // Horizontal holographic glitch scanlines slicing across the phantom body.
+    let tick = (clock_ms / 40) as i32;
+    for band in 0..4i32 {
+        let shift = ((((tick + band * 5) % 9) - 4) * 2) & !1;
+        let by = cy - body_h / 2 + band * ((body_h / 4).max(6));
+        let bw = ((body_w + 6) & !1).max(16);
+        p.fill(
+            Rect::new(
+                Fixed::from_int(cx - bw / 2 + shift),
+                Fixed::from_int(by),
+                Fixed::from_int(bw),
+                Fixed::from_int(2),
+            ),
+            if (band & 1) == 0 {
+                holo_hi
+            } else {
+                Color::rgba(255, 86, 128, (u16::from(base_a) * 58 / 100) as u8)
+            },
+            Fixed::ZERO,
+        );
+    }
+
+    // 3. Twin diagonal scissor-slash crescent arcs slicing through the mirror phantom!
+    let slash_r = r * (Fixed::from_ratio(95, 100) + prog * Fixed::from_ratio(115, 100));
+    let arc_a = (t * Fixed::from_int(248)).to_int().clamp(28, 248) as u8;
+    for &(dir_x, dir_y, bow_sign, accent_col) in &[
+        (
+            Fixed::from_ratio(72, 100),
+            Fixed::from_ratio(70, 100),
+            Fixed::ONE,
+            Color::rgba(72, 232, 255, arc_a),
+        ),
+        (
+            Fixed::from_ratio(72, 100),
+            -Fixed::from_ratio(70, 100),
+            -Fixed::ONE,
+            Color::rgba(255, 76, 112, (u16::from(arc_a) * 85 / 100) as u8),
+        ),
+    ] {
+        let perp_x = -dir_y;
+        let perp_y = dir_x;
+        let mut prev: Option<Point> = None;
+        for step in -4i32..=4 {
+            let u = Fixed::from_ratio(step, 4); // -1..1
+            let bend = (Fixed::ONE - u * u) * slash_r * Fixed::from_ratio(34, 100) * bow_sign;
+            let pt = Point::new(
+                mid.x + dir_x * slash_r * u + perp_x * bend,
+                mid.y + dir_y * slash_r * u + perp_y * bend,
+            );
+            if let Some(p0) = prev {
+                p.line(
+                    p0,
+                    pt,
+                    Color::rgba(accent_col.r, accent_col.g, accent_col.b, arc_a / 2),
+                    Fixed::from_int(8),
+                );
+                p.line(p0, pt, accent_col, Fixed::from_int(4));
+                p.line(p0, pt, Color::rgba(244, 254, 255, arc_a), Fixed::from_int(2));
+            }
+            prev = Some(pt);
+        }
+    }
+}
+
+/// MergeHell P2/P3 downed-twin rebase revival beam (`sim.merge_revival_link()`):
+/// vivid pulsing red-cyan revival channel beam racing from surviving twin -> downed twin
+/// with travelling directional energy chevrons + crisp circular `0 -> 360°` revival gauge ring!
+fn paint_merge_revival_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    let Some(((sx, sy), (dx, dy), progress)) = sim.merge_revival_link() else {
+        return;
+    };
+    if !sim.tower.live_at(sx, sy) || !sim.tower.live_at(dx, dy) {
+        return;
+    }
+    let urgent = progress > Fixed::from_ratio(68, 100);
+    let strobe = ((clock_ms / if urgent { 48 } else { 110 }) & 1) == 0;
+
+    // 1. Vivid pulsing red-cyan revival channel beam racing from survivor `(sx, sy)` -> downed `(dx, dy)`!
+    if let (Some(a), Some(b)) = (
+        project(cam, view, [fixed(sx), Fixed::from_int(22), fixed(sy)]),
+        project(cam, view, [fixed(dx), Fixed::from_int(20), fixed(dy)]),
+    ) {
+        let pulse_w = if urgent && strobe { 14 } else { 10 };
+        p.line(a, b, Color::rgba(255, 58, 92, 118), Fixed::from_int(pulse_w));
+        p.line(
+            Point::new(a.x, a.y + Fixed::from_int(2)),
+            Point::new(b.x, b.y + Fixed::from_int(2)),
+            Color::rgba(62, 224, 255, 132),
+            Fixed::from_int(pulse_w - 2),
+        );
+        energy_tether(
+            p,
+            a,
+            b,
+            Color::rgba(255, 68, 98, 210),
+            Color::rgba(255, 240, 236, 248),
+            clock_ms,
+            71,
+        );
+        energy_tether(
+            p,
+            Point::new(a.x, a.y - Fixed::from_int(2)),
+            Point::new(b.x, b.y - Fixed::from_int(2)),
+            Color::rgba(66, 228, 255, 210),
+            Color::rgba(228, 254, 255, 248),
+            clock_ms.wrapping_add(37),
+            97,
+        );
+        p.line(a, b, Color::rgba(255, 252, 244, 232), Fixed::from_int(2));
+
+        // 5 travelling directional energy chevrons (`>>>`) racing from survivor -> downed twin!
+        let dir = norm([b.x - a.x, b.y - a.y]);
+        let perp = [-dir[1], dir[0]];
+        let speed_div = if urgent { 7u64 } else { 12u64 };
+        let base_ph = (clock_ms / speed_div) % 100;
+        let chev_back = Fixed::from_int(9);
+        let chev_wing = Fixed::from_int(7);
+        for k in 0..5u64 {
+            let ph = ((base_ph + k * 20) % 100) as i32;
+            let frac = Fixed::from_ratio(ph, 100);
+            let tip = Point::new(a.x + (b.x - a.x) * frac, a.y + (b.y - a.y) * frac);
+            let w0 = Point::new(
+                tip.x - dir[0] * chev_back + perp[0] * chev_wing,
+                tip.y - dir[1] * chev_back + perp[1] * chev_wing,
+            );
+            let w1 = Point::new(
+                tip.x - dir[0] * chev_back - perp[0] * chev_wing,
+                tip.y - dir[1] * chev_back - perp[1] * chev_wing,
+            );
+            let chev_col = if (k & 1) == 0 {
+                Color::rgba(255, 92, 118, 246)
+            } else {
+                Color::rgba(82, 236, 255, 246)
+            };
+            p.line(w0, tip, Color::rgba(20, 10, 28, 236), Fixed::from_int(5));
+            p.line(w1, tip, Color::rgba(20, 10, 28, 236), Fixed::from_int(5));
+            p.line(w0, tip, chev_col, Fixed::from_int(3));
+            p.line(w1, tip, chev_col, Fixed::from_int(3));
+            p.line(w0, tip, Color::rgba(255, 252, 240, 248), Fixed::ONE);
+            p.line(w1, tip, Color::rgba(255, 252, 240, 248), Fixed::ONE);
+        }
+        // Source channel orb on surviving twin & receiving surge flare on downed twin.
+        p.disc(a, Fixed::from_int(7), Color::rgba(255, 248, 224, 220));
+        p.disc(
+            b,
+            Fixed::from_int(if urgent && strobe { 11 } else { 8 }),
+            Color::rgba(92, 238, 255, 185),
+        );
+    }
+
+    // 2. Crisp circular filling revival gauge ring (`0 -> 360°` matching `progress`) around downed twin!
+    let d_base = [fixed(dx), Fixed::from_int(20), fixed(dy)];
+    if !p.occluded(d_base)
+        && let Some(dc) = project(cam, view, d_base)
+        && on_screen(view, dc)
+    {
+        let ring_r = radius_px(cam, view, d_base, Fixed::from_int(36))
+            .clamp(Fixed::from_int(22), Fixed::from_int(42));
+        let steps = 36i32;
+        let filled_steps = ((progress * Fixed::from_int(steps)).to_int()).clamp(0, steps);
+        let mut prev_pt: Option<Point> = None;
+        let mut tip_pt: Option<Point> = None;
+        for seg in 0..=steps {
+            // Start at 12 o'clock (`-90°`) and fill clockwise (`+deg`).
+            let deg = Fixed::from_int(-90 + seg * (360 / steps));
+            let pt = Point::new(
+                dc.x + Fixed::cos_deg(deg) * ring_r,
+                dc.y + Fixed::sin_deg(deg) * ring_r,
+            );
+            if let Some(p0) = prev_pt {
+                // Dark obsidian recessed circular track backing the full 360° ring.
+                p.line(p0, pt, Color::rgba(14, 10, 24, 224), Fixed::from_int(7));
+                if seg <= filled_steps {
+                    let fill_col = if urgent && strobe {
+                        Color::rgba(255, 242, 168, 252)
+                    } else if (seg & 1) == 0 {
+                        Color::rgba(255, 68, 96, 250)
+                    } else {
+                        Color::rgba(72, 232, 255, 250)
+                    };
+                    p.line(p0, pt, fill_col, Fixed::from_int(4));
+                    p.line(p0, pt, Color::rgba(255, 252, 244, 236), Fixed::ONE);
+                } else {
+                    p.line(p0, pt, Color::rgba(46, 36, 68, 168), Fixed::from_int(2));
+                }
+            }
+            if seg == filled_steps {
+                tip_pt = Some(pt);
+            }
+            prev_pt = Some(pt);
+        }
+        // Bright leading progress spark riding at the exact tip of the filling revival ring!
+        if let Some(tp) = tip_pt
+            && filled_steps > 0
+        {
+            p.disc(
+                tp,
+                Fixed::from_int(if urgent && strobe { 6 } else { 4 }),
+                Color::rgba(255, 250, 214, 252),
+            );
+        }
+        // Intensifying urgency pulse ring expanding around the downed twin as `progress -> 1.0`!
+        if progress > Fixed::from_ratio(55, 100) {
+            let phase = Fixed::from_ratio(((clock_ms / 12) % 100) as i32, 100);
+            let pulse_r = ring_r + phase * Fixed::from_int(18);
+            let pulse_a = ((Fixed::ONE - phase) * Fixed::from_int(220))
+                .to_int()
+                .clamp(24, 220) as u8;
+            p.soft_ring(
+                dc,
+                pulse_r,
+                if urgent {
+                    Color::rgba(255, 76, 98, pulse_a)
+                } else {
+                    Color::rgba(82, 234, 255, pulse_a)
+                },
+                Fixed::from_int(2),
+            );
+        }
+    }
+}
+
+/// Vertical pixel-art Judgment Greatsword embedded hilt-up into the arena floor (19×20):
+/// crimson pommel, leather-wrapped grip, winged golden crossguard, and upper metallic blade
+/// plunged cleanly into the cracked concrete socket!
+const PLANTED_SWORD_GRID: &[&[u8]] = &[
+    b"........kkk........",
+    b".......kbrbk.......",
+    b".......kbybk.......",
+    b"........kkk........",
+    b"........kuk........",
+    b"........kwk........",
+    b"........kuk........",
+    b"........kwk........",
+    b"..kk...kbbbk...kk..",
+    b".kbykkkbyrybkkkybk.",
+    b".kbyybbbrgrbbbyybk.",
+    b"..kkbbbyrrrybbbkk..",
+    b"....kkkkbbbkkkk....",
+    b"......kleemsk......",
+    b"......klgemsk......",
+    b"......klegmsk......",
+    b"......kleemsk......",
+    b"......klegmsk......",
+    b"......klgemsk......",
+    b"....kkkkkkkkkkk....",
+];
+
+/// Tyrant floor-planted Judgment Greatswords (`sim.boss_arena.planted_swords`):
+/// unmistakable vertical hilt-up greatsword embedded in the floor; during the final
+/// `PLANTED_SWORD_WARN` (`0.55s`), vibrates rapidly, flares crimson-gold, and draws a crisp
+/// glowing recall laser sightline with marching chevrons pointing straight back toward Tyrant!
+fn paint_planted_swords_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    let tyrant_pos = sim
+        .enemies
+        .iter()
+        .find(|e| {
+            e.alive
+                && e.boss_role == crate::sim::BossRole::Standard
+                && e.kind == crate::data::EnemyId::Tyrant
+        })
+        .map(|e| (e.x, e.y));
+
+    for (idx, sw) in sim.boss_arena.planted_swords.iter().enumerate() {
+        if !sw.active || !sim.tower.live_at(sw.x, sw.y) {
+            continue;
+        }
+        let warning = sw.timer <= crate::sim::PLANTED_SWORD_WARN;
+        let warn_prog = if warning {
+            (Fixed::ONE - (sw.timer / crate::sim::PLANTED_SWORD_WARN))
+                .clamp(Fixed::ZERO, Fixed::ONE)
+        } else {
+            Fixed::ZERO
+        };
+
+        // 1. Crisp glowing crimson-gold recall laser sightline pointing straight back toward Tyrant!
+        if warning
+            && let Some((tx, ty)) = tyrant_pos
+            && let (Some(a), Some(b)) = (
+                project(cam, view, [fixed(sw.x), Fixed::from_int(14), fixed(sw.y)]),
+                project(cam, view, [fixed(tx), Fixed::from_int(18), fixed(ty)]),
+            )
+        {
+            let strobe = ((clock_ms / 42 + idx as u64) & 1) == 0;
+            let glow_w = if strobe { 8 } else { 6 };
+            p.line(a, b, Color::rgba(255, 42, 68, 128), Fixed::from_int(glow_w));
+            p.line(
+                a,
+                b,
+                if strobe {
+                    Color::rgba(255, 214, 82, 240)
+                } else {
+                    Color::rgba(255, 76, 78, 232)
+                },
+                Fixed::from_int(3),
+            );
+            p.line(a, b, Color::rgba(255, 250, 214, 248), Fixed::ONE);
+
+            // 3 marching directional chevrons racing from planted sword -> Tyrant along recall path!
+            let dir = norm([b.x - a.x, b.y - a.y]);
+            let perp = [-dir[1], dir[0]];
+            let base_ph = (clock_ms / 9 + idx as u64 * 17) % 100;
+            for k in 0..3u64 {
+                let frac = Fixed::from_ratio(((base_ph + k * 33) % 92 + 4) as i32, 100);
+                let tip = Point::new(a.x + (b.x - a.x) * frac, a.y + (b.y - a.y) * frac);
+                let w0 = Point::new(
+                    tip.x - dir[0] * Fixed::from_int(8) + perp[0] * Fixed::from_int(6),
+                    tip.y - dir[1] * Fixed::from_int(8) + perp[1] * Fixed::from_int(6),
+                );
+                let w1 = Point::new(
+                    tip.x - dir[0] * Fixed::from_int(8) - perp[0] * Fixed::from_int(6),
+                    tip.y - dir[1] * Fixed::from_int(8) - perp[1] * Fixed::from_int(6),
+                );
+                p.line(w0, tip, Color::rgba(255, 224, 96, 245), Fixed::from_int(2));
+                p.line(w1, tip, Color::rgba(255, 224, 96, 245), Fixed::from_int(2));
+            }
+        }
+
+        // 2. Vertical pixel-art Judgment Greatsword embedded hilt-up into the concrete floor!
+        let base_w = [fixed(sw.x), Fixed::from_int(2), fixed(sw.y)];
+        if p.occluded(base_w) {
+            continue;
+        }
+        let Some(foot) = project(cam, view, base_w) else {
+            continue;
+        };
+        if !on_screen(view, foot) {
+            continue;
+        }
+        let r_px = radius_px(cam, view, base_w, Fixed::from_int(20));
+        let step = if r_px >= Fixed::from_int(26) { 3 } else { 2 };
+        let jitter_x = if warning {
+            let amp = 2 + (warn_prog * Fixed::from_int(2)).to_int();
+            if (((clock_ms / 20) as usize + idx) & 1) == 0 {
+                amp
+            } else {
+                -amp
+            }
+        } else {
+            0
+        };
+        let strain_lift = if warning {
+            ((warn_prog * Fixed::from_int(5)).to_int()) & !1
+        } else {
+            0
+        };
+        let cols = PLANTED_SWORD_GRID[0].len() as i32;
+        let rows = PLANTED_SWORD_GRID.len() as i32;
+        let x0 = (foot.x.to_int() & !1) - (cols * step) / 2 + jitter_x;
+        let y0 = (foot.y.to_int() & !1) - rows * step + step - strain_lift;
+        let glint_on = ((clock_ms / if warning { 45 } else { 150 } + idx as u64) & 1) == 0;
+
+        // Crimson-gold recall aura glow framing the vibrating greatsword during warning!
+        if warning {
+            let glow_c = Point::new(
+                Fixed::from_int(x0 + (cols * step) / 2),
+                Fixed::from_int(y0 + (rows * step) / 2),
+            );
+            p.disc(
+                glow_c,
+                Fixed::from_int(16 + (warn_prog * Fixed::from_int(10)).to_int()),
+                Color::rgba(255, 62, 74, if glint_on { 128 } else { 88 }),
+            );
+            p.soft_ring(
+                glow_c,
+                Fixed::from_int(14 + (warn_prog * Fixed::from_int(12)).to_int()),
+                Color::rgba(255, 224, 96, 232),
+                Fixed::from_int(2),
+            );
+        }
+
+        for (ry, row) in PLANTED_SWORD_GRID.iter().enumerate() {
+            let mut i = 0usize;
+            while i < row.len() {
+                let ch = row[i];
+                if ch == b'.' {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < row.len() && row[i] == ch {
+                    i += 1;
+                }
+                let col = if warning {
+                    match ch {
+                        b'k' => Color::rgb(36, 10, 18),
+                        b's' => Color::rgb(206, 46, 62),
+                        b'm' => Color::rgb(255, 86, 64),
+                        b'l' => Color::rgb(255, 184, 72),
+                        b'e' => Color::rgb(255, 242, 168),
+                        b'g' => {
+                            if glint_on {
+                                Color::rgb(255, 255, 242)
+                            } else {
+                                Color::rgb(255, 224, 96)
+                            }
+                        }
+                        b'b' => Color::rgb(255, 198, 58),
+                        b'y' => Color::rgb(255, 248, 186),
+                        b'u' => Color::rgb(176, 36, 52),
+                        b'w' => Color::rgb(108, 20, 34),
+                        b'r' => Color::rgb(255, 58, 76),
+                        _ => continue,
+                    }
+                } else {
+                    match ch {
+                        b'k' => Color::rgb(24, 18, 38),
+                        b's' => Color::rgb(104, 120, 154),
+                        b'm' => Color::rgb(154, 174, 208),
+                        b'l' => Color::rgb(214, 228, 246),
+                        b'e' => Color::rgb(244, 250, 255),
+                        b'g' => {
+                            if glint_on {
+                                Color::rgb(255, 255, 255)
+                            } else {
+                                Color::rgb(218, 236, 255)
+                            }
+                        }
+                        b'b' => Color::rgb(228, 174, 58),
+                        b'y' => Color::rgb(255, 234, 142),
+                        b'u' => Color::rgb(132, 46, 54),
+                        b'w' => Color::rgb(82, 26, 38),
+                        b'r' => Color::rgb(232, 42, 68),
+                        _ => continue,
+                    }
+                };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(x0 + start as i32 * step),
+                        Fixed::from_int(y0 + ry as i32 * step),
+                        Fixed::from_int((i - start) as i32 * step),
+                        Fixed::from_int(step),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+            }
+        }
+
+        // Upward crimson-gold sparks ripping out of the cracked concrete socket during warning!
+        if warning {
+            let st = (clock_ms / 24) as i32;
+            for k in 0..4i32 {
+                let life = (st + k * 5 + idx as i32 * 3) % 10;
+                let sx = (foot.x.to_int() & !1) + (k - 2) * 5 + if (life & 1) == 0 { 2 } else { -2 };
+                let sy = (foot.y.to_int() & !1) - 4 - life * 3;
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(2),
+                        Fixed::from_int(4),
+                    ),
+                    if life < 4 {
+                        Color::rgba(255, 250, 198, 248)
+                    } else {
+                        Color::rgba(255, 76, 72, 212)
+                    },
+                    Fixed::ZERO,
+                );
+            }
+        }
+    }
+}
+
+/// Tyrant P3 Golden `PayRaisePack` counter-wave (`pay_raise_blast_flash > 0`, `pay_raise_blast_origin`):
+/// triumphant expanding golden executive shockwave ring (`0 -> 180u`) + 14 fluttering golden
+/// sparkles + counter-surge arc slamming into Tyrant!
+fn paint_pay_raise_blast_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    if sim.boss_arena.pay_raise_blast_flash <= Fixed::ZERO {
+        return;
+    }
+    let (ox, oy) = sim.boss_arena.pay_raise_blast_origin;
+    if !sim.tower.live_at(ox, oy) {
+        return;
+    }
+    let t = (sim.boss_arena.pay_raise_blast_flash / crate::sim::PAY_RAISE_BLAST_FLASH)
+        .clamp(Fixed::ZERO, Fixed::ONE);
+    let prog = Fixed::ONE - t;
+    let a = (t * Fixed::from_int(248)).to_int().clamp(24, 248) as u8;
+    let wave_r = Fixed::from_int(20)
+        + prog * (crate::sim::PAY_RAISE_BLAST_RADIUS - Fixed::from_int(20));
+
+    // 1. Elevated 3D-projected golden executive shockwave halo expanding out to `PAY_RAISE_BLAST_RADIUS`!
+    let mut prev: Option<Point> = None;
+    let mut first: Option<Point> = None;
+    let spin_deg = ((clock_ms / 18) % 360) as i32;
+    for seg in 0..16i32 {
+        let ang = Fixed::from_int((seg * 22 + spin_deg) % 360);
+        let wpt = [
+            fixed(ox) + Fixed::cos_deg(ang) * wave_r,
+            Fixed::from_int(14) + prog * Fixed::from_int(10),
+            fixed(oy) + Fixed::sin_deg(ang) * wave_r,
+        ];
+        let cur = project(cam, view, wpt);
+        if seg == 0 {
+            first = cur;
+        }
+        if let (Some(p0), Some(p1)) = (prev, cur) {
+            p.line(p0, p1, Color::rgba(255, 198, 48, a / 2), Fixed::from_int(8));
+            p.line(p0, p1, Color::rgba(255, 228, 86, a), Fixed::from_int(4));
+            p.line(p0, p1, Color::rgba(255, 252, 214, a), Fixed::from_int(2));
+        }
+        prev = cur;
+    }
+    if let (Some(p0), Some(p1)) = (prev, first) {
+        p.line(p0, p1, Color::rgba(255, 198, 48, a / 2), Fixed::from_int(8));
+        p.line(p0, p1, Color::rgba(255, 228, 86, a), Fixed::from_int(4));
+        p.line(p0, p1, Color::rgba(255, 252, 214, a), Fixed::from_int(2));
+    }
+
+    // 2. 14 fluttering golden executive sparkles & gilded diamond glints radiating outward!
+    for k in 0..14i32 {
+        let ang = Fixed::from_int((k * 26 + ((clock_ms / 24) as i32)) % 360);
+        let dist_k = Fixed::from_int(14)
+            + prog * crate::sim::PAY_RAISE_BLAST_RADIUS * Fixed::from_ratio(58 + (k % 5) * 10, 100);
+        let flutter = Fixed::sin_deg(Fixed::from_int(((clock_ms / 7) as i32 + k * 73) % 360))
+            * Fixed::from_int(6);
+        let lift = Fixed::from_int(10 + (k % 4) * 6) + prog * Fixed::from_int(26) + flutter;
+        let wpt = [
+            fixed(ox) + Fixed::cos_deg(ang) * dist_k,
+            lift.max(Fixed::from_int(4)),
+            fixed(oy) + Fixed::sin_deg(ang) * dist_k,
+        ];
+        if let Some(sp) = project(cam, view, wpt)
+            && on_screen(view, sp)
+        {
+            let sx = sp.x.to_int() & !1;
+            let sy = sp.y.to_int() & !1;
+            let sparkle_col = if (k & 1) == 0 {
+                Color::rgba(255, 248, 178, a)
+            } else {
+                Color::rgba(255, 212, 58, a)
+            };
+            // Crisp 4-point pixel star glint!
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(sx - 4),
+                    Fixed::from_int(sy),
+                    Fixed::from_int(10),
+                    Fixed::from_int(2),
+                ),
+                sparkle_col,
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(sx),
+                    Fixed::from_int(sy - 4),
+                    Fixed::from_int(2),
+                    Fixed::from_int(10),
+                ),
+                sparkle_col,
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(sx),
+                    Fixed::from_int(sy),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                Color::rgba(255, 255, 248, a),
+                Fixed::ZERO,
+            );
+        }
+    }
+
+    // 3. Triumphant golden counter-beam snapping from the PayRaisePack blast into Tyrant!
+    if t > Fixed::from_ratio(25, 100)
+        && let Some(tyrant) = sim.enemies.iter().find(|e| {
+            e.alive
+                && e.boss_role == crate::sim::BossRole::Standard
+                && e.kind == crate::data::EnemyId::Tyrant
+        })
+        && let (Some(p0), Some(p1)) = (
+            project(cam, view, [fixed(ox), Fixed::from_int(18), fixed(oy)]),
+            project(
+                cam,
+                view,
+                [fixed(tyrant.x), Fixed::from_int(26), fixed(tyrant.y)],
+            ),
+        )
+    {
+        p.line(p0, p1, Color::rgba(255, 206, 52, a / 2), Fixed::from_int(10));
+        p.line(p0, p1, Color::rgba(255, 232, 96, a), Fixed::from_int(4));
+        p.line(p0, p1, Color::rgba(255, 254, 226, a), Fixed::from_int(2));
+    }
+}
+
+/// ProdOutage glowing crimson stalker eyes hovering/blinking above the blackout darkness veil!
+fn paint_prod_outage_stalker_eyes(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    if !sim.boss_arena.blackout {
+        return;
+    }
+    for e in &sim.enemies {
+        if !e.alive
+            || e.boss_role != crate::sim::BossRole::Standard
+            || e.kind != crate::data::EnemyId::ProdOutage
+            || !sim.tower.live_at(e.x, e.y)
+        {
+            continue;
+        }
+        let head_w = [fixed(e.x), Fixed::from_int(30), fixed(e.y)];
+        if p.occluded(head_w) {
+            continue;
+        }
+        let Some(hc) = project(cam, view, head_w) else {
+            continue;
+        };
+        if !on_screen(view, hc) {
+            continue;
+        }
+        let r_px = radius_px(cam, view, head_w, Fixed::from_int(14))
+            .to_int()
+            .clamp(8, 22);
+        let sep = ((r_px * 65 / 100) & !1).clamp(6, 14);
+        let blink_phase = clock_ms % 2800;
+        let blinking = blink_phase < 95;
+        let aggressive = matches!(e.state, crate::sim::AiState::Blink | crate::sim::AiState::Windup);
+        let breath =
+            (Fixed::sin_deg(Fixed::from_int(((clock_ms / 8) % 360) as i32)) + Fixed::ONE)
+                * Fixed::HALF;
+        let glow_a = (128 + (breath * Fixed::from_int(76)).to_int()).clamp(110, 215) as u8;
+        let cx = hc.x.to_int() & !1;
+        let cy = hc.y.to_int() & !1;
+
+        for side in [-1i32, 1] {
+            let ex = cx + side * sep;
+            let ey = cy;
+            // Menacing soft crimson stalker aura cutting cleanly through the blackout darkness.
+            p.disc(
+                Point::new(Fixed::from_int(ex), Fixed::from_int(ey)),
+                Fixed::from_int(if aggressive { 12 } else { 9 }),
+                Color::rgba(255, 22, 46, glow_a / 2),
+            );
+            if blinking {
+                // Predatory narrow slit blink!
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(ex - 4),
+                        Fixed::from_int(ey),
+                        Fixed::from_int(8),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(255, 48, 68, 245),
+                    Fixed::ZERO,
+                );
+            } else {
+                // Sharp inward-angled glowing crimson pixel eye!
+                let outer_x = if side < 0 { ex - 4 } else { ex };
+                let inner_x = if side < 0 { ex } else { ex - 4 };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(outer_x),
+                        Fixed::from_int(ey - 2),
+                        Fixed::from_int(4),
+                        Fixed::from_int(4),
+                    ),
+                    Color::rgba(255, 36, 58, 252),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(inner_x),
+                        Fixed::from_int(ey),
+                        Fixed::from_int(4),
+                        Fixed::from_int(4),
+                    ),
+                    Color::rgba(255, 58, 76, 252),
+                    Fixed::ZERO,
+                );
+                // Blazing white-pink predatory pinpoint specular glint inside each eye!
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(ex),
+                        Fixed::from_int(ey),
+                        Fixed::from_int(2),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(255, 232, 236, 254),
+                    Fixed::ZERO,
+                );
+                if aggressive {
+                    // Horizontal crimson lens-flare streak when ProdOutage prepares a blackout snipe!
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(ex - 10),
+                            Fixed::from_int(ey),
+                            Fixed::from_int(20),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(255, 86, 108, 192),
+                        Fixed::ZERO,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// ProdOutage individual `ServerRack` repair power-surge (`rack_repaired_flash > 0`, `rack_repaired_origin`):
+/// crisp emerald-white high-voltage surge arc snapping from the repaired rack straight into
+/// `ProdOutage` + upward green power-online burst!
+fn paint_rack_repaired_surge_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    if sim.boss_arena.rack_repaired_flash <= Fixed::ZERO {
+        return;
+    }
+    let (ox, oy) = sim.boss_arena.rack_repaired_origin;
+    if !sim.tower.live_at(ox, oy) {
+        return;
+    }
+    let t = (sim.boss_arena.rack_repaired_flash / crate::sim::RACK_REPAIRED_FLASH)
+        .clamp(Fixed::ZERO, Fixed::ONE);
+    let prog = Fixed::ONE - t;
+    let a = (t * Fixed::from_int(250)).to_int().clamp(28, 250) as u8;
+
+    // 1. Upward green status online burst erupting directly above the repaired ServerRack!
+    if let (Some(bot), Some(top)) = (
+        project(cam, view, [fixed(ox), Fixed::from_int(14), fixed(oy)]),
+        project(
+            cam,
+            view,
+            [
+                fixed(ox),
+                Fixed::from_int(56) + prog * Fixed::from_int(76),
+                fixed(oy),
+            ],
+        ),
+    ) && on_screen(view, bot)
+    {
+        let col_w = (Fixed::from_int(14) * t).clamp(Fixed::from_int(4), Fixed::from_int(14));
+        p.line(bot, top, Color::rgba(46, 238, 148, a / 2), col_w * 2);
+        p.line(bot, top, Color::rgba(92, 255, 178, a), col_w);
+        p.line(bot, top, Color::rgba(242, 255, 248, a), Fixed::from_int(2));
+        p.soft_ring(
+            bot,
+            Fixed::from_int(14) + prog * Fixed::from_int(34),
+            Color::rgba(82, 255, 172, a),
+            Fixed::from_int(3),
+        );
+        // 8 upward-shooting emerald-white status sparks bursting out of the rack chimney!
+        for k in 0..8i32 {
+            let ang = Fixed::from_int(k * 45 + 15);
+            let spread = Fixed::from_int(8) + prog * Fixed::from_int(28);
+            let lift = Fixed::from_int(22 + (k % 3) * 10) + prog * Fixed::from_int(62);
+            if let Some(sp) = project(
+                cam,
+                view,
+                [
+                    fixed(ox) + Fixed::cos_deg(ang) * spread,
+                    lift,
+                    fixed(oy) + Fixed::sin_deg(ang) * spread,
+                ],
+            ) {
+                let sx = sp.x.to_int() & !1;
+                let sy = sp.y.to_int() & !1;
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(2),
+                        Fixed::from_int(6),
+                    ),
+                    if (k & 1) == 0 {
+                        Color::rgba(238, 255, 246, a)
+                    } else {
+                        Color::rgba(72, 252, 162, a)
+                    },
+                    Fixed::ZERO,
+                );
+            }
+        }
+    }
+
+    // 2. High-voltage emerald-white power surge arc snapping straight into ProdOutage!
+    if let Some(outage) = sim.enemies.iter().find(|e| {
+        e.alive
+            && e.boss_role == crate::sim::BossRole::Standard
+            && e.kind == crate::data::EnemyId::ProdOutage
+    }) && let (Some(p0), Some(p1)) = (
+        project(cam, view, [fixed(ox), Fixed::from_int(28), fixed(oy)]),
+        project(
+            cam,
+            view,
+            [fixed(outage.x), Fixed::from_int(24), fixed(outage.y)],
+        ),
+    ) {
+        p.line(p0, p1, Color::rgba(46, 238, 148, a / 2), Fixed::from_int(12));
+        energy_tether(
+            p,
+            p0,
+            p1,
+            Color::rgba(72, 252, 162, a),
+            Color::rgba(242, 255, 248, a),
+            clock_ms,
+            131,
+        );
+        let bolt = Point::new(p0.x + (p1.x - p0.x) * prog, p0.y + (p1.y - p0.y) * prog);
+        p.disc(bolt, Fixed::from_int(10), Color::rgba(86, 255, 178, a));
+        p.disc(bolt, Fixed::from_int(5), Color::rgba(248, 255, 252, a));
+        if prog > Fixed::from_ratio(30, 100) {
+            let flare_f = ((clock_ms / 24) as usize) % crate::materials::FX_IMPACT_FRAMES;
+            let sz = 40i32;
+            crate::materials::with_impact_fx(true, flare_f, |tex| {
+                p.blit_alpha(
+                    Rect::new(
+                        Fixed::from_int((p1.x.to_int() & !1) - sz / 2),
+                        Fixed::from_int((p1.y.to_int() & !1) - sz / 2),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    tex,
+                    a,
+                );
+            });
+        }
+    }
+}
+
+/// ProdOutage overhead fluorescent lights-on flashbang (`lights_on_flash > 0`, `0.65s -> 0`):
+/// bright crisp white-cyan ceiling-tube illumination flash with subtle horizontal fluorescent
+/// flicker bands fading smoothly (never obscuring gameplay past the initial ~0.15s snap!).
+fn paint_lights_on_flashbang(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    if sim.boss_arena.lights_on_flash <= Fixed::ZERO {
+        return;
+    }
+    let total = crate::sim::LIGHTS_ON_FLASH;
+    let rem = sim.boss_arena.lights_on_flash.clamp(Fixed::ZERO, total);
+    let elapsed = (total - rem).max(Fixed::ZERO);
+    let t = (rem / total).clamp(Fixed::ZERO, Fixed::ONE);
+
+    // Crisp initial snap (`elapsed <= 0.15s`: alpha 168 -> 66), then swift smooth decay (`<= 66 -> 0`)
+    // so the player keeps full tactical visibility immediately after the ballast snap!
+    let snap_win = Fixed::from_ratio(3, 20); // 0.15s
+    let wash_a = if elapsed < snap_win {
+        let k = (Fixed::ONE - elapsed / snap_win).clamp(Fixed::ZERO, Fixed::ONE);
+        (Fixed::from_int(66) + k * Fixed::from_int(102))
+            .to_int()
+            .clamp(0, 174) as u8
+    } else {
+        let decay = (t * t * Fixed::from_int(96)).to_int().clamp(0, 66);
+        decay as u8
+    };
+    if wash_a > 2 {
+        p.fill(view, Color::rgba(224, 248, 255, wash_a), Fixed::ZERO);
+    }
+
+    // Subtle horizontal overhead fluorescent ceiling-tube flicker bands!
+    let flicker_tick = ((clock_ms / 24) % 5) as i32;
+    let band_base_a = if elapsed < Fixed::from_ratio(7, 20) {
+        (Fixed::from_int(56) * t).to_int().clamp(8, 64)
+    } else {
+        (Fixed::from_int(28) * t).to_int().clamp(0, 32)
+    };
+    if band_base_a > 2 {
+        let vh = view.h.to_int().max(64);
+        let band_h = ((vh / 18) & !1).clamp(10, 26);
+        for k in 0..4i32 {
+            let y = view.y.to_int() + ((vh * (k * 2 + 1)) / 8) - band_h / 2;
+            // Realistic subtle fluorescent tube ballast shimmer per tube.
+            let tube_mul = if (flicker_tick + k) % 4 == 0 { 125 } else { 78 };
+            let ba = ((band_base_a * tube_mul) / 100).clamp(4, 78) as u8;
+            p.fill(
+                Rect::new(
+                    view.x,
+                    Fixed::from_int(y & !1),
+                    view.w,
+                    Fixed::from_int(band_h),
+                ),
+                Color::rgba(242, 254, 255, ba),
+                Fixed::ZERO,
+            );
+            // Crisp bright 2px tube core line down the middle of each ceiling fixture band.
+            p.fill(
+                Rect::new(
+                    view.x,
+                    Fixed::from_int((y + band_h / 2) & !1),
+                    view.w,
+                    Fixed::from_int(2),
+                ),
+                Color::rgba(255, 255, 255, (u16::from(ba) * 125 / 100).min(110) as u8),
+                Fixed::ZERO,
+            );
+        }
+    }
+
+    // Blinding white-cyan flashbang starburst right on ProdOutage's face as it gets staggered!
+    if let Some(outage) = sim.enemies.iter().find(|e| {
+        e.alive
+            && e.boss_role == crate::sim::BossRole::Standard
+            && e.kind == crate::data::EnemyId::ProdOutage
+    }) && let Some(head) = project(
+        cam,
+        view,
+        [fixed(outage.x), Fixed::from_int(28), fixed(outage.y)],
+    ) && on_screen(view, head)
+    {
+        let burst_a = (t * Fixed::from_int(248)).to_int().clamp(24, 248) as u8;
+        let ray_r = Fixed::from_int(22) + (Fixed::ONE - t) * Fixed::from_int(38);
+        p.soft_ring(head, ray_r * Fixed::from_ratio(65, 100), Color::rgba(218, 252, 255, burst_a), Fixed::from_int(3));
+        for k in 0..8i32 {
+            let ang = Fixed::from_int(k * 45 + ((clock_ms / 16) % 45) as i32);
+            let len = if (k & 1) == 0 {
+                ray_r
+            } else {
+                ray_r * Fixed::from_ratio(62, 100)
+            };
+            let tip = Point::new(
+                head.x + Fixed::cos_deg(ang) * len,
+                head.y + Fixed::sin_deg(ang) * len,
+            );
+            p.line(head, tip, Color::rgba(244, 254, 255, burst_a), Fixed::from_int(2));
+        }
     }
 }
 
@@ -4610,6 +6035,11 @@ fn hazards_ground(
     let mut drawn = 0;
     let spin = (clock_ms as f64) * 0.0028;
     let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let golem_active = sim.enemies.iter().any(|e| {
+        e.alive
+            && e.boss_role == crate::sim::BossRole::Standard
+            && e.kind == crate::data::EnemyId::Golem
+    });
     for hazard in &sim.hazards {
         if !sim.tower.live_at(hazard.x, hazard.y) {
             continue;
@@ -4735,6 +6165,9 @@ fn hazards_ground(
                     HazardKind::Spawn(_, true) => ([238, 128, 255], [176, 56, 228], [26, 9, 42], 1),
                     HazardKind::Spawn(_, false) => ([255, 108, 86], [212, 46, 56], [28, 10, 18], 1),
                     HazardKind::Explosion => ([255, 176, 72], [238, 76, 48], [28, 10, 16], 2),
+                    HazardKind::Slam if golem_active => {
+                        ([255, 168, 52], [232, 74, 24], [34, 10, 12], 6)
+                    }
                     HazardKind::Slam | HazardKind::Intercept(_) => {
                         ([255, 206, 104], [214, 124, 52], [28, 14, 18], 3)
                     }
@@ -4831,6 +6264,39 @@ fn hazards_ground(
                         if (sx.abs() < 1.1 && sz.abs() < 4.5) || (sz.abs() < 1.1 && sx.abs() < 4.5)
                         {
                             return [255, 240, 168, 236];
+                        }
+                    }
+                    6 => {
+                        // Golem MagmaFissure Slam: 6 jagged molten-orange lava crack spokes
+                        // splitting open across the concrete telegraph pad!
+                        let ang = sz.atan2(sx);
+                        let seed_rot = f64::from(
+                            ((cx.floor() as i32 * 13) ^ (cz.floor() as i32 * 29)).rem_euclid(360),
+                        ) * (core::f64::consts::PI / 180.0);
+                        let sector = (ang + seed_rot + core::f64::consts::PI)
+                            * (6.0 / core::f64::consts::TAU);
+                        let s_idx = sector.floor() as i32;
+                        let zig = ((rn * 12.0 + f64::from(s_idx) * 2.3).sin()) * 0.16;
+                        let frac_a = (sector.fract() - 0.5 + zig).abs();
+                        let reach = (0.24 + prog * 0.70).min(0.90);
+                        let crack_w = 0.072 + prog * 0.042;
+                        if rn < reach && frac_a < crack_w {
+                            return if frac_a < crack_w * 0.36 {
+                                if rn < 0.34 || prog > 0.58 {
+                                    [255, 246, 174, 250] // incandescent white-gold lava core
+                                } else {
+                                    [255, 152, 38, 244] // molten magma-orange fissure
+                                }
+                            } else if frac_a < crack_w * 0.68 {
+                                [248, 92, 26, 236] // searing lava-crimson rim
+                            } else {
+                                [28, 8, 10, 244] // charred split concrete edge
+                            };
+                        }
+                        let ember_tick = (clock_ms / 80) as i32;
+                        let eh = floor_shader::hash2(tx + ember_tick, tz ^ ember_tick);
+                        if (eh & 31) == 0 && rn < prog.max(0.35) {
+                            return [255, 224, 96, 236];
                         }
                     }
                     _ => {
@@ -5418,6 +6884,7 @@ fn pixel_proj_sprite(style: ProjStyle, from_player: bool) -> Option<usize> {
             | ProjStyle::InterestChain
             | ProjStyle::Basketball
             | ProjStyle::Cleaver
+            | ProjStyle::Sword
             | ProjStyle::Copy
             | ProjStyle::Bsod
             | ProjStyle::Regex
@@ -5468,6 +6935,9 @@ fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
     }
     if style == ProjStyle::Cleaver {
         return Color::rgb(224, 234, 246);
+    }
+    if style == ProjStyle::Sword {
+        return Color::rgb(255, 88, 72);
     }
     if !from_player {
         return match style {
@@ -5591,6 +7061,7 @@ fn projectiles(
                 | ProjStyle::BigOrb
                 | ProjStyle::OomSupernova
                 | ProjStyle::Cleaver
+                | ProjStyle::Sword
         );
         if !lod_exempt && (r < Fixed::from_int(4) || full >= 96) {
             let sz = ((r.to_int() * 2) & !1).clamp(6, 12);
@@ -7014,6 +8485,111 @@ fn projectiles(
                 p.line(pt(-18, 56), pt(108, 56), Color::rgb(255, 198, 204), Fixed::from_int(2));
                 // Signature butcher cleaver hanging hole near outer blade corner.
                 p.disc(pt(82, -36), Fixed::from_int(2), ink);
+            }
+            ProjStyle::Sword => {
+                // Tyrant recalling Judgment Greatsword: large gleaming crimson-gold flying blade
+                // aligned cleanly to its screen-space velocity vector `(dir, perp)` + golden-crimson wake!
+                let size = (r * Fixed::from_ratio(185, 100))
+                    .clamp(Fixed::from_int(14), Fixed::from_int(36));
+                let pt = |u: i32, v: i32| {
+                    Point::new(
+                        center.x + (dir[0] * u + perp[0] * v) * size / 100,
+                        center.y + (dir[1] * u + perp[1] * v) * size / 100,
+                    )
+                };
+                // Long blazing golden-crimson blade wake trailing behind the recalling sword!
+                let wake_tail = pt(-270, 0);
+                let wake_mid = pt(-120, 0);
+                let blade_tip = pt(155, 0);
+                p.line(
+                    wake_tail,
+                    blade_tip,
+                    Color::rgba(255, 52, 74, 96),
+                    (size * Fixed::from_ratio(72, 100)).max(Fixed::from_int(8)),
+                );
+                p.line(
+                    wake_mid,
+                    blade_tip,
+                    Color::rgba(255, 206, 62, 178),
+                    (size * Fixed::from_ratio(38, 100)).max(Fixed::from_int(4)),
+                );
+                p.line(
+                    wake_mid,
+                    blade_tip,
+                    Color::rgba(255, 250, 214, 224),
+                    Fixed::from_int(2),
+                );
+                // Trailing crimson-gold wake sparkles!
+                let spark_tick = ((clock_ms / 24) % 4) as i32;
+                for &(su, sv) in &[(-155 - spark_tick * 12, 24), (-205 + spark_tick * 8, -22)] {
+                    let sp = pt(su, sv);
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int((sp.x.to_int() & !1) - 2),
+                            Fixed::from_int((sp.y.to_int() & !1) - 2),
+                            Fixed::from_int(4),
+                            Fixed::from_int(4),
+                        ),
+                        Color::rgba(255, 232, 118, 228),
+                        Fixed::ZERO,
+                    );
+                }
+
+                let ink = Color::rgba(24, 10, 22, 246);
+                // Dark obsidian silhouette framing blade, winged crossguard, grip, and pommel.
+                p.quad([pt(-126, -24), pt(-38, -24), pt(-38, 24), pt(-126, 24)], ink);
+                p.quad([pt(-58, -86), pt(-22, -86), pt(-22, 86), pt(-58, 86)], ink);
+                p.quad(
+                    [pt(-36, -34), pt(118, -26), pt(168, 0), pt(-36, 0)],
+                    ink,
+                );
+                p.quad(
+                    [pt(-36, 0), pt(168, 0), pt(118, 26), pt(-36, 34)],
+                    ink,
+                );
+
+                // Crimson-wrapped hilt grip & golden executive pommel!
+                p.quad(
+                    [pt(-112, -14), pt(-46, -14), pt(-46, 14), pt(-112, 14)],
+                    Color::rgb(138, 34, 52),
+                );
+                p.disc(
+                    pt(-114, 0),
+                    (size * Fixed::from_ratio(18, 100)).max(Fixed::from_int(3)),
+                    Color::rgb(255, 214, 72),
+                );
+
+                // Winged golden crossguard + blazing ruby center jewel!
+                p.quad(
+                    [pt(-50, -76), pt(-30, -76), pt(-30, 76), pt(-50, 76)],
+                    Color::rgb(246, 194, 54),
+                );
+                p.quad(
+                    [pt(-48, -72), pt(-36, -72), pt(-36, 0), pt(-48, 0)],
+                    Color::rgb(255, 244, 168),
+                );
+                p.disc(
+                    pt(-40, 0),
+                    (size * Fixed::from_ratio(16, 100)).max(Fixed::from_int(3)),
+                    Color::rgb(255, 48, 72),
+                );
+
+                // Faceted double-edged crimson-gold Judgment Greatsword blade!
+                p.quad(
+                    [pt(-28, -24), pt(112, -18), pt(154, 0), pt(-28, 0)],
+                    Color::rgb(255, 236, 174),
+                );
+                p.quad(
+                    [pt(-28, 0), pt(154, 0), pt(112, 18), pt(-28, 24)],
+                    Color::rgb(246, 72, 74),
+                );
+                // Incandescent central fuller line glowing along the blade spine!
+                p.line(
+                    pt(-24, 0),
+                    pt(136, 0),
+                    Color::rgb(255, 254, 236),
+                    Fixed::from_int(2),
+                );
             }
             ProjStyle::BigOrb => {
                 // Dark-outlined pulsing orb with luminous inner core & subtle outer aura.

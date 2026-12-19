@@ -380,14 +380,12 @@ fn collector_cards_replace_the_tyrants_blades_without_changing_his_own_attacks()
             sim.hazards.clear();
             sim.spell_cd[0] = Fixed::ZERO;
             sim.boss_spell(0);
-            let expected = if phase == 0 {
-                if role == BossRole::DebtCollector {
-                    3
-                } else {
-                    12
-                }
+            let expected = if role == BossRole::DebtCollector {
+                if phase == 0 { 3 } else { 8 }
+            } else if phase == 0 {
+                4
             } else {
-                8
+                5
             };
             assert_eq!(sim.hazards.len(), expected);
             assert!(sim.hazards.iter().all(|h| h.sky == Some(sky)));

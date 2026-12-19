@@ -1349,26 +1349,307 @@ pub(super) fn paint_laser_shadow_cone(
         let bayer = bayer_at(tu, tv);
         let edge_t = (half_w - v) * TEX_PER_WORLD;
 
-        // Luminous dashed cyan safe-zone border ticks framing the shadow cone!
-        if (-1.0..=2.2).contains(&edge_t) {
+        // Luminous dashed ice-cyan safe-zone border ticks framing the shadow cone!
+        if (-1.0..=2.4).contains(&edge_t) {
             if edge_t < 0.0 {
-                return [10, 14, 28, 210];
+                return [8, 14, 30, 224];
             }
             if (tu - scroll / 2).rem_euclid(12) < 7 {
-                return [108, 232, 255, 222];
+                return [116, 238, 255, 238];
             }
-            return [26, 72, 108, 178];
+            return [28, 86, 138, 192];
         }
         if v > half_w {
             return [0, 0, 0, 0];
         }
-        // Fade cleanly near far tail via Bayer dither; cool deep safe-indigo interior.
+        // Fade cleanly near far tail via Bayer dither; cool deep safe-blue interior
+        // (maximal thermal contrast against Golem's incandescent molten magma beam!).
         let tail_fade = 1.0 - ((u - far_dist * 0.72) / (far_dist * 0.28)).clamp(0.0, 1.0);
         let cut = (tail_fade * 14.0) as i32;
         if cut > bayer {
-            [10, 16, 34, 168]
+            [8, 20, 50, 184]
         } else if cut + 4 > bayer {
-            [16, 26, 52, 104]
+            [16, 36, 78, 118]
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+}
+
+/// Golem pre-shatter warning floor shader (`pillar_shatter_warn > 0`):
+/// expanding crimson-amber hazard rim (`radius -> 92u`, matching shatter quake radius)
+/// + 6 jagged glowing magma fracture spokes splitting out of the stone pillar base!
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_pillar_shatter_pad(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    cx_f: Fixed,
+    cz_f: Fixed,
+    pillar_r: Fixed,
+    prog_f: Fixed,
+    clock_ms: u64,
+) {
+    let cx = f64::from(cx_f.to_f32());
+    let cz = f64::from(cz_f.to_f32());
+    let prog = f64::from(prog_f.to_f32()).clamp(0.0, 1.0);
+    let r_w = 92.0f64.max(f64::from(pillar_r.to_f32()) * 2.2);
+    let r_t = (r_w * TEX_PER_WORLD).max(16.0);
+    let inv_r_t = 1.0 / r_t;
+    let inner_rn = (f64::from(pillar_r.to_f32()) / r_w).clamp(0.24, 0.52);
+    let wave_rn = inner_rn + prog * (1.0 - inner_rn);
+    let pulse = ((clock_ms / if prog > 0.65 { 55 } else { 110 }) & 1) == 0;
+    let seed = cx_f.to_int().wrapping_mul(37) ^ cz_f.to_int().wrapping_mul(73);
+    let rot = f64::from(seed.rem_euclid(360)) * (core::f64::consts::PI / 180.0);
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 8.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let dist = (sx * sx + sz * sz).sqrt();
+        let rn = dist * inv_r_t;
+        if rn > 1.12 {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        let ang = sz.atan2(sx);
+
+        if rn > 1.0 {
+            let d = (rn - 1.0) / 0.12;
+            return if (((1.0 - d) * 10.0) as i32) > bayer {
+                [36, 8, 12, 165]
+            } else {
+                [0, 0, 0, 0]
+            };
+        }
+
+        // Crisp segmented outer crimson shatter perimeter at `rn ≈ 0.90..1.0`.
+        if rn > 0.90 {
+            if rn > 0.97 || rn < 0.92 {
+                return [32, 8, 14, 240];
+            }
+            let seg = (ang * 6.0 / core::f64::consts::PI).rem_euclid(1.0) < 0.78;
+            return if seg {
+                if prog > 0.70 && pulse {
+                    [255, 244, 176, 252]
+                } else {
+                    [255, 68, 56, 244]
+                }
+            } else {
+                [92, 18, 24, 192]
+            };
+        }
+
+        // Expanding crimson-amber hazard rim racing outward from base (`inner_rn -> 1.0`)!
+        let wd = (rn - wave_rn).abs();
+        if wd < 0.085 {
+            if wd < 0.032 {
+                return [255, 244, 182, 250];
+            }
+            return [255, 112, 42, 232];
+        }
+
+        // 6 jagged glowing crimson-amber magma fissures cracking outward from the stone base!
+        let sector = (ang + rot + core::f64::consts::PI) * (6.0 / core::f64::consts::TAU);
+        let s_idx = sector.floor() as i32;
+        let zig = ((rn * 12.0 + f64::from(s_idx) * 2.1).sin()) * 0.14;
+        let fa = (sector.fract() - 0.5 + zig).abs();
+        let reach = (inner_rn + 0.12 + prog * 0.68).min(0.92);
+        let crack_w = 0.068 + prog * 0.045;
+        if rn < reach && fa < crack_w {
+            if fa < crack_w * 0.42 {
+                return if prog > 0.62 && pulse {
+                    [255, 250, 198, 250]
+                } else {
+                    [255, 148, 42, 244]
+                };
+            }
+            return [34, 8, 12, 242];
+        }
+
+        // Scorching magma-crimson interior wash inside the expanding wave.
+        if rn <= wave_rn {
+            let cut = (4.0 + prog * 7.5) as i32;
+            if cut > bayer + 4 {
+                [255, 116, 44, 122]
+            } else if cut > bayer {
+                [214, 38, 42, 92]
+            } else {
+                [46, 10, 16, 46]
+            }
+        } else if bayer < 3 {
+            [182, 32, 38, 48]
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+}
+
+/// MergeHell downed-twin circular `0 -> 360°` revival gauge floor ring (`sim.merge_revival_link()`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_merge_revival_ring_ground(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    cx_f: Fixed,
+    cz_f: Fixed,
+    progress_f: Fixed,
+    clock_ms: u64,
+) {
+    let cx = f64::from(cx_f.to_f32());
+    let cz = f64::from(cz_f.to_f32());
+    let prog = f64::from(progress_f.to_f32()).clamp(0.0, 1.0);
+    let r_w = 54.0f64;
+    let r_t = (r_w * TEX_PER_WORLD).max(14.0);
+    let inv_r_t = 1.0 / r_t;
+    let urgent = prog > 0.68;
+    let strobe = ((clock_ms / if urgent { 55 } else { 130 }) & 1) == 0;
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 8.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let rn = (sx * sx + sz * sz).sqrt() * inv_r_t;
+        if rn > 1.08 || rn < 0.62 {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        let ang = sz.atan2(sx);
+        // Clockwise fraction starting from 12 o'clock (`-PI/2`).
+        let frac = ((ang + core::f64::consts::FRAC_PI_2).rem_euclid(core::f64::consts::TAU))
+            / core::f64::consts::TAU;
+
+        if (0.76..=0.98).contains(&rn) {
+            if rn > 0.95 || rn < 0.79 {
+                return [18, 10, 26, 240];
+            }
+            if frac <= prog {
+                let near_tip = (prog - frac).abs() < 0.045;
+                if near_tip || (urgent && strobe) {
+                    return [255, 250, 214, 252];
+                }
+                let band_red = ((tx + tz) & 3) < 2;
+                return if band_red {
+                    [255, 64, 92, 246]
+                } else {
+                    [72, 228, 255, 246]
+                };
+            }
+            return [28, 20, 42, 168];
+        }
+
+        if rn < 0.76 && bayer < (4 + (prog * 6.0) as i32) {
+            if urgent && strobe {
+                [255, 86, 118, 92]
+            } else {
+                [76, 214, 255, 64]
+            }
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+}
+
+/// Tyrant floor-planted Judgment Greatsword cracked concrete impact socket +
+/// subtle gold/crimson floor halo (flaring crimson-gold during final `PLANTED_SWORD_WARN`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_planted_sword_socket(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    cx_f: Fixed,
+    cz_f: Fixed,
+    warning: bool,
+    warn_prog_f: Fixed,
+    clock_ms: u64,
+) {
+    let cx = f64::from(cx_f.to_f32());
+    let cz = f64::from(cz_f.to_f32());
+    let wp = f64::from(warn_prog_f.to_f32()).clamp(0.0, 1.0);
+    let r_w = if warning { 34.0 + wp * 8.0 } else { 30.0 };
+    let r_t = (r_w * TEX_PER_WORLD).max(10.0);
+    let inv_r_t = 1.0 / r_t;
+    let seed = cx_f.to_int().wrapping_mul(19) ^ cz_f.to_int().wrapping_mul(53);
+    let rot = f64::from(seed.rem_euclid(360)) * (core::f64::consts::PI / 180.0);
+    let strobe = ((clock_ms / 52) & 1) == 0;
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 6.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let dist = (sx * sx + sz * sz).sqrt();
+        let rn = dist * inv_r_t;
+        if rn > 1.08 {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        let ang = sz.atan2(sx);
+
+        // Outer regal gold / warning crimson-gold halo rim.
+        if (0.82..=0.98).contains(&rn) {
+            if rn > 0.95 || rn < 0.85 {
+                return [28, 12, 22, 232];
+            }
+            return if warning {
+                if strobe {
+                    [255, 246, 188, 250]
+                } else {
+                    [255, 62, 78, 246]
+                }
+            } else {
+                [248, 198, 72, 212]
+            };
+        }
+
+        // Contracting recall-charge ring during final 0.55s warning!
+        if warning {
+            let charge_rn = 0.80 * (1.0 - wp * 0.72);
+            if (rn - charge_rn).abs() < 0.065 {
+                return [255, 228, 118, 242];
+            }
+        }
+
+        // Deep dark-obsidian cracked concrete socket right around the embedded blade entry!
+        if rn < 0.28 {
+            return if rn < 0.16 {
+                [10, 8, 16, 246]
+            } else if warning {
+                [255, 92, 68, 236]
+            } else {
+                [52, 46, 58, 228]
+            };
+        }
+
+        // 5 jagged concrete fracture cracks radiating from the embedded blade slot!
+        let sector = (ang + rot + core::f64::consts::PI) * (5.0 / core::f64::consts::TAU);
+        let s_idx = sector.floor() as i32;
+        let zig = ((rn * 10.0 + f64::from(s_idx) * 1.9).sin()) * 0.13;
+        let fa = (sector.fract() - 0.5 + zig).abs();
+        if rn < 0.84 && fa < 0.085 {
+            if warning && fa < 0.04 {
+                return if strobe {
+                    [255, 238, 148, 246]
+                } else {
+                    [255, 74, 72, 242]
+                };
+            }
+            return [20, 14, 24, 234];
+        }
+
+        // Subtle gold/crimson inner aura floor wash.
+        let cut = if warning { 7 } else { 4 };
+        if cut > bayer {
+            if warning {
+                [238, 56, 72, 108]
+            } else {
+                [226, 168, 56, 68]
+            }
         } else {
             [0, 0, 0, 0]
         }
@@ -2380,6 +2661,109 @@ pub(super) fn paint_server_rack_vfx(
         let seed = ((node.x.to_int().wrapping_mul(17) ^ node.y.to_int().wrapping_mul(31)) as u64)
             .wrapping_add(slot as u64 * 97);
         let repaired = node.aux >= Fixed::ONE;
+        let repair_frac = if repaired {
+            Fixed::ONE
+        } else {
+            (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE)
+        };
+        let hero_repairing = !repaired
+            && sim.player.alive
+            && crate::sim::dist(sim.player.x, sim.player.y, node.x, node.y)
+                <= Fixed::from_int(84);
+
+        // 0. Diegetic 3-bar vertical status LED column mounted on every ServerRack front bezel:
+        //    visibly steps Red -> Amber -> Green as repair progress (`node.timer / 1.5s`) fills!
+        if let Some(led_pt) = project(
+            cam,
+            view,
+            [
+                fixed(node.x + Fixed::from_int(9)),
+                Fixed::from_int(22),
+                fixed(node.y - Fixed::from_int(8)),
+            ],
+        ) {
+            let lx = (led_pt.x.to_int() & !1) - 4;
+            let ly = (led_pt.y.to_int() & !1) - 10;
+            // Dark steel bezel housing 3 stacked status LED bars (bottom -> mid -> top).
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(lx - 2),
+                    Fixed::from_int(ly - 2),
+                    Fixed::from_int(10),
+                    Fixed::from_int(22),
+                ),
+                Color::rgba(10, 12, 20, 242),
+                Fixed::ZERO,
+            );
+            let blink_on = ((clock_ms / 130 + slot as u64) & 1) == 0;
+            let led_step = if repaired {
+                3i32
+            } else if repair_frac >= Fixed::from_ratio(2, 3) {
+                2
+            } else if repair_frac >= Fixed::from_ratio(1, 3) {
+                1
+            } else {
+                0
+            };
+            for idx in 0..3i32 {
+                // `idx = 0` is bottom LED, `idx = 2` is top LED.
+                let cy = ly + (2 - idx) * 6;
+                let col = if repaired {
+                    Color::rgba(72, 252, 162, 252)
+                } else if idx < led_step {
+                    if led_step >= 2 {
+                        Color::rgba(92, 246, 152, 248) // green
+                    } else {
+                        Color::rgba(255, 198, 56, 248) // amber
+                    }
+                } else if idx == led_step && (hero_repairing || node.timer > Fixed::ZERO) {
+                    if led_step == 2 {
+                        if blink_on {
+                            Color::rgba(156, 255, 204, 252)
+                        } else {
+                            Color::rgba(64, 232, 146, 236)
+                        }
+                    } else if led_step == 1 {
+                        if blink_on {
+                            Color::rgba(255, 232, 118, 252)
+                        } else {
+                            Color::rgba(255, 178, 48, 236)
+                        }
+                    } else if blink_on {
+                        Color::rgba(255, 142, 54, 248)
+                    } else {
+                        Color::rgba(255, 58, 68, 236)
+                    }
+                } else if blink_on {
+                    Color::rgba(232, 42, 56, 228) // urgent fault red
+                } else {
+                    Color::rgba(74, 18, 28, 210)
+                };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(lx),
+                        Fixed::from_int(cy),
+                        Fixed::from_int(6),
+                        Fixed::from_int(4),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+                // Tiny crisp specular pip on lit green/amber LEDs.
+                if repaired || idx < led_step || (idx == led_step && hero_repairing && blink_on) {
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(lx),
+                            Fixed::from_int(cy),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(248, 255, 248, 238),
+                        Fixed::ZERO,
+                    );
+                }
+            }
+        }
 
         if repaired {
             // Calm emerald coolant vapor / telemetry motes rising from the restored top fan.
@@ -2637,7 +3021,98 @@ pub(super) fn paint_server_rack_vfx(
             }
         }
 
-        // 5. Crisp beveled pixel rollback progress bar floating above the chimney when repairing.
+        // 4b. Bright sizzling welding sparks & hot arc flash while player stands nearby repairing!
+        if hero_repairing {
+            let weld_world = [
+                fixed(node.x + Fixed::from_int(4)),
+                Fixed::from_int(18),
+                fixed(node.y - Fixed::from_int(6)),
+            ];
+            if let Some(wp) = project(cam, view, weld_world) {
+                let wx = wp.x.to_int() & !1;
+                let wy = wp.y.to_int() & !1;
+                let weld_flash = ((clock_ms / 32 + slot as u64) & 1) == 0;
+                // Intense white-gold welding arc hotspot on the cabinet panel.
+                p.disc(
+                    wp,
+                    Fixed::from_int(if weld_flash { 9 } else { 6 }),
+                    Color::rgba(116, 236, 255, 132),
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(wx - 4),
+                        Fixed::from_int(wy - 4),
+                        Fixed::from_int(8),
+                        Fixed::from_int(8),
+                    ),
+                    Color::rgba(255, 224, 96, 232),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(wx - 2),
+                        Fixed::from_int(wy - 2),
+                        Fixed::from_int(4),
+                        Fixed::from_int(4),
+                    ),
+                    Color::rgba(255, 255, 248, 254),
+                    Fixed::ZERO,
+                );
+                // 8 fast parabolic welding sparks spraying out from the soldering point!
+                let wt = (clock_ms / 18) as i32;
+                for k in 0..8i32 {
+                    let life = (wt + k * 7 + slot as i32 * 5) % 14;
+                    let ang = Fixed::from_int(((k * 43 + slot as i32 * 29 + 210) % 240) - 30);
+                    let dist_s = Fixed::from_int(5 + life * 3);
+                    let grav = Fixed::from_int((life * life) / 5);
+                    let sx = (wp.x + Fixed::cos_deg(ang) * dist_s).to_int() & !1;
+                    let sy = (wp.y + Fixed::sin_deg(ang) * dist_s * Fixed::from_ratio(7, 10) + grav)
+                        .to_int()
+                        & !1;
+                    let col = if life < 4 {
+                        Color::rgba(255, 255, 244, 252)
+                    } else if life < 9 {
+                        Color::rgba(255, 222, 88, 238)
+                    } else {
+                        Color::rgba(255, 134, 42, 165)
+                    };
+                    let ssz = if life < 5 { 4 } else { 2 };
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx),
+                            Fixed::from_int(sy),
+                            Fixed::from_int(ssz),
+                            Fixed::from_int(2),
+                        ),
+                        col,
+                        Fixed::ZERO,
+                    );
+                }
+                // Crisp repair-welding spark conduit linking hero -> rack!
+                if let Some(hp) = project(
+                    cam,
+                    view,
+                    [
+                        fixed(sim.player.x),
+                        Fixed::from_int(16),
+                        fixed(sim.player.y),
+                    ],
+                ) {
+                    p.line(
+                        hp,
+                        wp,
+                        Color::rgba(92, 238, 255, if weld_flash { 165 } else { 96 }),
+                        Fixed::from_int(2),
+                    );
+                    if weld_flash {
+                        p.line(hp, wp, Color::rgba(248, 255, 255, 228), Fixed::ONE);
+                    }
+                }
+            }
+        }
+
+        // 5. Crisp beveled pixel rollback progress bar floating above the chimney when repairing
+        //    (steps Red -> Amber -> Emerald-Green matching the cabinet LED progression!).
         if node.timer > Fixed::ZERO
             && let Some(top) = project(
                 cam,
@@ -2647,7 +3122,7 @@ pub(super) fn paint_server_rack_vfx(
         {
             let bw = 38i32;
             let bh = 6i32;
-            let frac = (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
+            let frac = repair_frac;
             let bx = (top.x.to_int() & !1) - bw / 2;
             let by = (top.y.to_int() & !1) - 8;
             // 2px dark obsidian bezel
@@ -2674,6 +3149,22 @@ pub(super) fn paint_server_rack_vfx(
             );
             let fill_w = ((Fixed::from_int(bw) * frac).to_int() & !1).clamp(0, bw);
             if fill_w > 0 {
+                let (bar_col, hi_col) = if frac >= Fixed::from_ratio(2, 3) {
+                    (
+                        Color::rgba(62, 242, 152, 248),
+                        Color::rgba(206, 255, 228, 248),
+                    )
+                } else if frac >= Fixed::from_ratio(1, 3) {
+                    (
+                        Color::rgba(255, 198, 56, 248),
+                        Color::rgba(255, 244, 178, 248),
+                    )
+                } else {
+                    (
+                        Color::rgba(255, 76, 68, 248),
+                        Color::rgba(255, 198, 168, 245),
+                    )
+                };
                 p.fill(
                     Rect::new(
                         Fixed::from_int(bx),
@@ -2681,10 +3172,10 @@ pub(super) fn paint_server_rack_vfx(
                         Fixed::from_int(fill_w),
                         Fixed::from_int(bh),
                     ),
-                    Color::rgba(62, 234, 146, 248),
+                    bar_col,
                     Fixed::ZERO,
                 );
-                // Top 2px sunlit mint specular edge
+                // Top 2px sunlit specular edge
                 p.fill(
                     Rect::new(
                         Fixed::from_int(bx),
@@ -2692,7 +3183,7 @@ pub(super) fn paint_server_rack_vfx(
                         Fixed::from_int(fill_w),
                         Fixed::from_int(2),
                     ),
-                    Color::rgba(196, 255, 224, 245),
+                    hi_col,
                     Fixed::ZERO,
                 );
             }

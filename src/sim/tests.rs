@@ -680,8 +680,9 @@ fn merge_hell_three_phases_distinct() {
     assert_ne!(a, b);
     assert_ne!(b, c);
     assert_ne!(a, c);
-    assert_eq!(a, crate::data::MoveKind::CodeRain);
+    assert_eq!(a, crate::data::MoveKind::MirrorSlash);
     assert_eq!(b, crate::data::MoveKind::MergeConflict);
+    assert_eq!(c, crate::data::MoveKind::ForcePush);
 }
 
 #[test]

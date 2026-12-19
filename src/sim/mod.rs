@@ -65,8 +65,11 @@ pub use active::{
 pub use boss_ai::{
     BOSS_DPS_CAP_PCT, BOSS_PHASE_INVULN, BOSS_STAGGER_DURATION, BossArenaState, BossCheckerboard,
     BossLaser, BossNode, BossNodeKind, BossPieState, BossRole, BossSpotlight,
-    CRYO_EXTINGUISH_RADIUS, FROG_INHALE_DURATION, FROG_INHALE_RADIUS, MAX_BOSS_NODES,
-    STICKY_PATCH_RADIUS, boss_phase_threshold_hp, encounter_card, encounter_card_count,
+    CRYO_EXTINGUISH_RADIUS, FROG_INHALE_DURATION, FROG_INHALE_RADIUS, LIGHTS_ON_FLASH,
+    MAX_BOSS_NODES, MAX_PLANTED_SWORDS, PAY_RAISE_BLAST_FLASH, PAY_RAISE_BLAST_RADIUS,
+    PILLAR_SHATTER_WARN, PLANTED_SWORD_DURATION, PLANTED_SWORD_WARN, PlantedSword,
+    RACK_REPAIRED_FLASH, STICKY_PATCH_RADIUS, boss_phase_threshold_hp, encounter_card,
+    encounter_card_count,
 };
 pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};

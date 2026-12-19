@@ -55,6 +55,8 @@ pub enum ProjStyle {
     Basketball,
     /// Butcher's giant arcing returning boomerang cleaver.
     Cleaver,
+    /// Tyrant's crimson-gold recalling Judgment Greatsword.
+    Sword,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -749,6 +751,7 @@ impl Sim {
         debug_assert!(self.projectiles.len() < super::MAX_PROJECTILES);
         let radius = match style {
             ProjStyle::Cleaver => Fixed::from_int(13),
+            ProjStyle::Sword => Fixed::from_int(12),
             ProjStyle::Basketball => Fixed::from_int(10),
             ProjStyle::BossOrb | ProjStyle::InterestChain => Fixed::from_int(8),
             _ => Fixed::from_int(5),

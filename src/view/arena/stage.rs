@@ -927,10 +927,34 @@ fn boss_node_visual(game: &Game, slot: usize) -> Actor {
     };
     let mut x = fixed(node.x);
     let mut y = Fixed::ZERO;
-    let z = fixed(node.y);
+    let mut z = fixed(node.y);
     let mut flash = Fixed::ZERO;
     let mut roll = Fixed::ZERO;
     match node.kind {
+        BossNodeKind::StonePillar if game.sim.boss_arena.pillar_shatter_warn > Fixed::ZERO => {
+            // Escalating rapid seismic tremor & crimson-hot fracture pulse before Golem shatters the cover!
+            let prog = (Fixed::ONE
+                - (game.sim.boss_arena.pillar_shatter_warn / crate::sim::PILLAR_SHATTER_WARN))
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            let tick = ((game.clock_ms / 24) as usize).wrapping_add(slot * 7);
+            let amp = Fixed::from_ratio(9, 10) + prog * Fixed::from_ratio(22, 10);
+            x += if (tick & 1) == 0 { amp } else { -amp };
+            z += if (tick & 2) == 0 {
+                amp * Fixed::HALF
+            } else {
+                -amp * Fixed::HALF
+            };
+            let lean = Fixed::from_int(2) + prog * Fixed::from_int(4);
+            roll = if (tick & 2) == 0 { lean } else { -lean };
+            let strobe_div = if prog > Fixed::from_ratio(65, 100) {
+                38
+            } else {
+                72
+            };
+            if ((game.clock_ms / strobe_div) + slot as u64).is_multiple_of(2) {
+                flash = Fixed::from_ratio(16, 100) + prog * Fixed::from_ratio(44, 100);
+            }
+        }
         BossNodeKind::ServerRack if node.aux < Fixed::ONE => {
             // Subtle thermal tremor + rare short-circuit flicker so the charred
             // molten 3D voxel chassis reads cleanly without flat white washout.

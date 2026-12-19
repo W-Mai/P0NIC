@@ -33,8 +33,10 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v19 expands MAX_FLOOR_ZONES from 32 to 64 for 13-14 room Tower floors.
 // v20 appends WorldPropsState::scavenge budget counters and prop_ambush flags on Enemy & Hazard.
 // v21 appends BossPieState, BossSpotlight, approval_block_flash, kun_rebound_flash/origin,
-// ProjStyle::Cleaver, and Batch 2 BossArenaState fields (frog_inhale_timer/total, scope_peel_flash,
-// brood_backlash_flash/origin, cool_quench_flash, cryo_shatter_flash/origin).
+// ProjStyle::Cleaver & ProjStyle::Sword, Batch 2 BossArenaState fields (frog_inhale_timer/total,
+// scope_peel_flash, brood_backlash_flash/origin, cool_quench_flash, cryo_shatter_flash/origin),
+// and Batch 3 BossArenaState fields (pillar_shatter_warn, merge_mirror_flash/pos, lights_on_flash,
+// rack_repaired_flash/origin, planted_swords, pay_raise_blast_flash/origin).
 const VERSION: u16 = 21;
 const V17_MAX_FLOOR_ZONES: usize = 32;
 const MAX_SAVED_ITEMS: usize = 8192;
@@ -389,6 +391,7 @@ tags!(ProjStyle {
     InterestChain = 36,
     Basketball = 37,
     Cleaver = 38,
+    Sword = 39,
 });
 
 tags!(PropKind {
@@ -544,6 +547,22 @@ record!(BossArenaState {
     cool_quench_flash: Fixed::ZERO,
     cryo_shatter_flash: Fixed::ZERO,
     cryo_shatter_origin: (Fixed::ZERO, Fixed::ZERO),
+    pillar_shatter_warn: Fixed::ZERO,
+    merge_mirror_flash: Fixed::ZERO,
+    merge_mirror_pos: (Fixed::ZERO, Fixed::ZERO),
+    lights_on_flash: Fixed::ZERO,
+    rack_repaired_flash: Fixed::ZERO,
+    rack_repaired_origin: (Fixed::ZERO, Fixed::ZERO),
+    planted_swords: [PlantedSword::default(); MAX_PLANTED_SWORDS],
+    pay_raise_blast_flash: Fixed::ZERO,
+    pay_raise_blast_origin: (Fixed::ZERO, Fixed::ZERO),
+});
+record!(PlantedSword {
+    active,
+    x,
+    y,
+    timer,
+    total,
 });
 record!(BossPieState {
     active,
@@ -1175,6 +1194,15 @@ impl Sim {
         self.boss_arena.cool_quench_flash.put(out);
         self.boss_arena.cryo_shatter_flash.put(out);
         self.boss_arena.cryo_shatter_origin.put(out);
+        self.boss_arena.pillar_shatter_warn.put(out);
+        self.boss_arena.merge_mirror_flash.put(out);
+        self.boss_arena.merge_mirror_pos.put(out);
+        self.boss_arena.lights_on_flash.put(out);
+        self.boss_arena.rack_repaired_flash.put(out);
+        self.boss_arena.rack_repaired_origin.put(out);
+        self.boss_arena.planted_swords.put(out);
+        self.boss_arena.pay_raise_blast_flash.put(out);
+        self.boss_arena.pay_raise_blast_origin.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1329,6 +1357,15 @@ impl Sim {
             sim.boss_arena.cool_quench_flash = Fixed::get(&mut payload)?;
             sim.boss_arena.cryo_shatter_flash = Fixed::get(&mut payload)?;
             sim.boss_arena.cryo_shatter_origin = Wire::get(&mut payload)?;
+            sim.boss_arena.pillar_shatter_warn = Fixed::get(&mut payload)?;
+            sim.boss_arena.merge_mirror_flash = Fixed::get(&mut payload)?;
+            sim.boss_arena.merge_mirror_pos = Wire::get(&mut payload)?;
+            sim.boss_arena.lights_on_flash = Fixed::get(&mut payload)?;
+            sim.boss_arena.rack_repaired_flash = Fixed::get(&mut payload)?;
+            sim.boss_arena.rack_repaired_origin = Wire::get(&mut payload)?;
+            sim.boss_arena.planted_swords = Wire::get(&mut payload)?;
+            sim.boss_arena.pay_raise_blast_flash = Fixed::get(&mut payload)?;
+            sim.boss_arena.pay_raise_blast_origin = Wire::get(&mut payload)?;
         }
         sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
@@ -1469,6 +1506,16 @@ impl Sim {
             && self.boss_arena.pie.detonate_wedge <= 2
             && self.boss_arena.frog_inhale_timer >= Fixed::ZERO
             && self.boss_arena.frog_inhale_total >= Fixed::ZERO
+            && self.boss_arena.pillar_shatter_warn >= Fixed::ZERO
+            && self.boss_arena.merge_mirror_flash >= Fixed::ZERO
+            && self.boss_arena.lights_on_flash >= Fixed::ZERO
+            && self.boss_arena.rack_repaired_flash >= Fixed::ZERO
+            && self.boss_arena.pay_raise_blast_flash >= Fixed::ZERO
+            && self
+                .boss_arena
+                .planted_swords
+                .iter()
+                .all(|s| !s.active || (s.timer >= Fixed::ZERO && s.total > Fixed::ZERO))
             && self.boss_arena.locked_ring_slot.is_none_or(valid_slot)
             && (Fixed::ZERO..=boss_ai::CHAIN_DURATION).contains(&self.boss_arena.locked_slot_timer)
             && (Fixed::ZERO..=boss_ai::AUDIT_DELAY).contains(&self.boss_arena.collector_countdown)
@@ -1569,6 +1616,15 @@ mod tests {
         s.boss_arena.cool_quench_flash.put(out);
         s.boss_arena.cryo_shatter_flash.put(out);
         s.boss_arena.cryo_shatter_origin.put(out);
+        s.boss_arena.pillar_shatter_warn.put(out);
+        s.boss_arena.merge_mirror_flash.put(out);
+        s.boss_arena.merge_mirror_pos.put(out);
+        s.boss_arena.lights_on_flash.put(out);
+        s.boss_arena.rack_repaired_flash.put(out);
+        s.boss_arena.rack_repaired_origin.put(out);
+        s.boss_arena.planted_swords.put(out);
+        s.boss_arena.pay_raise_blast_flash.put(out);
+        s.boss_arena.pay_raise_blast_origin.put(out);
     }
 
     #[test]
@@ -2548,7 +2604,30 @@ mod tests {
         s.boss_arena.cool_quench_flash = Fixed::from_ratio(3, 10);
         s.boss_arena.cryo_shatter_flash = Fixed::from_ratio(1, 2);
         s.boss_arena.cryo_shatter_origin = (f(880), f(540));
+        s.boss_arena.pillar_shatter_warn = Fixed::from_ratio(9, 10);
+        s.boss_arena.merge_mirror_flash = Fixed::from_ratio(9, 20);
+        s.boss_arena.merge_mirror_pos = (f(430), f(610));
+        s.boss_arena.lights_on_flash = Fixed::from_ratio(11, 20);
+        s.boss_arena.rack_repaired_flash = Fixed::from_ratio(7, 20);
+        s.boss_arena.rack_repaired_origin = (f(390), f(310));
+        s.boss_arena.planted_swords[0] = PlantedSword {
+            active: true,
+            x: f(820),
+            y: f(440),
+            timer: Fixed::from_ratio(11, 10),
+            total: PLANTED_SWORD_DURATION,
+        };
+        s.boss_arena.planted_swords[3] = PlantedSword {
+            active: true,
+            x: f(620),
+            y: f(560),
+            timer: Fixed::from_ratio(2, 5),
+            total: PLANTED_SWORD_DURATION,
+        };
+        s.boss_arena.pay_raise_blast_flash = Fixed::from_ratio(2, 5);
+        s.boss_arena.pay_raise_blast_origin = (f(770), f(495));
         s.spawn_enemy_boomerang_cleaver(f(700), f(500), Fixed::ZERO, f(380), f(14), 1);
+        s.spawn_enemy_shot(f(820), f(440), Fixed::PI, f(460), f(16), ProjStyle::Sword);
 
         let loaded = resume(&s);
         assert_eq!(loaded.boss_arena.pie, s.boss_arena.pie);
@@ -2597,14 +2676,56 @@ mod tests {
             loaded.boss_arena.cryo_shatter_origin,
             s.boss_arena.cryo_shatter_origin
         );
+        assert_eq!(
+            loaded.boss_arena.pillar_shatter_warn,
+            s.boss_arena.pillar_shatter_warn
+        );
+        assert_eq!(
+            loaded.boss_arena.merge_mirror_flash,
+            s.boss_arena.merge_mirror_flash
+        );
+        assert_eq!(
+            loaded.boss_arena.merge_mirror_pos,
+            s.boss_arena.merge_mirror_pos
+        );
+        assert_eq!(
+            loaded.boss_arena.lights_on_flash,
+            s.boss_arena.lights_on_flash
+        );
+        assert_eq!(
+            loaded.boss_arena.rack_repaired_flash,
+            s.boss_arena.rack_repaired_flash
+        );
+        assert_eq!(
+            loaded.boss_arena.rack_repaired_origin,
+            s.boss_arena.rack_repaired_origin
+        );
+        assert_eq!(
+            loaded.boss_arena.planted_swords,
+            s.boss_arena.planted_swords
+        );
+        assert_eq!(
+            loaded.boss_arena.pay_raise_blast_flash,
+            s.boss_arena.pay_raise_blast_flash
+        );
+        assert_eq!(
+            loaded.boss_arena.pay_raise_blast_origin,
+            s.boss_arena.pay_raise_blast_origin
+        );
         assert!(
             loaded
                 .projectiles
                 .iter()
                 .any(|p| !p.from_player && p.style == ProjStyle::Cleaver)
         );
+        assert!(
+            loaded
+                .projectiles
+                .iter()
+                .any(|p| !p.from_player && p.style == ProjStyle::Sword)
+        );
 
-        // Strip v21 tail from a v20-compatible state (no Cleaver style) and verify v20 loads cleanly!
+        // Strip v21 tail from a v20-compatible state (no Cleaver/Sword styles) and verify v20 loads cleanly!
         let mut s20 = run(RunMode::Classic);
         s20.boss_arena.pie = s.boss_arena.pie;
         s20.boss_arena.spotlight = s.boss_arena.spotlight;
@@ -2614,6 +2735,12 @@ mod tests {
         s20.boss_arena.brood_backlash_flash = Fixed::from_ratio(1, 4);
         s20.boss_arena.cool_quench_flash = Fixed::from_ratio(1, 4);
         s20.boss_arena.cryo_shatter_flash = Fixed::from_ratio(1, 4);
+        s20.boss_arena.pillar_shatter_warn = Fixed::from_ratio(1, 2);
+        s20.boss_arena.merge_mirror_flash = Fixed::from_ratio(1, 4);
+        s20.boss_arena.lights_on_flash = Fixed::from_ratio(1, 4);
+        s20.boss_arena.rack_repaired_flash = Fixed::from_ratio(1, 4);
+        s20.boss_arena.planted_swords[0] = s.boss_arena.planted_swords[0];
+        s20.boss_arena.pay_raise_blast_flash = Fixed::from_ratio(1, 4);
         let mut saved20 = bytes(&s20);
         let mut v21_tail = Vec::new();
         put_v21_tail(&s20, &mut v21_tail);
@@ -2636,6 +2763,27 @@ mod tests {
         assert_eq!(from_v20.boss_arena.cryo_shatter_flash, Fixed::ZERO);
         assert_eq!(
             from_v20.boss_arena.cryo_shatter_origin,
+            (Fixed::ZERO, Fixed::ZERO)
+        );
+        assert_eq!(from_v20.boss_arena.pillar_shatter_warn, Fixed::ZERO);
+        assert_eq!(from_v20.boss_arena.merge_mirror_flash, Fixed::ZERO);
+        assert_eq!(
+            from_v20.boss_arena.merge_mirror_pos,
+            (Fixed::ZERO, Fixed::ZERO)
+        );
+        assert_eq!(from_v20.boss_arena.lights_on_flash, Fixed::ZERO);
+        assert_eq!(from_v20.boss_arena.rack_repaired_flash, Fixed::ZERO);
+        assert_eq!(
+            from_v20.boss_arena.rack_repaired_origin,
+            (Fixed::ZERO, Fixed::ZERO)
+        );
+        assert_eq!(
+            from_v20.boss_arena.planted_swords,
+            [PlantedSword::default(); MAX_PLANTED_SWORDS]
+        );
+        assert_eq!(from_v20.boss_arena.pay_raise_blast_flash, Fixed::ZERO);
+        assert_eq!(
+            from_v20.boss_arena.pay_raise_blast_origin,
             (Fixed::ZERO, Fixed::ZERO)
         );
     }

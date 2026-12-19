@@ -66,6 +66,20 @@ pub enum MoveKind {
     BurrowTunnel,
     /// TheBurnout: ignites Oil puddles into BurningOil + rotating spiral vortex of fireballs.
     FlameVortex,
+    /// Golem: 4–6 radial ground magma fissure lines racing outward (3 staggered Slam quakes each).
+    MagmaFissure,
+    /// Golem P3: starts 1.10s pre-telegraphed StonePillar fracture warning + radial magma fissures.
+    ShatterQuake,
+    /// MergeHell P1: symmetrical red/blue mirror double-slash from boss + exact reflection across player.
+    MirrorSlash,
+    /// MergeHell P3: radial Force Push knockback shockwave + converging red/blue twin burst.
+    ForcePush,
+    /// ProdOutage: shadow-flank blink + high-priority crimson ServerRack disruptor / 3-beam alert sweep.
+    BlackoutSnipe,
+    /// Tyrant P1/P3: drops 4–5 Judgment Swords that plant into the floor and later recall toward Tyrant.
+    SwordRecall,
+    /// Tyrant P2: accelerates 4×3 KPI Checkerboard parity flip + Golden Scepter star arc.
+    KpiVerdict,
 }
 
 pub struct SpellCard {
@@ -125,43 +139,43 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
     ),
     card!(15, "Coupling Beam", "耦合死锁线", 68, MoveKind::BurrowTunnel),
     card!(15, "Swarm Tide", "屎山虫潮", 24, MoveKind::BurrowTunnel),
-    // Golem (16) — 100% -> 70% -> 26%: Boulder Cover + 360 Core Laser + Shatter Quake
+    // Golem (16) — 100% -> 70% -> 26%: Radial Magma Fissures + 360 Core Laser + Pre-Telegraphed Shatter Quake
     card!(
         16,
-        "Gravity Boulders",
-        "重力巨石阵",
+        "Magma Fissure",
+        "岩浆地裂",
         100,
-        MoveKind::SkyFall(SkyKind::Boulder)
+        MoveKind::MagmaFissure
     ),
     card!(
         16,
         "Core Meltdown",
         "核心360死光",
         70,
-        MoveKind::LaserSweep(SkyKind::Boulder)
+        MoveKind::MagmaFissure
     ),
-    card!(16, "Shatter Quake", "碎石震爆", 26, MoveKind::MultiRing),
-    // Tyrant (17) — 100% -> 72% -> 34%: Algorithm Box + KPI Checkerboard + Layoff Verdict
+    card!(16, "Shatter Quake", "碎石震爆", 26, MoveKind::ShatterQuake),
+    // Tyrant (17) — 100% -> 72% -> 34%: Planted Sword Recall + KPI Checkerboard + Final Verdict
     card!(
         17,
-        "Algorithm Box",
-        "算法黑盒考场",
+        "Sword Recall",
+        "裁员剑阵",
         100,
-        MoveKind::BoxTrap(SkyKind::Sword)
+        MoveKind::SwordRecall
     ),
     card!(
         17,
         "KPI Checkerboard",
         "KPI审判棋盘",
         72,
-        MoveKind::MultiRing
+        MoveKind::KpiVerdict
     ),
     card!(
         17,
         "Final Verdict",
         "裁员终审",
         34,
-        MoveKind::LaserSweep(SkyKind::Sword)
+        MoveKind::SwordRecall
     ),
     // Mid bosses (roster 300-304)
     // TheDeadline (300) — 100% -> 72% -> 30%: Clockwork Hour/Minute Hands + Alarm Clocks
@@ -219,7 +233,7 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         MoveKind::FlameVortex
     ),
     // MergeHell (303) — 100% -> 80% (rapid split) -> 20% (Force Push sprint)
-    card!(303, "Code Rain", "冲突代码雨", 100, MoveKind::CodeRain),
+    card!(303, "Mirror Slash", "镜像双斩", 100, MoveKind::MirrorSlash),
     card!(
         303,
         "Merge Conflict",
@@ -227,34 +241,28 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         80,
         MoveKind::MergeConflict
     ),
-    card!(
-        303,
-        "Force Push",
-        "强推主干",
-        20,
-        MoveKind::LaserSweep(SkyKind::CodeBlock)
-    ),
-    // ProdOutage (304) — 100% -> 78% -> 35%: Blackout + Emergency Server Rollback + Cascade
+    card!(303, "Force Push", "强推主干", 20, MoveKind::ForcePush),
+    // ProdOutage (304) — 100% -> 78% -> 35%: Blackout Snipe + Emergency Server Rollback + Cascade
     card!(
         304,
         "Site Blackout",
         "全站停电宕机",
         100,
-        MoveKind::SkyFall(SkyKind::Pager)
+        MoveKind::BlackoutSnipe
     ),
     card!(
         304,
         "Server Rollback",
         "着火机柜回滚",
         78,
-        MoveKind::ExpandRings
+        MoveKind::BlackoutSnipe
     ),
     card!(
         304,
         "Cascade Meltdown",
         "雪崩级联故障",
         35,
-        MoveKind::MultiRing
+        MoveKind::BlackoutSnipe
     ),
     // KunIdol (305) — 100% -> 70% -> 25%: 2-Bounce Court Bank + Iron Shoulder + 2.5 Encore
     card!(

@@ -6311,4 +6311,254 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn batch3_boss_vfx_render_cleanly_in_2d_and_3d() {
+        use crate::sim::{
+            BossCheckerboard, BossLaser, BossNode, BossNodeKind, BossRole, Hazard, HazardKind,
+            LIGHTS_ON_FLASH, PAY_RAISE_BLAST_FLASH, PILLAR_SHATTER_WARN, PLANTED_SWORD_DURATION,
+            PLANTED_SWORD_WARN, PlantedSword, ProjStyle, RACK_REPAIRED_FLASH,
+        };
+
+        let _clock = mock::install();
+        for (w, h, third_person, mode) in [
+            (1280, 720, false, InputMode::Keyboard),
+            (1280, 720, true, InputMode::Keyboard),
+            (548, 280, false, InputMode::Touch),
+        ] {
+            mock::set_ms(0);
+            let mut app = App::headless(w, h);
+            let game = crate::install(&mut app);
+            game.update(|g| {
+                g.set_mode(crate::sim::RunMode::Classic);
+                g.start_run();
+                g.skip_cine();
+                g.set_input_mode(mode);
+                g.set_lang(Lang::Zh);
+                g.fx.rig.third_person = third_person;
+                g.sim.player.invuln = Fixed::from_int(10);
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.projectiles.clear();
+
+                let px = g.sim.player.x;
+                let py = g.sim.player.y;
+
+                // 1. Golem: molten 360° laser hitting a cracking StonePillar + magma fissure slams!
+                let golem_uid = g.sim.spawn_enemy(
+                    EnemyId::Golem,
+                    px - Fixed::from_int(170),
+                    py - Fixed::from_int(30),
+                    false,
+                );
+                g.sim.boss_uid = Some(golem_uid);
+                g.sim.boss_arena.laser_uid = Some(golem_uid);
+                g.sim.boss_arena.laser = BossLaser {
+                    active: true,
+                    origin_x: px - Fixed::from_int(170),
+                    origin_y: py - Fixed::from_int(30),
+                    angle: Fixed::ZERO,
+                    angular_vel: Fixed::from_ratio(1, 2),
+                    charge_timer: Fixed::ZERO,
+                    active_timer: Fixed::from_int(3),
+                    length: Fixed::from_int(420),
+                    width: Fixed::from_int(16),
+                    tick_cd: Fixed::from_ratio(1, 4),
+                    oscillate: false,
+                    half_time: Fixed::ZERO,
+                };
+                g.sim.boss_arena.pillar_shatter_warn = PILLAR_SHATTER_WARN * Fixed::from_ratio(6, 10);
+                // Place StonePillar directly in front of Golem's molten laser so pillar ember sparks & shadow cone render!
+                g.sim.boss_arena.nodes[0] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::StonePillar,
+                    x: px - Fixed::from_int(80),
+                    y: py - Fixed::from_int(30),
+                    radius: Fixed::from_int(34),
+                    hp: Fixed::from_int(999),
+                    max_hp: Fixed::from_int(999),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                for (step, delay_ms) in [(0, 45), (1, 70)] {
+                    g.sim.hazards.push(Hazard {
+                        x: px - Fixed::from_int(110 - step * 60),
+                        y: py + Fixed::from_int(55),
+                        radius: Fixed::from_int(44),
+                        delay: Fixed::from_ratio(delay_ms, 100),
+                        total: Fixed::ONE,
+                        damage: Fixed::from_int(12),
+                        kind: HazardKind::Slam,
+                        sky: None,
+                        palm: false,
+                        prop_ambush: false,
+                    });
+                }
+
+                // 2. MergeHell: P1 holographic mirror phantom + P2 downed-twin revival channel beam & 0..360° ring!
+                let head_uid = g.sim.spawn_enemy(
+                    EnemyId::MergeHell,
+                    px + Fixed::from_int(130),
+                    py - Fixed::from_int(75),
+                    false,
+                );
+                let inc_uid = g.sim.spawn_enemy(
+                    EnemyId::MergeHell,
+                    px + Fixed::from_int(145),
+                    py + Fixed::from_int(80),
+                    false,
+                );
+                if let Some(h) = g.sim.enemies.iter_mut().find(|e| e.uid == head_uid) {
+                    h.phase = 1;
+                    h.boss_role = BossRole::Standard;
+                }
+                if let Some(inc) = g.sim.enemies.iter_mut().find(|e| e.uid == inc_uid) {
+                    inc.phase = 1;
+                    inc.boss_role = BossRole::MergeIncoming;
+                    // Freeze incoming twin at its P2 sync-kill floor so `merge_revival_link()` is active!
+                    inc.hp = Fixed::ONE;
+                }
+                g.sim.boss_arena.merge_split_done = true;
+                g.sim.boss_arena.merge_rebase_timer = Fixed::from_ratio(18, 10); // 64% revival progress
+                g.sim.boss_arena.merge_mirror_flash = Fixed::from_ratio(9, 20);
+                g.sim.boss_arena.merge_mirror_pos =
+                    (px - Fixed::from_int(130), py + Fixed::from_int(75));
+
+                // 3. ProdOutage: blackout red stalker eyes + repairing ServerRack (LED + welding sparks) + power surge!
+                let _outage_uid = g.sim.spawn_enemy(
+                    EnemyId::ProdOutage,
+                    px + Fixed::from_int(175),
+                    py - Fixed::from_int(10),
+                    false,
+                );
+                g.sim.boss_arena.blackout = true;
+                g.sim.boss_arena.rack_repaired_flash = RACK_REPAIRED_FLASH;
+                g.sim.boss_arena.rack_repaired_origin =
+                    (px + Fixed::from_int(42), py - Fixed::from_int(48));
+                // Burning ServerRack within 84u of player so welding sparks & Amber LED progression render!
+                g.sim.boss_arena.nodes[1] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::ServerRack,
+                    x: px + Fixed::from_int(48),
+                    y: py + Fixed::from_int(16),
+                    radius: Fixed::from_int(26),
+                    hp: Fixed::ONE,
+                    max_hp: Fixed::ONE,
+                    timer: Fixed::from_ratio(4, 5), // amber step (53%)
+                    aux: Fixed::ZERO,
+                };
+                // Repaired emerald ServerRack!
+                g.sim.boss_arena.nodes[2] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::ServerRack,
+                    x: px + Fixed::from_int(42),
+                    y: py - Fixed::from_int(48),
+                    radius: Fixed::from_int(26),
+                    hp: Fixed::ONE,
+                    max_hp: Fixed::ONE,
+                    timer: Fixed::from_ratio(3, 2),
+                    aux: Fixed::ONE,
+                };
+
+                // 4. Tyrant: 4x3 KPI checkerboard + normal & warning PlantedSwords + flying ProjStyle::Sword + PayRaisePack blast!
+                let _tyrant_uid = g.sim.spawn_enemy(
+                    EnemyId::Tyrant,
+                    px - Fixed::from_int(40),
+                    py - Fixed::from_int(130),
+                    false,
+                );
+                g.sim.boss_arena.board = BossCheckerboard {
+                    active: true,
+                    parity: 0,
+                    warn_timer: Fixed::from_ratio(7, 10),
+                    fire_flash: Fixed::from_ratio(1, 4),
+                };
+                g.sim.boss_arena.planted_swords[0] = PlantedSword {
+                    active: true,
+                    x: px - Fixed::from_int(90),
+                    y: py - Fixed::from_int(55),
+                    timer: PLANTED_SWORD_DURATION,
+                    total: PLANTED_SWORD_DURATION,
+                };
+                g.sim.boss_arena.planted_swords[1] = PlantedSword {
+                    active: true,
+                    x: px + Fixed::from_int(78),
+                    y: py - Fixed::from_int(65),
+                    timer: Fixed::from_ratio(3, 10), // <= PLANTED_SWORD_WARN -> vibrating + recall sightline!
+                    total: PLANTED_SWORD_DURATION,
+                };
+                g.sim.spawn_enemy_shot(
+                    px - Fixed::from_int(20),
+                    py + Fixed::from_int(30),
+                    Fixed::from_ratio(-3, 4),
+                    Fixed::from_int(460),
+                    Fixed::from_int(16),
+                    ProjStyle::Sword,
+                );
+                g.sim.boss_arena.pay_raise_blast_flash = PAY_RAISE_BLAST_FLASH;
+                g.sim.boss_arena.pay_raise_blast_origin =
+                    (px + Fixed::from_int(18), py + Fixed::from_int(40));
+
+                // Verify all Batch 3 visual state predicates are live before stepping!
+                assert!(g.sim.boss_arena.pillar_shatter_warn > Fixed::ZERO);
+                assert!(g.sim.boss_arena.merge_mirror_flash > Fixed::ZERO);
+                assert!(g.sim.merge_revival_link().is_some());
+                assert!(g.sim.boss_arena.blackout);
+                assert!(g.sim.boss_arena.rack_repaired_flash > Fixed::ZERO);
+                assert!(
+                    g.sim
+                        .boss_arena
+                        .planted_swords
+                        .iter()
+                        .any(|s| s.active && s.timer > PLANTED_SWORD_WARN)
+                );
+                assert!(
+                    g.sim
+                        .boss_arena
+                        .planted_swords
+                        .iter()
+                        .any(|s| s.active && s.timer <= PLANTED_SWORD_WARN)
+                );
+                assert!(
+                    g.sim
+                        .projectiles
+                        .iter()
+                        .any(|p| !p.from_player && p.style == ProjStyle::Sword)
+                );
+                assert!(g.sim.boss_arena.pay_raise_blast_flash > Fixed::ZERO);
+
+                drop(g.sim.drain_events());
+            });
+
+            for step in 0..8 {
+                if step == 4 {
+                    // Transition ProdOutage from blackout into fluorescent lights-on flashbang!
+                    game.update(|g| {
+                        g.sim.boss_arena.blackout = false;
+                        g.sim.boss_arena.lights_on_flash = LIGHTS_ON_FLASH;
+                        // Also exercise Golem laser charging telegraph variant on one frame.
+                        g.sim.boss_arena.laser.charge_timer = Fixed::from_ratio(1, 2);
+                    });
+                }
+                mock::advance_ms(32);
+                app.tick();
+            }
+
+            let find = |label: &str| {
+                app.world.query::<Text>().iter().find_map(|(e, t)| {
+                    if mirui::ui::branch::is_hidden_in_tree(&app.world, e) {
+                        return None;
+                    }
+                    let rect = app.world.get::<ComputedRect>(e)?.0;
+                    (rect.w > Fixed::ZERO && t.resolve(None).contains(label)).then_some(rect)
+                })
+            };
+            let boss_name = find("魔像").expect("visible Golem nameplate");
+            let speed = find("1x").expect("visible speed button");
+            assert!(
+                boss_name.intersect(&speed).is_none(),
+                "{w}x{h} 3d={third_person}: boss name {boss_name:?} overlaps speed {speed:?}"
+            );
+        }
+    }
 }

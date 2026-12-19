@@ -391,13 +391,17 @@ impl OpticsField {
         if sim.boss_arena.laser.active {
             let l = sim.boss_arena.laser;
             let len = sim.laser_occluded_length(l.origin_x, l.origin_y, l.angle, l.length);
-            let is_monolith = sim
-                .sweep_caster()
-                .is_some_and(|e| e.boss_role == BossRole::LegacyMonolith);
+            let caster = sim.sweep_caster();
+            let is_monolith = caster.is_some_and(|e| e.boss_role == BossRole::LegacyMonolith);
+            let is_golem = caster.is_some_and(|e| {
+                e.boss_role == BossRole::Standard && e.kind == crate::data::EnemyId::Golem
+            });
             let (lr, lg, lb) = if is_monolith {
                 (28i16, 138i16, 86i16)
+            } else if is_golem {
+                (168i16, 94i16, 18i16)
             } else {
-                (146i16, 68i16, 24i16)
+                (156i16, 36i16, 48i16)
             };
             let charging = l.charge_timer > Fixed::ZERO;
             let inten = if charging { 155 } else { 235 };
@@ -450,6 +454,119 @@ impl OpticsField {
                     g: 46,
                     b: 18,
                     intensity: 195,
+                });
+            }
+        }
+
+        // 2d. Batch 3 Boss dynamic lighting & shockwave warps (MergeHell mirror phantom,
+        //     ProdOutage rack-repair surge & fluorescent lights-on snap, Tyrant planted swords
+        //     & golden PayRaisePack counter-wave!).
+        if sim.boss_arena.merge_mirror_flash > Fixed::ZERO {
+            let (mx, my) = sim.boss_arena.merge_mirror_pos;
+            let t = (sim.boss_arena.merge_mirror_flash / Fixed::from_ratio(11, 20))
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            if let Some((cx, cy, rx, ry)) =
+                to_buf(fixed(mx), Fixed::ZERO, fixed(my), Fixed::from_int(110))
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 28,
+                    g: 138,
+                    b: 176,
+                    intensity: ((t * Fixed::from_int(210)).to_int()).clamp(40, 210) as i16,
+                });
+            }
+        }
+        if sim.boss_arena.rack_repaired_flash > Fixed::ZERO {
+            let (rx_o, ry_o) = sim.boss_arena.rack_repaired_origin;
+            let t = (sim.boss_arena.rack_repaired_flash / crate::sim::RACK_REPAIRED_FLASH)
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            if let Some((cx, cy, rx, ry)) =
+                to_buf(fixed(rx_o), Fixed::ZERO, fixed(ry_o), Fixed::from_int(145))
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 34,
+                    g: 168,
+                    b: 112,
+                    intensity: ((t * Fixed::from_int(235)).to_int()).clamp(48, 235) as i16,
+                });
+            }
+        }
+        if sim.boss_arena.lights_on_flash > Fixed::ZERO {
+            let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
+            let mx = rx0 + rw * Fixed::HALF;
+            let my = ry0 + rh * Fixed::HALF;
+            let t = (sim.boss_arena.lights_on_flash / crate::sim::LIGHTS_ON_FLASH)
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            if let Some((cx, cy, rx, ry)) =
+                to_buf(fixed(mx), Fixed::ZERO, fixed(my), Fixed::from_int(380))
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 108,
+                    g: 152,
+                    b: 168,
+                    intensity: ((t * Fixed::from_int(225)).to_int()).clamp(30, 225) as i16,
+                });
+            }
+        }
+        for sw in &sim.boss_arena.planted_swords {
+            if !sw.active || !sim.tower.live_at(sw.x, sw.y) {
+                continue;
+            }
+            let warning = sw.timer <= crate::sim::PLANTED_SWORD_WARN;
+            let rad_w = if warning { 82 } else { 58 };
+            if let Some((cx, cy, rx, ry)) =
+                to_buf(fixed(sw.x), Fixed::ZERO, fixed(sw.y), Fixed::from_int(rad_w))
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: if warning { 166 } else { 138 },
+                    g: if warning { 58 } else { 108 },
+                    b: if warning { 42 } else { 30 },
+                    intensity: if warning { 205 } else { 145 },
+                });
+            }
+        }
+        if sim.boss_arena.pay_raise_blast_flash > Fixed::ZERO {
+            let (ox, oy) = sim.boss_arena.pay_raise_blast_origin;
+            let t = (sim.boss_arena.pay_raise_blast_flash / crate::sim::PAY_RAISE_BLAST_FLASH)
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            let prog = Fixed::ONE - t;
+            let wave_r =
+                (crate::sim::PAY_RAISE_BLAST_RADIUS * prog).max(Fixed::from_int(28));
+            if let Some((cx, cy, rx, ry)) = to_buf(fixed(ox), Fixed::ZERO, fixed(oy), wave_r) {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx: (rx * 115 / 100).max(24),
+                    ry: (ry * 115 / 100).max(18),
+                    r: 168,
+                    g: 136,
+                    b: 28,
+                    intensity: ((t * Fixed::from_int(235)).to_int()).clamp(40, 235) as i16,
+                });
+                out.push_shock(ShockWarp {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    band: (rx / 6).clamp(4, 10),
+                    strength: (((5 * warp_scale) / 100).clamp(1, 5)) as i16,
+                    tint: [255, 224, 78],
                 });
             }
         }
@@ -1016,6 +1133,35 @@ impl OpticsField {
                             g: 148,
                             b: 168,
                             intensity: 178,
+                        });
+                    }
+                }
+                BossNodeKind::StonePillar if sim.boss_arena.pillar_shatter_warn > Fixed::ZERO => {
+                    let prog = (Fixed::ONE
+                        - (sim.boss_arena.pillar_shatter_warn / crate::sim::PILLAR_SHATTER_WARN))
+                        .clamp(Fixed::ZERO, Fixed::ONE);
+                    let rad_w = Fixed::from_int(74) + prog * Fixed::from_int(44);
+                    if let Some((cx, cy, rx, ry)) =
+                        to_buf(fixed(node.x), Fixed::ZERO, fixed(node.y), rad_w)
+                    {
+                        out.push_light(PointLight {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            r: 168,
+                            g: 62,
+                            b: 18,
+                            intensity: (155 + (prog * Fixed::from_int(75)).to_int())
+                                .clamp(150, 235) as i16,
+                        });
+                        out.push_heat(HeatZone {
+                            cx,
+                            cy: cy - ry / 3,
+                            rx: (rx * 65 / 100).max(12),
+                            ry: (ry * 75 / 100).max(14),
+                            amp: ((2 * warp_scale) / 100).max(1) as i16,
+                            phase: ((clock / 11) as i32) + cx * 3,
                         });
                     }
                 }
