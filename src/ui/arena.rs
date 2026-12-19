@@ -6062,4 +6062,253 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn batch2_boss_vfx_render_cleanly_in_2d_and_3d() {
+        use crate::sim::{
+            AiState, BossNode, BossNodeKind, FROG_INHALE_DURATION, Hazard, HazardKind,
+        };
+
+        let _clock = mock::install();
+        for (w, h, third_person, mode) in [
+            (1280, 720, false, InputMode::Keyboard),
+            (1280, 720, true, InputMode::Keyboard),
+            (548, 280, false, InputMode::Touch),
+        ] {
+            mock::set_ms(0);
+            let mut app = App::headless(w, h);
+            let game = crate::install(&mut app);
+            game.update(|g| {
+                g.set_mode(crate::sim::RunMode::Classic);
+                g.start_run();
+                g.skip_cine();
+                g.set_input_mode(mode);
+                g.set_lang(Lang::Zh);
+                g.fx.rig.third_person = third_person;
+                g.sim.player.invuln = Fixed::from_int(10);
+                g.sim.enemies.clear();
+
+                let px = g.sim.player.x;
+                let py = g.sim.player.y;
+
+                // 1. MilkFrogKing mid-inhale + live FrogTotems (gold armor pips + resonance arcs).
+                let frog_uid = g.sim.spawn_enemy(
+                    EnemyId::MilkFrogKing,
+                    px + Fixed::from_int(140),
+                    py - Fixed::from_int(20),
+                    false,
+                );
+                g.sim.boss_uid = Some(frog_uid);
+                g.sim.boss_arena.frog_inhale_total = FROG_INHALE_DURATION;
+                g.sim.boss_arena.frog_inhale_timer = Fixed::from_ratio(1, 2);
+
+                // 2. ScopeCreep + StickyNotes (hero standing inside patch!) + GoldStickyNote + peel flash.
+                let _scope_uid = g.sim.spawn_enemy(
+                    EnemyId::ScopeCreep,
+                    px - Fixed::from_int(150),
+                    py - Fixed::from_int(40),
+                    false,
+                );
+                g.sim.boss_arena.scope_peel_flash = Fixed::from_ratio(7, 20);
+
+                // 3. Brood + BugEggs + cascading burrow mounds + umbilical backlash flash.
+                let brood_uid = g.sim.spawn_enemy(
+                    EnemyId::Brood,
+                    px - Fixed::from_int(90),
+                    py + Fixed::from_int(120),
+                    false,
+                );
+                if let Some(b) = g.sim.enemies.iter_mut().find(|e| e.uid == brood_uid) {
+                    b.phase = 1;
+                }
+                g.sim.boss_arena.brood_backlash_flash = Fixed::from_ratio(7, 20);
+                g.sim.boss_arena.brood_backlash_origin =
+                    (px - Fixed::from_int(20), py + Fixed::from_int(80));
+
+                // 4. TheBurnout + overheated hero (heat_pct = 82 outside CoolZone) + CoolZone + quench + cryo nova!
+                let _burnout_uid = g.sim.spawn_enemy(
+                    EnemyId::TheBurnout,
+                    px + Fixed::from_int(110),
+                    py + Fixed::from_int(110),
+                    false,
+                );
+                g.sim.boss_arena.heat_pct = Fixed::from_int(82);
+                g.sim.boss_arena.player_in_cool_zone = false;
+                g.sim.boss_arena.cool_quench_flash = Fixed::from_ratio(3, 10);
+                g.sim.boss_arena.cryo_shatter_flash = Fixed::from_ratio(9, 20);
+                g.sim.boss_arena.cryo_shatter_origin =
+                    (px + Fixed::from_int(60), py + Fixed::from_int(90));
+
+                // Populate active BossNodes for all 4 Batch 2 bosses (and Mechanic-Shell armor stacks).
+                g.sim.boss_arena.nodes[0] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::FrogTotem,
+                    x: px + Fixed::from_int(200),
+                    y: py - Fixed::from_int(80),
+                    radius: Fixed::from_int(20),
+                    hp: Fixed::from_int(80),
+                    max_hp: Fixed::from_int(120),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                g.sim.boss_arena.nodes[1] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::FrogTotem,
+                    x: px + Fixed::from_int(200),
+                    y: py + Fixed::from_int(50),
+                    radius: Fixed::from_int(20),
+                    hp: Fixed::from_int(120),
+                    max_hp: Fixed::from_int(120),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                // StickyNote placed right beside player so `player_in_sticky_patch()` is true!
+                g.sim.boss_arena.nodes[2] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::StickyNote,
+                    x: px - Fixed::from_int(24),
+                    y: py,
+                    radius: Fixed::from_int(20),
+                    hp: Fixed::from_int(60),
+                    max_hp: Fixed::from_int(80),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                g.sim.boss_arena.nodes[3] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::GoldStickyNote,
+                    x: px - Fixed::from_int(110),
+                    y: py - Fixed::from_int(70),
+                    radius: Fixed::from_int(22),
+                    hp: Fixed::from_int(90),
+                    max_hp: Fixed::from_int(90),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                g.sim.boss_arena.nodes[4] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::BugEgg,
+                    x: px - Fixed::from_int(30),
+                    y: py + Fixed::from_int(90),
+                    radius: Fixed::from_int(18),
+                    hp: Fixed::from_int(50),
+                    max_hp: Fixed::from_int(70),
+                    timer: Fixed::from_int(4),
+                    aux: Fixed::ZERO,
+                };
+                // CoolZone far enough from hero that `player_overheating()` stays active on frame 1!
+                g.sim.boss_arena.nodes[5] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::CoolZone,
+                    x: px + Fixed::from_int(130),
+                    y: py + Fixed::from_int(40),
+                    radius: Fixed::from_int(62),
+                    hp: Fixed::ONE,
+                    max_hp: Fixed::ONE,
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                g.sim.boss_arena.nodes[6] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::CryoCooler,
+                    x: px + Fixed::from_int(160),
+                    y: py - Fixed::from_int(95),
+                    radius: Fixed::from_int(26),
+                    hp: Fixed::from_int(70),
+                    max_hp: Fixed::from_int(100),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+
+                // Cascading subterranean Brood burrow mounds (`HazardKind::Spore` at staggered delays).
+                for (step, delay_ms) in [(0, 45), (1, 70), (2, 95)] {
+                    g.sim.hazards.push(Hazard {
+                        x: px - Fixed::from_int(80 - step * 36),
+                        y: py + Fixed::from_int(60 - step * 18),
+                        radius: Fixed::from_int(44),
+                        delay: Fixed::from_ratio(delay_ms, 100),
+                        total: Fixed::ONE,
+                        damage: Fixed::from_int(10),
+                        kind: HazardKind::Spore,
+                        sky: None,
+                        palm: false,
+                        prop_ambush: false,
+                    });
+                }
+
+                // Verify live Batch 2 visual-state predicates before stepping!
+                assert!(g.sim.frog_inhale_active());
+                assert!(g.sim.player_in_sticky_patch());
+                assert!(g.sim.player_overheating());
+                assert!(g.sim.burnout_overheated());
+                assert!(g.sim.boss_mechanic_shell_stacks(0) >= 2); // MilkFrogKing totems
+                assert!(g.sim.boss_mechanic_shell_stacks(1) >= 1); // ScopeCreep sticky note
+                assert!(g.sim.boss_mechanic_shell_stacks(2) >= 1); // Brood bug egg
+
+                drop(g.sim.drain_events());
+            });
+
+            for step in 0..8 {
+                // Also exercise MilkFrogKing airborne leap shadow shrink, crater shockwave, and Laugh echo!
+                if step == 3 {
+                    game.update(|g| {
+                        g.sim.boss_arena.frog_inhale_timer = Fixed::ZERO;
+                        if let Some(frog) = g
+                            .sim
+                            .enemies
+                            .iter_mut()
+                            .find(|e| e.alive && e.kind == EnemyId::MilkFrogKing)
+                        {
+                            frog.state = AiState::Dash;
+                            frog.state_time = Fixed::from_ratio(3, 10);
+                            frog.dash_x = Fixed::from_int(-1);
+                            frog.dash_y = Fixed::ZERO;
+                        }
+                    });
+                } else if step == 5 {
+                    game.update(|g| {
+                        if let Some(frog) = g
+                            .sim
+                            .enemies
+                            .iter_mut()
+                            .find(|e| e.alive && e.kind == EnemyId::MilkFrogKing)
+                        {
+                            frog.state = AiState::Recover;
+                            frog.state_time = Fixed::from_ratio(1, 10);
+                        }
+                    });
+                } else if step == 6 {
+                    game.update(|g| {
+                        if let Some(frog) = g
+                            .sim
+                            .enemies
+                            .iter_mut()
+                            .find(|e| e.alive && e.kind == EnemyId::MilkFrogKing)
+                        {
+                            frog.state = AiState::Laugh;
+                            frog.state_time = Fixed::from_ratio(1, 5);
+                        }
+                    });
+                }
+                mock::advance_ms(32);
+                app.tick();
+            }
+
+            let find = |label: &str| {
+                app.world.query::<Text>().iter().find_map(|(e, t)| {
+                    if mirui::ui::branch::is_hidden_in_tree(&app.world, e) {
+                        return None;
+                    }
+                    let rect = app.world.get::<ComputedRect>(e)?.0;
+                    (rect.w > Fixed::ZERO && t.resolve(None).contains(label)).then_some(rect)
+                })
+            };
+            let boss_name = find("终极奶蛙王").expect("visible MilkFrogKing nameplate");
+            let speed = find("1x").expect("visible speed button");
+            assert!(
+                boss_name.intersect(&speed).is_none(),
+                "{w}x{h} 3d={third_person}: boss name {boss_name:?} overlaps speed {speed:?}"
+            );
+        }
+    }
 }

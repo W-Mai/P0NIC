@@ -16,6 +16,8 @@ pub(crate) const BOSS_CHARGE_WINDUP: Fixed = Fixed::from_ratio(11, 20);
 pub(crate) const BOSS_CHARGE_CHAIN_WINDUP: Fixed = Fixed::from_ratio(9, 25);
 /// Active high-velocity travel window for a boss bull-rush charge.
 pub(crate) const BOSS_CHARGE_DURATION: Fixed = Fixed::from_ratio(31, 50);
+/// Horizontal air speed for MilkFrogKing's parabolic high-arc frog leap (`~235u` jump).
+pub(crate) const FROG_LEAP_SPEED: Fixed = Fixed::from_int(380);
 /// Brief recovery pause after a boss bull-rush charge ends.
 pub(crate) const BOSS_CHARGE_RECOVER: Fixed = Fixed::from_ratio(21, 50);
 /// Spatial rift telegraph duration before a boss blink materializes.
@@ -1687,88 +1689,82 @@ impl Sim {
                         }
                     }
                     EnemyBehavior::BossMilkFrog => {
-                        // Grand MilkFrog (终极奶蛙王): explosive frog Leap-Stomps that smash
-                        // office furniture + roaring Belly-Laugh Quakes (`捧腹大笑`) & Kung-Fu Palms!
+                        // Grand MilkFrog (终极奶蛙王): Cheek-Inflate Vacuum Inhale -> Gapped
+                        // Golden Sonic Laugh-Waves + High-Arc Parabolic Frog Leap-Slam (double-hop
+                        // in P3!) crushing office furniture on crater landing!
                         contact = true;
                         self.advance_boss_phase(i);
-                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
-                            self.boss_spell(i);
-                        }
                         let phase = self.enemies[i].phase;
                         let sp = speed
                             * (Fixed::ONE
                                 + Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(10, 100));
-                        match self.enemies[i].state {
-                            AiState::Laugh => {
-                                // Shakes in place roaring with laughter!
-                                vx = Fixed::ZERO;
-                                vy = Fixed::ZERO;
-                                if self.enemies[i].state_time >= Fixed::from_ratio(3, 4) {
-                                    self.enemies[i].state = AiState::Recover;
-                                    self.enemies[i].state_time = Fixed::ZERO;
-                                    self.enemies[i].attack_cd = Fixed::from_ratio(22, 10);
-                                }
-                            }
-                            AiState::Windup | AiState::Dash | AiState::Recover => {
-                                self.boss_charge_ai(
-                                    i,
-                                    dirx,
-                                    diry,
-                                    sp,
-                                    if route.is_some() { Fixed::MAX } else { d },
-                                    true,
-                                    true,
-                                );
-                                vx = self.enemies[i].vx;
-                                vy = self.enemies[i].vy;
-                            }
-                            _ => {
-                                self.enemies[i].state = AiState::Chase;
-                                vx = dirx * sp;
-                                vy = diry * sp;
-                                if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
-                                    if d < Fixed::from_int(215)
-                                        || self.rng.chance(Fixed::from_ratio(9, 20))
-                                    {
-                                        // Belly-Laugh Quake + twin Kung-Fu Palm gusts!
-                                        self.enemies[i].state = AiState::Laugh;
+                        if self.frog_inhale_active() {
+                            // Braced & inflating cheeks while vacuum wind pulls hero inward!
+                            self.enemies[i].state = AiState::Idle;
+                            vx = Fixed::ZERO;
+                            vy = Fixed::ZERO;
+                        } else {
+                            match self.enemies[i].state {
+                                AiState::Laugh => {
+                                    // Shakes in place roaring with golden sonic laughter!
+                                    vx = Fixed::ZERO;
+                                    vy = Fixed::ZERO;
+                                    if self.enemies[i].state_time >= Fixed::from_ratio(18, 25) {
+                                        self.enemies[i].state = AiState::Recover;
                                         self.enemies[i].state_time = Fixed::ZERO;
+                                        self.enemies[i].attack_cd = Fixed::from_ratio(22, 10);
+                                    }
+                                }
+                                AiState::Windup | AiState::Dash | AiState::Recover => {
+                                    self.frog_leap_ai(
+                                        i,
+                                        dirx,
+                                        diry,
+                                        if route.is_some() { Fixed::MAX } else { d },
+                                        true,
+                                    );
+                                    vx = self.enemies[i].vx;
+                                    vy = self.enemies[i].vy;
+                                    // Soaring high above floor during parabolic apex!
+                                    if self.enemies[i].state == AiState::Dash
+                                        && self.enemies[i].state_time > Fixed::from_ratio(3, 25)
+                                        && self.enemies[i].state_time < Fixed::from_ratio(1, 2)
+                                    {
+                                        contact = false;
+                                    }
+                                }
+                                _ => {
+                                    if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
+                                        self.boss_spell(i);
+                                    }
+                                    if self.frog_inhale_active() {
+                                        self.enemies[i].state = AiState::Idle;
                                         vx = Fixed::ZERO;
                                         vy = Fixed::ZERO;
-                                        let dmg = self.enemy_damage(&self.enemies[i]);
-                                        self.add_hazard(Hazard {
-                                            x: ex,
-                                            y: ey,
-                                            radius: Fixed::from_int(155),
-                                            delay: Fixed::from_ratio(7, 10),
-                                            total: Fixed::from_ratio(7, 10),
-                                            damage: dmg * Fixed::from_ratio(3, 4),
-                                            kind: HazardKind::Laugh,
-                                            sky: None,
-                                            palm: false,
-                                            prop_ambush: false,
-                                        });
-                                        self.emit(SimEvent::BossAccent {
-                                            kind: EnemyId::MilkFrogKing,
-                                        });
-                                        let aim = Fixed::atan2(py - ey, px - ex);
-                                        for k in -2..=2i32 {
-                                            self.spawn_enemy_shot(
-                                                ex,
-                                                ey,
-                                                aim + Fixed::from_ratio(k * 20, 100),
-                                                Fixed::from_int(270),
-                                                dmg * Fixed::HALF,
-                                                ProjStyle::Ring,
-                                            );
-                                        }
-                                    } else if route.is_none() && d < Fixed::from_int(460) {
-                                        // Frog Leap-Stomp straight onto the player!
-                                        self.boss_charge_ai(i, dirx, diry, sp, d, true, true);
-                                        vx = self.enemies[i].vx;
-                                        vy = self.enemies[i].vy;
                                     } else {
-                                        self.enemies[i].attack_cd = Fixed::from_ratio(16, 10);
+                                        self.enemies[i].state = AiState::Chase;
+                                        vx = dirx * sp;
+                                        vy = diry * sp;
+                                        if !self.cinematic
+                                            && self.enemies[i].attack_cd <= Fixed::ZERO
+                                        {
+                                            if route.is_none()
+                                                && d >= Fixed::from_int(145)
+                                                && d < Fixed::from_int(440)
+                                                && (d >= Fixed::from_int(230)
+                                                    || self.rng.chance(Fixed::from_ratio(11, 20)))
+                                            {
+                                                // Parabolic High-Arc Frog Leap-Slam (double-hop in P3)!
+                                                self.frog_leap_ai(i, dirx, diry, d, true);
+                                                vx = self.enemies[i].vx;
+                                                vy = self.enemies[i].vy;
+                                            } else {
+                                                // Cheek-Inflate Vacuum Inhale -> Gapped Sonic Laugh!
+                                                self.start_frog_inhale_for(i);
+                                                vx = Fixed::ZERO;
+                                                vy = Fixed::ZERO;
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1841,16 +1837,13 @@ impl Sim {
             let nx = (old_ex + vx * dt).clamp(er, bw - er);
             let ny = (old_ey + vy * dt).clamp(er, bh - er);
             self.move_enemy_to(i, nx, ny);
-            // Heavy charging/leaping bosses bulldoze destructible office desks, chairs,
+            // Heavy charging bosses bulldoze destructible office desks, chairs,
             // and cubicle partitions straight into splinters (sparing StonePillar & Shopkeeper)!
+            // (MilkFrogKing soars high overhead and crushes furniture on crater landing instead.)
             if is_boss && self.enemies[i].state == AiState::Dash {
                 let bulldozer = matches!(
                     self.enemies[i].kind,
-                    EnemyId::Butcher
-                        | EnemyId::Golem
-                        | EnemyId::Tyrant
-                        | EnemyId::KunIdol
-                        | EnemyId::MilkFrogKing
+                    EnemyId::Butcher | EnemyId::Golem | EnemyId::Tyrant | EnemyId::KunIdol
                 ) || (self.enemies[i].kind == EnemyId::TheBurnout
                     && self.boss_arena.heat_pct >= Fixed::from_int(65));
                 if bulldozer {
@@ -1861,7 +1854,7 @@ impl Sim {
                     );
                 }
             }
-            // If a rushing boss slams flat into a solid wall/pillar, continue
+            // If a rushing/leaping boss slams flat into a solid wall/pillar, continue
             // the chained combo (re-aiming at the player) or transition cleanly into Recover.
             if is_boss
                 && self.enemies[i].state == AiState::Dash
@@ -1870,6 +1863,17 @@ impl Sim {
                 let intended = dist(Fixed::ZERO, Fixed::ZERO, vx * dt, vy * dt);
                 let moved = dist(old_ex, old_ey, self.enemies[i].x, self.enemies[i].y);
                 if intended > Fixed::from_int(2) && moved * 4 < intended {
+                    let bkind = self.enemies[i].kind;
+                    let brole = self.enemies[i].boss_role;
+                    let (bx, by) = (self.enemies[i].x, self.enemies[i].y);
+                    if brole == BossRole::Standard && bkind == EnemyId::MilkFrogKing {
+                        self.boss_bulldoze_furniture(bx, by, er + Fixed::from_int(54));
+                        self.emit(SimEvent::Explosion {
+                            x: bx,
+                            y: by,
+                            radius: Fixed::from_int(135),
+                        });
+                    }
                     if self.enemies[i].charge_combo > 1 {
                         self.enemies[i].charge_combo -= 1;
                         self.enemies[i].state = AiState::Windup;
@@ -1881,9 +1885,6 @@ impl Sim {
                         self.enemies[i].vx = Fixed::ZERO;
                         self.enemies[i].vy = Fixed::ZERO;
                     } else {
-                        let bkind = self.enemies[i].kind;
-                        let brole = self.enemies[i].boss_role;
-                        let (bx, by) = (self.enemies[i].x, self.enemies[i].y);
                         self.enemies[i].charge_combo = 0;
                         self.enemies[i].charge_total = 0;
                         self.enemies[i].state = AiState::Recover;
@@ -2194,13 +2195,17 @@ impl Sim {
         (speed * Fixed::from_ratio(46, 10)).clamp(Fixed::from_int(420), Fixed::from_int(560))
     }
 
-    /// Exact visible and physical length of a charging boss's ram corridor,
+    /// Exact visible and physical length of a charging/leaping boss's trajectory,
     /// trimmed by outer bounds and solid Tower walls.
     pub(crate) fn boss_charge_reach(&self, e: &Enemy) -> Fixed {
-        let phase_mult =
-            Fixed::ONE + Fixed::from_int(i32::from(e.phase)) * Fixed::from_ratio(12, 100);
-        let speed = e.kind.def().speed * phase_mult;
-        let mut reach = Self::boss_charge_speed(speed) * BOSS_CHARGE_DURATION;
+        let mut reach = if e.kind == EnemyId::MilkFrogKing && e.boss_role == BossRole::Standard {
+            FROG_LEAP_SPEED * BOSS_CHARGE_DURATION
+        } else {
+            let phase_mult =
+                Fixed::ONE + Fixed::from_int(i32::from(e.phase)) * Fixed::from_ratio(12, 100);
+            let speed = e.kind.def().speed * phase_mult;
+            Self::boss_charge_speed(speed) * BOSS_CHARGE_DURATION
+        };
         let (w, h) = self.world_bounds();
         for (pos, dir, bound) in [(e.x, e.dash_x, w), (e.y, e.dash_y, h)] {
             if dir > Fixed::from_ratio(1, 256) {
@@ -2210,6 +2215,119 @@ impl Sim {
             }
         }
         self.tower.ray_limit(e.x, e.y, e.dash_x, e.dash_y, reach)
+    }
+
+    /// Dedicated parabolic High-Arc Frog Leap-Slam for `MilkFrogKing` (replaces generic
+    /// Butcher bull-rush!): crouches in `Windup`, launches airborne over floor hazards while
+    /// projecting a growing crater shadow at the exact landing spot, crushes nearby office
+    /// furniture on touchdown, and performs a crisp double-hop in P3!
+    fn frog_leap_ai(
+        &mut self,
+        i: usize,
+        dirx: Fixed,
+        diry: Fixed,
+        d: Fixed,
+        can_start: bool,
+    ) {
+        match self.enemies[i].state {
+            AiState::Windup => {
+                self.enemies[i].vx = Fixed::ZERO;
+                self.enemies[i].vy = Fixed::ZERO;
+                let windup = self.enemies[i].charge_windup();
+                if self.enemies[i].state_time >= windup {
+                    let reach = self.boss_charge_reach(&self.enemies[i]);
+                    let (bx, by, dx, dy) = (
+                        self.enemies[i].x,
+                        self.enemies[i].y,
+                        self.enemies[i].dash_x,
+                        self.enemies[i].dash_y,
+                    );
+                    let (lx, ly) = self.boss_target(bx + dx * reach, by + dy * reach);
+                    let dmg = self.enemy_damage(&self.enemies[i]);
+                    self.enemies[i].state = AiState::Dash;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                    self.add_hazard(Hazard {
+                        x: lx,
+                        y: ly,
+                        radius: Fixed::from_int(118),
+                        delay: BOSS_CHARGE_DURATION,
+                        total: BOSS_CHARGE_DURATION,
+                        damage: dmg * Fixed::from_ratio(3, 4),
+                        kind: HazardKind::Slam,
+                        sky: None,
+                        palm: false,
+                        prop_ambush: false,
+                    });
+                    self.emit(SimEvent::BossAccent {
+                        kind: EnemyId::MilkFrogKing,
+                    });
+                }
+            }
+            AiState::Dash => {
+                self.enemies[i].vx = self.enemies[i].dash_x * FROG_LEAP_SPEED;
+                self.enemies[i].vy = self.enemies[i].dash_y * FROG_LEAP_SPEED;
+                if self.enemies[i].state_time >= BOSS_CHARGE_DURATION {
+                    let (bx, by, br, phase) = (
+                        self.enemies[i].x,
+                        self.enemies[i].y,
+                        self.enemies[i].radius,
+                        self.enemies[i].phase,
+                    );
+                    // Heavy crater touchdown: crush nearby office furniture into splinters!
+                    self.boss_bulldoze_furniture(bx, by, br + Fixed::from_int(54));
+                    self.emit(SimEvent::Explosion {
+                        x: bx,
+                        y: by,
+                        radius: Fixed::from_int(135),
+                    });
+                    if self.enemies[i].charge_combo > 1 {
+                        // P3 double-hop: quick re-aim coil into second frog leap!
+                        self.enemies[i].charge_combo -= 1;
+                        self.enemies[i].state = AiState::Windup;
+                        self.enemies[i].state_time = Fixed::ZERO;
+                        self.enemies[i].dash_x = dirx;
+                        self.enemies[i].dash_y = diry;
+                        self.enemies[i].vx = Fixed::ZERO;
+                        self.enemies[i].vy = Fixed::ZERO;
+                    } else {
+                        self.enemies[i].charge_combo = 0;
+                        self.enemies[i].charge_total = 0;
+                        self.enemies[i].state = AiState::Recover;
+                        self.enemies[i].state_time = Fixed::ZERO;
+                        self.enemies[i].attack_cd = if phase >= 2 {
+                            Fixed::from_ratio(9, 5)
+                        } else {
+                            Fixed::from_ratio(21, 10)
+                        };
+                    }
+                }
+            }
+            AiState::Recover => {
+                self.enemies[i].vx = Fixed::ZERO;
+                self.enemies[i].vy = Fixed::ZERO;
+                if self.enemies[i].state_time >= BOSS_CHARGE_RECOVER {
+                    self.enemies[i].state = AiState::Chase;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                }
+            }
+            _ => {
+                if !self.cinematic
+                    && can_start
+                    && d < Fixed::from_int(460)
+                    && self.enemies[i].attack_cd <= Fixed::ZERO
+                {
+                    let hops = if self.enemies[i].phase >= 2 { 2 } else { 1 };
+                    self.enemies[i].charge_total = hops;
+                    self.enemies[i].charge_combo = hops;
+                    self.enemies[i].state = AiState::Windup;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                    self.enemies[i].dash_x = dirx;
+                    self.enemies[i].dash_y = diry;
+                    self.enemies[i].vx = Fixed::ZERO;
+                    self.enemies[i].vy = Fixed::ZERO;
+                }
+            }
+        }
     }
 
     /// Long-range telegraphed bull-rush charge for heavy & predator bosses.

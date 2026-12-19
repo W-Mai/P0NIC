@@ -58,6 +58,14 @@ pub enum MoveKind {
     BoomerangCleaver,
     /// KunIdol: cross-court 2-bounce bank-shot basketball array.
     CourtBank,
+    /// MilkFrogKing: cheek-inflate vacuum inhale -> staggered gapped golden sonic laugh-waves.
+    FrogInhale,
+    /// ScopeCreep: orthogonal requirement-wall curtain of parallel Ofuda notes + plants a StickyNote.
+    StickyWave,
+    /// Brood: 2–3 cascading subterranean burrowing larva trails erupting into toxic venom & Swarms.
+    BurrowTunnel,
+    /// TheBurnout: ignites Oil puddles into BurningOil + rotating spiral vortex of fireballs.
+    FlameVortex,
 }
 
 pub struct SpellCard {
@@ -107,16 +115,16 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         28,
         MoveKind::CrossSlash(SkyKind::Cleaver)
     ),
-    // Brood (15) — 100% -> 68% -> 24%: Egg Matrix + Violet Coupling Beams + Swarm Tide
+    // Brood (15) — 100% -> 68% -> 24%: Burrowing Larva Tunnels + Violet Coupling Beams + Triple-Lane Ambush
     card!(
         15,
         "Egg Matrix",
         "虫卵矩阵",
         100,
-        MoveKind::SkyFall(SkyKind::Egg)
+        MoveKind::BurrowTunnel
     ),
-    card!(15, "Coupling Beam", "耦合死锁线", 68, MoveKind::ExpandRings),
-    card!(15, "Swarm Tide", "屎山虫潮", 24, MoveKind::SpawnRing),
+    card!(15, "Coupling Beam", "耦合死锁线", 68, MoveKind::BurrowTunnel),
+    card!(15, "Swarm Tide", "屎山虫潮", 24, MoveKind::BurrowTunnel),
     // Golem (16) — 100% -> 70% -> 26%: Boulder Cover + 360 Core Laser + Shatter Quake
     card!(
         16,
@@ -172,43 +180,43 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         MoveKind::ClockHand
     ),
     card!(300, "All-Nighter", "全员通宵", 30, MoveKind::ClockHand),
-    // ScopeCreep (301) — 100% -> 75% -> 32%: Sticky Wall + Gold P0 Note + Scope Blackhole
+    // ScopeCreep (301) — 100% -> 75% -> 32%: Sticky Requirement Wall + Gold P0 Chain-Peel + Scope Bloat
     card!(
         301,
         "Sticky Siege",
         "便签围城",
         100,
-        MoveKind::SkyFall(SkyKind::StickyNote)
+        MoveKind::StickyWave
     ),
     card!(
         301,
         "Gold P0 Urgent",
         "金色P0急件",
         75,
-        MoveKind::ExpandRings
+        MoveKind::StickyWave
     ),
-    card!(301, "Scope Bloat", "需求膨胀潮", 32, MoveKind::MultiRing),
-    // TheBurnout (302) — 100% -> 74% -> 30%: Overheat + Orbiting Cool Zones + Thermal Runaway
+    card!(301, "Scope Bloat", "需求膨胀潮", 32, MoveKind::StickyWave),
+    // TheBurnout (302) — 100% -> 74% -> 30%: Flame Vortex + Orbiting Cool Zones + Thermal Runaway
     card!(
         302,
         "Thermal Overload",
         "全场红温过载",
         100,
-        MoveKind::SkyFall(SkyKind::Ember)
+        MoveKind::FlameVortex
     ),
     card!(
         302,
         "Iced Americano",
         "贴身冰美式",
         74,
-        MoveKind::SkyFall(SkyKind::Ember)
+        MoveKind::FlameVortex
     ),
     card!(
         302,
         "Thermal Runaway",
         "热失控爆炎",
         30,
-        MoveKind::LaserSweep(SkyKind::Ember)
+        MoveKind::FlameVortex
     ),
     // MergeHell (303) — 100% -> 80% (rapid split) -> 20% (Force Push sprint)
     card!(303, "Code Rain", "冲突代码雨", 100, MoveKind::CodeRain),
@@ -264,21 +272,21 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         MoveKind::CourtBank
     ),
     card!(305, "2.5 Encore", "两年半终演", 25, MoveKind::CourtBank),
-    // MilkFrogKing (306) — 100% -> 74% -> 28%: Frog Kung-Fu + Belly Laugh Quake + Crawling Stampede
-    card!(306, "Frog Kung-Fu", "奶蛙功夫掌", 100, MoveKind::Palm),
+    // MilkFrogKing (306) — 100% -> 74% -> 28%: Cheek-Inflate Vacuum Inhale + Gapped Sonic Laugh + Totem Resonance
+    card!(306, "Cheek Inhale", "鼓腮向心吸", 100, MoveKind::FrogInhale),
     card!(
         306,
         "Belly Laugh Quake",
         "捧腹震全场",
         74,
-        MoveKind::ExpandRings
+        MoveKind::FrogInhale
     ),
     card!(
         306,
-        "Frog Stampede",
-        "全员趴地狂奔",
+        "Frog Resonance",
+        "蛙王共鸣潮",
         28,
-        MoveKind::SweepLine(SkyKind::FrogCrown)
+        MoveKind::FrogInhale
     ),
     // PieChartOverlord (307) — 100% -> 74% -> 28%: Pure Dynamic 3-Sector Pie Chart!
     card!(

@@ -454,6 +454,23 @@ impl Sim {
                         y: h.y,
                         radius: h.radius,
                     });
+                    if h.kind == HazardKind::Spore
+                        && h.radius >= Fixed::from_int(50)
+                        && h.damage > Fixed::ZERO
+                    {
+                        let aim = Fixed::atan2(self.player.y - h.y, self.player.x - h.x);
+                        let vdmg = h.damage * Fixed::HALF;
+                        for k in -1..=1i32 {
+                            self.spawn_enemy_shot(
+                                h.x,
+                                h.y,
+                                aim + Fixed::from_ratio(k * 11, 20),
+                                Fixed::from_int(220),
+                                vdmg,
+                                super::ProjStyle::Venom,
+                            );
+                        }
+                    }
                 }
             }
             self.hazards.swap_remove(i);

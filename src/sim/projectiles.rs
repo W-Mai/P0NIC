@@ -709,6 +709,35 @@ impl Sim {
         self.emit(super::SimEvent::EnemyShot { x, y });
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spawn_enemy_delayed_shot(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        aim: Fixed,
+        speed: Fixed,
+        damage: Fixed,
+        style: ProjStyle,
+        delay: Fixed,
+        sway: Fixed,
+    ) {
+        if self.projectiles.len() >= super::MAX_PROJECTILES {
+            return;
+        }
+        self.push_enemy_projectile(
+            x,
+            y,
+            [Fixed::cos_rad(aim) * speed, Fixed::sin_rad(aim) * speed],
+            damage,
+            style,
+        );
+        if let Some(p) = self.projectiles.last_mut() {
+            p.delay = delay;
+            p.sway = sway;
+            p.life = Fixed::from_int(4) + delay;
+        }
+    }
+
     pub(super) fn push_enemy_projectile(
         &mut self,
         x: Fixed,

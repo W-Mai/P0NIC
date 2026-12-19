@@ -2,7 +2,7 @@
 //! owns the HUD. The wind-up lives on the golden note (including on disk).
 use super::{
     BossNode, BossNodeKind as Node, BossRole, Enemy, Hazard, HazardKind, MAX_HAZARDS, Sim,
-    SimEvent, SkyKind, SurfaceKind, dist,
+    SimEvent, SkyKind, dist,
 };
 use crate::data::EnemyId;
 use mirui::types::Fixed;
@@ -148,9 +148,6 @@ impl Sim {
                 });
             } else {
                 self.on_boss_node_destroyed(n.kind, n.x, n.y);
-                if n.kind == Node::CryoCooler {
-                    self.spawn_surface(SurfaceKind::SteamMist, n.x, n.y, Fixed::from_int(104));
-                }
             }
         }
         if hit {

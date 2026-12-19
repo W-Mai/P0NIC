@@ -473,6 +473,555 @@ pub(super) fn paint_approval_dome_airborne(
     }
 }
 
+/// World-locked sticky translucent amber/honey paper-tar floor patch (`radius = 72u`)
+/// under every `ScopeCreep` `StickyNote`: overlapping ruffled sticky-note corner silhouettes,
+/// curled dog-eared pale-cream paper folds, and viscous amber tar droplets (NOT a generic circle!).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_sticky_tar_patch(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    cx_f: Fixed,
+    cz_f: Fixed,
+    radius_f: Fixed,
+    clock_ms: u64,
+) {
+    let cx = f64::from(cx_f.to_f32());
+    let cz = f64::from(cz_f.to_f32());
+    let r_w = f64::from(radius_f.to_f32()).max(24.0);
+    let r_t = (r_w * TEX_PER_WORLD).max(12.0);
+    let inv_r_t = 1.0 / r_t;
+    let seed = cx_f.to_int().wrapping_mul(31) ^ cz_f.to_int().wrapping_mul(67);
+    let base_rot = (f64::from(seed.rem_euclid(360))) * (core::f64::consts::PI / 180.0);
+    // 3 deterministic ruffled sticky-note square plates fanned around the tar patch!
+    let sheets: [(f64, f64, f64, f64); 3] = [
+        (0.0, 0.0, base_rot, 0.66),
+        (
+            (base_rot + 0.8).cos() * 0.24,
+            (base_rot + 0.8).sin() * 0.24,
+            base_rot + 0.52,
+            0.54,
+        ),
+        (
+            (base_rot - 1.9).cos() * 0.28,
+            (base_rot - 1.9).sin() * 0.28,
+            base_rot - 0.64,
+            0.50,
+        ),
+    ];
+    let sheen_tick = (clock_ms / 140) as i32;
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 10.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let nx = sx * inv_r_t;
+        let nz = sz * inv_r_t;
+        let dist = (sx * sx + sz * sz).sqrt();
+        let rn = dist * inv_r_t;
+        if rn > 1.14 {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        let ang = sz.atan2(sx);
+
+        // 1. Overlapping ruffled sticky-note paper silhouettes with dog-eared curled corners!
+        for (si, &(ox, oz, rot, half)) in sheets.iter().enumerate() {
+            let (sr, cr) = rot.sin_cos();
+            let dx = nx - ox;
+            let dz = nz - oz;
+            let lx = dx * cr + dz * sr;
+            let lz = -dx * sr + dz * cr;
+            if lx.abs() <= half && lz.abs() <= half {
+                // Curled bottom-right paper corner fold (`lx + lz > half * 1.44`).
+                let fold = lx + lz - half * 1.42;
+                if fold > 0.0 {
+                    // Cut away the tiny tip past the fold so the note corner literally curls up!
+                    if fold > half * 0.28 {
+                        continue;
+                    }
+                    // Bright pale-cream curled underside flap + dark crease shadow!
+                    return if fold < 0.045 {
+                        [76, 42, 14, 232]
+                    } else {
+                        [255, 246, 184, 236]
+                    };
+                }
+                let rim = lx.abs() > half - 0.055 || lz.abs() > half - 0.055;
+                if rim {
+                    return [82, 46, 14, 212];
+                }
+                // Faint horizontal lined-memo ruled stripes across the sticky note sheet.
+                let ruled = (((lz + half) * 14.0).fract()) < 0.14 && si == 0;
+                if ruled && bayer < 10 {
+                    return [176, 114, 34, 116];
+                }
+                // Top adhesive glue bar slightly deeper honey-amber.
+                if lz < -half * 0.58 {
+                    return if bayer < 12 {
+                        [232, 152, 34, 152]
+                    } else {
+                        [188, 112, 24, 112]
+                    };
+                }
+                let cut = if si == 0 { 11 } else { 9 };
+                if cut > bayer {
+                    return if si == 0 {
+                        [252, 206, 68, 128]
+                    } else {
+                        [242, 178, 52, 108]
+                    };
+                }
+            }
+        }
+
+        // 2. Organic viscous amber/honey tar perimeter (`rn ≈ 0.88..1.04`) with sticky droplets!
+        let lobe = 0.94
+            + 0.065 * (ang * 5.0 + base_rot).sin()
+            + 0.045 * (ang * 8.0 - base_rot * 1.4).cos();
+        if rn > lobe {
+            let out_d = rn - lobe;
+            if out_d < 0.12 {
+                // Viscous honey tar drip beads clinging just outside the sticky patch!
+                let drip = ((ang * 7.0 + base_rot).sin() > 0.72) && out_d < 0.09;
+                if drip {
+                    return if out_d > 0.065 {
+                        [62, 30, 10, 210]
+                    } else {
+                        [238, 156, 36, 182]
+                    };
+                }
+                let edge_cut = ((1.0 - out_d / 0.12) * 8.0) as i32;
+                if edge_cut > bayer {
+                    return [52, 26, 10, 126];
+                }
+            }
+            return [0, 0, 0, 0];
+        }
+
+        // Crisp ruffled sticky amber tar lip marking the exact `72u` slow boundary.
+        let edge_in = lobe - rn;
+        if edge_in < 0.055 {
+            return [68, 34, 12, 224];
+        }
+        if edge_in < 0.125 {
+            let glint = (hash2(tx + sheen_tick, tz) & 15) == 0;
+            return if glint {
+                [255, 244, 174, 232]
+            } else {
+                [238, 162, 38, 198]
+            };
+        }
+
+        // Translucent honey-amber sticky adhesive pool wash (Bayer-dithered so floor slabs breathe).
+        let bubble = (hash2(tx >> 1, tz >> 1) & 31) == 0;
+        if bubble && bayer < 10 {
+            return [255, 226, 118, 152];
+        }
+        let cut = (5.0 + (1.0 - rn) * 3.5) as i32;
+        if cut > bayer {
+            [218, 134, 28, 92]
+        } else {
+            [112, 58, 14, 38]
+        }
+    });
+}
+
+/// Gleaming golden P0 sticky-note floor halo with fluttering sunlit corner sparks.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_gold_sticky_pad(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    cx_f: Fixed,
+    cz_f: Fixed,
+    radius_f: Fixed,
+    clock_ms: u64,
+) {
+    let cx = f64::from(cx_f.to_f32());
+    let cz = f64::from(cz_f.to_f32());
+    let r_w = f64::from(radius_f.to_f32()).max(18.0);
+    let r_t = (r_w * TEX_PER_WORLD).max(10.0);
+    let inv_r_t = 1.0 / r_t;
+    let spin = (clock_ms as f64) * 0.0022;
+    let pulse = ((clock_ms / 130) & 1) == 0;
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 8.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let nx = sx * inv_r_t;
+        let nz = sz * inv_r_t;
+        let dist = (sx * sx + sz * sz).sqrt();
+        let rn = dist * inv_r_t;
+        if rn > 1.12 {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        let ang = sz.atan2(sx);
+
+        // Rotating 4-point golden sunburst flare ring signaling high-value P0 note!
+        let star_r = 0.88 + 0.14 * (ang * 4.0 - spin).cos().abs();
+        if rn > star_r {
+            return [0, 0, 0, 0];
+        }
+        if rn > star_r - 0.11 {
+            if rn > star_r - 0.035 {
+                return [54, 30, 10, 232];
+            }
+            return if pulse {
+                [255, 250, 198, 246]
+            } else {
+                [255, 214, 68, 238]
+            };
+        }
+        // Tilted bright golden P0 note silhouette at center with curled highlight corner!
+        let (sr, cr) = (0.35f64).sin_cos();
+        let lx = nx * cr + nz * sr;
+        let lz = -nx * sr + nz * cr;
+        if lx.abs() <= 0.52 && lz.abs() <= 0.52 {
+            if lx + lz > 0.72 {
+                return [255, 254, 224, 248];
+            }
+            if lx.abs() > 0.46 || lz.abs() > 0.46 {
+                return [62, 34, 10, 232];
+            }
+            return if bayer < 12 {
+                [255, 226, 78, 178]
+            } else {
+                [242, 176, 42, 136]
+            };
+        }
+        if bayer < 7 {
+            [255, 212, 74, 86]
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+}
+
+/// World-locked frosted Iced Americano `CoolZone` pad: icy crystal frost spokes,
+/// snowflake chevron branches, frosted cyan-white lattice sheen, and quench brighten!
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_cool_zone_pad(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    cx_f: Fixed,
+    cz_f: Fixed,
+    radius_f: Fixed,
+    clock_ms: u64,
+) {
+    let cx = f64::from(cx_f.to_f32());
+    let cz = f64::from(cz_f.to_f32());
+    let r_w = f64::from(radius_f.to_f32()).max(20.0);
+    let r_t = (r_w * TEX_PER_WORLD).max(10.0);
+    let inv_r_t = 1.0 / r_t;
+    let spin = (clock_ms as f64) * -0.0014;
+    let hero_inside =
+        sim.player.alive && crate::sim::dist(sim.player.x, sim.player.y, cx_f, cz_f) <= radius_f;
+    let quench_t = (sim.boss_arena.cool_quench_flash / Fixed::from_ratio(7, 20))
+        .clamp(Fixed::ZERO, Fixed::ONE)
+        .to_f32() as f64;
+    let glint_tick = (clock_ms / 110) as i32;
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 8.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let dist = (sx * sx + sz * sz).sqrt();
+        let rn = dist * inv_r_t;
+        if rn > 1.14 {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        let ang = sz.atan2(sx);
+
+        // 6-pointed crystalline frost outer contour (`rn ≈ 0.94..1.04`).
+        let rel_a = ang - spin;
+        let sector_a = rel_a.rem_euclid(core::f64::consts::FRAC_PI_3) - core::f64::consts::FRAC_PI_6;
+        let spoke_t = (sector_a * dist).abs();
+        let crystal_r = 0.96 + 0.055 * (rel_a * 6.0).cos();
+
+        if rn > crystal_r {
+            let d = (rn - crystal_r) / 0.12;
+            return if d < 1.0 && (((1.0 - d) * 10.0) as i32) > bayer {
+                [12, 32, 52, 138]
+            } else {
+                [0, 0, 0, 0]
+            };
+        }
+
+        // Frosted crystalline ice-blue & snow-white rim band.
+        if rn > crystal_r - 0.12 {
+            if rn > crystal_r - 0.032 || rn < crystal_r - 0.098 {
+                return [12, 30, 48, 240];
+            }
+            if quench_t > 0.2 || hero_inside {
+                return [228, 252, 255, 248];
+            }
+            let seg = (((ang - spin * 0.6) * 6.0 / core::f64::consts::TAU).rem_euclid(1.0)) < 0.78;
+            return if seg {
+                [138, 244, 255, 244]
+            } else {
+                [214, 248, 255, 232]
+            };
+        }
+
+        // 6 symmetric icy crystal frost spokes + crisp snowflake chevron branches!
+        let on_spoke = rn > 0.14 && rn < 0.88 && spoke_t < 1.65;
+        let branch1 = ((rn - 0.56) * r_t - spoke_t * 0.95).abs() < 1.35 && spoke_t < r_t * 0.24;
+        let branch2 = ((rn - 0.74) * r_t - spoke_t * 0.95).abs() < 1.25 && spoke_t < r_t * 0.18;
+        if on_spoke || branch1 || branch2 {
+            return if spoke_t < 0.75 || quench_t > 0.2 {
+                [236, 254, 255, 236]
+            } else {
+                [132, 242, 255, 206]
+            };
+        }
+
+        // Inner frosty hexagonal crystal ring (`rn ≈ 0.36`).
+        let hex_r = 0.36 / sector_a.cos().max(0.84);
+        if (rn - hex_r).abs() < 0.034 {
+            return [186, 248, 255, 210];
+        }
+
+        // Sparkling ice crystal motes + cool frosted cyan-blue Bayer bed.
+        if (hash2(tx + glint_tick, tz ^ glint_tick) & 47) == 0 && rn < 0.86 {
+            return [242, 254, 255, 230];
+        }
+        let boost = (if hero_inside { 2.5 } else { 0.0 }) + quench_t * 5.0;
+        let cut = (4.5 + (1.0 - rn) * 4.5 + boost) as i32;
+        if cut > bayer + 4 {
+            [176, 242, 255, (86.0 + quench_t * 68.0).min(185.0) as u8]
+        } else if cut > bayer {
+            [72, 198, 246, (82.0 + quench_t * 62.0).min(175.0) as u8]
+        } else {
+            [18, 52, 82, 36]
+        }
+    });
+}
+
+/// 3D airborne `CoolZone` Iced Americano spectacle: 6 continuously rising white cryo vapor
+/// clouds + a crisp geometric pixel-art Iced Coffee Cup with straw & ice cubes (ZERO text!).
+pub(super) fn paint_cool_zone_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    node: &crate::sim::BossNode,
+    clock_ms: u64,
+) {
+    let r_w = node.radius.max(Fixed::from_int(30));
+    let hero_inside = sim.player.alive
+        && crate::sim::dist(sim.player.x, sim.player.y, node.x, node.y) <= node.radius;
+    let seed = ((node.x.to_int().wrapping_mul(23)) ^ (node.y.to_int().wrapping_mul(41))) as u64;
+
+    // 1. Six floating white cryo vapor clouds rising continuously from the frosted zone!
+    for k in 0..6u64 {
+        let phase = ((clock_ms / 26 + seed + k * 15) % 64) as i32;
+        let frac = Fixed::from_ratio(phase, 64);
+        let ang = Fixed::from_int(((clock_ms / 45) as i32 + (k as i32) * 60 + phase) % 360);
+        let dist_f = r_w * Fixed::from_ratio(28 + ((k as i32) * 17) % 52, 100);
+        let wy = Fixed::from_int(5 + phase * 30 / 64);
+        let wpt = [
+            fixed(node.x) + Fixed::cos_deg(ang) * dist_f,
+            wy,
+            fixed(node.y) + Fixed::sin_deg(ang) * dist_f,
+        ];
+        if !p.occluded(wpt)
+            && let Some(mp) = project(cam, view, wpt)
+            && on_screen(view, mp)
+        {
+            let fade = (Fixed::ONE - (frac - Fixed::HALF).abs() * 2).clamp(Fixed::ZERO, Fixed::ONE);
+            let a = (fade * Fixed::from_int(if hero_inside { 225 } else { 188 }))
+                .to_int()
+                .clamp(36, 232) as u8;
+            let mx = mp.x.to_int() & !1;
+            let my = mp.y.to_int() & !1;
+            let w_px = if (k & 1) == 0 { 10 } else { 8 };
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(mx - w_px / 2),
+                    Fixed::from_int(my - 2),
+                    Fixed::from_int(w_px),
+                    Fixed::from_int(4),
+                ),
+                Color::rgba(226, 250, 255, a),
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(mx - w_px / 4),
+                    Fixed::from_int(my - 4),
+                    Fixed::from_int((w_px / 2).max(4)),
+                    Fixed::from_int(2),
+                ),
+                Color::rgba(248, 254, 255, a),
+                Fixed::ZERO,
+            );
+        }
+    }
+
+    // 2. Crisp pixel-art Iced Americano Cup with straw, ice cubes & frost glints (ZERO text!).
+    let bob = Fixed::sin_deg(Fixed::from_int(((clock_ms / 11) % 360) as i32)) * Fixed::from_int(3);
+    if let Some(sc) = project(
+        cam,
+        view,
+        [fixed(node.x), Fixed::from_int(20) + bob, fixed(node.y)],
+    ) && on_screen(view, sc)
+    {
+        const ICED_CUP: &[&[u8]] = &[
+            b"......kk....",
+            b".....kck....",
+            b".kkkkkkkkkk.",
+            b"kwwccwwccwwk",
+            b".kcccccccck.",
+            b".kciibbiick.",
+            b".kcbwbbwbck.",
+            b".kccbbbbcck.",
+            b"..kbbddbbk..",
+            b"..kbddddbk..",
+            b"..kccddcck..",
+            b"...kkkkkk...",
+        ];
+        let step = 2i32;
+        let cx = sc.x.to_int() & !1;
+        let cy = sc.y.to_int() & !1;
+        let x0 = cx - 12;
+        let y0 = cy - 12;
+        let crest_a = if hero_inside { 248u8 } else { 226u8 };
+        for (ry, row) in ICED_CUP.iter().enumerate() {
+            let mut i = 0usize;
+            while i < row.len() {
+                let ch = row[i];
+                if ch == b'.' {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < row.len() && row[i] == ch {
+                    i += 1;
+                }
+                let col = match ch {
+                    b'k' => Color::rgba(10, 24, 40, crest_a),
+                    b'w' => Color::rgba(240, 254, 255, 250),
+                    b'c' => Color::rgba(116, 236, 255, crest_a),
+                    b'i' => Color::rgba(198, 248, 255, 246),
+                    b'b' => Color::rgba(128, 76, 42, crest_a),
+                    b'd' => Color::rgba(74, 42, 26, crest_a),
+                    _ => continue,
+                };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(x0 + start as i32 * step),
+                        Fixed::from_int(y0 + ry as i32 * step),
+                        Fixed::from_int((i - start) as i32 * step),
+                        Fixed::from_int(step),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+            }
+        }
+        // Tiny sparkling cyan frost snowflake glint twinkling beside the iced cup!
+        if ((clock_ms / 160) & 1) == 0 {
+            let gx = x0 + 26;
+            let gy = y0 + 6;
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(gx - 2),
+                    Fixed::from_int(gy),
+                    Fixed::from_int(6),
+                    Fixed::from_int(2),
+                ),
+                Color::rgba(232, 254, 255, 232),
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(gx),
+                    Fixed::from_int(gy - 2),
+                    Fixed::from_int(2),
+                    Fixed::from_int(6),
+                ),
+                Color::rgba(128, 242, 255, 232),
+                Fixed::ZERO,
+            );
+        }
+    }
+}
+
+/// Expanding icy-cyan crystalline frost nova ring (`0 -> CRYO_EXTINGUISH_RADIUS = 260u`)
+/// painted across the floor when `CryoCooler` shatters to freeze the arena & quench oil!
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_cryo_frost_nova_ground(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    cx_f: Fixed,
+    cz_f: Fixed,
+    radius_f: Fixed,
+    fade_f: Fixed,
+    clock_ms: u64,
+) {
+    let cx = f64::from(cx_f.to_f32());
+    let cz = f64::from(cz_f.to_f32());
+    let r_w = f64::from(radius_f.to_f32()).max(20.0);
+    let r_t = (r_w * TEX_PER_WORLD).max(10.0);
+    let inv_r_t = 1.0 / r_t;
+    let tf = f64::from(fade_f.to_f32()).clamp(0.0, 1.0);
+    let spin = (clock_ms as f64) * 0.0022;
+    let band_in = (1.0 - (24.0 / r_t).clamp(0.18, 0.42)).max(0.42);
+    let tick = (clock_ms / 44) as i32;
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 14.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let rn = (sx * sx + sz * sz).sqrt() * inv_r_t;
+        let ang = sz.atan2(sx);
+        // 12 crystalline snowflake spikes jutting along the frost nova wave front!
+        let spike = 0.075 * (ang * 12.0 + spin).cos().max(0.0);
+        let front = 1.0 + spike;
+        if rn > front + 0.04 || rn < band_in * 0.72 {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        if rn > front {
+            return [12, 34, 58, (205.0 * tf) as u8];
+        }
+        if rn > front - 0.085 {
+            return [238, 254, 255, (250.0 * tf) as u8];
+        }
+        if rn > front - 0.16 {
+            return [108, 242, 255, (230.0 * tf) as u8];
+        }
+        // Sparkling diamond ice glints & frosted crystalline wake behind the leading wave.
+        if (hash2(tx + tick, tz ^ tick) & 31) == 0 && rn >= band_in {
+            return [244, 254, 255, (238.0 * tf) as u8];
+        }
+        let trail = ((rn - band_in * 0.72) / (front - 0.16 - band_in * 0.72).max(0.08))
+            .clamp(0.0, 1.0);
+        let cut = (trail * 13.0) as i32;
+        if cut > bayer + 3 {
+            [132, 236, 255, (168.0 * tf) as u8]
+        } else if cut > bayer {
+            [56, 178, 238, (116.0 * tf) as u8]
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+}
+
 /// World-locked hardwood neon basketball court markings (center circle, mid-court line,
 /// left/right three-point arcs) + moving golden-white stage spotlight pool(s) for `KunIdol`!
 pub(super) fn paint_kun_court_and_spotlights(
@@ -920,13 +1469,13 @@ pub(super) fn paint_boss_role_sigils(
                 style: 7, // Mechanical crimson clock dial with 12 ticks & ticking hand!
             }),
             crate::data::EnemyId::TheBurnout => {
-                let hot = sim.boss_arena.heat_pct >= Fixed::from_int(65);
+                let hot = sim.burnout_overheated();
                 Some(RoleSigil {
-                    mult: (if hot { 1.54 } else { 1.36 }) * phase_boost,
-                    rim: if hot { [255, 224, 96] } else { [255, 148, 58] },
-                    accent: if hot { [255, 62, 34] } else { [214, 86, 36] },
+                    mult: (if hot { 1.66 } else { 1.36 }) * phase_boost,
+                    rim: if hot { [255, 248, 178] } else { [255, 148, 58] },
+                    accent: if hot { [255, 92, 34] } else { [214, 86, 36] },
                     dark: [36, 12, 10],
-                    style: 8, // Thermodynamic heat shimmer furnace ring!
+                    style: 8, // Thermodynamic heat shimmer furnace ring (white-hot when >= 65%)!
                 })
             }
             crate::data::EnemyId::ProdOutage => Some(RoleSigil {
@@ -964,11 +1513,18 @@ pub(super) fn paint_boss_role_sigils(
                 dark: [30, 10, 16],
                 style: 13,
             }),
-            crate::data::EnemyId::Brood | crate::data::EnemyId::ScopeCreep => Some(RoleSigil {
-                mult: 1.28 * phase_boost,
-                rim: [176, 244, 102],
-                accent: [152, 86, 242],
-                dark: [18, 24, 18],
+            crate::data::EnemyId::Brood => Some(RoleSigil {
+                mult: 1.34 * phase_boost,
+                rim: [204, 112, 255],
+                accent: [148, 52, 214],
+                dark: [22, 8, 34],
+                style: 14, // Toxic purple carapace chitin sigil (zero green confusion with ApprovalZone!)
+            }),
+            crate::data::EnemyId::ScopeCreep => Some(RoleSigil {
+                mult: 1.32 * phase_boost,
+                rim: [255, 214, 72],
+                accent: [232, 148, 38],
+                dark: [36, 22, 10],
                 style: 13,
             }),
             crate::data::EnemyId::Golem => Some(RoleSigil {
@@ -1020,7 +1576,7 @@ pub(super) fn paint_boss_role_sigils(
     } else {
         -1.0
     };
-    let hot_burnout = sim.boss_arena.heat_pct >= Fixed::from_int(65);
+    let hot_burnout = sim.burnout_overheated();
     let boss_phase = e.phase;
     let clock_step = ((clock_ms / 770) as f64) * (core::f64::consts::TAU / 12.0);
     let clock_pulse_frac = ((clock_ms % 770) as f64) / 770.0;
@@ -1458,10 +2014,58 @@ pub(super) fn paint_boss_role_sigils(
                         [accent[0], accent[1], accent[2], 232]
                     };
                 }
-                if style == 8 && hot_burnout && ((tx + tz + tick) & 3) == 0 {
-                    return [255, 248, 198, 248];
+                if style == 8 && hot_burnout {
+                    // White-hot incandescent furnace rim crackling around overheated Burnout!
+                    let hot_cell = ((tx + tz + tick) & 3) == 0 || (hash2(tx + tick, tz) & 7) == 0;
+                    return if hot_cell {
+                        [255, 254, 226, 252]
+                    } else {
+                        [255, 206, 86, 248]
+                    };
                 }
                 return [rim[0], rim[1], rim[2], 240];
+            }
+
+            // Style 8 (overheated TheBurnout >= 65%): white-hot incandescent furnace embers & heat cracks!
+            if style == 8 && hot_burnout {
+                let spoke = (((ang * 6.0 - spin * 1.4).sin()).abs() < 0.09) && rn > 0.24 && rn < 0.84;
+                if spoke {
+                    return if rn < 0.56 {
+                        [255, 252, 214, 242]
+                    } else {
+                        [255, 178, 62, 224]
+                    };
+                }
+                let ember = (hash2(tx + tick, tz ^ (tick * 3)) & 15) == 0;
+                if ember {
+                    return if rn < 0.62 {
+                        [255, 254, 228, 248]
+                    } else {
+                        [255, 212, 88, 236]
+                    };
+                }
+                let furnace_cut = (5.5 + (1.0 - rn) * 7.5) as i32;
+                if furnace_cut > bayer + 5 {
+                    return [255, 242, 168, 168];
+                }
+                if furnace_cut > bayer {
+                    return [255, 118, 36, 132];
+                }
+                return [128, 24, 14, 52];
+            }
+
+            // Style 14 (Brood): toxic purple chitinous carapace lattice & acid-violet flecks!
+            if style == 14 {
+                let hx = sx * 0.14;
+                let hz = sz * 0.16;
+                let gx = (hx - hz * 0.5).fract().abs();
+                let gy = hz.fract().abs();
+                if (gx < 0.09 || gy < 0.09) && bayer < 10 {
+                    return [186, 82, 242, 128];
+                }
+                if (hash2(tx + tick / 2, tz) & 31) == 0 && rn < 0.84 {
+                    return [196, 232, 68, 212];
+                }
             }
 
             // LegacyMonolith emerald SQL matrix floor grid inside hexagon!
@@ -2681,9 +3285,39 @@ pub(super) fn paint_player_auras(
             clock_ms,
         );
     }
-    // TheBurnout arena overheat warning halo around player feet (`>= 60%` slow,
-    // pulsing crimson alarm `>= 85%` when outside an Iced Americano CoolZone).
-    if sim.boss_arena.heat_pct >= Fixed::from_int(60) && !sim.boss_arena.player_in_cool_zone {
+    // Sticky amber tar boot smudges hugging hero's feet while slowed inside a ScopeCreep StickyNote patch!
+    if sim.player.alive && sim.player_in_sticky_patch() && sim.dash.timer <= Fixed::ZERO {
+        let cx = f64::from(px.to_f32());
+        let cz = f64::from(py.to_f32());
+        let r_w = 24.0;
+        let inv_r_t = 1.0 / (r_w * TEX_PER_WORLD);
+        let wobble = (clock_ms as f64) * 0.0024;
+        shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 4.0, 2.0, |wx, wz| {
+            let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+            let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+            let sx = f64::from(tx) + 0.5;
+            let sz = f64::from(tz) + 0.5;
+            let rn = (sx * sx + sz * sz).sqrt() * inv_r_t;
+            let ang = sz.atan2(sx);
+            let lobe = 0.86 + 0.16 * (ang * 4.0 + wobble).sin();
+            if rn > lobe || rn < 0.42 {
+                return [0, 0, 0, 0];
+            }
+            let bayer = bayer_at(tx, tz);
+            if rn > lobe - 0.12 {
+                return [74, 38, 12, 212];
+            }
+            if bayer < 10 {
+                [244, 178, 42, 168]
+            } else {
+                [0, 0, 0, 0]
+            }
+        });
+    }
+    // TheBurnout arena overheat warning halo around player feet (`>= 35%` warm smoke aura,
+    // `>= 60%` orange slow halo, pulsing crimson alarm `>= 85%` outside an Iced Americano CoolZone).
+    if sim.player_overheating() {
+        let hot_slow = sim.boss_arena.heat_pct >= Fixed::from_int(60);
         let crit = sim.boss_arena.heat_pct >= Fixed::from_int(85);
         let flash = if crit {
             ((clock_ms / 90) & 1) == 0
@@ -2692,15 +3326,29 @@ pub(super) fn paint_player_auras(
         };
         let cx = f64::from(px.to_f32());
         let cz = f64::from(py.to_f32());
-        let r_w = if crit { 34.0 } else { 29.0 };
+        let r_w = if crit {
+            34.0
+        } else if hot_slow {
+            29.0
+        } else {
+            25.0
+        };
         let inv_r_t = 1.0 / (r_w * TEX_PER_WORLD);
-        let spin = (clock_ms as f64) * if crit { 0.0055 } else { 0.0032 };
+        let spin = (clock_ms as f64) * if crit {
+            0.0055
+        } else if hot_slow {
+            0.0032
+        } else {
+            0.0020
+        };
         let (hi, lo) = if crit && flash {
             ([255, 224, 142, 244], [255, 58, 38, 220])
         } else if crit {
             ([255, 112, 54, 238], [214, 34, 32, 196])
-        } else {
+        } else if hot_slow {
             ([255, 186, 74, 214], [238, 92, 36, 168])
+        } else {
+            ([255, 162, 62, 148], [216, 78, 34, 112])
         };
         shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 5.0, 2.0, |wx, wz| {
             let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;

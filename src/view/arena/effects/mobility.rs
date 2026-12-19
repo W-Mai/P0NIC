@@ -36,6 +36,27 @@ pub(super) fn paint_ground(
         {
             continue;
         }
+        let is_frog = e.boss_role == BossRole::Standard
+            && e.kind == crate::data::EnemyId::MilkFrogKing;
+        if is_frog {
+            match e.state {
+                AiState::Windup => {
+                    // Right after P3 hop-1 touchdown, keep the landing crater ring rippling!
+                    if e.charge_combo < e.charge_total
+                        && e.state_time < Fixed::from_ratio(7, 20)
+                    {
+                        paint_frog_crater_shockwave_ground(p, cam, view, sim, e, clock_ms);
+                    }
+                    paint_frog_leap_windup_ground(p, cam, view, sim, e, pad_squash, clock_ms);
+                }
+                AiState::Dash => paint_frog_leap_dash_ground(p, cam, view, sim, e, clock_ms),
+                AiState::Recover if e.state_time < Fixed::from_ratio(21, 50) => {
+                    paint_frog_crater_shockwave_ground(p, cam, view, sim, e, clock_ms);
+                }
+                _ => {}
+            }
+            continue;
+        }
         match e.state {
             AiState::Windup => {
                 paint_charge_windup_ground(p, cam, view, sim, e, pad_squash, clock_ms)
@@ -934,6 +955,16 @@ pub(super) fn paint_airborne(
         {
             continue;
         }
+        let is_frog = e.boss_role == BossRole::Standard
+            && e.kind == crate::data::EnemyId::MilkFrogKing;
+        if is_frog {
+            match e.state {
+                AiState::Windup => paint_frog_leap_windup_airborne(p, cam, view, e, clock_ms),
+                AiState::Dash => paint_frog_leap_dash_airborne(p, cam, view, e, clock_ms),
+                _ => {}
+            }
+            continue;
+        }
         match e.state {
             AiState::Windup => paint_charge_windup_airborne(p, cam, view, e, clock_ms),
             AiState::Dash => paint_charge_dash_airborne(p, cam, view, e, clock_ms),
@@ -1307,6 +1338,328 @@ fn paint_blink_airborne(
                     );
                 });
             }
+        }
+    }
+}
+
+/// MilkFrogKing coiled leap windup: golden-mint spring coil pad + arched dotted trajectory
+/// preview to the landing spot (distinct from Butcher's red magma bull-rush carpet!).
+fn paint_frog_leap_windup_ground(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    e: &crate::sim::Enemy,
+    pad_squash: Fixed,
+    clock_ms: u64,
+) {
+    let reach = sim.boss_charge_reach(e);
+    if reach < Fixed::from_int(24) {
+        return;
+    }
+    let prog = (e.state_time / e.charge_windup())
+        .clamp(Fixed::ZERO, Fixed::ONE)
+        .to_f32() as f64;
+    let lx = e.x + e.dash_x * reach;
+    let ly = e.y + e.dash_y * reach;
+
+    // 1. Coiled frog-spring floor ring tightening beneath MilkFrogKing as launch nears.
+    arena_sigils::paint_zone_pad(
+        p,
+        cam,
+        view,
+        sim,
+        e.x,
+        e.y,
+        e.radius * Fixed::from_f32((1.28 - prog * 0.24) as f32),
+        [255, 228, 92],
+        [124, 226, 118],
+        [34, 24, 12],
+        Some(prog),
+        false,
+        clock_ms,
+    );
+
+    // 2. Crisp golden landing-zone preview pad at the exact leap touchdown spot.
+    arena_sigils::paint_zone_pad(
+        p,
+        cam,
+        view,
+        sim,
+        lx,
+        ly,
+        Fixed::from_int(112),
+        [255, 218, 86],
+        [226, 152, 46],
+        [32, 20, 12],
+        Some(prog),
+        true,
+        clock_ms,
+    );
+
+    // 3. Parabolic dotted flight arc from frog takeoff to landing target.
+    for step in 1..=6i32 {
+        let u = Fixed::from_ratio(step, 7);
+        let wx = e.x + e.dash_x * reach * u;
+        let wz = e.y + e.dash_y * reach * u;
+        let wy = Fixed::from_int(4) + Fixed::sin_rad(u * Fixed::PI) * Fixed::from_int(38);
+        if let Some(pt) = project(cam, view, [fixed(wx), wy, fixed(wz)])
+            && on_screen(view, pt)
+        {
+            let sx = pt.x.to_int() & !1;
+            let sy = pt.y.to_int() & !1;
+            let a = (110.0 + prog * 125.0).clamp(90.0, 242.0) as u8;
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(sx - 4),
+                    Fixed::from_int(sy - 4),
+                    Fixed::from_int(8),
+                    Fixed::from_int(8),
+                ),
+                Color::rgba(34, 22, 12, (u16::from(a) * 80 / 100) as u8),
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(sx - 2),
+                    Fixed::from_int(sy - 2),
+                    Fixed::from_int(4),
+                    Fixed::from_int(4),
+                ),
+                if (step & 1) == 0 {
+                    Color::rgba(255, 246, 186, a)
+                } else {
+                    Color::rgba(255, 214, 72, a)
+                },
+                Fixed::ZERO,
+            );
+        }
+    }
+
+    // Subtle dust kickup behind crouched frog legs.
+    let phase = ((clock_ms / 62) as usize) % FX_POOF_FRAMES;
+    for side in [-1i32, 1i32] {
+        let lat = e.radius * Fixed::from_ratio(side * 58, 100);
+        let wx = e.x + (-e.dash_y) * lat;
+        let wy = e.y + e.dash_x * lat;
+        blit_floor_sprite(
+            p,
+            cam,
+            view,
+            [fixed(wx), Fixed::from_int(3), fixed(wy)],
+            e.radius * Fixed::from_ratio(30, 100),
+            pad_squash,
+            120,
+            |p, dst, opa| with_poof_fx(PoofPalette::Warm, phase, |tex| p.blit_alpha(dst, tex, opa)),
+        );
+    }
+}
+
+/// MilkFrogKing mid-air parabolic leap ground projection: subtle golden-cream trajectory
+/// dust wisps beneath the soaring frog so height above ground reads unmistakably.
+fn paint_frog_leap_dash_ground(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    _sim: &Sim,
+    e: &crate::sim::Enemy,
+    clock_ms: u64,
+) {
+    let leap_p = (e.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION)
+        .clamp(Fixed::ZERO, Fixed::ONE);
+    let arc = Fixed::sin_rad(leap_p * Fixed::PI);
+    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    if let Some(c) = project(cam, view, [fixed(e.x), Fixed::from_int(2), fixed(e.y)])
+        && on_screen(view, c)
+    {
+        // Thin golden height-reference ring directly under the shrunken airborne shadow!
+        let ring_r = radius_px(
+            cam,
+            view,
+            [fixed(e.x), Fixed::from_int(2), fixed(e.y)],
+            e.radius * (Fixed::from_ratio(105, 100) - arc * Fixed::from_ratio(48, 100)),
+        );
+        let a = (175 - (arc * Fixed::from_int(95)).to_int()).clamp(55, 185) as u8;
+        p.pixel_ring_ellipse(
+            c,
+            ring_r,
+            ring_r * squash,
+            Color::rgba(255, 224, 96, a),
+            Fixed::from_int(2),
+        );
+    }
+    // Two faint trailing takeoff dust wisps receding behind the frog on the ground.
+    let tick = (clock_ms / 45) as i32;
+    for k in 1..=3i32 {
+        let back = e.radius * Fixed::from_ratio(k * 55, 100);
+        let wx = e.x - e.dash_x * back;
+        let wz = e.y - e.dash_y * back;
+        if let Some(dp) = project(cam, view, [fixed(wx), Fixed::from_int(2), fixed(wz)]) {
+            let sx = dp.x.to_int() & !1;
+            let sy = dp.y.to_int() & !1;
+            let a = (150 - k * 34 + ((tick + k) & 1) * 18).clamp(32, 165) as u8;
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(sx - 4),
+                    Fixed::from_int(sy - 2),
+                    Fixed::from_int(8),
+                    Fixed::from_int(4),
+                ),
+                Color::rgba(255, 228, 134, a),
+                Fixed::ZERO,
+            );
+        }
+    }
+}
+
+/// Crisp expanding golden landing-crater shockwave ring & radial floor fractures right after
+/// MilkFrogKing slams down from its parabolic leap!
+fn paint_frog_crater_shockwave_ground(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    e: &crate::sim::Enemy,
+    _clock_ms: u64,
+) {
+    let dur = Fixed::from_ratio(21, 50); // 0.42s
+    let prog = (e.state_time / dur).clamp(Fixed::ZERO, Fixed::ONE);
+    let fade = Fixed::ONE - prog;
+    let wave_r = e.radius * Fixed::from_ratio(9, 10) + prog * Fixed::from_int(128);
+    arena_sigils::paint_shock_band(
+        p,
+        cam,
+        view,
+        sim,
+        e.x,
+        e.y,
+        wave_r,
+        Color::rgb(255, 222, 88),
+        fade,
+    );
+    // Secondary trailing cream-emerald seismic echo ring right inside the crater rim.
+    if prog > Fixed::from_ratio(15, 100) {
+        let inner_r = (wave_r * Fixed::from_ratio(68, 100)).max(Fixed::from_int(20));
+        arena_sigils::paint_shock_band(
+            p,
+            cam,
+            view,
+            sim,
+            e.x,
+            e.y,
+            inner_r,
+            Color::rgb(138, 232, 122),
+            fade * Fixed::from_ratio(75, 100),
+        );
+    }
+    // 6 crisp radial crater fracture spokes around the touchdown epicenter.
+    let crack_a = (fade * Fixed::from_int(215)).to_int().clamp(20, 215) as u8;
+    let inner_c = e.radius * Fixed::from_ratio(45, 100);
+    let outer_c = (e.radius * Fixed::from_ratio(95, 100) + prog * Fixed::from_int(62))
+        .min(Fixed::from_int(138));
+    for k in 0..6i32 {
+        let ang = Fixed::from_int(k * 60 + 18);
+        let ca = Fixed::cos_deg(ang);
+        let sa = Fixed::sin_deg(ang);
+        if let (Some(a), Some(b)) = (
+            project(
+                cam,
+                view,
+                [
+                    fixed(e.x) + ca * inner_c,
+                    Fixed::from_int(2),
+                    fixed(e.y) + sa * inner_c,
+                ],
+            ),
+            project(
+                cam,
+                view,
+                [
+                    fixed(e.x) + ca * outer_c,
+                    Fixed::from_int(2),
+                    fixed(e.y) + sa * outer_c,
+                ],
+            ),
+        ) {
+            p.line(a, b, Color::rgba(36, 22, 12, crack_a), Fixed::from_int(4));
+            p.line(a, b, Color::rgba(255, 238, 146, crack_a), Fixed::from_int(2));
+        }
+    }
+}
+
+fn paint_frog_leap_windup_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    e: &crate::sim::Enemy,
+    clock_ms: u64,
+) {
+    // Coiling golden-green spring glints pulsing around MilkFrogKing's tucked thighs before jump!
+    let tick = (clock_ms / 48) as i32;
+    for k in 0..4i32 {
+        let ang = Fixed::from_int((k * 90 + (tick * 9) % 90) % 360);
+        let r = e.radius * Fixed::from_ratio(86, 100);
+        let wpt = [
+            fixed(e.x) + Fixed::cos_deg(ang) * r,
+            Fixed::from_int(10 + ((tick + k) & 3) * 2),
+            fixed(e.y) + Fixed::sin_deg(ang) * r,
+        ];
+        if !p.occluded(wpt)
+            && let Some(sp) = project(cam, view, wpt)
+            && on_screen(view, sp)
+        {
+            let sx = sp.x.to_int() & !1;
+            let sy = sp.y.to_int() & !1;
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(sx - 2),
+                    Fixed::from_int(sy - 2),
+                    Fixed::from_int(4),
+                    Fixed::from_int(4),
+                ),
+                if (k & 1) == 0 {
+                    Color::rgba(255, 242, 146, 220)
+                } else {
+                    Color::rgba(128, 234, 122, 210)
+                },
+                Fixed::ZERO,
+            );
+        }
+    }
+}
+
+fn paint_frog_leap_dash_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    e: &crate::sim::Enemy,
+    clock_ms: u64,
+) {
+    // Crisp golden-white wind slipstream ribbons trailing behind the soaring airborne frog!
+    let leap_p = (e.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION)
+        .clamp(Fixed::ZERO, Fixed::ONE);
+    let height = Fixed::sin_rad(leap_p * Fixed::PI) * Fixed::from_int(44);
+    let ux = e.dash_x;
+    let uy = e.dash_y;
+    let nx = -uy;
+    let ny = ux;
+    let flutter = ((clock_ms / 34) & 3) as i32;
+    for side in [-1i32, 1i32] {
+        let lat = e.radius * Fixed::from_ratio(side * 66, 100);
+        let head_pt = [
+            fixed(e.x) + nx * lat - ux * (e.radius * Fixed::from_ratio(20, 100)),
+            height + Fixed::from_int(18 + flutter),
+            fixed(e.y) + ny * lat - uy * (e.radius * Fixed::from_ratio(20, 100)),
+        ];
+        let tail_h = (height - Fixed::from_int(14)).max(Fixed::from_int(4));
+        let tail_pt = [
+            fixed(e.x) + nx * lat - ux * (e.radius * Fixed::from_ratio(155, 100)),
+            tail_h,
+            fixed(e.y) + ny * lat - uy * (e.radius * Fixed::from_ratio(155, 100)),
+        ];
+        if let (Some(a), Some(b)) = (project(cam, view, head_pt), project(cam, view, tail_pt)) {
+            p.line(a, b, Color::rgba(255, 214, 72, 140), Fixed::from_int(4));
+            p.line(a, b, Color::rgba(255, 250, 214, 215), Fixed::from_int(2));
         }
     }
 }

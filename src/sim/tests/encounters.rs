@@ -1959,3 +1959,510 @@ fn butcher_boomerang_cleaver_deadline_alarm_jam_and_kun_spotlight_rebound() {
     assert!(k.boss_arena.kun_rebound_flash > Fixed::ZERO);
     assert_eq!(k.boss_arena.kun_rebound_origin, (gball.x, gball.y));
 }
+
+#[test]
+fn milk_frog_king_inhale_pulls_erupts_gapped_rings_echoes_totems_and_double_hops() {
+    let f = Fixed::from_int;
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+
+    // 1. P2 MilkFrogKing with 3 FrogTotems: +4 mechanic resonance armor per live totem!
+    let mut s = boss_room(EnemyId::MilkFrogKing);
+    s.world_props.clear();
+    s.weapons.clear();
+    s.enemies[0].x = f(600);
+    s.enemies[0].y = f(500);
+    s.enemies[0].state = AiState::Chase;
+    s.player.x = f(860);
+    s.player.y = f(500);
+    s.player.invuln = f(10);
+    assert_eq!(
+        s.boss_mechanic_shell_stacks(0),
+        3,
+        "3 active FrogTotems must register as 3 mechanic shell stacks"
+    );
+    assert_eq!(
+        s.effective_enemy_armor(0),
+        f(10 + 12),
+        "3 FrogTotems must grant MilkFrogKing +12 resonance armor (10 -> 22)"
+    );
+
+    // 2. MoveKind::FrogInhale starts cheek-inflate vacuum inhale and pulls player inward!
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert!(s.frog_inhale_active());
+    assert_eq!(s.boss_arena.frog_inhale_total, FROG_INHALE_DURATION);
+    let d0 = dist(s.player.x, s.player.y, s.enemies[0].x, s.enemies[0].y);
+    for _ in 0..18 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    let d_pulled = dist(s.player.x, s.player.y, s.enemies[0].x, s.enemies[0].y);
+    assert!(
+        d_pulled < d0 - f(20),
+        "MilkFrogKing vacuum inhale must pull player strongly inward: {d0} -> {d_pulled}"
+    );
+    // Dashing bypasses vacuum pull cleanly:
+    s.dash.timer = Fixed::from_ratio(1, 5);
+    let d_pre_dash = dist(s.player.x, s.player.y, s.enemies[0].x, s.enemies[0].y);
+    s.update_boss_arena(FIXED_DT);
+    assert_eq!(
+        dist(s.player.x, s.player.y, s.enemies[0].x, s.enemies[0].y),
+        d_pre_dash,
+        "vacuum inhale must respect dash i-frames"
+    );
+    s.dash.timer = Fixed::ZERO;
+
+    // 3. Finish inhale -> erupts into staggered gapped golden sonic rings + Laugh + Totem echoes!
+    s.projectiles.clear();
+    s.hazards.clear();
+    let aim_before = Fixed::atan2(
+        s.player.y - s.enemies[0].y,
+        s.player.x - s.enemies[0].x,
+    );
+    let rem_ticks = (s.boss_arena.frog_inhale_timer / FIXED_DT).ceil().to_int() + 2;
+    for _ in 0..rem_ticks {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert!(!s.frog_inhale_active());
+    assert_eq!(s.enemies[0].state, AiState::Laugh);
+    assert!(
+        s.hazards.iter().any(|h| h.kind == HazardKind::Laugh),
+        "inhale eruption must emit local HazardKind::Laugh shockwave"
+    );
+    // P2 emits 3 king rings × 16 shots (48) + 3 totems × 6 echo shots (18) = 66 ProjStyle::Ring!
+    let ring_shots: Vec<&Projectile> = s
+        .projectiles
+        .iter()
+        .filter(|p| !p.from_player && p.style == ProjStyle::Ring)
+        .collect();
+    assert_eq!(
+        ring_shots.len(),
+        66,
+        "P2 laugh eruption must emit 3×16 gapped king rings + 3×6 totem echo rings"
+    );
+    // Verify Ring 0 (delay == 0) has a genuine >= 50° safe corridor centered on `aim_before`!
+    let ring0: Vec<&Projectile> = ring_shots
+        .iter()
+        .copied()
+        .filter(|p| p.delay == Fixed::ZERO)
+        .collect();
+    assert_eq!(ring0.len(), 16);
+    let half_gap = deg_to_rad(f(25));
+    for p in ring0 {
+        let ang = Fixed::atan2(p.vy, p.vx);
+        let mut diff = ang - aim_before;
+        while diff > Fixed::PI {
+            diff -= Fixed::PI * 2;
+        }
+        while diff < -Fixed::PI {
+            diff += Fixed::PI * 2;
+        }
+        assert!(
+            diff.abs() >= half_gap,
+            "Ring 0 must leave an unmistakable ~55-60° safe gap around aim; shot at diff={diff}"
+        );
+    }
+
+    // 4. P3 High-Arc Frog Leap executes a crisp double-hop and crushes desk furniture on landing!
+    let mut leap = Sim::new(cfg(WeaponId::Missile));
+    leap.world_props.clear();
+    leap.weapons.clear();
+    leap.player.x = f(920);
+    leap.player.y = f(500);
+    leap.player.invuln = f(20);
+    leap.spawn_enemy(EnemyId::MilkFrogKing, f(600), f(500), false);
+    leap.enemies[0].phase = 2; // P3 double-hop!
+    leap.enemies[0].state = AiState::Chase;
+    leap.enemies[0].attack_cd = Fixed::ZERO;
+    leap.spell_cd[0] = f(30);
+    // Place a CubicleDesk near the 1st landing crater (~600 + 235 = 835):
+    leap.spawn_prop(PropKind::CubicleDesk, f(835), f(500), 0);
+    let mut saw_hop1 = false;
+    let mut saw_hop2 = false;
+    for _ in 0..160 {
+        leap.step(FIXED_DT, idle);
+        if let Some((step, total)) = leap.enemies[0].charge_step() {
+            assert_eq!(total, 2, "MilkFrogKing P3 must perform a 2-hop double leap");
+            if step == 1 {
+                saw_hop1 = true;
+            } else if step == 2 {
+                saw_hop2 = true;
+            }
+        }
+    }
+    assert!(
+        saw_hop1 && saw_hop2,
+        "MilkFrogKing P3 must execute both hops of its double-hop frog leap"
+    );
+    assert!(
+        !leap.world_props.props[0].active,
+        "MilkFrogKing crater landing must crush destructible office furniture"
+    );
+}
+
+#[test]
+fn scope_creep_sticky_tar_slow_bloat_armor_sticky_wave_and_gold_p0_chain_peel() {
+    let f = Fixed::from_int;
+    let right = MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO,
+    };
+
+    let mut s = boss_room(EnemyId::ScopeCreep);
+    s.world_props.clear();
+    s.weapons.clear();
+    s.enemies[0].x = f(700);
+    s.enemies[0].y = f(500);
+    s.enemies[0].state = AiState::Chase;
+    s.player.x = f(400);
+    s.player.y = f(500);
+
+    // 1. MoveKind::StickyWave fires parallel Ofuda curtain AND plants a live StickyNote!
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert!(
+        s.projectiles
+            .iter()
+            .filter(|p| !p.from_player && p.style == ProjStyle::Ofuda)
+            .count()
+            >= 5,
+        "StickyWave must fire an orthogonal curtain of >= 5 parallel Ofuda notes"
+    );
+    assert!(
+        s.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::StickyNote),
+        "StickyWave must plant a live floor StickyNote"
+    );
+
+    // Plant 2 more StickyNotes (3 total) to verify bloat radius (+15%), mechanic armor (+6), and sticky slow (-28%).
+    s.spawn_boss_node(BossNode {
+        active: true,
+        kind: BossNodeKind::StickyNote,
+        x: f(400),
+        y: f(500),
+        radius: f(22),
+        hp: f(38),
+        max_hp: f(38),
+        timer: Fixed::ZERO,
+        aux: Fixed::ZERO,
+    });
+    s.spawn_boss_node(BossNode {
+        active: true,
+        kind: BossNodeKind::StickyNote,
+        x: f(920),
+        y: f(500),
+        radius: f(22),
+        hp: f(38),
+        max_hp: f(38),
+        timer: Fixed::ZERO,
+        aux: Fixed::ZERO,
+    });
+    assert_eq!(s.boss_mechanic_shell_stacks(0), 3);
+    assert_eq!(
+        s.effective_enemy_armor(0),
+        f(7 + 6),
+        "3 StickyNotes must grant ScopeCreep +6 mechanic armor (7 -> 13)"
+    );
+    s.update_enemies(FIXED_DT);
+    let base_r = EnemyId::ScopeCreep.def().radius;
+    assert!(
+        s.enemies[0].radius > base_r,
+        "live StickyNotes must physically bloat ScopeCreep radius"
+    );
+
+    // 2. Stepping inside StickyNote amber aura (<= 72u) slows walking by -28%, bypassed during Dash!
+    assert!(s.player_in_sticky_patch());
+    let mut clean = s.clone();
+    clean.player.x = f(150);
+    clean.player.y = f(150);
+    assert!(!clean.player_in_sticky_patch());
+    let mut sticky_walk = s.clone();
+    sticky_walk.step(FIXED_DT, right);
+    let mut clean_walk = clean.clone();
+    clean_walk.step(FIXED_DT, right);
+    assert_eq!(
+        sticky_walk.player.vx,
+        clean_walk.player.vx * Fixed::from_ratio(72, 100),
+        "StickyNote amber patch must slow player walk speed by exact -28%"
+    );
+    // Dashing bypasses sticky slow completely:
+    let mut sticky_dash = s.clone();
+    let mut clean_dash = clean.clone();
+    assert!(sticky_dash.trigger_dash(right));
+    assert!(clean_dash.trigger_dash(right));
+    sticky_dash.step(FIXED_DT, right);
+    clean_dash.step(FIXED_DT, right);
+    assert_eq!(
+        sticky_dash.player.vx, clean_dash.player.vx,
+        "Dash must bypass ScopeCreep sticky tar slow"
+    );
+
+    // 3. Shooting GoldStickyNote chain-peels ALL StickyNotes, shrinks ScopeCreep instantly, chunks 10% HP + posture, sets scope_peel_flash!
+    let gold = s
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::GoldStickyNote)
+        .copied()
+        .expect("ScopeCreep P2 must have GoldStickyNote");
+    let hp_before = s.enemies[0].hp;
+    assert!(s.hit_boss_node(gold.x, gold.y, f(30), f(200)));
+    assert!(
+        !s.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::StickyNote),
+        "GoldStickyNote domino chain-peel must clear ALL StickyNotes on the floor"
+    );
+    assert_eq!(
+        s.enemies[0].radius, base_r,
+        "chain-peel must shrink ScopeCreep back to base radius immediately"
+    );
+    assert_eq!(s.effective_enemy_armor(0), f(7));
+    assert!(s.enemies[0].hp < hp_before);
+    assert!(s.enemies[0].posture >= f(45));
+    assert!(s.boss_arena.scope_peel_flash > Fixed::ZERO);
+}
+
+#[test]
+fn brood_burrow_tunnels_cascade_carapace_armor_and_egg_backlash() {
+    let f = Fixed::from_int;
+    let mut s = boss_room(EnemyId::Brood);
+    s.world_props.clear();
+    s.weapons.clear();
+    s.enemies[0].x = f(500);
+    s.enemies[0].y = f(500);
+    s.player.x = f(820);
+    s.player.y = f(500);
+    s.player.invuln = f(10);
+
+    // 1. P2 MoveKind::BurrowTunnel sends 2 cascading dirt/spore trails (0.45s -> 0.70s -> 0.95s) + Swarms!
+    s.hazards.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    let spore_delays: Vec<Fixed> = s
+        .hazards
+        .iter()
+        .filter(|h| h.kind == HazardKind::Spore)
+        .map(|h| h.delay)
+        .collect();
+    assert_eq!(spore_delays.len(), 6, "P2 BurrowTunnel must create 2 lanes × 3 spore mounds");
+    assert!(spore_delays.contains(&Fixed::from_ratio(9, 20)));
+    assert!(spore_delays.contains(&Fixed::from_ratio(7, 10)));
+    assert!(spore_delays.contains(&Fixed::from_ratio(19, 20)));
+    assert_eq!(
+        s.hazards
+            .iter()
+            .filter(|h| matches!(h.kind, HazardKind::Spawn(EnemyId::Swarm, false)))
+            .count(),
+        2
+    );
+    // Resolving the 0.95s terminal burrow eruption bursts toxic Venom droplets!
+    s.projectiles.clear();
+    s.update_hazards(Fixed::ONE);
+    assert!(
+        s.projectiles
+            .iter()
+            .any(|p| !p.from_player && p.style == ProjStyle::Venom),
+        "terminal burrow mound eruption must burst toxic Venom shots"
+    );
+
+    // P3 BurrowTunnel escalates to triple-lane flanking burrow ambush (3 lanes × 3 mounds = 9)!
+    s.enemies[0].phase = 2;
+    s.hazards.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert_eq!(
+        s.hazards
+            .iter()
+            .filter(|h| h.kind == HazardKind::Spore)
+            .count(),
+        9,
+        "P3 BurrowTunnel must deploy triple-lane ambush (9 cascading mounds)"
+    );
+
+    // 2. Active BugEggs grant +3 carapace armor each; popping an egg backlashes Brood (-6% HP, +35 posture, armor shred, backlash flash)!
+    for k in 0..3i32 {
+        s.spawn_boss_node(BossNode {
+            active: true,
+            kind: BossNodeKind::BugEgg,
+            x: f(620 + k * 55),
+            y: f(360),
+            radius: f(20),
+            hp: f(40),
+            max_hp: f(40),
+            timer: f(10),
+            aux: Fixed::ZERO,
+        });
+    }
+    assert_eq!(s.boss_mechanic_shell_stacks(0), 3);
+    assert_eq!(
+        s.effective_enemy_armor(0),
+        f(8 + 9),
+        "3 BugEggs must grant Brood +9 carapace armor (8 -> 17)"
+    );
+    let egg = s
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::BugEgg)
+        .copied()
+        .unwrap();
+    let hp_before = s.enemies[0].hp;
+    assert!(s.hit_boss_node(egg.x, egg.y, f(30), f(200)));
+    assert_eq!(
+        s.effective_enemy_armor(0),
+        f(8 + 6 - 2),
+        "popping 1 BugEgg must drop carapace (+3) AND shred armor (-2): 17 -> 12"
+    );
+    assert!(
+        s.enemies[0].hp < hp_before,
+        "umbilical egg-backlash must burn Brood for -6% HP"
+    );
+    assert!(s.enemies[0].posture >= f(35));
+    assert!(s.boss_arena.brood_backlash_flash > Fixed::ZERO);
+    assert_eq!(s.boss_arena.brood_backlash_origin, (egg.x, egg.y));
+}
+
+#[test]
+fn the_burnout_flame_vortex_quench_steam_and_cryo_cooler_frost_burst() {
+    let f = Fixed::from_int;
+    let mut s = boss_room(EnemyId::TheBurnout);
+    s.world_props.clear();
+    s.weapons.clear();
+    s.enemies[0].x = f(650);
+    s.enemies[0].y = f(500);
+    s.player.x = f(300);
+    s.player.y = f(500);
+
+    // 1. MoveKind::FlameVortex ignites nearby Oil into BurningOil & emits rotating Fireball vortex!
+    s.spawn_surface(SurfaceKind::Oil, f(760), f(500), f(72));
+    s.projectiles.clear();
+    s.hazards.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert!(
+        s.hazards.is_empty(),
+        "FlameVortex must avoid generic SkyFall/LaserSweep floor circle clutter"
+    );
+    assert!(
+        s.world_props
+            .patches
+            .iter()
+            .any(|p| p.active && p.kind == SurfaceKind::BurningOil),
+        "FlameVortex must ignite Oil puddles into BurningOil"
+    );
+    assert!(
+        s.projectiles
+            .iter()
+            .filter(|p| !p.from_player && p.style == ProjStyle::Fireball)
+            .count()
+            >= 8,
+        "FlameVortex must launch a staggered rotating spiral of Fireballs"
+    );
+
+    // 2. Entering CoolZone while hot (heat_pct >= 35%) triggers cool_quench_flash & drops heat!
+    s.boss_arena.heat_pct = f(65);
+    assert!(s.burnout_overheated());
+    assert!(s.player_overheating());
+    s.spawn_boss_node(BossNode {
+        active: true,
+        kind: BossNodeKind::CoolZone,
+        x: f(300),
+        y: f(500),
+        radius: f(68),
+        hp: Fixed::ONE,
+        max_hp: Fixed::ONE,
+        timer: f(10),
+        aux: Fixed::ZERO,
+    });
+    // Place CoolZone under player in P1 so orbit doesn't move it away before check:
+    s.enemies[0].phase = 0;
+    s.update_boss_arena(Fixed::from_ratio(1, 10));
+    assert!(s.boss_arena.player_in_cool_zone);
+    assert!(!s.player_overheating());
+    assert!(
+        s.boss_arena.cool_quench_flash > Fixed::ZERO,
+        "entering CoolZone while hot must pulse cool_quench_flash steam"
+    );
+    assert!(s.boss_arena.heat_pct < f(65));
+
+    // 3. Shattering CryoCooler resets heat_pct = 0, extinguishes BurningOil within 260u (sparing far ones),
+    //    chills Burnout (3.5s), chunks -10% HP, triggers instant BSOD Stagger, and sets cryo_shatter_flash!
+    s.enemies[0].phase = 1;
+    s.boss_arena.heat_pct = f(80);
+    s.world_props.patches.fill(SurfacePatch::default());
+    let cooler = s
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::CryoCooler)
+        .copied()
+        .expect("TheBurnout P2 must have CryoCooler");
+    // Place one BurningOil within 260u (at +160u) and one far outside 260u (at +400u):
+    s.spawn_surface(SurfaceKind::BurningOil, cooler.x + f(160), cooler.y, f(64));
+    s.spawn_surface(SurfaceKind::BurningOil, cooler.x - f(400), cooler.y, f(64));
+    let hp_before = s.enemies[0].hp;
+    assert!(s.hit_boss_node(cooler.x, cooler.y, f(30), f(200)));
+    assert_eq!(s.boss_arena.heat_pct, Fixed::ZERO);
+    assert!(s.boss_arena.cryo_shatter_flash > Fixed::ZERO);
+    assert_eq!(s.boss_arena.cryo_shatter_origin, (cooler.x, cooler.y));
+    assert!(
+        !s.world_props.patches.iter().any(|p| p.active
+            && p.kind == SurfaceKind::BurningOil
+            && dist(cooler.x, cooler.y, p.x, p.y) <= CRYO_EXTINGUISH_RADIUS),
+        "CryoCooler shatter must extinguish all BurningOil patches within 260u"
+    );
+    assert!(
+        s.world_props.patches.iter().any(|p| p.active
+            && p.kind == SurfaceKind::BurningOil
+            && dist(cooler.x, cooler.y, p.x, p.y) > CRYO_EXTINGUISH_RADIUS),
+        "BurningOil patches outside 260u frost radius should remain unaffected"
+    );
+    assert!(
+        s.enemies[0].chill >= Fixed::from_ratio(7, 2),
+        "CryoCooler shatter must chill Burnout for 3.5s"
+    );
+    assert!(s.enemies[0].hp < hp_before, "CryoCooler shatter must chunk -10% HP");
+    assert!(
+        s.enemies[0].stagger_timer >= BOSS_STAGGER_DURATION,
+        "CryoCooler shatter must trigger instant BSOD Stagger"
+    );
+}
+
+#[test]
+fn batch_2_bosses_have_zero_generic_spell_cards() {
+    use crate::data::MoveKind;
+    let cases = [
+        (EnemyId::MilkFrogKing, MoveKind::FrogInhale),
+        (EnemyId::ScopeCreep, MoveKind::StickyWave),
+        (EnemyId::Brood, MoveKind::BurrowTunnel),
+        (EnemyId::TheBurnout, MoveKind::FlameVortex),
+    ];
+    for (boss, expected) in cases {
+        for phase in 0..3u8 {
+            let card = encounter_card(BossRole::Standard, boss, phase)
+                .unwrap_or_else(|| panic!("{boss:?} phase {phase} missing card"));
+            assert!(
+                !matches!(
+                    card.mv,
+                    MoveKind::ExpandRings
+                        | MoveKind::MultiRing
+                        | MoveKind::SkyFall(_)
+                        | MoveKind::LaserSweep(_)
+                        | MoveKind::SweepLine(_)
+                ),
+                "{boss:?} phase {phase} must not use generic move {:?}",
+                card.mv
+            );
+            assert_eq!(
+                card.mv, expected,
+                "{boss:?} phase {phase} must use signature move {expected:?}"
+            );
+        }
+    }
+}

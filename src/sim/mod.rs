@@ -64,8 +64,9 @@ pub use active::{
 };
 pub use boss_ai::{
     BOSS_DPS_CAP_PCT, BOSS_PHASE_INVULN, BOSS_STAGGER_DURATION, BossArenaState, BossCheckerboard,
-    BossLaser, BossNode, BossNodeKind, BossPieState, BossRole, BossSpotlight, MAX_BOSS_NODES,
-    boss_phase_threshold_hp, encounter_card, encounter_card_count,
+    BossLaser, BossNode, BossNodeKind, BossPieState, BossRole, BossSpotlight,
+    CRYO_EXTINGUISH_RADIUS, FROG_INHALE_DURATION, FROG_INHALE_RADIUS, MAX_BOSS_NODES,
+    STICKY_PATCH_RADIUS, boss_phase_threshold_hp, encounter_card, encounter_card_count,
 };
 pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
@@ -1354,11 +1355,17 @@ impl Sim {
                 ix = ix / len;
                 iy = iy / len;
             }
-            self.player.vx = ix * speed;
-            self.player.vy = iy * speed;
+            let walk_speed = if self.player_in_sticky_patch() {
+                // ScopeCreep amber sticky tar patch slows walk speed by -28% (bypassed by Dash!).
+                speed * Fixed::from_ratio(72, 100)
+            } else {
+                speed
+            };
+            self.player.vx = ix * walk_speed;
+            self.player.vy = iy * walk_speed;
             if ix != Fixed::ZERO || iy != Fixed::ZERO {
                 self.player.facing = Fixed::atan2(iy, ix);
-                self.player.walk_cycle += speed * dt * Fixed::from_ratio(1, 20);
+                self.player.walk_cycle += walk_speed * dt * Fixed::from_ratio(1, 20);
             }
         }
         let (bw, bh) = self.world_bounds();
@@ -1464,12 +1471,7 @@ impl Sim {
         if idx >= self.enemies.len() || !self.enemies[idx].alive || amount <= Fixed::ZERO {
             return;
         }
-        let mut armor = self.enemies[idx].base_armor();
-        if self.enemies[idx].boss_role == BossRole::Standard
-            && self.enemies[idx].kind == crate::data::EnemyId::Brood
-        {
-            armor = (armor - self.boss_arena.armor_shred).max(Fixed::ZERO);
-        }
+        let armor = self.effective_enemy_armor(idx);
         let dmg = amount * armor_multiplier(armor);
         let uid = self.enemies[idx].uid;
         let (ex, ey) = (self.enemies[idx].x, self.enemies[idx].y);

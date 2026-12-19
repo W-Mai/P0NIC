@@ -518,7 +518,7 @@ fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
             }
             continue;
         }
-        let (x, y, radius, head) = if matches!(
+        let (x, y, radius, head, shadow_pct) = if matches!(
             uid,
             crate::view::arena::stage::PLAYER_UID | crate::view::arena::stage::MUTATED_UID
         ) {
@@ -535,10 +535,27 @@ fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
                 },
                 Fixed::from_int(i32::from(model.layers))
                     * Fixed::from_ratio(model.stack.spacing_q8(), 256),
+                100i32,
             )
         } else {
             match game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) {
-                Some(e) => (e.x, e.y, e.radius, crate::view::models::enemy_height(e)),
+                Some(e) => {
+                    let (r, pct) = if e.boss_role == crate::sim::BossRole::Standard
+                        && e.kind == crate::data::EnemyId::MilkFrogKing
+                        && e.state == crate::sim::AiState::Dash
+                    {
+                        // High-arc parabolic leap: visibly shrink & fade the ground shadow at apex!
+                        let p = (e.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION)
+                            .clamp(Fixed::ZERO, Fixed::ONE);
+                        let arc = Fixed::sin_rad(p * Fixed::PI);
+                        let r_shrunk = e.radius * (Fixed::ONE - arc * Fixed::from_ratio(56, 100));
+                        let pct = (100 - (arc * Fixed::from_int(62)).to_int()).clamp(34, 100);
+                        (r_shrunk, pct)
+                    } else {
+                        (e.radius, 100)
+                    };
+                    (e.x, e.y, r, crate::view::models::enemy_height(e), pct)
+                }
                 None => continue,
             }
         };
@@ -551,7 +568,7 @@ fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
         if !game.sim.tower.has_floor()
             || game.sim.tower.tile_world(x, y) != crate::sim::TileKind::Gap
         {
-            shadow(p, cam, view, x, y, radius);
+            shadow_alpha(p, cam, view, x, y, radius, shadow_pct);
         }
     }
 
@@ -2235,6 +2252,18 @@ fn shadow(
     y: Fixed,
     radius: Fixed,
 ) {
+    shadow_alpha(p, cam, view, x, y, radius, 100);
+}
+
+fn shadow_alpha(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    x: Fixed,
+    y: Fixed,
+    radius: Fixed,
+    alpha_pct: i32,
+) {
     let r = radius;
     let base = [x, Fixed::ZERO, y];
     let Some(center) = project(cam, view, base) else {
@@ -2269,8 +2298,9 @@ fn shadow(
     let mid_h = (hh & !1).max(2);
     let cap_h = ((hh / 2) & !1).max(2);
     let cap_w = ((hw * 3 / 4) & !1).max(2);
-    let penumbra = Color::rgba(6, 5, 18, 86);
-    let umbra = Color::rgba(4, 3, 14, 158);
+    let pct = alpha_pct.clamp(10, 100);
+    let penumbra = Color::rgba(6, 5, 18, (86 * pct / 100) as u8);
+    let umbra = Color::rgba(4, 3, 14, (158 * pct / 100) as u8);
     p.fill(
         Rect::new(
             Fixed::from_int(cx - hw),

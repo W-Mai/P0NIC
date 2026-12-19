@@ -675,6 +675,27 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
         scale = scale * (Fixed::from_ratio(42, 100) + Fixed::from_ratio(58, 100) * p);
         bob += (Fixed::ONE - p) * Fixed::from_int(10);
     }
+    let frog_inhaling = is_boss
+        && role == crate::sim::BossRole::Standard
+        && e.kind == crate::data::EnemyId::MilkFrogKing
+        && game.sim.frog_inhale_active();
+    let frog_inhale_p = if frog_inhaling {
+        game.sim.frog_inhale_progress()
+    } else {
+        Fixed::ZERO
+    };
+    if frog_inhaling {
+        // Squat slightly & vibrate with cheek pressure right before the laugh eruption!
+        bob -= frog_inhale_p * Fixed::from_int(3);
+        if frog_inhale_p > Fixed::from_ratio(65, 100) {
+            let jit = if ((game.clock_ms / 40) & 1) == 0 {
+                1
+            } else {
+                -1
+            };
+            stagger_dx += Fixed::from_int(jit);
+        }
+    }
     if is_boss && e.state == crate::sim::AiState::Windup {
         // Coil crouch before bull-rush charge or frog leap!
         bob -= Fixed::from_int(if e.kind == crate::data::EnemyId::MilkFrogKing {
@@ -709,7 +730,9 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
     // Undefined404 real 3D model morphing: opens as the 404 hypercube, flashes
     // back to the hypercube briefly during each morph glitch, and otherwise
     // manifests the morphed defeated boss's real 3D voxel model!
-    let stack = if role == crate::sim::BossRole::Undefined404
+    let stack = if frog_inhaling && frog_inhale_p >= Fixed::from_ratio(1, 16) {
+        frog_inhale_stack(frog_inhale_p, flashing)
+    } else if role == crate::sim::BossRole::Undefined404
         && game.sim.boss_arena.undefined_shift_idx > 0
         && e.hit_flash <= Fixed::from_ratio(14, 100)
     {
@@ -1541,6 +1564,32 @@ fn pooled(
     pool[index].get_or_init(|| build_variant(model, scale_q, tint, strength))
 }
 
+/// Cached horizontally-puffed voxel stacks for `MilkFrogKing`'s cheek-inflate vacuum inhale
+/// (`1.06× -> 1.12× -> 1.18× -> 1.24×` horizontal width relative to `BOSS_SCALE = 384`,
+/// keeping height compact so the cheeks visibly balloon sideways before the laugh roar!).
+const FROG_PUFF_XY: [i32; 4] = [407, 430, 453, 476];
+const FROG_PUFF_Z: [i32; 4] = [384, 380, 376, 372];
+static FROG_PUFF_VARIANTS: OnceLock<[OnceLock<&'static PreparedSpriteStack<'static>>; 8]> =
+    OnceLock::new();
+
+fn frog_inhale_stack(progress: Fixed, flash: bool) -> &'static PreparedSpriteStack<'static> {
+    let bucket = ((progress * Fixed::from_int(4)).to_int()).clamp(0, 3) as usize;
+    let index = bucket * 2 + usize::from(flash);
+    let pool = FROG_PUFF_VARIANTS.get_or_init(|| core::array::from_fn(|_| OnceLock::new()));
+    pool[index].get_or_init(|| {
+        let model = models::model(ModelKind::Enemy(crate::data::EnemyId::MilkFrogKing));
+        let tint = if flash { Some(FLASH_TINT) } else { None };
+        let strength = if flash { FLASH_STRENGTH } else { TINT_STRENGTH };
+        build_anisotropic_variant(
+            model,
+            FROG_PUFF_XY[bucket],
+            FROG_PUFF_Z[bucket],
+            tint,
+            strength,
+        )
+    })
+}
+
 /// One rescaled stack. The stage-only viewport draws a member one world unit
 /// per cell, so a bigger member is the same sculpt spread over a bigger grid:
 /// every destination cell takes the colour of the source cell it sits on.
@@ -1550,10 +1599,21 @@ fn build_variant(
     tint: Option<[u8; 3]>,
     strength: i32,
 ) -> &'static PreparedSpriteStack<'static> {
+    build_anisotropic_variant(model, scale_q, scale_q, tint, strength)
+}
+
+fn build_anisotropic_variant(
+    model: &'static models::VoxelModel,
+    scale_xy_q: i32,
+    scale_z_q: i32,
+    tint: Option<[u8; 3]>,
+    strength: i32,
+) -> &'static PreparedSpriteStack<'static> {
     let src = model.stack;
     let [w, d, h] = src.extent();
-    let grow = |v: u16| ((i32::from(v) * scale_q + 128) / 256).max(1) as u16;
-    let [w2, d2, h2] = [grow(w), grow(d), grow(h)];
+    let grow_xy = |v: u16| ((i32::from(v) * scale_xy_q + 128) / 256).max(1) as u16;
+    let grow_z = |v: u16| ((i32::from(v) * scale_z_q + 128) / 256).max(1) as u16;
+    let [w2, d2, h2] = [grow_xy(w), grow_xy(d), grow_z(h)];
     let level = src.levels()[0];
     let mut scratch = vec![EMPTY; usize::from(w) * usize::from(d)];
     let mut offsets: Vec<usize> = Vec::with_capacity(usize::from(h2) + 1);
@@ -2285,5 +2345,24 @@ mod tests {
                 "{tag:?} should project a full 3-orbiter halo"
             );
         }
+    }
+
+    #[test]
+    fn milk_frog_inhale_puffs_horizontally_to_1_24x() {
+        use crate::data::EnemyId;
+        let base = enemy_stack(EnemyId::MilkFrogKing, models::BOSS_SCALE, false);
+        let mid = frog_inhale_stack(Fixed::from_ratio(4, 10), false);
+        let peak = frog_inhale_stack(Fixed::from_ratio(95, 100), false);
+        assert!(mid.extent()[0] > base.extent()[0]);
+        assert!(peak.extent()[0] > mid.extent()[0]);
+        // Peak horizontal width should be ~1.24× normal boss width while vertical height stays compact.
+        let ratio_pct = i32::from(peak.extent()[0]) * 100 / i32::from(base.extent()[0]);
+        assert!(
+            (120..=128).contains(&ratio_pct),
+            "expected ~124% horizontal cheek puff, got {ratio_pct}% ({:?} vs {:?})",
+            peak.extent(),
+            base.extent()
+        );
+        assert!(peak.extent()[2] <= base.extent()[2]);
     }
 }

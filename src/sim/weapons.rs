@@ -811,12 +811,7 @@ impl Sim {
         if idx >= self.enemies.len() || !self.enemies[idx].alive || amount <= Fixed::ZERO {
             return;
         }
-        let mut armor = self.enemies[idx].base_armor();
-        if self.enemies[idx].boss_role == super::BossRole::Standard
-            && self.enemies[idx].kind == crate::data::EnemyId::Brood
-        {
-            armor = (armor - self.boss_arena.armor_shred).max(Fixed::ZERO);
-        }
+        let armor = self.effective_enemy_armor(idx);
         let dmg = amount * armor_multiplier(armor);
         let (x, y, uid, kb_resist) = (
             self.enemies[idx].x,

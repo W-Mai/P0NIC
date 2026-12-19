@@ -6,6 +6,7 @@ use mirui::types::Fixed;
 
 use super::enemies::{AiState, Enemy};
 use super::pickups::{Hazard, HazardKind};
+use super::props::SurfaceKind;
 use super::{
     ARENA_H, ARENA_W, MAX_ENEMIES, MAX_WEAPONS, ProjStyle, RingEntry, Sim, SimEvent, dist,
 };
@@ -50,6 +51,13 @@ pub fn encounter_card_count(role: BossRole, kind: EnemyId) -> usize {
 pub const MAX_BOSS_NODES: usize = 12;
 pub const BOSS_STAGGER_DURATION: Fixed = Fixed::from_ratio(7, 2); // 3.5s
 pub const BOSS_PHASE_INVULN: Fixed = Fixed::from_ratio(7, 20); // 0.35s
+/// MilkFrogKing cheek-inflate vacuum inhale duration (`1.15s`) & suction radius (`360u`).
+pub const FROG_INHALE_DURATION: Fixed = Fixed::from_ratio(23, 20);
+pub const FROG_INHALE_RADIUS: Fixed = Fixed::from_int(360);
+/// ScopeCreep floor-colonizing amber sticky tar aura radius around each active `StickyNote`.
+pub const STICKY_PATCH_RADIUS: Fixed = Fixed::from_int(72);
+/// TheBurnout `CryoCooler` shatter frost-burst radius extinguishing `BurningOil` patches.
+pub const CRYO_EXTINGUISH_RADIUS: Fixed = Fixed::from_int(260);
 /// Full-strength damage available over a second of sustained fire.
 pub const BOSS_DPS_CAP_PCT: i32 = 5;
 const OPEN_DPS_PCT: i32 = 12;
@@ -396,6 +404,22 @@ pub struct BossArenaState {
     pub kun_rebound_flash: Fixed,
     /// World origin `(x, y)` of the shattered `GoldenBall` for the rebound dunk animation.
     pub kun_rebound_origin: (Fixed, Fixed),
+    /// MilkFrogKing active cheek-inflate vacuum inhale remaining countdown (`1.15s -> 0`).
+    pub frog_inhale_timer: Fixed,
+    /// Total duration of the current MilkFrogKing vacuum inhale (`1.15s`) for progress rendering.
+    pub frog_inhale_total: Fixed,
+    /// Visual cascade timer (`0.45s`) when shattering `GoldStickyNote` chain-peels all floor notes.
+    pub scope_peel_flash: Fixed,
+    /// Visual surge timer (`0.45s`) when popping a `BugEgg` backlashes along the umbilical cord.
+    pub brood_backlash_flash: Fixed,
+    /// World origin `(x, y)` of the popped `BugEgg` for the violet umbilical backlash beam.
+    pub brood_backlash_origin: (Fixed, Fixed),
+    /// Visual quenching steam burst timer (`0.35s`) when hot hero steps into / cools inside `CoolZone`.
+    pub cool_quench_flash: Fixed,
+    /// Visual frost-burst timer (`0.55s`) when shattering `CryoCooler` extinguishes `BurningOil`.
+    pub cryo_shatter_flash: Fixed,
+    /// World origin `(x, y)` of the shattered `CryoCooler` for the frost nova animation.
+    pub cryo_shatter_origin: (Fixed, Fixed),
 }
 
 impl Default for BossArenaState {
@@ -430,6 +454,14 @@ impl Default for BossArenaState {
             approval_block_flash: Fixed::ZERO,
             kun_rebound_flash: Fixed::ZERO,
             kun_rebound_origin: (Fixed::ZERO, Fixed::ZERO),
+            frog_inhale_timer: Fixed::ZERO,
+            frog_inhale_total: Fixed::ZERO,
+            scope_peel_flash: Fixed::ZERO,
+            brood_backlash_flash: Fixed::ZERO,
+            brood_backlash_origin: (Fixed::ZERO, Fixed::ZERO),
+            cool_quench_flash: Fixed::ZERO,
+            cryo_shatter_flash: Fixed::ZERO,
+            cryo_shatter_origin: (Fixed::ZERO, Fixed::ZERO),
         }
     }
 }
@@ -462,6 +494,14 @@ impl BossArenaState {
         self.approval_block_flash = Fixed::ZERO;
         self.kun_rebound_flash = Fixed::ZERO;
         self.kun_rebound_origin = (Fixed::ZERO, Fixed::ZERO);
+        self.frog_inhale_timer = Fixed::ZERO;
+        self.frog_inhale_total = Fixed::ZERO;
+        self.scope_peel_flash = Fixed::ZERO;
+        self.brood_backlash_flash = Fixed::ZERO;
+        self.brood_backlash_origin = (Fixed::ZERO, Fixed::ZERO);
+        self.cool_quench_flash = Fixed::ZERO;
+        self.cryo_shatter_flash = Fixed::ZERO;
+        self.cryo_shatter_origin = (Fixed::ZERO, Fixed::ZERO);
     }
 }
 
@@ -498,6 +538,75 @@ impl Enemy {
 }
 
 impl Sim {
+    /// Role- and mechanic-aware effective armor for enemy `idx`:
+    /// - `MilkFrogKing`: `+4` resonance armor per active `FrogTotem`.
+    /// - `ScopeCreep`: `+2` bloat armor per active `StickyNote`.
+    /// - `Brood`: `+3` carapace armor per active `BugEgg`, minus accumulated `armor_shred`.
+    pub fn effective_enemy_armor(&self, idx: usize) -> Fixed {
+        let Some(e) = self.enemies.get(idx) else {
+            return Fixed::ZERO;
+        };
+        let mut armor = e.base_armor();
+        if e.boss_role == BossRole::Standard {
+            match e.kind {
+                EnemyId::MilkFrogKing => {
+                    let totems = self
+                        .boss_arena
+                        .nodes
+                        .iter()
+                        .filter(|n| n.active && n.kind == BossNodeKind::FrogTotem)
+                        .count() as i32;
+                    armor += Fixed::from_int(totems * 4);
+                }
+                EnemyId::ScopeCreep => {
+                    let notes = self
+                        .boss_arena
+                        .nodes
+                        .iter()
+                        .filter(|n| n.active && n.kind == BossNodeKind::StickyNote)
+                        .count() as i32;
+                    armor += Fixed::from_int(notes * 2);
+                }
+                EnemyId::Brood => {
+                    let eggs = self
+                        .boss_arena
+                        .nodes
+                        .iter()
+                        .filter(|n| n.active && n.kind == BossNodeKind::BugEgg)
+                        .count() as i32;
+                    armor =
+                        (armor + Fixed::from_int(eggs * 3) - self.boss_arena.armor_shred)
+                            .max(Fixed::ZERO);
+                }
+                _ => {}
+            }
+        }
+        armor
+    }
+
+    /// Count of live counterplay shell nodes actively fortifying boss `idx`
+    /// (for physical armor-shell presentation with zero text tutorials).
+    pub fn boss_mechanic_shell_stacks(&self, idx: usize) -> u8 {
+        let Some(e) = self.enemies.get(idx) else {
+            return 0;
+        };
+        let node_kind = match (e.boss_role, e.kind) {
+            (BossRole::Standard, EnemyId::MilkFrogKing) => BossNodeKind::FrogTotem,
+            (BossRole::Standard, EnemyId::ScopeCreep) => BossNodeKind::StickyNote,
+            (BossRole::Standard, EnemyId::Brood) => BossNodeKind::BugEgg,
+            (BossRole::Standard, EnemyId::PieChartOverlord) => BossNodeKind::PieSlice,
+            (BossRole::LegacyMonolith, _) => BossNodeKind::DbShard,
+            (BossRole::DebtCollector, _) => BossNodeKind::BillDrone,
+            _ => return 0,
+        };
+        self.boss_arena
+            .nodes
+            .iter()
+            .filter(|n| n.active && n.kind == node_kind)
+            .count()
+            .min(u8::MAX as usize) as u8
+    }
+
     pub(crate) fn boss_node_owner(&self, node: BossNodeKind) -> Option<usize> {
         self.enemies
             .iter()
@@ -1018,15 +1127,6 @@ impl Sim {
             (true, true) => 25,
         };
         let dealt = full + scaled(incoming - full, pierce, 100);
-        if e.kind == EnemyId::ScopeCreep {
-            let notes = self
-                .boss_arena
-                .nodes
-                .iter()
-                .filter(|n| n.active && n.kind == BossNodeKind::StickyNote)
-                .count() as i32;
-            return scaled(dealt, 100, 100 + notes * 12);
-        }
         if e.boss_role == BossRole::LegacyMonolith
             && !staggered
             && self
@@ -1190,6 +1290,12 @@ impl Sim {
         if self.boss_arena.laser_uid == Some(self.enemies[idx].uid) {
             self.boss_arena.laser.active = false;
             self.boss_arena.laser_uid = None;
+        }
+        if self.enemies[idx].boss_role == BossRole::Standard
+            && self.enemies[idx].kind == EnemyId::MilkFrogKing
+        {
+            self.boss_arena.frog_inhale_timer = Fixed::ZERO;
+            self.boss_arena.frog_inhale_total = Fixed::ZERO;
         }
         let (uid, x, y) = (
             self.enemies[idx].uid,
@@ -1441,29 +1547,15 @@ impl Sim {
                 self.boss_arena.gold_note_cd = Fixed::from_int(11);
             }
             (EnemyId::ScopeCreep, 2) => {
-                // Scope Bloat (需求膨胀潮): burst 3 StickyNotes around the boss + shockwave!
+                // Scope Bloat (需求膨胀潮): burst 3 StickyNotes along player flanks / inner perimeter
+                // to squeeze clean walking lanes + shockwave!
                 self.emit(SimEvent::Explosion {
                     x: bx,
                     y: by,
                     radius: Fixed::from_int(130),
                 });
-                for k in 0..3 {
-                    let a = Fixed::from_int(k * 2) * Fixed::PI / 3;
-                    let nx = (bx + Fixed::cos_rad(a) * Fixed::from_int(150))
-                        .clamp(rx0 + pad, rx0 + rw - pad);
-                    let ny = (by + Fixed::sin_rad(a) * Fixed::from_int(120))
-                        .clamp(ry0 + pad, ry0 + rh - pad);
-                    self.spawn_boss_node(BossNode {
-                        active: true,
-                        kind: BossNodeKind::StickyNote,
-                        x: nx,
-                        y: ny,
-                        radius: Fixed::from_int(22),
-                        hp: Fixed::from_int(38),
-                        max_hp: Fixed::from_int(38),
-                        timer: Fixed::ZERO,
-                        aux: Fixed::ZERO,
-                    });
+                for _ in 0..3 {
+                    self.spawn_scope_sticky_note(bx, by, 2);
                 }
             }
             (EnemyId::TheBurnout, 1) => {
@@ -1669,6 +1761,7 @@ impl Sim {
                     palm: false,
                     prop_ambush: false,
                 });
+                self.emit_frog_totem_echoes(dmg);
             }
             (EnemyId::PieChartOverlord, 1) => {
                 // Phase 2 (KPI Squeeze / 硬挤绩效线): ratchet Cyan safe sector down to 70°
@@ -1800,6 +1893,242 @@ impl Sim {
         self.boss_arena.nodes.iter().any(|n| {
             n.active && n.kind == BossNodeKind::ApprovalZone && dist(px, py, n.x, n.y) <= n.radius
         })
+    }
+
+    /// True while the player stands inside ANY active ScopeCreep `StickyNote`'s amber
+    /// sticky tar perimeter aura (`STICKY_PATCH_RADIUS = 72u`), slowing walk speed by `-28%`.
+    pub fn player_in_sticky_patch(&self) -> bool {
+        let (px, py) = (self.player.x, self.player.y);
+        self.boss_arena.nodes.iter().any(|n| {
+            n.active
+                && n.kind == BossNodeKind::StickyNote
+                && dist(px, py, n.x, n.y) <= STICKY_PATCH_RADIUS
+        })
+    }
+
+    /// Active standard `MilkFrogKing` currently performing or eligible for vacuum inhale.
+    pub fn frog_inhale_caster(&self) -> Option<&Enemy> {
+        self.enemies.iter().find(|e| {
+            e.alive
+                && e.hp > Fixed::ZERO
+                && e.boss_role == BossRole::Standard
+                && e.kind == EnemyId::MilkFrogKing
+                && e.stagger_timer <= Fixed::ZERO
+        })
+    }
+
+    /// True while `MilkFrogKing` is actively inflating its cheeks and pulling the player inward.
+    pub fn frog_inhale_active(&self) -> bool {
+        self.boss_arena.frog_inhale_timer > Fixed::ZERO && self.frog_inhale_caster().is_some()
+    }
+
+    /// Normalized cheek-inflation progress in `[0, 1]` while `frog_inhale_active()` is true.
+    pub fn frog_inhale_progress(&self) -> Fixed {
+        let total = self.boss_arena.frog_inhale_total;
+        if self.boss_arena.frog_inhale_timer <= Fixed::ZERO || total <= Fixed::ZERO {
+            return Fixed::ZERO;
+        }
+        ((total - self.boss_arena.frog_inhale_timer) / total).clamp(Fixed::ZERO, Fixed::ONE)
+    }
+
+    /// True when `TheBurnout` arena heat has crossed the `65%` white-hot furnace threshold.
+    pub fn burnout_overheated(&self) -> bool {
+        self.boss_arena.heat_pct >= Fixed::from_int(65)
+    }
+
+    /// True when hero should visibly billow orange-red heat smoke (`heat_pct >= 35%` outside `CoolZone`).
+    pub fn player_overheating(&self) -> bool {
+        self.boss_arena.heat_pct >= Fixed::from_int(35) && !self.boss_arena.player_in_cool_zone
+    }
+
+    /// Begin `MilkFrogKing`'s `1.15s` cheek-inflate vacuum inhale if a live unstaggered King exists.
+    pub(crate) fn start_frog_inhale(&mut self) {
+        let Some(fi) = self.enemies.iter().position(|e| {
+            e.alive
+                && e.hp > Fixed::ZERO
+                && e.boss_role == BossRole::Standard
+                && e.kind == EnemyId::MilkFrogKing
+                && e.stagger_timer <= Fixed::ZERO
+        }) else {
+            return;
+        };
+        self.start_frog_inhale_for(fi);
+    }
+
+    pub(crate) fn start_frog_inhale_for(&mut self, fi: usize) {
+        if fi >= self.enemies.len()
+            || !self.enemies[fi].alive
+            || self.enemies[fi].stagger_timer > Fixed::ZERO
+            || self.boss_arena.frog_inhale_timer > Fixed::ZERO
+        {
+            return;
+        }
+        self.boss_arena.frog_inhale_total = FROG_INHALE_DURATION;
+        self.boss_arena.frog_inhale_timer = FROG_INHALE_DURATION;
+        self.enemies[fi].state = AiState::Idle;
+        self.enemies[fi].state_time = Fixed::ZERO;
+        self.enemies[fi].vx = Fixed::ZERO;
+        self.enemies[fi].vy = Fixed::ZERO;
+        self.enemies[fi].charge_combo = 0;
+        self.enemies[fi].charge_total = 0;
+        self.emit(SimEvent::BossAccent {
+            kind: EnemyId::MilkFrogKing,
+        });
+    }
+
+    /// Every active `FrogTotem` emits a concentric 6-shot golden sonic echo ring when the King laughs!
+    pub(crate) fn emit_frog_totem_echoes(&mut self, boss_dmg: Fixed) {
+        let echo_dmg = boss_dmg * Fixed::from_ratio(2, 5);
+        let step = Fixed::PI / 3; // 60° × 6 shots
+        for ni in 0..MAX_BOSS_NODES {
+            let n = self.boss_arena.nodes[ni];
+            if !n.active || n.kind != BossNodeKind::FrogTotem {
+                continue;
+            }
+            let base = n.aux * Fixed::from_ratio(1, 2);
+            for k in 0..6i32 {
+                self.spawn_enemy_delayed_shot(
+                    n.x,
+                    n.y,
+                    base + step * Fixed::from_int(k),
+                    Fixed::from_int(215),
+                    echo_dmg,
+                    ProjStyle::Ring,
+                    Fixed::from_ratio(4, 25), // 0.16s echo ripple
+                    Fixed::ZERO,
+                );
+            }
+            self.emit(SimEvent::Explosion {
+                x: n.x,
+                y: n.y,
+                radius: Fixed::from_int(54),
+            });
+        }
+    }
+
+    /// Erupt out of cheek-inflate inhale into 2–3 staggered expanding golden sonic rings
+    /// (each carrying an unmistakable ~55°–60° safe corridor rotated per ring) + local
+    /// `HazardKind::Laugh` shockwave + P2/P3 `FrogTotem` resonance echoes!
+    pub(crate) fn erupt_frog_sonic_laugh(&mut self, fi: usize) {
+        if fi >= self.enemies.len() || !self.enemies[fi].alive {
+            return;
+        }
+        let (fx, fy, phase) = (
+            self.enemies[fi].x,
+            self.enemies[fi].y,
+            self.enemies[fi].phase,
+        );
+        let dmg = self.enemy_damage(&self.enemies[fi]);
+        self.enemies[fi].state = AiState::Laugh;
+        self.enemies[fi].state_time = Fixed::ZERO;
+        self.enemies[fi].vx = Fixed::ZERO;
+        self.enemies[fi].vy = Fixed::ZERO;
+        self.enemies[fi].attack_cd = Fixed::from_ratio(24, 10);
+
+        self.emit(SimEvent::BossAccent {
+            kind: EnemyId::MilkFrogKing,
+        });
+        self.emit(SimEvent::Explosion {
+            x: fx,
+            y: fy,
+            radius: Fixed::from_int(165),
+        });
+        self.add_hazard(Hazard {
+            x: fx,
+            y: fy,
+            radius: Fixed::from_int(155),
+            delay: Fixed::from_ratio(9, 20), // 0.45s crisp close-range laugh blast
+            total: Fixed::from_ratio(9, 20),
+            damage: dmg * Fixed::from_ratio(3, 4),
+            kind: HazardKind::Laugh,
+            sky: None,
+            palm: false,
+            prop_ambush: false,
+        });
+
+        // 2 staggered gapped sonic rings in P1, 3 in P2/P3.
+        // 18 slots (20° step) with slots 0 and 1 omitted around `gap_angle` creates an exact
+        // 60° center-to-center (~55° physical edge-to-edge) safe corridor rotated per ring!
+        const SLOTS: i32 = 18;
+        let tau = Fixed::PI * 2;
+        let step = tau / Fixed::from_int(SLOTS);
+        let aim = Fixed::atan2(self.player.y - fy, self.player.x - fx);
+        let rot = super::deg_to_rad(Fixed::from_int(55));
+        let rings = if phase >= 1 { 3i32 } else { 2i32 };
+        let ring_dmg = dmg * Fixed::HALF;
+        for r in 0..rings {
+            let gap_angle = match r {
+                0 => aim,
+                1 => aim + rot,
+                _ => aim - rot,
+            };
+            let base = gap_angle - step * Fixed::HALF;
+            let delay = Fixed::from_ratio(r * 7, 25); // 0.00s, 0.28s, 0.56s
+            let speed = Fixed::from_int(255 + r * 10);
+            for s in 2..SLOTS {
+                let a = base + step * Fixed::from_int(s);
+                self.spawn_enemy_delayed_shot(
+                    fx,
+                    fy,
+                    a,
+                    speed,
+                    ring_dmg,
+                    ProjStyle::Ring,
+                    delay,
+                    Fixed::ZERO,
+                );
+            }
+        }
+        self.emit(SimEvent::EnemyShot { x: fx, y: fy });
+        self.emit_frog_totem_echoes(dmg);
+    }
+
+    /// Plant a floor-colonizing `StickyNote` for `ScopeCreep` (capped at 7 live notes so
+    /// `GoldStickyNote` and co-boss counterplay always retain free node slots).
+    /// In P3 (`Scope Bloat`), notes anchor closer to the room's inner perimeter / player flanks.
+    pub(crate) fn spawn_scope_sticky_note(&mut self, bx: Fixed, by: Fixed, phase: u8) {
+        let live_notes = self
+            .boss_arena
+            .nodes
+            .iter()
+            .filter(|n| n.active && n.kind == BossNodeKind::StickyNote)
+            .count();
+        if live_notes >= 7 {
+            return;
+        }
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+        let pad = Fixed::from_int(72);
+        let (nx, ny) = if phase >= 2 {
+            // P3 Scope Bloat: colonize inner perimeter & player flanking corridors!
+            let (px, py) = (self.player.x, self.player.y);
+            let slot = (live_notes as i32 + self.rng.below(4) as i32) & 3;
+            let (ox, oy) = match slot {
+                0 => (Fixed::from_int(145), Fixed::from_int(-85)),
+                1 => (Fixed::from_int(-145), Fixed::from_int(85)),
+                2 => (Fixed::from_int(95), Fixed::from_int(120)),
+                _ => (Fixed::from_int(-95), Fixed::from_int(-120)),
+            };
+            let flank_x = (px + ox).clamp(rx0 + pad, rx0 + rw - pad);
+            let flank_y = (py + oy).clamp(ry0 + pad, ry0 + rh - pad);
+            (flank_x, flank_y)
+        } else {
+            let x = (bx + self.rng.range(Fixed::from_int(-180), Fixed::from_int(180)))
+                .clamp(rx0 + pad, rx0 + rw - pad);
+            let y = (by + self.rng.range(Fixed::from_int(-140), Fixed::from_int(140)))
+                .clamp(ry0 + pad, ry0 + rh - pad);
+            (x, y)
+        };
+        self.spawn_boss_node(BossNode {
+            active: true,
+            kind: BossNodeKind::StickyNote,
+            x: nx,
+            y: ny,
+            radius: Fixed::from_int(22),
+            hp: Fixed::from_int(38),
+            max_hp: Fixed::from_int(38),
+            timer: Fixed::ZERO,
+            aux: Fixed::ZERO,
+        });
     }
 
     fn spawn_golem_boulders(&mut self, bx: Fixed, by: Fixed) {
@@ -2306,7 +2635,10 @@ impl Sim {
                 }
             }
             BossNodeKind::GoldStickyNote => {
-                // Chain-detonate ALL active sticky notes, chunk Boss 10% HP, +45 posture!
+                // Domino chain-peel cascade: pop ALL active StickyNotes on the floor at once,
+                // emit paper-peel explosion ripples at each note, shrink ScopeCreep instantly back
+                // to base size, chunk 10% Boss HP + +45 posture, and trigger `scope_peel_flash`!
+                self.boss_arena.scope_peel_flash = Fixed::from_ratio(9, 20); // 0.45s
                 for j in 0..MAX_BOSS_NODES {
                     let node = self.boss_arena.nodes[j];
                     if node.active && node.kind == BossNodeKind::StickyNote {
@@ -2314,27 +2646,59 @@ impl Sim {
                         self.emit(SimEvent::Explosion {
                             x: node.x,
                             y: node.y,
-                            radius: Fixed::from_int(40),
+                            radius: Fixed::from_int(56),
                         });
                     }
                 }
                 if let Some(bi) = boss_idx {
+                    self.enemies[bi].radius = self.enemies[bi].kind.def().radius;
                     let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(1, 10);
                     self.counter_damage(bi, chunk);
                     self.add_boss_posture(bi, Fixed::from_int(45));
                 }
             }
             BossNodeKind::BugEgg => {
-                // Popping a BugEgg shreds Brood armor & injects +35 posture!
+                // Umbilical Egg-Backlash: popping a BugEgg flashes a surge along the violet cord
+                // back into Brood, burning -6% HP, shredding armor (+2), and injecting +35 posture!
                 self.boss_arena.armor_shred += Fixed::from_int(2);
+                self.boss_arena.brood_backlash_flash = Fixed::from_ratio(9, 20); // 0.45s
+                self.boss_arena.brood_backlash_origin = (nx, ny);
                 if let Some(bi) = boss_idx {
+                    let (bx, by) = (self.enemies[bi].x, self.enemies[bi].y);
+                    let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(6, 100);
+                    self.counter_damage(bi, chunk);
                     self.add_boss_posture(bi, Fixed::from_int(35));
+                    self.emit(SimEvent::Explosion {
+                        x: bx,
+                        y: by,
+                        radius: Fixed::from_int(86),
+                    });
                 }
             }
             BossNodeKind::CryoCooler => {
-                // Extinguish Burnout heat & instant BSOD Stagger!
+                // Cryo Frost Burst: drop arena heat to 0, extinguish BurningOil within 260u,
+                // chill Burnout (3.5s), chunk -10% HP, and trigger instant BSOD Stagger!
                 self.boss_arena.heat_pct = Fixed::ZERO;
+                self.boss_arena.cryo_shatter_flash = Fixed::from_ratio(11, 20); // 0.55s
+                self.boss_arena.cryo_shatter_origin = (nx, ny);
+                for p in &mut self.world_props.patches {
+                    if p.active
+                        && p.kind == SurfaceKind::BurningOil
+                        && dist(nx, ny, p.x, p.y) <= CRYO_EXTINGUISH_RADIUS
+                    {
+                        p.active = false;
+                    }
+                }
+                self.spawn_surface(SurfaceKind::SteamMist, nx, ny, Fixed::from_int(108));
+                self.emit(SimEvent::Explosion {
+                    x: nx,
+                    y: ny,
+                    radius: Fixed::from_int(165),
+                });
                 if let Some(bi) = boss_idx {
+                    self.enemies[bi].chill = self.enemies[bi].chill.max(Fixed::from_ratio(7, 2));
+                    let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(1, 10);
+                    self.counter_damage(bi, chunk);
                     self.trigger_boss_stagger(bi, BOSS_STAGGER_DURATION);
                 }
             }
@@ -2634,6 +2998,14 @@ impl Sim {
             (self.boss_arena.approval_block_flash - dt).max(Fixed::ZERO);
         self.boss_arena.kun_rebound_flash =
             (self.boss_arena.kun_rebound_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.scope_peel_flash =
+            (self.boss_arena.scope_peel_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.brood_backlash_flash =
+            (self.boss_arena.brood_backlash_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.cool_quench_flash =
+            (self.boss_arena.cool_quench_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.cryo_shatter_flash =
+            (self.boss_arena.cryo_shatter_flash - dt).max(Fixed::ZERO);
         // 1. Tech Debt 100% OVERFLOW -> Debt Collector spawns after 3s alarm countdown!
         if self.debt.pct < 100 || self.live_collector() {
             self.boss_arena.collector_countdown = Fixed::ZERO;
@@ -2663,6 +3035,7 @@ impl Sim {
         let mut nasdaq_idx = None;
         let mut pie_idx = None;
         let mut kun_idx = None;
+        let mut milk_frog_idx = None;
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive || self.enemies[i].hp <= Fixed::ZERO {
                 continue;
@@ -2681,6 +3054,7 @@ impl Sim {
                 (BossRole::NasdaqBehemoth, _) => nasdaq_idx = Some(i),
                 (BossRole::Standard, EnemyId::PieChartOverlord) => pie_idx = Some(i),
                 (BossRole::Standard, EnemyId::KunIdol) => kun_idx = Some(i),
+                (BossRole::Standard, EnemyId::MilkFrogKing) => milk_frog_idx = Some(i),
                 _ => {}
             }
             // The phase shield overlaps the camera move. Beyond that shield,
@@ -2938,21 +3312,7 @@ impl Sim {
                     }
                     EnemyId::ScopeCreep => {
                         self.boss_arena.gimmick_timer = Fixed::from_ratio(9, 2);
-                        let nx = (bx + self.rng.range(Fixed::from_int(-180), Fixed::from_int(180)))
-                            .clamp(rx0 + pad, rx0 + rw - pad);
-                        let ny = (by + self.rng.range(Fixed::from_int(-140), Fixed::from_int(140)))
-                            .clamp(ry0 + pad, ry0 + rh - pad);
-                        self.spawn_boss_node(BossNode {
-                            active: true,
-                            kind: BossNodeKind::StickyNote,
-                            x: nx,
-                            y: ny,
-                            radius: Fixed::from_int(22),
-                            hp: Fixed::from_int(38),
-                            max_hp: Fixed::from_int(38),
-                            timer: Fixed::ZERO,
-                            aux: Fixed::ZERO,
-                        });
+                        self.spawn_scope_sticky_note(bx, by, phase);
                     }
                     EnemyId::Brood => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(7);
@@ -3367,10 +3727,59 @@ impl Sim {
 
         // 6. TheBurnout heat buildup / cooling, Brood P2+ violet coupling laser,
         //    MergeHell live red-cyan Git Conflict Laser Tether, Nasdaq Bull/Bear cycle,
-        //    and PieChartOverlord continuous sector rotation.
+        //    MilkFrogKing cheek-inflate vacuum inhale, and PieChartOverlord sector rotation.
+        let was_in_cool_zone = self.boss_arena.player_in_cool_zone;
         self.boss_arena.player_in_cool_zone = in_cool_zone;
         self.boss_arena.coupling_tick_cd = (self.boss_arena.coupling_tick_cd - dt).max(Fixed::ZERO);
         self.boss_arena.tether_cd = (self.boss_arena.tether_cd - dt).max(Fixed::ZERO);
+        if self.boss_arena.frog_inhale_timer > Fixed::ZERO {
+            if let Some(fi) = milk_frog_idx
+                && self.enemies[fi].stagger_timer <= Fixed::ZERO
+            {
+                let (fx, fy, fr) = (self.enemies[fi].x, self.enemies[fi].y, self.enemies[fi].radius);
+                let progress = self.frog_inhale_progress();
+                if self.dash.timer <= Fixed::ZERO {
+                    let d_f = dist(px, py, fx, fy);
+                    if d_f > fr + self.player.radius + Fixed::from_int(8)
+                        && d_f <= FROG_INHALE_RADIUS
+                    {
+                        // Strong radial vacuum pull ramping 85 -> 115 u/s while respecting walls!
+                        let pull_speed = Fixed::from_int(85) + progress * Fixed::from_int(30);
+                        let pull = pull_speed * dt;
+                        let (bw, bh) = self.world_bounds();
+                        let pr = self.player.radius;
+                        let mob = self.mobility();
+                        let ux = (fx - px) / d_f;
+                        let uy = (fy - py) / d_f;
+                        let tx = (px + ux * pull).clamp(pr, bw - pr);
+                        let ty = (py + uy * pull).clamp(pr, bh - pr);
+                        if self.tower.shot_path_clear(px, py, tx, ty)
+                            && self.tower.fits(tx, ty, pr, mob)
+                        {
+                            self.player.x = tx;
+                            self.player.y = ty;
+                        } else if self.tower.shot_path_clear(px, py, tx, py)
+                            && self.tower.fits(tx, py, pr, mob)
+                        {
+                            self.player.x = tx;
+                        } else if self.tower.shot_path_clear(px, py, px, ty)
+                            && self.tower.fits(px, ty, pr, mob)
+                        {
+                            self.player.y = ty;
+                        }
+                    }
+                }
+                self.boss_arena.frog_inhale_timer =
+                    (self.boss_arena.frog_inhale_timer - dt).max(Fixed::ZERO);
+                if self.boss_arena.frog_inhale_timer <= Fixed::ZERO {
+                    self.boss_arena.frog_inhale_total = Fixed::ZERO;
+                    self.erupt_frog_sonic_laugh(fi);
+                }
+            } else {
+                self.boss_arena.frog_inhale_timer = Fixed::ZERO;
+                self.boss_arena.frog_inhale_total = Fixed::ZERO;
+            }
+        }
         if let Some(pi_boss) = pie_idx {
             let (pbx, pby) = (self.enemies[pi_boss].x, self.enemies[pi_boss].y);
             let p_phase = self.enemies[pi_boss].phase;
@@ -3614,15 +4023,33 @@ impl Sim {
         }
         if let Some(bi_burn) = burnout {
             if in_cool_zone {
+                let heat_before = self.boss_arena.heat_pct;
                 self.boss_arena.heat_pct =
                     (self.boss_arena.heat_pct - Fixed::from_int(35) * dt).max(Fixed::ZERO);
+                if !was_in_cool_zone && heat_before >= Fixed::from_int(35) {
+                    self.boss_arena.cool_quench_flash = Fixed::from_ratio(7, 20); // 0.35s
+                } else if heat_before >= Fixed::from_int(15)
+                    && self.boss_arena.cool_quench_flash <= Fixed::ZERO
+                {
+                    self.boss_arena.cool_quench_flash = Fixed::from_ratio(7, 20);
+                }
             } else {
-                // Escalate heat buildup in P3 ("热失控爆炎" / Thermal Runaway): +15/s vs +10/s!
-                let heat_rate = if self.enemies[bi_burn].phase >= 2 {
+                // Escalate heat buildup in P3 ("热失控爆炎" / Thermal Runaway): +15/s vs +10/s,
+                // plus +10/s extra heat if standing directly in ignited BurningOil!
+                let mut heat_rate = if self.enemies[bi_burn].phase >= 2 {
                     Fixed::from_int(15)
                 } else {
                     Fixed::from_int(10)
                 };
+                if self.mobility() == super::Mobility::Ground
+                    && self.world_props.patches.iter().any(|p| {
+                        p.active
+                            && p.kind == SurfaceKind::BurningOil
+                            && dist(px, py, p.x, p.y) <= p.radius
+                    })
+                {
+                    heat_rate += Fixed::from_int(10);
+                }
                 self.boss_arena.heat_pct =
                     (self.boss_arena.heat_pct + heat_rate * dt).min(Fixed::from_int(100));
                 if self.boss_arena.heat_pct >= Fixed::from_int(100) {
@@ -3754,10 +4181,22 @@ impl Sim {
                     EnemyId::TheBurnout => {
                         a.heat_pct = Fixed::ZERO;
                         a.player_in_cool_zone = false;
+                        a.cool_quench_flash = Fixed::ZERO;
+                        a.cryo_shatter_flash = Fixed::ZERO;
+                        a.cryo_shatter_origin = (Fixed::ZERO, Fixed::ZERO);
                     }
                     EnemyId::Brood => {
                         a.armor_shred = Fixed::ZERO;
                         a.coupling_tick_cd = Fixed::ZERO;
+                        a.brood_backlash_flash = Fixed::ZERO;
+                        a.brood_backlash_origin = (Fixed::ZERO, Fixed::ZERO);
+                    }
+                    EnemyId::ScopeCreep => {
+                        a.scope_peel_flash = Fixed::ZERO;
+                    }
+                    EnemyId::MilkFrogKing => {
+                        a.frog_inhale_timer = Fixed::ZERO;
+                        a.frog_inhale_total = Fixed::ZERO;
                     }
                     EnemyId::MergeHell => {
                         a.merge_split_done = false;

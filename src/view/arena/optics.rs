@@ -848,8 +848,8 @@ impl OpticsField {
                         ))
                     }
                     (crate::sim::BossRole::Standard, crate::data::EnemyId::MilkFrogKing) => {
-                        let laughing = e.state == AiState::Laugh;
-                        Some(([162, 136, 26], if laughing { 220 } else { 172 }, false))
+                        let energetic = e.state == AiState::Laugh || sim.frog_inhale_active();
+                        Some(([162, 136, 26], if energetic { 220 } else { 172 }, false))
                     }
                     (crate::sim::BossRole::Standard, crate::data::EnemyId::PieChartOverlord) => {
                         let alt = ((clock / 360) & 1) == 0;

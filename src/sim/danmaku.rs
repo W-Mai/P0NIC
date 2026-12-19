@@ -7,7 +7,8 @@
 use mirui::types::Fixed;
 
 use super::pickups::{Hazard, HazardKind};
-use super::{MAX_HAZARDS, MAX_PROJECTILES, ProjStyle, Projectile, Sim, SimEvent};
+use super::props::SurfaceKind;
+use super::{MAX_HAZARDS, MAX_PROJECTILES, ProjStyle, Projectile, Sim, SimEvent, dist};
 use crate::data::{EnemyId, MoveKind, SkyKind, WeaponId};
 
 pub const DANMAKU_CAP: usize = 64;
@@ -869,6 +870,188 @@ impl Sim {
                         2,
                     );
                 }
+            }
+            MoveKind::FrogInhale => {
+                // MilkFrogKing: plant in place and open cheek-inflate vacuum inhale (1.15s) ->
+                // erupts into staggered gapped golden sonic laugh-waves + FrogTotem echoes!
+                self.start_frog_inhale();
+            }
+            MoveKind::StickyWave => {
+                // ScopeCreep: orthogonal Requirement-Wall curtain of parallel Ofuda notes
+                // + plants a live floor-colonizing StickyNote node!
+                let horiz = (px - ex).abs() >= (py - ey).abs();
+                let base_ang = if horiz {
+                    if px >= ex { Fixed::ZERO } else { Fixed::PI }
+                } else if py >= ey {
+                    Fixed::PI * Fixed::HALF
+                } else {
+                    -Fixed::PI * Fixed::HALF
+                };
+                let shot_dmg = dmg * Fixed::from_ratio(11, 20);
+                for k in -2..=2i32 {
+                    let off = f(k * 36);
+                    let (ox, oy) = if horiz {
+                        (Fixed::ZERO, off)
+                    } else {
+                        (off, Fixed::ZERO)
+                    };
+                    self.spawn_enemy_shot(
+                        ex + ox,
+                        ey + oy,
+                        base_ang,
+                        f(255),
+                        shot_dmg,
+                        ProjStyle::Ofuda,
+                    );
+                }
+                if phase >= 2 {
+                    // P3 Scope Bloat: staggered perpendicular cross-curtain of 3 Ofuda flankers!
+                    let perp_ang = if !horiz {
+                        if px >= ex { Fixed::ZERO } else { Fixed::PI }
+                    } else if py >= ey {
+                        Fixed::PI * Fixed::HALF
+                    } else {
+                        -Fixed::PI * Fixed::HALF
+                    };
+                    for k in -1..=1i32 {
+                        let off = f(k * 44);
+                        let (ox, oy) = if !horiz {
+                            (Fixed::ZERO, off)
+                        } else {
+                            (off, Fixed::ZERO)
+                        };
+                        self.spawn_enemy_delayed_shot(
+                            ex + ox,
+                            ey + oy,
+                            perp_ang,
+                            f(245),
+                            shot_dmg,
+                            ProjStyle::Ofuda,
+                            Fixed::from_ratio(7, 20), // 0.35s follow-up wall
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+                self.spawn_scope_sticky_note(ex, ey, phase);
+            }
+            MoveKind::BurrowTunnel => {
+                // Brood: 2 (P1/P2) or 3 (P3) subterranean larva burrow trails racing from Brood
+                // toward flanking points around the player with cascading 0.45s -> 0.70s -> 0.95s
+                // eruption delays, bursting into toxic venom & Swarms!
+                let base_aim = Fixed::atan2(py - ey, px - ex);
+                let lane_len = dist(ex, ey, px, py).clamp(f(180), f(340));
+                let lane_offsets: &[Fixed] = if phase >= 2 {
+                    &[
+                        Fixed::from_ratio(-21, 50),
+                        Fixed::ZERO,
+                        Fixed::from_ratio(21, 50),
+                    ]
+                } else {
+                    &[Fixed::from_ratio(-8, 25), Fixed::from_ratio(8, 25)]
+                };
+                let steps: [(i32, Fixed, i32); 3] = [
+                    (40, Fixed::from_ratio(9, 20), 38),  // 0.45s mound
+                    (72, Fixed::from_ratio(7, 10), 44),  // 0.70s mound
+                    (104, Fixed::from_ratio(19, 20), 52), // 0.95s eruption mound
+                ];
+                let mound_dmg = dmg * Fixed::from_ratio(11, 20);
+                for &ang_off in lane_offsets {
+                    let a = base_aim + ang_off;
+                    let (ca, sa) = (Fixed::cos_rad(a), Fixed::sin_rad(a));
+                    for &(pct, delay, rad) in &steps {
+                        let r = lane_len * f(pct) / f(100);
+                        self.push_hazard(
+                            ex + ca * r,
+                            ey + sa * r,
+                            f(rad),
+                            delay,
+                            mound_dmg,
+                            HazardKind::Spore,
+                            None,
+                            false,
+                        );
+                    }
+                    // Larva Swarm breaks out of the terminal eruption mound!
+                    let end_r = lane_len * f(104) / f(100);
+                    self.push_hazard(
+                        ex + ca * end_r,
+                        ey + sa * end_r,
+                        f(14),
+                        Fixed::from_ratio(19, 20),
+                        Fixed::ZERO,
+                        HazardKind::Spawn(EnemyId::Swarm, false),
+                        None,
+                        false,
+                    );
+                }
+            }
+            MoveKind::FlameVortex => {
+                // TheBurnout: ignites Oil puddles into BurningOil + rotating spiral vortex of
+                // swirling Fireballs (zero generic SkyFall / LaserSweep circle spam!).
+                let mut ignited = [(Fixed::ZERO, Fixed::ZERO); 8];
+                let mut ign_n = 0usize;
+                for p in &mut self.world_props.patches {
+                    if p.active
+                        && p.kind == SurfaceKind::Oil
+                        && dist(ex, ey, p.x, p.y) <= f(420)
+                    {
+                        p.kind = SurfaceKind::BurningOil;
+                        p.life = f(6);
+                        p.max_life = f(6);
+                        if ign_n < ignited.len() {
+                            ignited[ign_n] = (p.x, p.y);
+                            ign_n += 1;
+                        }
+                    }
+                }
+                for &(ix, iy) in &ignited[..ign_n] {
+                    self.emit(SimEvent::Explosion {
+                        x: ix,
+                        y: iy,
+                        radius: Fixed::from_int(72),
+                    });
+                }
+                let aim = Fixed::atan2(py - ey, px - ex);
+                let (drop_x, drop_y) = self.boss_target(
+                    ex + Fixed::cos_rad(aim) * f(92),
+                    ey + Fixed::sin_rad(aim) * f(92),
+                );
+                let surf = if self.burnout_overheated() || phase >= 1 {
+                    SurfaceKind::BurningOil
+                } else {
+                    SurfaceKind::Oil
+                };
+                self.spawn_surface(surf, drop_x, drop_y, f(74));
+
+                let arms = if phase >= 2 {
+                    6i32
+                } else if phase >= 1 {
+                    5i32
+                } else {
+                    4i32
+                };
+                let waves = if phase >= 2 { 3i32 } else { 2i32 };
+                let sway = if phase >= 1 { f(36) } else { Fixed::ZERO };
+                let fire_dmg = dmg * Fixed::from_ratio(11, 20);
+                for w in 0..waves {
+                    let delay = Fixed::from_ratio(w * 11, 50); // 0.00s, 0.22s, 0.44s
+                    let speed = f(230 + w * 28);
+                    let twist = Fixed::from_ratio(w * 7, 20);
+                    for a_idx in 0..arms {
+                        let a = aim + tau() * f(a_idx) / f(arms) + twist;
+                        self.spawn_enemy_delayed_shot(
+                            ex,
+                            ey,
+                            a,
+                            speed,
+                            fire_dmg,
+                            ProjStyle::Fireball,
+                            delay,
+                            sway,
+                        );
+                    }
+                }
+                self.emit(SimEvent::EnemyShot { x: ex, y: ey });
             }
         }
     }
