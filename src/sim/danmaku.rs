@@ -997,8 +997,8 @@ impl Sim {
                     &[Fixed::from_ratio(-8, 25), Fixed::from_ratio(8, 25)]
                 };
                 let steps: [(i32, Fixed, i32); 3] = [
-                    (40, Fixed::from_ratio(9, 20), 38),  // 0.45s mound
-                    (72, Fixed::from_ratio(7, 10), 44),  // 0.70s mound
+                    (40, Fixed::from_ratio(9, 20), 38),   // 0.45s mound
+                    (72, Fixed::from_ratio(7, 10), 44),   // 0.70s mound
                     (104, Fixed::from_ratio(19, 20), 52), // 0.95s eruption mound
                 ];
                 let mound_dmg = dmg * Fixed::from_ratio(11, 20);
@@ -1038,10 +1038,7 @@ impl Sim {
                 let mut ignited = [(Fixed::ZERO, Fixed::ZERO); 8];
                 let mut ign_n = 0usize;
                 for p in &mut self.world_props.patches {
-                    if p.active
-                        && p.kind == SurfaceKind::Oil
-                        && dist(ex, ey, p.x, p.y) <= f(420)
-                    {
+                    if p.active && p.kind == SurfaceKind::Oil && dist(ex, ey, p.x, p.y) <= f(420) {
                         p.kind = SurfaceKind::BurningOil;
                         p.life = f(6);
                         p.max_life = f(6);
@@ -1506,15 +1503,7 @@ impl Sim {
                 let shard_dmg = dmg * Fixed::from_ratio(11, 20);
                 for k in 0..count {
                     let a = aim + tau() * f(k) / f(count);
-                    self.spawn_enemy_bouncy_shot(
-                        ex,
-                        ey,
-                        a,
-                        f(295),
-                        shard_dmg,
-                        ProjStyle::Bsod,
-                        1,
-                    );
+                    self.spawn_enemy_bouncy_shot(ex, ey, a, f(295), shard_dmg, ProjStyle::Bsod, 1);
                 }
                 if phase >= 1 {
                     for k in -1..=1i32 {

@@ -371,9 +371,7 @@ pub fn should_capture_combat_touch(game: &Game, x: Fixed, y: Fixed) -> bool {
     let rect = controls(game);
     let (vw, vh) = (rect.w, rect.h);
     let (x, y) = (x - rect.x, y - rect.y);
-    x >= Fixed::ZERO
-        && x < vw
-        && (in_joystick_zone(x, y, vw, vh) || in_look_zone(x, y, vw, vh))
+    x >= Fixed::ZERO && x < vw && (in_joystick_zone(x, y, vw, vh) || in_look_zone(x, y, vw, vh))
 }
 
 #[cfg(test)]
@@ -689,28 +687,50 @@ mod tests {
         assert!(should_capture_combat_touch(&game, f(960), f(400)));
         assert!(apply_sample(
             &mut game,
-            TouchSample { phase: TouchPhase::Down, id: 1, x: f(220), y: f(400) },
+            TouchSample {
+                phase: TouchPhase::Down,
+                id: 1,
+                x: f(220),
+                y: f(400)
+            },
             100,
         ));
         assert!(apply_sample(
             &mut game,
-            TouchSample { phase: TouchPhase::Move, id: 1, x: f(170), y: f(400) },
+            TouchSample {
+                phase: TouchPhase::Move,
+                id: 1,
+                x: f(170),
+                y: f(400)
+            },
             110,
         ));
         assert!(apply_sample(
             &mut game,
-            TouchSample { phase: TouchPhase::Down, id: 2, x: f(960), y: f(400) },
+            TouchSample {
+                phase: TouchPhase::Down,
+                id: 2,
+                x: f(960),
+                y: f(400)
+            },
             115,
         ));
         assert!(apply_sample(
             &mut game,
-            TouchSample { phase: TouchPhase::Move, id: 2, x: f(1010), y: f(385) },
+            TouchSample {
+                phase: TouchPhase::Move,
+                id: 2,
+                x: f(1010),
+                y: f(385)
+            },
             125,
         ));
         assert!(game.input.stick.active);
         assert!(game.input.stick.aim_active);
         assert!(game.input.move_input().x < Fixed::ZERO);
-        let aim = game.held_aim().expect("touch right stick should produce held_aim");
+        let aim = game
+            .held_aim()
+            .expect("touch right stick should produce held_aim");
         assert!(aim.x > Fixed::ZERO && aim.y > Fixed::ZERO);
 
         // Fire one sim step: bullets MUST fly eastward along the manual aim vector, NOT backward at the west enemy!
@@ -732,7 +752,12 @@ mod tests {
         // Releasing right stick clears manual aim cleanly while keeping left move stick alive.
         assert!(apply_sample(
             &mut game,
-            TouchSample { phase: TouchPhase::Up, id: 2, x: f(1010), y: f(385) },
+            TouchSample {
+                phase: TouchPhase::Up,
+                id: 2,
+                x: f(1010),
+                y: f(385)
+            },
             150,
         ));
         assert!(!game.input.stick.aim_active);
@@ -748,21 +773,41 @@ mod tests {
         let f = Fixed::from_int;
         assert!(apply_sample(
             &mut game,
-            TouchSample { phase: TouchPhase::Down, id: 7, x: f(960), y: f(400) },
+            TouchSample {
+                phase: TouchPhase::Down,
+                id: 7,
+                x: f(960),
+                y: f(400)
+            },
             100,
         ));
-        assert!(game.held_aim().is_none(), "initial touch down before drag should not fire");
+        assert!(
+            game.held_aim().is_none(),
+            "initial touch down before drag should not fire"
+        );
         assert!(apply_sample(
             &mut game,
-            TouchSample { phase: TouchPhase::Move, id: 7, x: f(992), y: f(400) },
+            TouchSample {
+                phase: TouchPhase::Move,
+                id: 7,
+                x: f(992),
+                y: f(400)
+            },
             120,
         ));
         assert!(game.input.stick.look_turn > Fixed::ZERO);
-        let aim = game.held_aim().expect("active 3D look drag should steer forward");
+        let aim = game
+            .held_aim()
+            .expect("active 3D look drag should steer forward");
         assert_eq!((aim.x, aim.y), (Fixed::ZERO, Fixed::ONE));
         assert!(apply_sample(
             &mut game,
-            TouchSample { phase: TouchPhase::Up, id: 7, x: f(992), y: f(400) },
+            TouchSample {
+                phase: TouchPhase::Up,
+                id: 7,
+                x: f(992),
+                y: f(400)
+            },
             160,
         ));
         assert!(game.held_aim().is_none());

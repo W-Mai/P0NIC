@@ -36,15 +36,13 @@ pub(super) fn paint_ground(
         {
             continue;
         }
-        let is_frog = e.boss_role == BossRole::Standard
-            && e.kind == crate::data::EnemyId::MilkFrogKing;
+        let is_frog =
+            e.boss_role == BossRole::Standard && e.kind == crate::data::EnemyId::MilkFrogKing;
         if is_frog {
             match e.state {
                 AiState::Windup => {
                     // Right after P3 hop-1 touchdown, keep the landing crater ring rippling!
-                    if e.charge_combo < e.charge_total
-                        && e.state_time < Fixed::from_ratio(7, 20)
-                    {
+                    if e.charge_combo < e.charge_total && e.state_time < Fixed::from_ratio(7, 20) {
                         paint_frog_crater_shockwave_ground(p, cam, view, sim, e, clock_ms);
                     }
                     paint_frog_leap_windup_ground(p, cam, view, sim, e, pad_squash, clock_ms);
@@ -955,8 +953,8 @@ pub(super) fn paint_airborne(
         {
             continue;
         }
-        let is_frog = e.boss_role == BossRole::Standard
-            && e.kind == crate::data::EnemyId::MilkFrogKing;
+        let is_frog =
+            e.boss_role == BossRole::Standard && e.kind == crate::data::EnemyId::MilkFrogKing;
         if is_frog {
             match e.state {
                 AiState::Windup => paint_frog_leap_windup_airborne(p, cam, view, e, clock_ms),
@@ -1465,8 +1463,8 @@ fn paint_frog_leap_dash_ground(
     e: &crate::sim::Enemy,
     clock_ms: u64,
 ) {
-    let leap_p = (e.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION)
-        .clamp(Fixed::ZERO, Fixed::ONE);
+    let leap_p =
+        (e.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION).clamp(Fixed::ZERO, Fixed::ONE);
     let arc = Fixed::sin_rad(leap_p * Fixed::PI);
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
     if let Some(c) = project(cam, view, [fixed(e.x), Fixed::from_int(2), fixed(e.y)])
@@ -1582,7 +1580,12 @@ fn paint_frog_crater_shockwave_ground(
             ),
         ) {
             p.line(a, b, Color::rgba(36, 22, 12, crack_a), Fixed::from_int(4));
-            p.line(a, b, Color::rgba(255, 238, 146, crack_a), Fixed::from_int(2));
+            p.line(
+                a,
+                b,
+                Color::rgba(255, 238, 146, crack_a),
+                Fixed::from_int(2),
+            );
         }
     }
 }
@@ -1636,8 +1639,8 @@ fn paint_frog_leap_dash_airborne(
     clock_ms: u64,
 ) {
     // Crisp golden-white wind slipstream ribbons trailing behind the soaring airborne frog!
-    let leap_p = (e.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION)
-        .clamp(Fixed::ZERO, Fixed::ONE);
+    let leap_p =
+        (e.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION).clamp(Fixed::ZERO, Fixed::ONE);
     let height = Fixed::sin_rad(leap_p * Fixed::PI) * Fixed::from_int(44);
     let ux = e.dash_x;
     let uy = e.dash_y;

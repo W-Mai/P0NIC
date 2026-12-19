@@ -142,23 +142,17 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         MoveKind::CrossSlash(SkyKind::Cleaver)
     ),
     // Brood (15) — 100% -> 68% -> 24%: Burrowing Larva Tunnels + Violet Coupling Beams + Triple-Lane Ambush
+    card!(15, "Egg Matrix", "虫卵矩阵", 100, MoveKind::BurrowTunnel),
     card!(
         15,
-        "Egg Matrix",
-        "虫卵矩阵",
-        100,
+        "Coupling Beam",
+        "耦合死锁线",
+        68,
         MoveKind::BurrowTunnel
     ),
-    card!(15, "Coupling Beam", "耦合死锁线", 68, MoveKind::BurrowTunnel),
     card!(15, "Swarm Tide", "屎山虫潮", 24, MoveKind::BurrowTunnel),
     // Golem (16) — 100% -> 70% -> 26%: Radial Magma Fissures + 360 Core Laser + Pre-Telegraphed Shatter Quake
-    card!(
-        16,
-        "Magma Fissure",
-        "岩浆地裂",
-        100,
-        MoveKind::MagmaFissure
-    ),
+    card!(16, "Magma Fissure", "岩浆地裂", 100, MoveKind::MagmaFissure),
     card!(
         16,
         "Core Meltdown",
@@ -168,13 +162,7 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
     ),
     card!(16, "Shatter Quake", "碎石震爆", 26, MoveKind::ShatterQuake),
     // Tyrant (17) — 100% -> 72% -> 34%: Planted Sword Recall + KPI Checkerboard + Final Verdict
-    card!(
-        17,
-        "Sword Recall",
-        "裁员剑阵",
-        100,
-        MoveKind::SwordRecall
-    ),
+    card!(17, "Sword Recall", "裁员剑阵", 100, MoveKind::SwordRecall),
     card!(
         17,
         "KPI Checkerboard",
@@ -182,22 +170,10 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         72,
         MoveKind::KpiVerdict
     ),
-    card!(
-        17,
-        "Final Verdict",
-        "裁员终审",
-        34,
-        MoveKind::SwordRecall
-    ),
+    card!(17, "Final Verdict", "裁员终审", 34, MoveKind::SwordRecall),
     // Mid bosses (roster 300-304)
     // TheDeadline (300) — 100% -> 72% -> 30%: Clockwork Hour/Minute Hands + Alarm Clocks
-    card!(
-        300,
-        "Gantt Sweep",
-        "排期红线扫场",
-        100,
-        MoveKind::ClockHand
-    ),
+    card!(300, "Gantt Sweep", "排期红线扫场", 100, MoveKind::ClockHand),
     card!(
         300,
         "Midnight Clock",
@@ -207,13 +183,7 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
     ),
     card!(300, "All-Nighter", "全员通宵", 30, MoveKind::ClockHand),
     // ScopeCreep (301) — 100% -> 75% -> 32%: Sticky Requirement Wall + Gold P0 Chain-Peel + Scope Bloat
-    card!(
-        301,
-        "Sticky Siege",
-        "便签围城",
-        100,
-        MoveKind::StickyWave
-    ),
+    card!(301, "Sticky Siege", "便签围城", 100, MoveKind::StickyWave),
     card!(
         301,
         "Gold P0 Urgent",
@@ -284,13 +254,7 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         100,
         MoveKind::CourtBank
     ),
-    card!(
-        305,
-        "Iron Shoulder",
-        "宗师铁山靠",
-        70,
-        MoveKind::CourtBank
-    ),
+    card!(305, "Iron Shoulder", "宗师铁山靠", 70, MoveKind::CourtBank),
     card!(305, "2.5 Encore", "两年半终演", 25, MoveKind::CourtBank),
     // MilkFrogKing (306) — 100% -> 74% -> 28%: Cheek-Inflate Vacuum Inhale + Gapped Sonic Laugh + Totem Resonance
     card!(306, "Cheek Inhale", "鼓腮向心吸", 100, MoveKind::FrogInhale),
@@ -309,27 +273,9 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         MoveKind::FrogInhale
     ),
     // PieChartOverlord (307) — 100% -> 74% -> 28%: Pure Dynamic 3-Sector Pie Chart!
-    card!(
-        307,
-        "Q4 Roadmap",
-        "下季度大饼图",
-        100,
-        MoveKind::PieSector
-    ),
-    card!(
-        307,
-        "KPI Squeeze",
-        "硬挤绩效线",
-        74,
-        MoveKind::PieSector
-    ),
-    card!(
-        307,
-        "All-Hands Sync",
-        "画饼翻红",
-        28,
-        MoveKind::PieSector
-    ),
+    card!(307, "Q4 Roadmap", "下季度大饼图", 100, MoveKind::PieSector),
+    card!(307, "KPI Squeeze", "硬挤绩效线", 74, MoveKind::PieSector),
+    card!(307, "All-Hands Sync", "画饼翻红", 28, MoveKind::PieSector),
 ];
 
 /// Tech Debt Auditor (`DebtCollector`) — 100% -> 65% -> 25%.

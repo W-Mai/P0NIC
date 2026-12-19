@@ -1558,7 +1558,10 @@ fn boss_overhaul_asymmetric_phases_anti_skip_and_special_boss_scaling() {
         (EnemyId::Tyrant, 72, 34),
     ];
     for (kind, p2, p3) in expected_std {
-        assert_eq!(encounter_card(BossRole::Standard, kind, 0).unwrap().hp_pct, 100);
+        assert_eq!(
+            encounter_card(BossRole::Standard, kind, 0).unwrap().hp_pct,
+            100
+        );
         assert_eq!(
             encounter_card(BossRole::Standard, kind, 1).unwrap().hp_pct,
             p2,
@@ -1576,8 +1579,16 @@ fn boss_overhaul_asymmetric_phases_anti_skip_and_special_boss_scaling() {
         (BossRole::LegacyMonolith, EnemyId::Golem, 70, 32),
         (BossRole::Undefined404, EnemyId::ProdOutage, 72, 36),
     ] {
-        assert_eq!(encounter_card(role, kind, 1).unwrap().hp_pct, p2, "{role:?} P2");
-        assert_eq!(encounter_card(role, kind, 2).unwrap().hp_pct, p3, "{role:?} P3");
+        assert_eq!(
+            encounter_card(role, kind, 1).unwrap().hp_pct,
+            p2,
+            "{role:?} P2"
+        );
+        assert_eq!(
+            encounter_card(role, kind, 2).unwrap().hp_pct,
+            p3,
+            "{role:?} P3"
+        );
     }
 
     // 2. Phase Gate single-hit anti-skip clamps P1->P2 at exact asymmetric threshold with 0.35s guard,
@@ -1585,10 +1596,10 @@ fn boss_overhaul_asymmetric_phases_anti_skip_and_special_boss_scaling() {
     let mut s = Sim::new(cfg(WeaponId::Missile));
     s.spawn_enemy(EnemyId::PieChartOverlord, f(700), f(500), false);
     let max_hp = s.enemies[0].max_hp;
-    let p2_gate = boss_phase_threshold_hp(BossRole::Standard, EnemyId::PieChartOverlord, max_hp, 1)
-        .unwrap();
-    let p3_gate = boss_phase_threshold_hp(BossRole::Standard, EnemyId::PieChartOverlord, max_hp, 2)
-        .unwrap();
+    let p2_gate =
+        boss_phase_threshold_hp(BossRole::Standard, EnemyId::PieChartOverlord, max_hp, 1).unwrap();
+    let p3_gate =
+        boss_phase_threshold_hp(BossRole::Standard, EnemyId::PieChartOverlord, max_hp, 2).unwrap();
     s.counter_damage(0, max_hp * 2);
     assert_eq!(s.enemies[0].hp, p2_gate, "burst must clamp at 74% P2 gate");
     assert_eq!(s.enemies[0].phase, 1);
@@ -1714,7 +1725,10 @@ fn approval_zone_dome_physically_clips_boss_laser_and_pulses_block_flash() {
         aux: Fixed::ZERO,
     };
     let (clip_len, hit_dome) = s.laser_clip_distance();
-    assert!(hit_dome, "laser hitting ApprovalZone dome must flag hit_dome");
+    assert!(
+        hit_dome,
+        "laser hitting ApprovalZone dome must flag hit_dome"
+    );
     assert!(
         (clip_len - f(176)).abs() <= f(2),
         "laser must clip right at front rim of dome (176u), got {clip_len}"
@@ -1728,7 +1742,10 @@ fn approval_zone_dome_physically_clips_boss_laser_and_pulses_block_flash() {
     s.player.y = f(500);
     let hp0 = s.player.hp;
     s.update_boss_arena(FIXED_DT);
-    assert_eq!(s.player.hp, hp0, "dome must physically shield player standing behind it");
+    assert_eq!(
+        s.player.hp, hp0,
+        "dome must physically shield player standing behind it"
+    );
     assert!(
         s.boss_arena.approval_block_flash > Fixed::ZERO,
         "deflecting beam must pulse approval_block_flash"
@@ -1748,7 +1765,10 @@ fn approval_zone_dome_physically_clips_boss_laser_and_pulses_block_flash() {
     let (open_len, open_dome) = s.laser_clip_distance();
     assert!(!open_dome && open_len > f(800));
     s.update_boss_arena(FIXED_DT);
-    assert!(s.player.hp < hp0, "unshielded player in beam must take damage");
+    assert!(
+        s.player.hp < hp0,
+        "unshielded player in beam must take damage"
+    );
 }
 
 #[test]
@@ -1770,7 +1790,10 @@ fn pie_chart_overlord_three_sectors_gold_buff_greed_trap_and_slice_widening() {
     // Verify polar sector classification: 0=Cyan [0..120), 1=Gold [120..240), 2=Magenta [240..360).
     let at_deg = |deg: i32, dist_u: i32| {
         let a = deg_to_rad(f(deg));
-        (f(800) + Fixed::cos_rad(a) * f(dist_u), f(500) + Fixed::sin_rad(a) * f(dist_u))
+        (
+            f(800) + Fixed::cos_rad(a) * f(dist_u),
+            f(500) + Fixed::sin_rad(a) * f(dist_u),
+        )
     };
     let (cx, cy) = at_deg(45, 180);
     let (gx, gy) = at_deg(180, 180);
@@ -1782,7 +1805,9 @@ fn pie_chart_overlord_three_sectors_gold_buff_greed_trap_and_slice_widening() {
     assert_eq!(s.pie_sector_at(f(800), f(500), f(1300), f(500)), None); // outside radius
 
     // 1. Gold sector grants +25% weapon damage, gilds shots (GILDED_SHOT), and drips coins every 0.70s!
-    let base_hit = s.compute_hit_for_slot(f(100), WeaponKind::Ranged, Fixed::ONE, 0).0;
+    let base_hit = s
+        .compute_hit_for_slot(f(100), WeaponKind::Ranged, Fixed::ONE, 0)
+        .0;
     s.player.x = gx;
     s.player.y = gy;
     s.boss_arena.pie.cycle_cd = f(10); // pause blast cycle during buff check
@@ -1792,7 +1817,9 @@ fn pie_chart_overlord_three_sectors_gold_buff_greed_trap_and_slice_widening() {
         s.update_boss_arena(FIXED_DT);
     }
     assert!(s.boss_arena.pie.gold_buff_active);
-    let gold_hit = s.compute_hit_for_slot(f(100), WeaponKind::Ranged, Fixed::ONE, 0).0;
+    let gold_hit = s
+        .compute_hit_for_slot(f(100), WeaponKind::Ranged, Fixed::ONE, 0)
+        .0;
     assert_eq!(gold_hit, base_hit * Fixed::from_ratio(5, 4));
     assert!(
         s.pickups.len() > coins_before,
@@ -1816,7 +1843,10 @@ fn pie_chart_overlord_three_sectors_gold_buff_greed_trap_and_slice_widening() {
     s.player.y = cy;
     let hp_cyan = s.player.hp;
     s.update_boss_arena(FIXED_DT * 2);
-    assert_eq!(s.player.hp, hp_cyan, "Cyan Safe sector must take zero damage on Magenta blast");
+    assert_eq!(
+        s.player.hp, hp_cyan,
+        "Cyan Safe sector must take zero damage on Magenta blast"
+    );
     assert!(s.boss_arena.pie.detonate_flash > Fixed::ZERO && s.boss_arena.pie.detonate_wedge == 1);
 
     s.boss_arena.pie_angle = Fixed::ZERO;
@@ -1827,13 +1857,19 @@ fn pie_chart_overlord_three_sectors_gold_buff_greed_trap_and_slice_widening() {
     s.player.invuln = Fixed::ZERO;
     let hp_mag = s.player.hp;
     s.update_boss_arena(FIXED_DT * 2);
-    assert!(s.player.hp < hp_mag, "standing inside Magenta sector during blast must deal damage");
+    assert!(
+        s.player.hp < hp_mag,
+        "standing inside Magenta sector during blast must deal damage"
+    );
 
     // 3. Cycle alternates: after 2 Magenta charges, next charge targets Gold Greed-Trap (wedge 2)!
     s.boss_arena.pie.active_wedge = 0;
     s.boss_arena.pie.cycle_count = 2;
     s.trigger_pie_sector_charge(1);
-    assert_eq!(s.boss_arena.pie.active_wedge, 2, "every 3rd cycle must target Gold Greed-Trap");
+    assert_eq!(
+        s.boss_arena.pie.active_wedge, 2,
+        "every 3rd cycle must target Gold Greed-Trap"
+    );
     s.boss_arena.pie_angle = Fixed::ZERO;
     s.boss_arena.pie.charge_timer = FIXED_DT;
     s.player.x = gx;
@@ -1841,7 +1877,10 @@ fn pie_chart_overlord_three_sectors_gold_buff_greed_trap_and_slice_widening() {
     s.player.invuln = Fixed::ZERO;
     let hp_gold = s.player.hp;
     s.update_boss_arena(FIXED_DT * 2);
-    assert!(s.player.hp < hp_gold, "Gold Greed-Trap detonation must punish greedy player in Gold");
+    assert!(
+        s.player.hp < hp_gold,
+        "Gold Greed-Trap detonation must punish greedy player in Gold"
+    );
 
     // 4. P2 squeeze narrows safe_span_deg to 70°, and shooting a PieSlice widens it +25° (up to 120°)!
     s.enemies[0].phase = 1;
@@ -2027,10 +2066,7 @@ fn milk_frog_king_inhale_pulls_erupts_gapped_rings_echoes_totems_and_double_hops
     // 3. Finish inhale -> erupts into staggered gapped golden sonic rings + Laugh + Totem echoes!
     s.projectiles.clear();
     s.hazards.clear();
-    let aim_before = Fixed::atan2(
-        s.player.y - s.enemies[0].y,
-        s.player.x - s.enemies[0].x,
-    );
+    let aim_before = Fixed::atan2(s.player.y - s.enemies[0].y, s.player.x - s.enemies[0].x);
     let rem_ticks = (s.boss_arena.frog_inhale_timer / FIXED_DT).ceil().to_int() + 2;
     for _ in 0..rem_ticks {
         s.update_boss_arena(FIXED_DT);
@@ -2260,7 +2296,11 @@ fn brood_burrow_tunnels_cascade_carapace_armor_and_egg_backlash() {
         .filter(|h| h.kind == HazardKind::Spore)
         .map(|h| h.delay)
         .collect();
-    assert_eq!(spore_delays.len(), 6, "P2 BurrowTunnel must create 2 lanes × 3 spore mounds");
+    assert_eq!(
+        spore_delays.len(),
+        6,
+        "P2 BurrowTunnel must create 2 lanes × 3 spore mounds"
+    );
     assert!(spore_delays.contains(&Fixed::from_ratio(9, 20)));
     assert!(spore_delays.contains(&Fixed::from_ratio(7, 10)));
     assert!(spore_delays.contains(&Fixed::from_ratio(19, 20)));
@@ -2437,7 +2477,10 @@ fn the_burnout_flame_vortex_quench_steam_and_cryo_cooler_frost_burst() {
         s.enemies[0].chill >= Fixed::from_ratio(7, 2),
         "CryoCooler shatter must chill Burnout for 3.5s"
     );
-    assert!(s.enemies[0].hp < hp_before, "CryoCooler shatter must chunk -10% HP");
+    assert!(
+        s.enemies[0].hp < hp_before,
+        "CryoCooler shatter must chunk -10% HP"
+    );
     assert!(
         s.enemies[0].stagger_timer >= BOSS_STAGGER_DURATION,
         "CryoCooler shatter must trigger instant BSOD Stagger"
@@ -2607,7 +2650,10 @@ fn merge_hell_mirror_slash_force_push_and_visible_revival_channel_link() {
     s.hazards.clear();
     s.spell_cd[0] = Fixed::ZERO;
     s.boss_spell(0);
-    assert!(s.hazards.is_empty(), "MirrorSlash must emit zero generic floor circles");
+    assert!(
+        s.hazards.is_empty(),
+        "MirrorSlash must emit zero generic floor circles"
+    );
     assert!(s.boss_arena.merge_mirror_flash > Fixed::ZERO);
     assert_eq!(
         s.boss_arena.merge_mirror_pos,
@@ -2673,7 +2719,10 @@ fn merge_hell_mirror_slash_force_push_and_visible_revival_channel_link() {
     s.hazards.clear();
     s.spell_cd[0] = Fixed::ZERO;
     s.boss_spell(0);
-    assert!(s.hazards.is_empty(), "ForcePush must not emit generic spiral/ring hazards");
+    assert!(
+        s.hazards.is_empty(),
+        "ForcePush must not emit generic spiral/ring hazards"
+    );
     assert!(
         s.player.x >= f(800),
         "ForcePush shockwave must knock nearby player away, got x={}",
@@ -2717,7 +2766,11 @@ fn prod_outage_blackout_snipe_rack_surge_and_lights_on_flashbang_stagger() {
         .iter()
         .filter(|p| !p.from_player && p.style == ProjStyle::Laser)
         .collect();
-    assert_eq!(beams.len(), 3, "P1 BlackoutSnipe must sweep 3 narrow crimson alert beams");
+    assert_eq!(
+        beams.len(),
+        3,
+        "P1 BlackoutSnipe must sweep 3 narrow crimson alert beams"
+    );
     assert_eq!(
         s.enemies[bi].state,
         AiState::Blink,
@@ -2742,18 +2795,20 @@ fn prod_outage_blackout_snipe_rack_surge_and_lights_on_flashbang_stagger() {
     s.player.x = f(1400);
     s.player.y = f(900);
     s.boss_arena.nodes[racks[0]].timer = Fixed::from_ratio(4, 5);
-    let (rx0, ry0) = (s.boss_arena.nodes[racks[0]].x, s.boss_arena.nodes[racks[0]].y);
+    let (rx0, ry0) = (
+        s.boss_arena.nodes[racks[0]].x,
+        s.boss_arena.nodes[racks[0]].y,
+    );
     let expected_aim = Fixed::atan2(ry0 - s.enemies[bi].y, rx0 - s.enemies[bi].x);
     s.projectiles.clear();
     s.spell_cd[bi] = Fixed::ZERO;
     s.boss_spell(bi);
-    let center_beam = s
-        .projectiles
-        .iter()
-        .find(|p| !p.from_player && p.style == ProjStyle::Laser && {
+    let center_beam = s.projectiles.iter().find(|p| {
+        !p.from_player && p.style == ProjStyle::Laser && {
             let a = Fixed::atan2(p.vy, p.vx);
             (a - expected_aim).abs() < Fixed::from_ratio(1, 20)
-        });
+        }
+    });
     assert!(
         center_beam.is_some(),
         "BlackoutSnipe must lock onto any ServerRack actively being repaired"
@@ -2765,16 +2820,25 @@ fn prod_outage_blackout_snipe_rack_surge_and_lights_on_flashbang_stagger() {
     s.player.y = ry0;
     let hp0 = s.enemies[bi].hp;
     s.update_boss_arena(Fixed::from_ratio(1, 10));
-    assert!(s.enemies[bi].hp < hp0, "repairing 1 rack must chunk -10% Boss HP");
+    assert!(
+        s.enemies[bi].hp < hp0,
+        "repairing 1 rack must chunk -10% Boss HP"
+    );
     assert_eq!(s.boss_arena.rack_repaired_flash, RACK_REPAIRED_FLASH);
     assert_eq!(s.boss_arena.rack_repaired_origin, (rx0, ry0));
-    assert!(s.boss_arena.blackout, "blackout continues until all 3 racks are online");
+    assert!(
+        s.boss_arena.blackout,
+        "blackout continues until all 3 racks are online"
+    );
     assert_eq!(s.boss_arena.lights_on_flash, Fixed::ZERO);
 
     // 4. Mark rack 2 online and finish rack 3 -> restores lights, lights_on_flash = 0.65s, 4s stagger!
     s.boss_arena.nodes[racks[1]].aux = Fixed::ONE;
     s.boss_arena.nodes[racks[2]].timer = Fixed::from_ratio(145, 100);
-    let (rx2, ry2) = (s.boss_arena.nodes[racks[2]].x, s.boss_arena.nodes[racks[2]].y);
+    let (rx2, ry2) = (
+        s.boss_arena.nodes[racks[2]].x,
+        s.boss_arena.nodes[racks[2]].y,
+    );
     s.player.x = rx2;
     s.player.y = ry2;
     s.update_boss_arena(Fixed::from_ratio(1, 10));
@@ -2805,7 +2869,11 @@ fn tyrant_planted_swords_crimson_recall_kpi_verdict_and_pay_raise_counter_wave()
     s.projectiles.clear();
     s.spell_cd[0] = Fixed::ZERO;
     s.boss_spell(0);
-    assert_eq!(s.hazards.len(), 4, "P1 SwordRecall must drop 4 Judgment Swords");
+    assert_eq!(
+        s.hazards.len(),
+        4,
+        "P1 SwordRecall must drop 4 Judgment Swords"
+    );
     assert!(
         s.hazards
             .iter()
@@ -2820,7 +2888,10 @@ fn tyrant_planted_swords_crimson_recall_kpi_verdict_and_pay_raise_counter_wave()
         .iter()
         .filter(|sw| sw.active)
         .count();
-    assert_eq!(planted_count, 4, "landed Judgment Swords must plant into the floor");
+    assert_eq!(
+        planted_count, 4,
+        "landed Judgment Swords must plant into the floor"
+    );
     assert!(
         s.boss_arena
             .planted_swords
@@ -2909,8 +2980,22 @@ fn tyrant_planted_swords_crimson_recall_kpi_verdict_and_pay_raise_counter_wave()
         .expect("Tyrant P3 spawns PayRaisePack");
     s.projectiles.clear();
     // Near enemy bullet (100u away -> wiped!) vs far enemy bullet (320u away -> spared!)
-    s.spawn_enemy_shot(pack.x + f(100), pack.y, Fixed::ZERO, f(100), f(5), ProjStyle::Star);
-    s.spawn_enemy_shot(pack.x + f(320), pack.y, Fixed::ZERO, f(100), f(5), ProjStyle::Star);
+    s.spawn_enemy_shot(
+        pack.x + f(100),
+        pack.y,
+        Fixed::ZERO,
+        f(100),
+        f(5),
+        ProjStyle::Star,
+    );
+    s.spawn_enemy_shot(
+        pack.x + f(320),
+        pack.y,
+        Fixed::ZERO,
+        f(100),
+        f(5),
+        ProjStyle::Star,
+    );
     s.player.shield = Fixed::ZERO;
     s.player.x = pack.x;
     s.player.y = pack.y;
@@ -3035,7 +3120,10 @@ fn debt_collector_lock_chain_armor_shell_debt_audit_and_chain_break_flash() {
         .iter()
         .filter(|p| !p.from_player && p.style == ProjStyle::InterestChain)
         .count();
-    assert_eq!(chains_first, 3, "P1 DebtAudit (0 prior defeats) sweeps 3 InterestChains");
+    assert_eq!(
+        chains_first, 3,
+        "P1 DebtAudit (0 prior defeats) sweeps 3 InterestChains"
+    );
     assert_eq!(s.hazards.len(), 1);
     assert_eq!(s.hazards[0].sky, Some(SkyKind::AuditStamp));
 
@@ -3171,7 +3259,10 @@ fn nasdaq_behemoth_bull_vacuum_bear_crash_flip_flash_and_staircase_candlesticks(
     s.projectiles.clear();
     s.spell_cd[bi] = Fixed::ZERO;
     s.boss_spell(bi);
-    assert!(s.boss_arena.nasdaq_bull, "MarketFlip must flip Bear -> Bull");
+    assert!(
+        s.boss_arena.nasdaq_bull,
+        "MarketFlip must flip Bear -> Bull"
+    );
     assert_eq!(s.boss_arena.market_flip_flash, MARKET_FLIP_FLASH);
     assert!(
         s.projectiles
@@ -3192,7 +3283,10 @@ fn nasdaq_behemoth_bull_vacuum_bear_crash_flip_flash_and_staircase_candlesticks(
     s.boss_spell(bi);
     assert!(!s.boss_arena.nasdaq_bull, "BearCrash must force Bear Red");
     assert_eq!(s.boss_arena.market_flip_flash, MARKET_FLIP_FLASH);
-    assert!(s.player.x < f(630), "BearCrash must push close player outward");
+    assert!(
+        s.player.x < f(630),
+        "BearCrash must push close player outward"
+    );
     let p3_slams: Vec<&Hazard> = s
         .hazards
         .iter()
@@ -3233,7 +3327,10 @@ fn undefined_404_glitch_morph_flash_and_void_rift_warning_active_sanctuary() {
         "GlitchMorph must morph Undefined404 silhouette"
     );
     assert_eq!(s.boss_arena.glitch_morph_flash, GLITCH_MORPH_FLASH);
-    assert!(s.hazards.is_empty(), "GlitchMorph must emit zero generic CodeRain/CrossSlash clutter");
+    assert!(
+        s.hazards.is_empty(),
+        "GlitchMorph must emit zero generic CodeRain/CrossSlash clutter"
+    );
     assert!(
         s.projectiles
             .iter()
@@ -3256,7 +3353,11 @@ fn undefined_404_glitch_morph_flash_and_void_rift_warning_active_sanctuary() {
         .copied()
         .filter(|r| r.active)
         .collect();
-    assert_eq!(active_rifts.len(), 4, "P3 VoidCorrupt must tear open 4 VoidRifts");
+    assert_eq!(
+        active_rifts.len(),
+        4,
+        "P3 VoidCorrupt must tear open 4 VoidRifts"
+    );
     assert!(active_rifts.iter().all(|r| r.radius == VOID_RIFT_RADIUS
         && r.warn_timer == VOID_RIFT_WARN
         && r.life == VOID_RIFT_LIFE));
@@ -3321,7 +3422,10 @@ fn undefined_404_glitch_morph_flash_and_void_rift_warning_active_sanctuary() {
     s.boss_arena.void_rift_tick_cd = Fixed::ZERO;
     s.dash.timer = Fixed::from_ratio(1, 5);
     s.update_boss_arena(FIXED_DT);
-    assert_eq!(s.player.hp, hp_shielded, "Dash i-frames must bypass VoidRift floor damage");
+    assert_eq!(
+        s.player.hp, hp_shielded,
+        "Dash i-frames must bypass VoidRift floor damage"
+    );
     s.dash.timer = Fixed::ZERO;
 
     // 7. After 3.20s active life elapses, VoidRifts expire cleanly.
@@ -3388,7 +3492,10 @@ fn legacy_monolith_zero_rotating_laser_sql_grid_lock_and_db_shard_armor_wall() {
         s.boss_arena.sql_grid.fire_flash > Fixed::ZERO,
         "firing SqlGridLock must activate fire_flash"
     );
-    assert!(s.player.hp < hp0, "locked SQL beam lane must damage unshielded player");
+    assert!(
+        s.player.hp < hp0,
+        "locked SQL beam lane must damage unshielded player"
+    );
     assert!(
         s.drain_events()
             .any(|ev| matches!(ev, SimEvent::BossAccent { .. })),
@@ -3404,7 +3511,10 @@ fn legacy_monolith_zero_rotating_laser_sql_grid_lock_and_db_shard_armor_wall() {
     // 3. P2 SqlGridLock escalates to 3 lanes in the perpendicular orientation, sparing safe corridors!
     s.enemies[bi].phase = 1;
     s.on_boss_phase_enter(bi, 1);
-    assert!(!s.boss_arena.laser.active, "P2 phase entry must never start BossLaser");
+    assert!(
+        !s.boss_arena.laser.active,
+        "P2 phase entry must never start BossLaser"
+    );
     let g2 = s.boss_arena.sql_grid;
     assert!(g2.active && g2.lane_count == 3);
     assert_ne!(
@@ -3464,7 +3574,10 @@ fn legacy_monolith_zero_rotating_laser_sql_grid_lock_and_db_shard_armor_wall() {
     for _ in 0..70 {
         s.update_boss_arena(FIXED_DT);
     }
-    assert_eq!(s.player.hp, hp_safe, "ApprovalZone must shield against SQL Table-Lock beams");
+    assert_eq!(
+        s.player.hp, hp_safe,
+        "ApprovalZone must shield against SQL Table-Lock beams"
+    );
     assert!(s.boss_arena.approval_block_flash > Fixed::ZERO);
 
     // 4. P3 alternating H + V cross-lock: once Beat 1's fire_flash ends, Beat 2 fires perpendicular!

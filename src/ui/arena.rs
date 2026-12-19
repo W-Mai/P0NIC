@@ -1255,7 +1255,13 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     grow: 1,
                     min_width: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { ColorToken::OnSurfaceVariant } },
+                    text_color: ${
+                        if game.hud().boss_staggered {
+                            theme::METER_SHIELD
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
                     text: ${
                         if !game.hud().boss_staggered {
                             compact_card_or_cue(&game)
@@ -5819,7 +5825,11 @@ mod tests {
                 })
                 .collect();
             bars.sort_by_key(|r| r.x.to_bits());
-            assert_eq!(bars.len(), 3, "{w}x{h}: expected 3 boss HP segments, got {bars:?}");
+            assert_eq!(
+                bars.len(),
+                3,
+                "{w}x{h}: expected 3 boss HP segments, got {bars:?}"
+            );
             let (w0, w1, w2) = (bars[0].w, bars[1].w, bars[2].w);
             assert!(
                 w1 > w0 && w1 > w2,
@@ -5834,7 +5844,9 @@ mod tests {
 
     #[test]
     fn batch1_boss_vfx_and_hud_render_cleanly_in_2d_and_3d() {
-        use crate::sim::{AstFlags, BossLaser, BossNode, BossNodeKind, Hazard, HazardKind, ProjStyle};
+        use crate::sim::{
+            AstFlags, BossLaser, BossNode, BossNodeKind, Hazard, HazardKind, ProjStyle,
+        };
 
         let _clock = mock::install();
         for (w, h, third_person, mode) in [
@@ -5874,7 +5886,8 @@ mod tests {
                 g.sim.boss_arena.pie.charge_timer = Fixed::from_ratio(4, 10);
                 g.sim.boss_arena.pie.gold_buff_active = true;
                 g.sim.boss_arena.pie.slice_rebound_flash = Fixed::from_ratio(3, 10);
-                g.sim.boss_arena.pie.slice_rebound_origin = (px + Fixed::from_int(190), py - Fixed::from_int(40));
+                g.sim.boss_arena.pie.slice_rebound_origin =
+                    (px + Fixed::from_int(190), py - Fixed::from_int(40));
 
                 // Spawn KunIdol with twin spotlights + dunk rebound flash + staggered Butcher.
                 let kun_uid = g.sim.spawn_enemy(
@@ -5891,14 +5904,12 @@ mod tests {
                 g.sim.boss_arena.spotlight.twin_x = px + Fixed::from_int(80);
                 g.sim.boss_arena.spotlight.twin_y = py + Fixed::from_int(40);
                 g.sim.boss_arena.kun_rebound_flash = Fixed::from_ratio(3, 10);
-                g.sim.boss_arena.kun_rebound_origin = (px - Fixed::from_int(40), py - Fixed::from_int(90));
+                g.sim.boss_arena.kun_rebound_origin =
+                    (px - Fixed::from_int(40), py - Fixed::from_int(90));
 
-                let butcher_uid = g.sim.spawn_enemy(
-                    EnemyId::Butcher,
-                    px,
-                    py + Fixed::from_int(130),
-                    false,
-                );
+                let butcher_uid =
+                    g.sim
+                        .spawn_enemy(EnemyId::Butcher, px, py + Fixed::from_int(130), false);
                 if let Some(b) = g.sim.enemies.iter_mut().find(|e| e.uid == butcher_uid) {
                     b.stagger_timer = Fixed::from_int(2);
                 }
@@ -6367,7 +6378,8 @@ mod tests {
                     oscillate: false,
                     half_time: Fixed::ZERO,
                 };
-                g.sim.boss_arena.pillar_shatter_warn = PILLAR_SHATTER_WARN * Fixed::from_ratio(6, 10);
+                g.sim.boss_arena.pillar_shatter_warn =
+                    PILLAR_SHATTER_WARN * Fixed::from_ratio(6, 10);
                 // Place StonePillar directly in front of Golem's molten laser so pillar ember sparks & shadow cone render!
                 g.sim.boss_arena.nodes[0] = BossNode {
                     active: true,
@@ -6566,9 +6578,8 @@ mod tests {
     fn batch4_special_boss_vfx_render_cleanly_in_2d_and_3d() {
         use crate::sim::{
             BossNode, BossNodeKind, CHAIN_BREAK_FLASH, GLITCH_MORPH_FLASH, MARKET_FLIP_FLASH,
-            ProjStyle, SHARD_BREAK_FLASH, SQL_GRID_FIRE_FLASH, SQL_GRID_HALF_WIDTH,
-            SQL_GRID_WARN, SqlGridLock, VOID_RIFT_LIFE, VOID_RIFT_RADIUS, VOID_RIFT_WARN,
-            VoidRift,
+            ProjStyle, SHARD_BREAK_FLASH, SQL_GRID_FIRE_FLASH, SQL_GRID_HALF_WIDTH, SQL_GRID_WARN,
+            SqlGridLock, VOID_RIFT_LIFE, VOID_RIFT_RADIUS, VOID_RIFT_WARN, VoidRift,
         };
 
         let _clock = mock::install();
@@ -6627,16 +6638,16 @@ mod tests {
                 }
 
                 // 2. NasdaqBehemoth: Bull Green rising candlesticks + FOMO vacuum + market_flip_flash!
-                let _nasdaq_uid =
-                    g.sim
-                        .spawn_nasdaq_behemoth(px - Fixed::from_int(165), py - Fixed::from_int(65));
+                let _nasdaq_uid = g
+                    .sim
+                    .spawn_nasdaq_behemoth(px - Fixed::from_int(165), py - Fixed::from_int(65));
                 g.sim.boss_arena.nasdaq_bull = true;
                 g.sim.boss_arena.market_flip_flash = MARKET_FLIP_FLASH;
 
                 // 3. Undefined404: RGB glitch morph flash + warning & active VoidRifts + ApprovalZone dome!
-                let _u404_uid =
-                    g.sim
-                        .spawn_undefined_404(px + Fixed::from_int(155), py + Fixed::from_int(62));
+                let _u404_uid = g
+                    .sim
+                    .spawn_undefined_404(px + Fixed::from_int(155), py + Fixed::from_int(62));
                 g.sim.boss_arena.glitch_morph_flash = GLITCH_MORPH_FLASH;
                 g.sim.boss_arena.void_rifts[0] = VoidRift {
                     active: true,
@@ -6667,9 +6678,9 @@ mod tests {
                 };
 
                 // 4. LegacyMonolith: horizontal warning SqlGridLock + 3 linked DbShard polygon + shard_break_flash!
-                let monolith_uid =
-                    g.sim
-                        .spawn_legacy_monolith(px - Fixed::from_int(24), py - Fixed::from_int(145));
+                let monolith_uid = g
+                    .sim
+                    .spawn_legacy_monolith(px - Fixed::from_int(24), py - Fixed::from_int(145));
                 g.sim.boss_uid = Some(monolith_uid);
                 g.sim.boss_arena.sql_grid = SqlGridLock {
                     active: true,
@@ -6709,7 +6720,12 @@ mod tests {
                 // Verify all Batch 4 visual predicates are live before rendering!
                 assert!(g.sim.boss_arena.locked_ring_slot.is_some());
                 assert!(g.sim.boss_arena.chain_break_flash > Fixed::ZERO);
-                assert!(g.sim.projectiles.iter().any(|p| p.style == ProjStyle::InterestChain));
+                assert!(
+                    g.sim
+                        .projectiles
+                        .iter()
+                        .any(|p| p.style == ProjStyle::InterestChain)
+                );
                 assert!(g.sim.boss_arena.nasdaq_bull);
                 assert!(g.sim.boss_arena.market_flip_flash > Fixed::ZERO);
                 assert!(g.sim.boss_arena.glitch_morph_flash > Fixed::ZERO);

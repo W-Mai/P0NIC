@@ -526,9 +526,12 @@ impl OpticsField {
             }
             let warning = sw.timer <= crate::sim::PLANTED_SWORD_WARN;
             let rad_w = if warning { 82 } else { 58 };
-            if let Some((cx, cy, rx, ry)) =
-                to_buf(fixed(sw.x), Fixed::ZERO, fixed(sw.y), Fixed::from_int(rad_w))
-            {
+            if let Some((cx, cy, rx, ry)) = to_buf(
+                fixed(sw.x),
+                Fixed::ZERO,
+                fixed(sw.y),
+                Fixed::from_int(rad_w),
+            ) {
                 out.push_light(PointLight {
                     cx,
                     cy,
@@ -546,8 +549,7 @@ impl OpticsField {
             let t = (sim.boss_arena.pay_raise_blast_flash / crate::sim::PAY_RAISE_BLAST_FLASH)
                 .clamp(Fixed::ZERO, Fixed::ONE);
             let prog = Fixed::ONE - t;
-            let wave_r =
-                (crate::sim::PAY_RAISE_BLAST_RADIUS * prog).max(Fixed::from_int(28));
+            let wave_r = (crate::sim::PAY_RAISE_BLAST_RADIUS * prog).max(Fixed::from_int(28));
             if let Some((cx, cy, rx, ry)) = to_buf(fixed(ox), Fixed::ZERO, fixed(oy), wave_r) {
                 out.push_light(PointLight {
                     cx,
@@ -913,8 +915,8 @@ impl OpticsField {
                         cy,
                         rx,
                         ry,
-                        strength: ((((if morphing { 8 } else { 6 }) * warp_scale) / 100).clamp(2, 8))
-                            as i16,
+                        strength: ((((if morphing { 8 } else { 6 }) * warp_scale) / 100)
+                            .clamp(2, 8)) as i16,
                         horizon_q8: 44,
                         rim: if morphing {
                             [255, 52, 198]
@@ -1375,8 +1377,8 @@ impl OpticsField {
                             r: 168,
                             g: 62,
                             b: 18,
-                            intensity: (155 + (prog * Fixed::from_int(75)).to_int())
-                                .clamp(150, 235) as i16,
+                            intensity: (155 + (prog * Fixed::from_int(75)).to_int()).clamp(150, 235)
+                                as i16,
                         });
                         out.push_heat(HeatZone {
                             cx,

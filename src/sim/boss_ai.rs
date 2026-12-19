@@ -733,9 +733,8 @@ impl Sim {
                         .iter()
                         .filter(|n| n.active && n.kind == BossNodeKind::BugEgg)
                         .count() as i32;
-                    armor =
-                        (armor + Fixed::from_int(eggs * 3) - self.boss_arena.armor_shred)
-                            .max(Fixed::ZERO);
+                    armor = (armor + Fixed::from_int(eggs * 3) - self.boss_arena.armor_shred)
+                        .max(Fixed::ZERO);
                 }
                 _ => {}
             },
@@ -2559,12 +2558,10 @@ impl Sim {
             if self.tower.shot_path_clear(px, py, tx, ty) && self.tower.fits(tx, ty, pr, mob) {
                 self.player.x = tx;
                 self.player.y = ty;
-            } else if self.tower.shot_path_clear(px, py, tx, py)
-                && self.tower.fits(tx, py, pr, mob)
+            } else if self.tower.shot_path_clear(px, py, tx, py) && self.tower.fits(tx, py, pr, mob)
             {
                 self.player.x = tx;
-            } else if self.tower.shot_path_clear(px, py, px, ty)
-                && self.tower.fits(px, ty, pr, mob)
+            } else if self.tower.shot_path_clear(px, py, px, ty) && self.tower.fits(px, ty, pr, mob)
             {
                 self.player.y = ty;
             }
@@ -2888,7 +2885,10 @@ impl Sim {
                 let a = base_ang + tau * Fixed::from_int(k as i32) / Fixed::from_int(n as i32);
                 let rx_off = (rw * Fixed::from_ratio(24, 100)).min(Fixed::from_int(220));
                 let ry_off = (rh * Fixed::from_ratio(24, 100)).min(Fixed::from_int(160));
-                (rcx + Fixed::cos_rad(a) * rx_off, rcy + Fixed::sin_rad(a) * ry_off)
+                (
+                    rcx + Fixed::cos_rad(a) * rx_off,
+                    rcy + Fixed::sin_rad(a) * ry_off,
+                )
             };
             cx = cx.clamp(rx0 + pad, rx0 + rw - pad);
             cy = cy.clamp(ry0 + pad, ry0 + rh - pad);
@@ -3283,8 +3283,9 @@ impl Sim {
                 // Calling the PPT Overlord's bluff: popping an Empty Promise Pie Slice
                 // backfires (-7% HP, +35 posture), rains gold coins, and physically recoils
                 // the Pie Chart dividers wider by +25° (capped at 120°)!
-                self.boss_arena.pie.safe_span_deg =
-                    (self.boss_arena.pie.safe_span_deg + Fixed::from_int(25)).min(Fixed::from_int(120));
+                self.boss_arena.pie.safe_span_deg = (self.boss_arena.pie.safe_span_deg
+                    + Fixed::from_int(25))
+                .min(Fixed::from_int(120));
                 self.boss_arena.pie.slice_rebound_flash = Fixed::from_ratio(2, 5);
                 self.boss_arena.pie.slice_rebound_origin = (nx, ny);
                 if let Some(bi) = boss_idx {
@@ -3511,8 +3512,7 @@ impl Sim {
             (self.boss_arena.approval_block_flash - dt).max(Fixed::ZERO);
         self.boss_arena.kun_rebound_flash =
             (self.boss_arena.kun_rebound_flash - dt).max(Fixed::ZERO);
-        self.boss_arena.scope_peel_flash =
-            (self.boss_arena.scope_peel_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.scope_peel_flash = (self.boss_arena.scope_peel_flash - dt).max(Fixed::ZERO);
         self.boss_arena.brood_backlash_flash =
             (self.boss_arena.brood_backlash_flash - dt).max(Fixed::ZERO);
         self.boss_arena.cool_quench_flash =
@@ -3521,8 +3521,7 @@ impl Sim {
             (self.boss_arena.cryo_shatter_flash - dt).max(Fixed::ZERO);
         self.boss_arena.merge_mirror_flash =
             (self.boss_arena.merge_mirror_flash - dt).max(Fixed::ZERO);
-        self.boss_arena.lights_on_flash =
-            (self.boss_arena.lights_on_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.lights_on_flash = (self.boss_arena.lights_on_flash - dt).max(Fixed::ZERO);
         self.boss_arena.rack_repaired_flash =
             (self.boss_arena.rack_repaired_flash - dt).max(Fixed::ZERO);
         self.boss_arena.pay_raise_blast_flash =
@@ -4142,10 +4141,8 @@ impl Sim {
                         self.boss_arena.nodes[ni].y,
                     ) <= self.boss_arena.nodes[ni].radius + self.player.radius
                     {
-                        pay_raise_blast_pos = Some((
-                            self.boss_arena.nodes[ni].x,
-                            self.boss_arena.nodes[ni].y,
-                        ));
+                        pay_raise_blast_pos =
+                            Some((self.boss_arena.nodes[ni].x, self.boss_arena.nodes[ni].y));
                         self.boss_arena.nodes[ni].active = false;
                         self.player.shield = self.player.max_shield;
                         self.active.root_mode_timer = Fixed::from_int(5);
@@ -4367,7 +4364,11 @@ impl Sim {
             if let Some(fi) = milk_frog_idx
                 && self.enemies[fi].stagger_timer <= Fixed::ZERO
             {
-                let (fx, fy, fr) = (self.enemies[fi].x, self.enemies[fi].y, self.enemies[fi].radius);
+                let (fx, fy, fr) = (
+                    self.enemies[fi].x,
+                    self.enemies[fi].y,
+                    self.enemies[fi].radius,
+                );
                 let progress = self.frog_inhale_progress();
                 if self.dash.timer <= Fixed::ZERO {
                     let d_f = dist(px, py, fx, fy);

@@ -224,7 +224,10 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
             }
         }
     }
-    if !sought_safe_zone && sim.boss_arena.sql_grid.active && sim.boss_arena.sql_grid.warn_timer > Fixed::ZERO {
+    if !sought_safe_zone
+        && sim.boss_arena.sql_grid.active
+        && sim.boss_arena.sql_grid.warn_timer > Fixed::ZERO
+    {
         let g = sim.boss_arena.sql_grid;
         let coord = if g.horizontal { py } else { px };
         let avoid = g.half_width + sim.player.radius + Fixed::from_int(28);

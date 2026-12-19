@@ -2218,14 +2218,7 @@ impl Sim {
     /// Butcher bull-rush!): crouches in `Windup`, launches airborne over floor hazards while
     /// projecting a growing crater shadow at the exact landing spot, crushes nearby office
     /// furniture on touchdown, and performs a crisp double-hop in P3!
-    fn frog_leap_ai(
-        &mut self,
-        i: usize,
-        dirx: Fixed,
-        diry: Fixed,
-        d: Fixed,
-        can_start: bool,
-    ) {
+    fn frog_leap_ai(&mut self, i: usize, dirx: Fixed, diry: Fixed, d: Fixed, can_start: bool) {
         match self.enemies[i].state {
             AiState::Windup => {
                 self.enemies[i].vx = Fixed::ZERO;

@@ -309,8 +309,11 @@ pub(super) fn paint_approval_dome_airborne(
     }
 
     // 3. Soft emerald crown glint at the dome apex.
-    if let Some(apex) = project(cam, view, [fixed(node.x), dome_h + Fixed::from_int(2), fixed(node.y)])
-        && on_screen(view, apex)
+    if let Some(apex) = project(
+        cam,
+        view,
+        [fixed(node.x), dome_h + Fixed::from_int(2), fixed(node.y)],
+    ) && on_screen(view, apex)
     {
         let ax = apex.x.to_int() & !1;
         let ay = apex.y.to_int() & !1;
@@ -462,13 +465,23 @@ pub(super) fn paint_approval_dome_airborne(
             }
             if let (Some(p0), Some(p1)) = (prev, cur) {
                 p.line(p0, p1, col, Fixed::from_int(4));
-                p.line(p0, p1, Color::rgba(240, 255, 248, alpha), Fixed::from_int(2));
+                p.line(
+                    p0,
+                    p1,
+                    Color::rgba(240, 255, 248, alpha),
+                    Fixed::from_int(2),
+                );
             }
             prev = cur;
         }
         if let (Some(p0), Some(p1)) = (prev, first) {
             p.line(p0, p1, col, Fixed::from_int(4));
-            p.line(p0, p1, Color::rgba(240, 255, 248, alpha), Fixed::from_int(2));
+            p.line(
+                p0,
+                p1,
+                Color::rgba(240, 255, 248, alpha),
+                Fixed::from_int(2),
+            );
         }
     }
 }
@@ -745,7 +758,8 @@ pub(super) fn paint_cool_zone_pad(
 
         // 6-pointed crystalline frost outer contour (`rn ≈ 0.94..1.04`).
         let rel_a = ang - spin;
-        let sector_a = rel_a.rem_euclid(core::f64::consts::FRAC_PI_3) - core::f64::consts::FRAC_PI_6;
+        let sector_a =
+            rel_a.rem_euclid(core::f64::consts::FRAC_PI_3) - core::f64::consts::FRAC_PI_6;
         let spoke_t = (sector_a * dist).abs();
         let crystal_r = 0.96 + 0.055 * (rel_a * 6.0).cos();
 
@@ -1009,8 +1023,8 @@ pub(super) fn paint_cryo_frost_nova_ground(
         if (hash2(tx + tick, tz ^ tick) & 31) == 0 && rn >= band_in {
             return [244, 254, 255, (238.0 * tf) as u8];
         }
-        let trail = ((rn - band_in * 0.72) / (front - 0.16 - band_in * 0.72).max(0.08))
-            .clamp(0.0, 1.0);
+        let trail =
+            ((rn - band_in * 0.72) / (front - 0.16 - band_in * 0.72).max(0.08)).clamp(0.0, 1.0);
         let cut = (trail * 13.0) as i32;
         if cut > bayer + 3 {
             [132, 236, 255, (168.0 * tf) as u8]
@@ -1074,8 +1088,7 @@ pub(super) fn paint_kun_court_and_spotlights(
         // Left & right 3-point arcs anchored near the baselines.
         let d_left = ((wx - (x0_f + 16.0)).powi(2) + dz_c * dz_c).sqrt();
         let d_right = ((wx - (x0_f + rw_f - 16.0)).powi(2) + dz_c * dz_c).sqrt();
-        let on_three_pt =
-            (d_left - arc_r).abs() < 2.4 || (d_right - arc_r).abs() < 2.4;
+        let on_three_pt = (d_left - arc_r).abs() < 2.4 || (d_right - arc_r).abs() < 2.4;
         // Subtle outer court sideline border.
         let on_border = lx < 13.0 || lx > rw_f - 13.0 || lz < 13.0 || lz > rh_f - 13.0;
         if on_center_ring || on_three_pt {
@@ -1974,9 +1987,9 @@ pub(super) fn paint_boss_role_sigils(
                 }
 
                 let (base_rim, base_fill) = match sector {
-                    0 => ([72, 236, 252], [44, 188, 218]),  // Cyan Safe
-                    1 => ([255, 210, 68], [238, 178, 44]),  // Gold Greed
-                    _ => ([242, 72, 138], [186, 36, 102]),  // Magenta Danger
+                    0 => ([72, 236, 252], [44, 188, 218]), // Cyan Safe
+                    1 => ([255, 210, 68], [238, 178, 44]), // Gold Greed
+                    _ => ([242, 72, 138], [186, 36, 102]), // Magenta Danger
                 };
 
                 // Full-wedge incandescent detonation flash (`pie.detonate_flash > 0`)!
@@ -2071,7 +2084,12 @@ pub(super) fn paint_boss_role_sigils(
                         let glint_mask = if pie_state.gold_buff_active { 31 } else { 63 };
                         let shimmer_tick = (clock_ms / 110) as i32;
                         if (hash2(tx + shimmer_tick, tz ^ shimmer_tick) & glint_mask) == 0 {
-                            return [255, 248, 186, if pie_state.gold_buff_active { 232 } else { 188 }];
+                            return [
+                                255,
+                                248,
+                                186,
+                                if pie_state.gold_buff_active { 232 } else { 188 },
+                            ];
                         }
                         let gold_cut = if pie_state.gold_buff_active { 8 } else { 6 };
                         if gold_cut > bayer {
@@ -2103,12 +2121,7 @@ pub(super) fn paint_boss_role_sigils(
                                 }
                                 let cut = (5.0 + pie_charge_prog * 7.5) as i32;
                                 if cut > bayer {
-                                    return [
-                                        248,
-                                        56,
-                                        138,
-                                        (98.0 + pie_charge_prog * 68.0) as u8,
-                                    ];
+                                    return [248, 56, 138, (98.0 + pie_charge_prog * 68.0) as u8];
                                 }
                             }
                         }
@@ -2175,7 +2188,8 @@ pub(super) fn paint_boss_role_sigils(
                 let drift = ((clock_ms / 48) as i32) * if nasdaq_bull { -1 } else { 1 };
                 let bar_phase = (tz + drift + (candle_seed & 15) as i32).rem_euclid(22);
                 let bar_len = 8 + ((candle_seed >> 4) & 5) as i32;
-                let in_body = (1..=4).contains(&col_local) && bar_phase >= 4 && bar_phase < 4 + bar_len;
+                let in_body =
+                    (1..=4).contains(&col_local) && bar_phase >= 4 && bar_phase < 4 + bar_len;
                 let in_wick = col_local == 2 && bar_phase < 4 + bar_len + 4;
                 if rn < 0.86 && (in_body || in_wick) {
                     if in_body {
@@ -2214,7 +2228,8 @@ pub(super) fn paint_boss_role_sigils(
                     }
                 } else {
                     // Bear Red outward-slamming crash warning ripples + blazing crimson danger glow!
-                    let crash = ((rn * 2.8 - (clock_ms as f64) * 0.0046).rem_euclid(1.0) - 0.5).abs();
+                    let crash =
+                        ((rn * 2.8 - (clock_ms as f64) * 0.0046).rem_euclid(1.0) - 0.5).abs();
                     if crash < 0.08 {
                         return if crash < 0.035 {
                             [255, 236, 196, 242]
@@ -2250,11 +2265,11 @@ pub(super) fn paint_boss_role_sigils(
                 // 12 crisp crimson clock-dial tick marks (bold cardinal 12/3/6/9 ticks!).
                 if (0.71..=0.87).contains(&rn) {
                     let step12 = core::f64::consts::TAU / 12.0;
-                    let idx12 =
-                        (((ang + core::f64::consts::FRAC_PI_2).rem_euclid(core::f64::consts::TAU))
-                            / step12)
-                            .round() as i32
-                            % 12;
+                    let idx12 = (((ang + core::f64::consts::FRAC_PI_2)
+                        .rem_euclid(core::f64::consts::TAU))
+                        / step12)
+                        .round() as i32
+                        % 12;
                     let tick_a = ((ang + core::f64::consts::FRAC_PI_2).rem_euclid(step12)
                         - step12 * 0.5)
                         .abs();
@@ -2417,7 +2432,8 @@ pub(super) fn paint_boss_role_sigils(
 
             // Style 8 (overheated TheBurnout >= 65%): white-hot incandescent furnace embers & heat cracks!
             if style == 8 && hot_burnout {
-                let spoke = (((ang * 6.0 - spin * 1.4).sin()).abs() < 0.09) && rn > 0.24 && rn < 0.84;
+                let spoke =
+                    (((ang * 6.0 - spin * 1.4).sin()).abs() < 0.09) && rn > 0.24 && rn < 0.84;
                 if spoke {
                     return if rn < 0.56 {
                         [255, 252, 214, 242]
@@ -2790,8 +2806,7 @@ pub(super) fn paint_server_rack_vfx(
         };
         let hero_repairing = !repaired
             && sim.player.alive
-            && crate::sim::dist(sim.player.x, sim.player.y, node.x, node.y)
-                <= Fixed::from_int(84);
+            && crate::sim::dist(sim.player.x, sim.player.y, node.x, node.y) <= Fixed::from_int(84);
 
         // 0. Diegetic 3-bar vertical status LED column mounted on every ServerRack front bezel:
         //    visibly steps Red -> Amber -> Green as repair progress (`node.timer / 1.5s`) fills!
@@ -3188,9 +3203,10 @@ pub(super) fn paint_server_rack_vfx(
                     let dist_s = Fixed::from_int(5 + life * 3);
                     let grav = Fixed::from_int((life * life) / 5);
                     let sx = (wp.x + Fixed::cos_deg(ang) * dist_s).to_int() & !1;
-                    let sy = (wp.y + Fixed::sin_deg(ang) * dist_s * Fixed::from_ratio(7, 10) + grav)
-                        .to_int()
-                        & !1;
+                    let sy =
+                        (wp.y + Fixed::sin_deg(ang) * dist_s * Fixed::from_ratio(7, 10) + grav)
+                            .to_int()
+                            & !1;
                     let col = if life < 4 {
                         Color::rgba(255, 255, 244, 252)
                     } else if life < 9 {
@@ -3878,10 +3894,7 @@ pub(super) fn paint_player_auras(
         );
     }
     // Subtle golden tempo halo when hero grooves inside KunIdol's moving neon stage spotlight!
-    if sim.player.alive
-        && sim.boss_arena.spotlight.active
-        && sim.in_stage_spotlight(px, py)
-    {
+    if sim.player.alive && sim.boss_arena.spotlight.active && sim.in_stage_spotlight(px, py) {
         paint_zone_pad(
             p,
             cam,
@@ -3947,13 +3960,14 @@ pub(super) fn paint_player_auras(
             25.0
         };
         let inv_r_t = 1.0 / (r_w * TEX_PER_WORLD);
-        let spin = (clock_ms as f64) * if crit {
-            0.0055
-        } else if hot_slow {
-            0.0032
-        } else {
-            0.0020
-        };
+        let spin = (clock_ms as f64)
+            * if crit {
+                0.0055
+            } else if hot_slow {
+                0.0032
+            } else {
+                0.0020
+            };
         let (hi, lo) = if crit && flash {
             ([255, 224, 142, 244], [255, 58, 38, 220])
         } else if crit {
@@ -4177,7 +4191,12 @@ pub(super) fn paint_nasdaq_market_flip_ground(
             if checker {
                 [crest[0], crest[1], crest[2], (182.0 * tf) as u8]
             } else {
-                [invert_col[0], invert_col[1], invert_col[2], (198.0 * tf) as u8]
+                [
+                    invert_col[0],
+                    invert_col[1],
+                    invert_col[2],
+                    (198.0 * tf) as u8,
+                ]
             }
         } else {
             [0, 0, 0, 0]
@@ -4316,11 +4335,11 @@ pub(super) fn paint_void_rift_ground(
             }
             let a = (248.0 * fade_out) as u8;
             return match (bx.wrapping_mul(3) + bz.wrapping_mul(5) + tick) & 7 {
-                0 | 4 => [56, 248, 255, a],  // electric cyan
-                1 | 5 => [255, 48, 198, a],  // glitch magenta
-                2 => [116, 255, 72, a],      // corrupted acid lime
-                3 => [250, 252, 255, a],     // hot VRAM white strobe
-                _ => [6, 3, 14, a],          // jagged black void bite
+                0 | 4 => [56, 248, 255, a], // electric cyan
+                1 | 5 => [255, 48, 198, a], // glitch magenta
+                2 => [116, 255, 72, a],     // corrupted acid lime
+                3 => [250, 252, 255, a],    // hot VRAM white strobe
+                _ => [6, 3, 14, a],         // jagged black void bite
             };
         }
 
@@ -4444,7 +4463,8 @@ pub(super) fn paint_sql_grid_lock_ground(
                 // Crisp high-speed emerald-white data-bus pulse lines running along the beam!
                 let on_bus = (rn - 0.56).abs() < 0.065 || (rn - 0.84).abs() < 0.055;
                 if on_bus {
-                    let pkt = (at - fast_scroll * if (k & 1) == 0 { 1 } else { -1 }).rem_euclid(18) < 7;
+                    let pkt =
+                        (at - fast_scroll * if (k & 1) == 0 { 1 } else { -1 }).rem_euclid(18) < 7;
                     return if pkt {
                         [236, 255, 246, (250.0 * fire_t) as u8]
                     } else {

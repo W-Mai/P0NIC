@@ -391,12 +391,7 @@ pub fn paint_virtual_joystick(
         );
         // Miniature reticle `+` inside the aim knob so players immediately distinguish Move vs Aim.
         let cross = (a_knob * Fixed::from_ratio(48, 100)).max(Fixed::from_int(5));
-        let cross_col = Color::rgba(
-            188,
-            248,
-            255,
-            a_scale(if aim_engaged { 245 } else { 190 }),
-        );
+        let cross_col = Color::rgba(188, 248, 255, a_scale(if aim_engaged { 245 } else { 190 }));
         for (p1, p2) in [
             (Point::new(atx - cross, aty), Point::new(atx + cross, aty)),
             (Point::new(atx, aty - cross), Point::new(atx, aty + cross)),

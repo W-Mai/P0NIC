@@ -117,8 +117,8 @@ impl Sim {
                 i += 1;
                 continue;
             }
-            let is_cleaver = !self.projectiles[i].from_player
-                && self.projectiles[i].style == ProjStyle::Cleaver;
+            let is_cleaver =
+                !self.projectiles[i].from_player && self.projectiles[i].style == ProjStyle::Cleaver;
             // Accel / decel bullets scale their speed along the travel dir
             // (Boomerang cleavers manage their own curved outbound + return velocity below).
             if !is_cleaver && self.projectiles[i].accel != Fixed::ZERO {
@@ -194,10 +194,8 @@ impl Sim {
                     let sp = (vx * vx + vy * vy).sqrt();
                     let target_sp = (sp + Fixed::from_int(520) * move_dt).min(Fixed::from_int(380));
                     let turn = Fixed::from_ratio(22, 100);
-                    let nvx =
-                        vx * (Fixed::ONE - turn) + Fixed::cos_rad(desired) * target_sp * turn;
-                    let nvy =
-                        vy * (Fixed::ONE - turn) + Fixed::sin_rad(desired) * target_sp * turn;
+                    let nvx = vx * (Fixed::ONE - turn) + Fixed::cos_rad(desired) * target_sp * turn;
+                    let nvy = vy * (Fixed::ONE - turn) + Fixed::sin_rad(desired) * target_sp * turn;
                     // Re-normalize toward target_sp so return feels crisp & snappy.
                     let nlen = (nvx * nvx + nvy * nvy).sqrt().max(Fixed::ONE);
                     let fvx = nvx / nlen * target_sp;
@@ -206,7 +204,9 @@ impl Sim {
                     self.projectiles[i].vy = fvy;
                     self.projectiles[i].x += fvx * move_dt;
                     self.projectiles[i].y += fvy * move_dt;
-                    if catch_r > Fixed::ZERO && dist(self.projectiles[i].x, self.projectiles[i].y, tx, ty) <= catch_r {
+                    if catch_r > Fixed::ZERO
+                        && dist(self.projectiles[i].x, self.projectiles[i].y, tx, ty) <= catch_r
+                    {
                         cleaver_caught = true;
                     }
                 }

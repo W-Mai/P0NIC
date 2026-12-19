@@ -4730,7 +4730,10 @@ fn hurt_invuln_relief_push_and_shield_gate_scale_with_danger() {
         "close regular mob should be gently nudged away on hit: before={mob_x0}, after={}",
         s.enemies[0].x
     );
-    assert_eq!(s.enemies[1].x, boss_x0, "bosses must not be displaced by relief push");
+    assert_eq!(
+        s.enemies[1].x, boss_x0,
+        "bosses must not be displaced by relief push"
+    );
     assert!(
         s.projectiles.is_empty(),
         "stacked overlapping enemy bullets must clear cleanly without multi-hitting"
@@ -4747,10 +4750,16 @@ fn hurt_invuln_relief_push_and_shield_gate_scale_with_danger() {
     sg.player.invuln = Fixed::ZERO;
     assert!(sg.hurt_player(f(60), sg.player.x, sg.player.y));
     assert_eq!(sg.player.shield, Fixed::ZERO);
-    assert_eq!(sg.player.hp, hp0, "Shield Gate must absorb breaking hit overflow");
+    assert_eq!(
+        sg.player.hp, hp0,
+        "Shield Gate must absorb breaking hit overflow"
+    );
     assert_eq!(sg.player.real_hp_lost_wave, Fixed::ZERO);
     assert_eq!(sg.player.invuln, Fixed::ONE);
-    assert!(sg.drain_events().any(|e| matches!(e, SimEvent::ShieldBroken { .. })));
+    assert!(
+        sg.drain_events()
+            .any(|e| matches!(e, SimEvent::ShieldBroken { .. }))
+    );
 }
 
 #[test]
@@ -4809,7 +4818,10 @@ fn tower_rooms_spawn_safely_with_telegraph_staggered_shots_and_clean_wave_pacing
         for _ in 0..24 {
             s.update_enemies(FIXED_DT);
         }
-        assert_eq!(s.player.hp, hp0, "Spawning telegraph must not deal contact damage");
+        assert_eq!(
+            s.player.hp, hp0,
+            "Spawning telegraph must not deal contact damage"
+        );
         assert_eq!(s.enemies[0].state, AiState::Spawning);
         // After full 0.85s telegraph, foe wakes into Chase.
         for _ in 0..35 {
@@ -4835,7 +4847,8 @@ fn tower_rooms_spawn_safely_with_telegraph_staggered_shots_and_clean_wave_pacing
     t2.enemies.truncate(2);
     t2.update_tower(f(4));
     assert_eq!(
-        t2.tower.rooms[usize::from(r.id)].combat_waves_left, waves_before,
+        t2.tower.rooms[usize::from(r.id)].combat_waves_left,
+        waves_before,
         "2F must finish current wave cleanly instead of piling wave 2 on top of 2 live foes"
     );
 }
