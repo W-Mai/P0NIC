@@ -397,8 +397,8 @@ pub const CINE_TAG_PIE: Phrase = Phrase::new(
     "下季度加薪已经画在第 48 页 PPT 里了。",
 );
 pub const CINE_TAG_COLLECTOR: Phrase = Phrase::new(
-    "Shoot or dash into the drone.",
-    "射击或冲撞账单无人机可解锁。",
+    "Overdue compound interest. Enforcement begins.",
+    "逾期复利滚雪球，强制清算现在开始。",
 );
 pub const CINE_TAG_NASDAQ: Phrase = Phrase::new(
     "Valuation bubble critical. Bell tower breaches.",

@@ -1138,6 +1138,13 @@ record!(Sim {
     alch_puddle_cd: Fixed::ZERO,
     void_kill_counter: 0,
     overdrive_timer: Fixed::ZERO,
+    was_in_approval_zone: false,
+    pie_warn_tick_bucket: 0,
+    frog_rebound_flash: Fixed::ZERO,
+    frog_rebound_origin: (Fixed::ZERO, Fixed::ZERO),
+    alarm_rebound_flash: Fixed::ZERO,
+    alarm_rebound_origin: (Fixed::ZERO, Fixed::ZERO),
+    pie_visual_safe_span_deg: Fixed::from_int(120),
 });
 
 // An integrity check for truncated/torn storage, not an authentication token.
@@ -1383,6 +1390,7 @@ impl Sim {
         }
         if version >= 21 {
             sim.boss_arena.pie = BossPieState::get(&mut payload)?;
+            sim.pie_visual_safe_span_deg = sim.boss_arena.pie.safe_span_deg;
             sim.boss_arena.spotlight = BossSpotlight::get(&mut payload)?;
             sim.boss_arena.approval_block_flash = Fixed::get(&mut payload)?;
             sim.boss_arena.kun_rebound_flash = Fixed::get(&mut payload)?;

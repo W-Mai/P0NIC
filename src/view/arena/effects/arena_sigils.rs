@@ -1848,7 +1848,7 @@ pub(super) fn paint_boss_role_sigils(
 
     let pie_rot = f64::from(sim.boss_arena.pie_angle.to_f32());
     let pie_state = sim.boss_arena.pie;
-    let pie_dividers = sim.pie_divider_angles();
+    let pie_dividers = sim.pie_visual_divider_angles();
     let pie_safe_rad = f64::from((pie_dividers[1] - pie_dividers[0]).to_f32()).clamp(0.05, 6.18);
     let pie_gold_rad = f64::from((pie_dividers[2] - pie_dividers[1]).to_f32()).clamp(0.05, 6.18);
     let pie_danger_start = (pie_safe_rad + pie_gold_rad).min(core::f64::consts::TAU - 0.05);
@@ -2699,6 +2699,25 @@ pub(super) fn paint_blackout_overlay(
     let pc_y = pc.y.to_f32();
     let rad_f = rad.to_f32();
     let flicker = ((((clock_ms / 75) & 3) as f32) - 1.5) * 2.2;
+    // Project hero facing vector into screen space for a crisp directional flashlight cone!
+    let aim_ang = sim.player.facing;
+    let aim_world = [
+        fixed(sim.player.x + Fixed::cos_rad(aim_ang) * Fixed::from_int(140)),
+        fixed(6.0),
+        fixed(sim.player.y + Fixed::sin_rad(aim_ang) * Fixed::from_int(140)),
+    ];
+    let (cone_fx, cone_fy) = if let Some(ac) = project(cam, view, aim_world) {
+        let vx = ac.x.to_f32() - pc_x;
+        let vy = ac.y.to_f32() - pc_y;
+        let len = (vx * vx + vy * vy).sqrt();
+        if len > 2.0 {
+            (vx / len, vy / len)
+        } else {
+            (1.0, 0.0)
+        }
+    } else {
+        (1.0, 0.0)
+    };
 
     p.shade_grid(view, |metrics, x0, y0, x1, y1, rgba| {
         let stride = metrics.width as usize;
@@ -2707,8 +2726,11 @@ pub(super) fn paint_blackout_overlay(
         let step = metrics.step as f32;
         let p_gx = (pc_x - ox) / step;
         let p_gy = (pc_y - oy) / step;
-        let p_gr = (rad_f + flicker) / step;
-        let p_inv_r2 = 1.0 / (p_gr * p_gr).max(16.0);
+        // Tight close-range hero halo (~115u) paired with a 385u directional flashlight cone!
+        let halo_gr = (rad_f * 0.44 + flicker * 0.6) / step;
+        let halo_inv_r2 = 1.0 / (halo_gr * halo_gr).max(12.0);
+        let cone_reach = (rad_f * 1.48 + flicker) / step;
+        let cone_inv_len = 1.0 / cone_reach.max(16.0);
         let mut b_grid: [(f32, f32, f32, bool); 6] = [(0.0, 0.0, 0.0, false); 6];
         for (i, &(bx, by, br, rep)) in beacons[..beacon_n].iter().enumerate() {
             let b_flicker = if rep { 0.0 } else { flicker * 0.9 };
@@ -2723,16 +2745,30 @@ pub(super) fn paint_blackout_overlay(
 
         for gy in y0..y1 {
             let dy_p = gy as f32 - p_gy;
-            let dy_p2 = dy_p * dy_p * p_inv_r2;
+            let dy_p2 = dy_p * dy_p * halo_inv_r2;
             let row_start = (gy as usize * stride + x0 as usize) * 4;
             let row_end = (gy as usize * stride + x1 as usize) * 4;
             let pixels = rgba[row_start..row_end].as_chunks_mut::<4>().0;
             for (ix, dst) in pixels.iter_mut().enumerate() {
                 let gx = x0 + ix as i32;
                 let dx_p = gx as f32 - p_gx;
-                let mut min_d2 = dx_p * dx_p * p_inv_r2 + dy_p2;
+                let mut min_d2 = dx_p * dx_p * halo_inv_r2 + dy_p2;
                 let mut warm_rim = false;
                 let mut green_rim = false;
+                let mut beam_rim = false;
+                // Directional flashlight cone (`±33°` half-angle) projecting along player facing!
+                let fwd = dx_p * cone_fx + dy_p * cone_fy;
+                if fwd > 0.0 {
+                    let fwd_n = fwd * cone_inv_len;
+                    let side = (dx_p * cone_fy - dy_p * cone_fx).abs();
+                    let half_w = halo_gr * 0.36 + fwd * 0.65;
+                    let lat_n = side / half_w.max(1.0);
+                    let cone_d2 = (fwd_n * fwd_n).max(lat_n * lat_n);
+                    if cone_d2 < min_d2 {
+                        min_d2 = cone_d2;
+                        beam_rim = true;
+                    }
+                }
                 for &(bgx, bgy, binv, rep) in &b_grid[..beacon_n] {
                     let dx = gx as f32 - bgx;
                     let dy = gy as f32 - bgy;
@@ -2741,6 +2777,7 @@ pub(super) fn paint_blackout_overlay(
                         min_d2 = d2;
                         warm_rim = !rep;
                         green_rim = rep;
+                        beam_rim = false;
                     }
                 }
                 if min_d2 <= 0.58 {
@@ -2758,6 +2795,8 @@ pub(super) fn paint_blackout_overlay(
                     [34, 14, 10, alpha]
                 } else if tier <= 2 && green_rim {
                     [8, 24, 18, alpha]
+                } else if tier <= 2 && beam_rim {
+                    [26, 26, 18, alpha]
                 } else {
                     [6, 7, 16, alpha]
                 };

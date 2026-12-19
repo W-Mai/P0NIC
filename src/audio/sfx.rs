@@ -11,17 +11,18 @@ use mirui::audio::{AudioCue, CueId, NoteEvent, Score, Waveform};
 use super::score::{MS, note};
 use super::{
     ABILITY, ACHIEVEMENT, BEAM, BIG_BLAST, BLAST, BOSS_ALARM, BOSS_BASKET, BOSS_BOING, BOSS_DEATH,
-    BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, BOSS_INTRO, BOSS_INTRO_LOUD, BOSS_LASER_CLICK,
-    BOSS_MONOLITH_HUM, BOSS_PHASE, BOSS_SPAWN, BOSS_TICK, BOSS_WARN, BOW, CLEAR, CONTACT_CRYSTAL,
-    CONTACT_METAL, CONTACT_SOFT, CRATE, CRIT, DASH, ENEMY_DEATH, FLAME, FROST, GRAZE_A, GRAZE_B,
-    GRAZE_D, GRAZE_E, GRAZE_G, HEAL, HEAVY_HIT, HURT_ALLROUNDER, HURT_ASSASSIN, HURT_BURNOUT,
-    HURT_ENGINEER, HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER, HURT_INTERN,
-    HURT_MAGE, HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER,
-    HURT_RUBBER_DUCK, HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, KEYCAP, LEVEL_UP,
-    LOW_HP, MEDAL, MELEE_HIT, ORB, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH,
-    PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK, SHIELD_HIT,
-    SHOP_BUY, SHOP_ENTER, SHOP_REROLL, SHOP_SELL, SLASH, SPARK, STAGGER, STAMP, SWING, UI_CONFIRM,
-    UI_MOVE, VAULT_ENTER, VICTORY, VOLLEY, WAVE_START, WEAKPOINT,
+    BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, BOSS_DOME_CHIME, BOSS_INTRO, BOSS_INTRO_LOUD,
+    BOSS_LASER_CLICK, BOSS_MONOLITH_HUM, BOSS_PHASE, BOSS_PIE_CHARGE, BOSS_QUENCH_SIZZLE,
+    BOSS_SPAWN, BOSS_TICK, BOSS_WARN, BOW, CLEAR, CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT,
+    CRATE, CRIT, DASH, ENEMY_DEATH, FLAME, FROST, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E, GRAZE_G,
+    HEAL, HEAVY_HIT, HURT_ALLROUNDER, HURT_ASSASSIN, HURT_BURNOUT, HURT_ENGINEER,
+    HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER, HURT_INTERN, HURT_MAGE,
+    HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER, HURT_RUBBER_DUCK,
+    HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, KEYCAP, LEVEL_UP, LOW_HP, MEDAL,
+    MELEE_HIT, ORB, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH, PLAYER_HURT,
+    RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK, SHIELD_HIT, SHOP_BUY, SHOP_ENTER,
+    SHOP_REROLL, SHOP_SELL, SLASH, SPARK, STAGGER, STAMP, SWING, UI_CONFIRM, UI_MOVE, VAULT_ENTER,
+    VICTORY, VOLLEY, WAVE_START, WEAKPOINT,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -689,6 +690,30 @@ static BOSS_MONOLITH_HUM_NOTES: [NoteEvent; 4] = [
     note(180, 66, 45, 48, Waveform::Triangle),
 ];
 
+/// Crisp crystalline emerald energy-dome chime (`ApprovalZone` enter / block).
+static BOSS_DOME_CHIME_NOTES: [NoteEvent; 4] = [
+    note(0, 28, 83, 46, Waveform::Sine),
+    note(28, 36, 88, 50, Waveform::Triangle),
+    note(64, 52, 95, 48, Waveform::Sine),
+    note(116, 64, 91, 24, Waveform::Sine),
+];
+
+/// Steaming Iced Americano quench hiss (`CoolZone` cooling sizzle).
+static BOSS_QUENCH_SIZZLE_NOTES: [NoteEvent; 4] = [
+    note(0, 40, 94, 52, Waveform::Noise),
+    note(40, 44, 88, 44, Waveform::Noise),
+    note(84, 44, 82, 30, Waveform::Noise),
+    note(128, 47, 79, 26, Waveform::Sine),
+];
+
+/// `PieChartOverlord` rising projector charge sweep before sector detonation.
+static BOSS_PIE_CHARGE_NOTES: [NoteEvent; 4] = [
+    note(0, 48, 67, 46, Waveform::Triangle),
+    note(48, 54, 72, 50, Waveform::Triangle),
+    note(102, 60, 77, 54, Waveform::Square),
+    note(162, 73, 84, 52, Waveform::Sine),
+];
+
 // Monophonic scores for hosts which consume the public AudioBank directly.
 static BOW_NOTES: [NoteEvent; 3] = [
     note(0, 14, 66, 48, Waveform::Noise),
@@ -953,6 +978,18 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
         BOSS_MONOLITH_HUM,
         Score::new(MS, 260, false, &BOSS_MONOLITH_HUM_NOTES),
     ),
+    AudioCue::new(
+        BOSS_DOME_CHIME,
+        Score::new(MS, 180, false, &BOSS_DOME_CHIME_NOTES),
+    ),
+    AudioCue::new(
+        BOSS_QUENCH_SIZZLE,
+        Score::new(MS, 175, false, &BOSS_QUENCH_SIZZLE_NOTES),
+    ),
+    AudioCue::new(
+        BOSS_PIE_CHARGE,
+        Score::new(MS, 235, false, &BOSS_PIE_CHARGE_NOTES),
+    ),
 ];
 /// The effect volume is cut into this many steps below full.
 pub(super) const VOLUME_STEPS: u16 = 20;
@@ -1161,4 +1198,7 @@ variant_bank! {
     boss_boing: BOSS_BOING, BOSS_BOING_NOTES;
     boss_laser_click: BOSS_LASER_CLICK, BOSS_LASER_CLICK_NOTES;
     boss_monolith_hum: BOSS_MONOLITH_HUM, BOSS_MONOLITH_HUM_NOTES;
+    boss_dome_chime: BOSS_DOME_CHIME, BOSS_DOME_CHIME_NOTES;
+    boss_quench_sizzle: BOSS_QUENCH_SIZZLE, BOSS_QUENCH_SIZZLE_NOTES;
+    boss_pie_charge: BOSS_PIE_CHARGE, BOSS_PIE_CHARGE_NOTES;
 }

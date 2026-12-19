@@ -398,4 +398,15 @@ pub enum SimEvent {
         x: Fixed,
         y: Fixed,
     },
+    /// Player stepped into or was shielded by an emerald `ApprovalZone` energy dome.
+    BossDomeChime,
+    /// Overheated player quenched inside a `TheBurnout` Iced Americano `CoolZone`.
+    BossQuenchSizzle,
+    /// `PieChartOverlord` projector charge (`ratchet = false`) or mechanical divider squeeze /
+    /// accelerating gold-trap flip tick (`ratchet = true`).
+    BossPieCue {
+        ratchet: bool,
+    },
+    /// `KunIdol` basketball launched via `CourtBank` or ricocheted off an arena wall.
+    BossBallBounce,
 }

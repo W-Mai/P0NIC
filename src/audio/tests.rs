@@ -220,11 +220,11 @@ fn level(cue: CueId) -> f64 {
     dba(&first_pass(cue))
 }
 
-const ONE_SHOTS: usize = 89;
+const ONE_SHOTS: usize = 92;
 
 fn effects() -> impl Iterator<Item = &'static AudioCue> {
     synth_bank().cues().iter().filter(|cue| {
-        !cue.score.looping && (cue.id.get() <= 99 || cue.id.get() >= 244) && cue.id.get() < 256
+        !cue.score.looping && (cue.id.get() <= 99 || cue.id.get() >= 243) && cue.id.get() < 256
     })
 }
 
@@ -2545,6 +2545,23 @@ fn equipment_and_pickups_have_distinct_feedback_at_every_volume() {
             cue_at(&SimEvent::PropSurprise { kind, x: z, y: z }, 0),
             Some(expected)
         );
+    }
+    assert_eq!(cue_at(&SimEvent::BossDomeChime, 0), Some(BOSS_DOME_CHIME));
+    assert_eq!(
+        cue_at(&SimEvent::BossQuenchSizzle, 0),
+        Some(BOSS_QUENCH_SIZZLE)
+    );
+    assert_eq!(
+        cue_at(&SimEvent::BossPieCue { ratchet: false }, 0),
+        Some(BOSS_PIE_CHARGE)
+    );
+    assert_eq!(
+        cue_at(&SimEvent::BossPieCue { ratchet: true }, 0),
+        Some(BOSS_LASER_CLICK)
+    );
+    assert_eq!(cue_at(&SimEvent::BossBallBounce, 1_000), Some(BOSS_BASKET));
+    for cue in [BOSS_DOME_CHIME, BOSS_QUENCH_SIZZLE, BOSS_PIE_CHARGE] {
+        assert!(!sfx::find_cue(cue).score.notes.is_empty());
     }
     let (_app, game, _audio, _trace, _clock) = traced!();
     set_volumes(100, 50);

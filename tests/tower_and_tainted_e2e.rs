@@ -445,14 +445,17 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
             walk_and_fight_to(&mut sim, ax, ay, 1200, &ctx);
 
             // 4. Walk through Cubicles -> BossHall and defeat Floor Boss!
+            // On 4F layouts where the Outpost (ProdOutage mini-boss) lies on the
+            // route from Atrium to Cubicles, this walk clears both rooms sequentially.
             let (cx, cy) = sim.tower.rooms[5].center_world();
-            walk_and_fight_to(&mut sim, cx, cy, 4200, &ctx);
+            walk_and_fight_to(&mut sim, cx, cy, 6400, &ctx);
             assert!(sim.tower.rooms[5].cleared, "{ctx}: Cubicles must clear");
 
             let (bx, by) = sim.tower.rooms[6].center_world();
-            // Boss Overhaul v2 beefed up 1F–4F bosses (up to 13,800×1.35 HP Tyrant);
-            // allow generous anti-softlock step budget for this un-shopped 3-weapon harness.
-            walk_and_fight_to(&mut sim, bx, by, 12000, &ctx);
+            // Boss Overhaul v2 beefed up 1F–4F bosses (up to ~26k HP 4F Tyrant);
+            // allow generous anti-softlock step budget for this un-shopped harness
+            // even on seeds where blind `choose_upgrade(0)` rolls zero dmg/aspd.
+            walk_and_fight_to(&mut sim, bx, by, 16000, &ctx);
             assert!(
                 sim.tower.boss_defeated_this_floor,
                 "{ctx}: Floor Boss must be defeated cleanly"

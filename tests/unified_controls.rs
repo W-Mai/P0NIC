@@ -1827,7 +1827,14 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
             g.sim.boss_arena.locked_slot_timer = Fixed::from_int(3);
         });
         frames(&mut app, 4);
-        assert!(visible(&app, "Hit drone"), "{width}x{height} counter");
+        assert!(
+            game.read(|g| g.ring_slots[0].locked),
+            "{width}x{height} locked ring slot"
+        );
+        assert!(
+            !visible(&app, "Hit drone"),
+            "{width}x{height} must not render tutorial instruction text"
+        );
         game.update(|g| {
             let uid = g.sim.boss_uid.unwrap();
             g.sim.enemies.iter_mut().find(|e| e.uid == uid).unwrap().hp = Fixed::ZERO;

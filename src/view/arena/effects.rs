@@ -1290,6 +1290,38 @@ fn boss_arena_ground_fx(
                     clock_ms,
                 );
             }
+            BossNodeKind::AlarmNode => {
+                // Pulsing crimson-gold clock-ripple beat rings expanding from each ringing alarm!
+                let beat = ((node.timer * Fixed::from_ratio(5, 3)).to_f32()).fract();
+                let ring_r = (r * Fixed::from_f32(1.0 + beat * 1.9))
+                    .clamp(Fixed::from_int(14), Fixed::from_int(64));
+                let ring_a = ((1.0 - beat) * 210.0).clamp(24.0, 210.0) as u8;
+                p.soft_ring(
+                    c,
+                    ring_r,
+                    Color::rgba(255, 76, 88, ring_a),
+                    Fixed::from_int(3),
+                );
+                p.soft_ring(
+                    c,
+                    (r * Fixed::from_ratio(115, 100))
+                        .clamp(Fixed::from_int(12), Fixed::from_int(30)),
+                    Color::rgba(255, 214, 96, 175),
+                    Fixed::from_int(2),
+                );
+                // 4 cardinal clock-dial tick accents around the ringing pad.
+                let tick_r =
+                    (r * Fixed::from_ratio(13, 10)).clamp(Fixed::from_int(14), Fixed::from_int(32));
+                for (dx, dy) in [
+                    (tick_r, Fixed::ZERO),
+                    (-tick_r, Fixed::ZERO),
+                    (Fixed::ZERO, tick_r * pad_squash),
+                    (Fixed::ZERO, -tick_r * pad_squash),
+                ] {
+                    let pt = Point::new(c.x + dx, c.y + dy);
+                    p.disc(pt, Fixed::from_int(2), Color::rgba(255, 226, 118, 220));
+                }
+            }
             BossNodeKind::StickyNote => {
                 arena_sigils::paint_sticky_tar_patch(
                     p,
@@ -2122,10 +2154,46 @@ fn boss_arena_airborne_fx(
                 }
             }
             BossNodeKind::AlarmNode => {
-                let sz = draw_node_sprite(p, c, r, FX_NODE_ALARM);
+                // Violently shaking crimson alarm clock tethered to TheDeadline, ringing on every beat!
+                let beat_phase = (node.timer * Fixed::from_int(18)).to_int();
+                let shake_x = Fixed::from_int(if (beat_phase & 1) == 0 { 3 } else { -3 });
+                let shake_y = Fixed::from_int(if ((beat_phase >> 1) & 1) == 0 { -1 } else { 1 });
+                let shaken = Point::new(c.x + shake_x, c.y + shake_y);
+                let top = project(cam, view, [fixed(node.x), fixed(22.0), fixed(node.y)])
+                    .unwrap_or(shaken);
+                if let Some(boss) = sim.boss_node_owner(node.kind).map(|i| &sim.enemies[i])
+                    && let Some(bc) =
+                        project(cam, view, [fixed(boss.x), fixed(20.0), fixed(boss.y)])
+                {
+                    energy_tether(
+                        p,
+                        top,
+                        bc,
+                        Color::rgba(255, 76, 92, 165),
+                        Color::rgba(255, 224, 112, 235),
+                        clock_ms,
+                        (node.x.to_int().unsigned_abs() ^ node.y.to_int().unsigned_abs())
+                            .wrapping_add(41),
+                    );
+                }
+                let sz = draw_node_sprite(p, shaken, r, FX_NODE_ALARM);
+                // Flashing brass bell sparks above the violently ringing alarm dome.
+                if ((clock_ms / 65) & 1) == 0 {
+                    let bell_y = shaken.y - Fixed::from_int(sz / 2 + 2);
+                    p.disc(
+                        Point::new(shaken.x - Fixed::from_int(6), bell_y),
+                        Fixed::from_int(3),
+                        Color::rgba(255, 230, 108, 235),
+                    );
+                    p.disc(
+                        Point::new(shaken.x + Fixed::from_int(6), bell_y),
+                        Fixed::from_int(3),
+                        Color::rgba(255, 230, 108, 235),
+                    );
+                }
                 draw_hp_bar(
                     p,
-                    Point::new(c.x, c.y - Fixed::from_int(sz / 2)),
+                    Point::new(c.x, c.y - Fixed::from_int(sz / 2 + 4)),
                     node.hp,
                     node.max_hp,
                     Color::rgba(255, 92, 92, 245),
@@ -3337,6 +3405,95 @@ fn boss_arena_airborne_fx(
             let bolt = Point::new(p0.x + (p1.x - p0.x) * prog, p0.y + (p1.y - p0.y) * prog);
             p.disc(bolt, Fixed::from_int(8), Color::rgba(92, 248, 255, a));
             p.disc(bolt, Fixed::from_int(4), Color::rgba(255, 252, 224, a));
+            let flare_f = ((clock_ms / 28) as usize) % crate::materials::FX_IMPACT_FRAMES;
+            let sz = 36i32;
+            crate::materials::with_impact_fx(true, flare_f, |tex| {
+                p.blit_alpha(
+                    Rect::new(
+                        Fixed::from_int((p1.x.to_int() & !1) - sz / 2),
+                        Fixed::from_int((p1.y.to_int() & !1) - sz / 2),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    tex,
+                    a,
+                );
+            });
+        }
+    }
+
+    // 2c-ii. TheDeadline AlarmNode laser-jam reverse energy bolt into the Boss!
+    if sim.alarm_rebound_flash > Fixed::ZERO
+        && let Some(deadline_boss) = sim
+            .enemies
+            .iter()
+            .find(|e| e.alive && e.kind == crate::data::EnemyId::TheDeadline)
+    {
+        let (ox, oy) = sim.alarm_rebound_origin;
+        let t = (sim.alarm_rebound_flash / Fixed::from_ratio(9, 20)).clamp(Fixed::ZERO, Fixed::ONE);
+        let prog = Fixed::ONE - t;
+        if let (Some(p0), Some(p1)) = (
+            project(cam, view, [fixed(ox), fixed(22.0), fixed(oy)]),
+            project(
+                cam,
+                view,
+                [fixed(deadline_boss.x), fixed(22.0), fixed(deadline_boss.y)],
+            ),
+        ) {
+            let a = (t * Fixed::from_int(248)).to_int().clamp(28, 248) as u8;
+            p.line(p0, p1, Color::rgba(255, 68, 86, a / 2), Fixed::from_int(11));
+            p.line(p0, p1, Color::rgba(255, 214, 88, a), Fixed::from_int(5));
+            p.line(p0, p1, Color::rgba(255, 250, 224, a), Fixed::from_int(2));
+            let bolt = Point::new(p0.x + (p1.x - p0.x) * prog, p0.y + (p1.y - p0.y) * prog);
+            p.disc(bolt, Fixed::from_int(8), Color::rgba(255, 92, 96, a));
+            p.disc(bolt, Fixed::from_int(4), Color::rgba(255, 248, 212, a));
+            let flare_f = ((clock_ms / 28) as usize) % crate::materials::FX_IMPACT_FRAMES;
+            let sz = 34i32;
+            crate::materials::with_impact_fx(false, flare_f, |tex| {
+                p.blit_alpha(
+                    Rect::new(
+                        Fixed::from_int((p1.x.to_int() & !1) - sz / 2),
+                        Fixed::from_int((p1.y.to_int() & !1) - sz / 2),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    tex,
+                    a,
+                );
+            });
+        }
+    }
+
+    // 2c-iii. MilkFrogKing FrogTotem shattered resonance recoil bolt straight into the King!
+    if sim.frog_rebound_flash > Fixed::ZERO
+        && let Some(frog_boss) = sim
+            .enemies
+            .iter()
+            .find(|e| e.alive && e.kind == crate::data::EnemyId::MilkFrogKing)
+    {
+        let (ox, oy) = sim.frog_rebound_origin;
+        let t = (sim.frog_rebound_flash / Fixed::from_ratio(9, 20)).clamp(Fixed::ZERO, Fixed::ONE);
+        let prog = Fixed::ONE - t;
+        if let (Some(p0), Some(p1)) = (
+            project(cam, view, [fixed(ox), fixed(28.0), fixed(oy)]),
+            project(
+                cam,
+                view,
+                [fixed(frog_boss.x), fixed(26.0), fixed(frog_boss.y)],
+            ),
+        ) {
+            let a = (t * Fixed::from_int(248)).to_int().clamp(28, 248) as u8;
+            p.line(
+                p0,
+                p1,
+                Color::rgba(92, 244, 152, a / 2),
+                Fixed::from_int(12),
+            );
+            p.line(p0, p1, Color::rgba(255, 220, 76, a), Fixed::from_int(6));
+            p.line(p0, p1, Color::rgba(255, 254, 224, a), Fixed::from_int(2));
+            let bolt = Point::new(p0.x + (p1.x - p0.x) * prog, p0.y + (p1.y - p0.y) * prog);
+            p.disc(bolt, Fixed::from_int(9), Color::rgba(255, 224, 82, a));
+            p.disc(bolt, Fixed::from_int(4), Color::rgba(255, 255, 232, a));
             let flare_f = ((clock_ms / 28) as usize) % crate::materials::FX_IMPACT_FRAMES;
             let sz = 36i32;
             crate::materials::with_impact_fx(true, flare_f, |tex| {

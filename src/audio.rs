@@ -107,6 +107,12 @@ pub const SHOP_ENTER: CueId = CueId::new(65);
 pub const BOSS_PHASE: CueId = CueId::new(66);
 /// An unlock announced under the results music.
 pub const MEDAL: CueId = CueId::new(67);
+/// Stepping into or blocking a strike inside an emerald `ApprovalZone` dome.
+pub const BOSS_DOME_CHIME: CueId = CueId::new(68);
+/// Overheated hero quenching inside `TheBurnout`'s Iced Americano `CoolZone`.
+pub const BOSS_QUENCH_SIZZLE: CueId = CueId::new(69);
+/// `PieChartOverlord` rising projector charge hum before sector detonation.
+pub const BOSS_PIE_CHARGE: CueId = CueId::new(243);
 /// A boss is coming: a rising alarm.
 pub const BOSS_WARN: CueId = CueId::new(75);
 /// A boss lands: a deep impact and the name-card chord.
@@ -360,6 +366,16 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::BossCharge { .. } => STAMP,
         SimEvent::BossBlink { .. } => ABILITY,
         SimEvent::BossAccent { kind } => return boss_accent_cue(*kind, now_ms),
+        SimEvent::BossDomeChime => BOSS_DOME_CHIME,
+        SimEvent::BossQuenchSizzle => BOSS_QUENCH_SIZZLE,
+        SimEvent::BossPieCue { ratchet } => {
+            if *ratchet {
+                BOSS_LASER_CLICK
+            } else {
+                BOSS_PIE_CHARGE
+            }
+        }
+        SimEvent::BossBallBounce => return boss_ball_bounce_cue(now_ms),
         SimEvent::FieldWarning => GRAZE_D,
         SimEvent::FieldStrike(_) => STAMP,
         SimEvent::FieldDischarged { .. } => GRAZE_B,
@@ -424,7 +440,7 @@ fn sfx_step() -> u16 {
 /// so every effect carries a quieter copy of itself per step in the bank and
 /// the level picks the copy. Cues that are not effects pass through.
 pub(super) fn scaled(cue: CueId) -> CueId {
-    if !matches!(cue.get(), 1..=17 | 19 | 34..=49 | 54..=99 | 244..=255) {
+    if !matches!(cue.get(), 1..=17 | 19 | 34..=49 | 54..=99 | 243..=255) {
         return cue;
     }
     match sfx_step() {
@@ -460,6 +476,16 @@ thread_local! {
     static ACHIEVEMENT_STOP_AT: Cell<u64> = const { Cell::new(0) };
     static ACHIEVEMENT_ACTIVE_CUE: Cell<u16> = const { Cell::new(0) };
     static LAST_BOSS_ACCENT_MS: Cell<u64> = const { Cell::new(0) };
+    static LAST_BALL_BOUNCE_MS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn boss_ball_bounce_cue(now_ms: u64) -> Option<CueId> {
+    let last = LAST_BALL_BOUNCE_MS.get();
+    if last != 0 && now_ms.saturating_sub(last) < 110 {
+        return None;
+    }
+    LAST_BALL_BOUNCE_MS.set(now_ms);
+    Some(BOSS_BASKET)
 }
 
 fn boss_accent_cue(kind: crate::data::EnemyId, now_ms: u64) -> Option<CueId> {

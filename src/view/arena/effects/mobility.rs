@@ -963,11 +963,172 @@ pub(super) fn paint_airborne(
             }
             continue;
         }
+        let is_kun = e.boss_role == BossRole::Standard && e.kind == crate::data::EnemyId::KunIdol;
+        if is_kun {
+            match e.state {
+                AiState::Windup => paint_kun_shoulder_windup_airborne(p, cam, view, e, clock_ms),
+                AiState::Dash => paint_kun_shoulder_dash_airborne(p, cam, view, e, clock_ms),
+                AiState::Blink => paint_blink_airborne(p, cam, view, e, clock_ms),
+                _ => {}
+            }
+            continue;
+        }
         match e.state {
             AiState::Windup => paint_charge_windup_airborne(p, cam, view, e, clock_ms),
             AiState::Dash => paint_charge_dash_airborne(p, cam, view, e, clock_ms),
             AiState::Blink => paint_blink_airborne(p, cam, view, e, clock_ms),
             _ => {}
+        }
+    }
+}
+
+/// KunIdol golden Iron Shoulder Check (`铁山靠`) windup: radiant golden-white aura
+/// coiling on the leading shoulder + orbiting spotlight star glints!
+fn paint_kun_shoulder_windup_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    e: &crate::sim::Enemy,
+    clock_ms: u64,
+) {
+    let prog = (e.state_time / crate::sim::enemies::BOSS_CHARGE_WINDUP)
+        .clamp(Fixed::ZERO, Fixed::ONE)
+        .to_f32();
+    let ux = e.dash_x.to_f32();
+    let uy = e.dash_y.to_f32();
+    let nx = -uy;
+    let ny = ux;
+    let er = e.radius.to_f32();
+    let shoulder = [
+        Fixed::from_f32(e.x.to_f32() + ux * er * 0.65 + nx * er * 0.28),
+        Fixed::from_int(20),
+        Fixed::from_f32(e.y.to_f32() + uy * er * 0.65 + ny * er * 0.28),
+    ];
+    if !p.occluded(shoulder)
+        && let Some(sp) = project(cam, view, shoulder)
+        && on_screen(view, sp)
+    {
+        let r = Fixed::from_f32(10.0 + prog * 14.0);
+        let a = (110.0 + prog * 135.0).clamp(90.0, 245.0) as u8;
+        p.disc(sp, r, Color::rgba(255, 214, 72, a / 2));
+        p.soft_ring(
+            sp,
+            r + Fixed::from_int(3),
+            Color::rgba(255, 244, 168, a),
+            Fixed::from_int(2),
+        );
+        p.disc(sp, Fixed::from_int(4), Color::rgba(255, 254, 232, a));
+        // Golden 4-point stage-star cross flare on the shoulder!
+        let arm = Fixed::from_f32(7.0 + prog * 11.0);
+        p.line(
+            Point::new(sp.x - arm, sp.y),
+            Point::new(sp.x + arm, sp.y),
+            Color::rgba(255, 238, 138, a),
+            Fixed::from_int(2),
+        );
+        p.line(
+            Point::new(sp.x, sp.y - arm),
+            Point::new(sp.x, sp.y + arm),
+            Color::rgba(255, 250, 214, a),
+            Fixed::from_int(2),
+        );
+    }
+    let tick = (clock_ms / 40) as i32;
+    for k in 0..5i32 {
+        let ph = ((tick + k * 6) % 14) as f32 / 14.0;
+        let back = er * (0.4 + ph * 1.1);
+        let lat = (((k * 29 + tick * 7) % 17) as f32 - 8.0) * (er * 0.09);
+        let wpt = [
+            Fixed::from_f32(e.x.to_f32() - ux * back + nx * lat),
+            Fixed::from_f32(10.0 + ph * 22.0),
+            Fixed::from_f32(e.y.to_f32() - uy * back + ny * lat),
+        ];
+        if !p.occluded(wpt)
+            && let Some(sp) = project(cam, view, wpt)
+            && on_screen(view, sp)
+        {
+            let a = ((1.0 - ph) * 235.0).clamp(40.0, 235.0) as u8;
+            let col = if (k & 1) == 0 {
+                Color::rgba(255, 234, 112, a)
+            } else {
+                Color::rgba(118, 244, 255, a)
+            };
+            p.disc(sp, Fixed::from_int(2), col);
+        }
+    }
+}
+
+/// KunIdol golden Iron Shoulder Check (`铁山靠`) active dash: golden-white shoulder
+/// impact crescent + streaming neon-gold spotlight trails!
+fn paint_kun_shoulder_dash_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    e: &crate::sim::Enemy,
+    clock_ms: u64,
+) {
+    let ux = e.dash_x.to_f32();
+    let uy = e.dash_y.to_f32();
+    let nx = -uy;
+    let ny = ux;
+    let er = e.radius.to_f32();
+    let lead = [
+        Fixed::from_f32(e.x.to_f32() + ux * er * 0.78),
+        Fixed::from_int(18),
+        Fixed::from_f32(e.y.to_f32() + uy * er * 0.78),
+    ];
+    let left_wing = [
+        Fixed::from_f32(e.x.to_f32() + ux * er * 0.28 + nx * er * 0.92),
+        Fixed::from_int(16),
+        Fixed::from_f32(e.y.to_f32() + uy * er * 0.28 + ny * er * 0.92),
+    ];
+    let right_wing = [
+        Fixed::from_f32(e.x.to_f32() + ux * er * 0.28 - nx * er * 0.92),
+        Fixed::from_int(16),
+        Fixed::from_f32(e.y.to_f32() + uy * er * 0.28 - ny * er * 0.92),
+    ];
+    if let (Some(p0), Some(pl), Some(pr)) = (
+        project(cam, view, lead),
+        project(cam, view, left_wing),
+        project(cam, view, right_wing),
+    ) {
+        p.line(pl, p0, Color::rgba(255, 206, 62, 232), Fixed::from_int(7));
+        p.line(p0, pr, Color::rgba(255, 206, 62, 232), Fixed::from_int(7));
+        p.line(pl, p0, Color::rgba(255, 252, 212, 245), Fixed::from_int(3));
+        p.line(p0, pr, Color::rgba(255, 252, 212, 245), Fixed::from_int(3));
+        p.disc(p0, Fixed::from_int(7), Color::rgba(255, 246, 178, 240));
+    }
+    let tick = (clock_ms / 24) as i32;
+    for k in 0..8i32 {
+        let phase = ((tick + k * 5) % 12) as f32 / 12.0;
+        let side = if (k & 1) == 0 { 1.0f32 } else { -1.0f32 };
+        let back = er * (-0.25 + phase * 2.1);
+        let lat = er * side * (0.65 + phase * 0.45);
+        let wpt = [
+            Fixed::from_f32(e.x.to_f32() - ux * back + nx * lat),
+            Fixed::from_f32(12.0 + (k % 3) as f32 * 6.0),
+            Fixed::from_f32(e.y.to_f32() - uy * back + ny * lat),
+        ];
+        if !p.occluded(wpt)
+            && let Some(sp) = project(cam, view, wpt)
+            && on_screen(view, sp)
+        {
+            let a = ((1.0 - phase * 0.72) * 245.0).clamp(64.0, 245.0) as u8;
+            let col = if (k & 1) == 0 {
+                Color::rgba(255, 224, 78, a)
+            } else {
+                Color::rgba(92, 242, 255, a)
+            };
+            p.fill(
+                Rect::new(
+                    Fixed::from_int((sp.x.to_int() & !1) - 2),
+                    Fixed::from_int(sp.y.to_int() & !1),
+                    Fixed::from_int(5),
+                    Fixed::from_int(3),
+                ),
+                col,
+                Fixed::ZERO,
+            );
         }
     }
 }

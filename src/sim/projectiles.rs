@@ -359,6 +359,9 @@ impl Sim {
                 }
                 if bounced {
                     self.projectiles[i].bounce_left -= 1;
+                    if self.projectiles[i].style == ProjStyle::Basketball {
+                        self.emit(SimEvent::BossBallBounce);
+                    }
                 }
             }
             // Sine-wave bullets sway perpendicular to travel.

@@ -80,7 +80,7 @@ pub struct Enemy {
     pub stagger_count: u8,
     /// Spent damage budget, replenished continuously while fighting.
     pub dps_window: Fixed,
-    /// Brief 0.75s phase-gate invulnerability window on crossing 66% / 33%.
+    /// Brief 0.45s phase-gate invulnerability window on crossing a boss's phase threshold.
     pub phase_invuln: Fixed,
     /// Remaining charges in the current chained boss rush combo (`3..=1` for Butcher P2+).
     pub charge_combo: u8,
@@ -317,8 +317,21 @@ impl Sim {
         (e.x, e.y) = pos;
     }
 
+    /// World position enemies chase, route toward, and aim at.
+    /// While `DecoyDummy` is active, enemies within `460u` of the decoy switch
+    /// aggro and ranged aim onto the decoy instead of the stealthed player.
+    pub(crate) fn enemy_target(&self, ex: Fixed, ey: Fixed) -> (Fixed, Fixed) {
+        if self.active.decoy.active {
+            let (dx, dy) = (self.active.decoy.x, self.active.decoy.y);
+            if dist(ex, ey, dx, dy) <= Fixed::from_int(460) {
+                return (dx, dy);
+            }
+        }
+        (self.player.x, self.player.y)
+    }
+
     pub(crate) fn update_enemies(&mut self, dt: Fixed) {
-        let (px, py) = (self.player.x, self.player.y);
+        let (real_px, real_py) = (self.player.x, self.player.y);
         self.routes.prepare(&self.tower);
         let count = self.enemies.len();
         let (mut alive, mut burning, mut chilled) = (0, 0, 0);
@@ -459,6 +472,7 @@ impl Sim {
                     Fixed::ONE
                 };
             let (ex, ey, er) = (self.enemies[i].x, self.enemies[i].y, self.enemies[i].radius);
+            let (px, py) = self.enemy_target(ex, ey);
             let d = dist(ex, ey, px, py).max(Fixed::from_ratio(1, 256));
             let route = if clock
                 || matches!(def.behavior, EnemyBehavior::Turret)
@@ -851,7 +865,7 @@ impl Sim {
                     }
                     EnemyBehavior::BossButcher => {
                         // Relentless melee bull-rusher: zero orb spam; chains 1/3/3
-                        // charges that bulldoze office furniture & finish with a 5-way cleaver fan.
+                        // charges that bulldoze office furniture & finish with returning boomerang cleavers.
                         contact = true;
                         self.advance_boss_phase(i);
                         if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
@@ -1922,7 +1936,10 @@ impl Sim {
                     Fixed::atan2(diry, dirx)
                 };
             }
-            if contact && d < er + self.player.radius && self.tower.shot_path_clear(ex, ey, px, py)
+            let player_d = dist(ex, ey, real_px, real_py);
+            if contact
+                && player_d < er + self.player.radius
+                && self.tower.shot_path_clear(ex, ey, real_px, real_py)
             {
                 let dmg = self.enemy_damage(&self.enemies[i]);
                 // Contact distance was tested before the movement step.
@@ -1994,7 +2011,7 @@ impl Sim {
         let role = self.enemies[i].boss_role;
         let phase = self.enemies[i].phase;
         let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
-        let (px, py) = (self.player.x, self.player.y);
+        let (px, py) = self.enemy_target(ex, ey);
         let sp =
             speed * (Fixed::ONE + Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(11, 100));
 
@@ -2406,8 +2423,9 @@ impl Sim {
                         // KunIdol scatters a 3-way 2-bounce court basketball fan!
                         let bkind = self.enemies[i].kind;
                         if self.enemies[i].boss_role == BossRole::Standard {
+                            let (tx, ty) = self.enemy_target(bx, by);
                             if bkind == EnemyId::Butcher {
-                                let aim = Fixed::atan2(self.player.y - by, self.player.x - bx);
+                                let aim = Fixed::atan2(ty - by, tx - bx);
                                 let dmg =
                                     self.enemy_damage(&self.enemies[i]) * Fixed::from_ratio(4, 5);
                                 if phase >= 1 {
@@ -2437,7 +2455,7 @@ impl Sim {
                                     );
                                 }
                             } else if bkind == EnemyId::KunIdol {
-                                let aim = Fixed::atan2(self.player.y - by, self.player.x - bx);
+                                let aim = Fixed::atan2(ty - by, tx - bx);
                                 let dmg =
                                     self.enemy_damage(&self.enemies[i]) * Fixed::from_ratio(11, 20);
                                 for k in -1..=1 {
@@ -2614,7 +2632,8 @@ impl Sim {
         self.enemies[i].state = AiState::Recover;
         self.enemies[i].state_time = Fixed::ZERO;
         self.enemies[i].hit_flash = Fixed::from_ratio(9, 50);
-        self.enemies[i].facing = Fixed::atan2(self.player.y - fy, self.player.x - fx);
+        let (aim_x, aim_y) = self.enemy_target(fx, fy);
+        self.enemies[i].facing = Fixed::atan2(aim_y - fy, aim_x - fx);
         self.enemies[i].attack_cd = (Fixed::from_ratio(16, 5)
             - Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(2, 5))
         .max(Fixed::from_ratio(11, 5));
@@ -2624,7 +2643,7 @@ impl Sim {
             x1: fx,
             y1: fy,
         });
-        let aim = Fixed::atan2(self.player.y - fy, self.player.x - fx);
+        let aim = Fixed::atan2(aim_y - fy, aim_x - fx);
         let dmg = self.enemy_damage(&self.enemies[i]);
         for k in -1..=1 {
             let a = aim + Fixed::from_ratio(k * 26, 100);

@@ -1173,6 +1173,18 @@ impl HeroFrame {
                     flash = flash.max(invuln_flash);
                 }
             }
+        } else if game.sim.active.decoy.active
+            && transform_ms.is_none()
+            && !game.aftermath.falling()
+        {
+            // DecoyDummy stealth cloak: crisp phantom ghost flicker while the decoy holds aggro!
+            let slot = game.clock_ms % 120;
+            if slot < 38 {
+                blink_hidden = true;
+            } else {
+                invuln_flash = Fixed::from_ratio(42, 100);
+                flash = flash.max(invuln_flash);
+            }
         }
         Self {
             x: fixed(player.x),

@@ -905,12 +905,8 @@ fn prod_outage_p2_and_p3_clear_repaired_racks_and_never_softlock_blackout() {
         .count();
     assert_eq!(unfixed_p3, 3, "P3 Cascade Meltdown must re-ignite 3 racks");
     assert!(
-        s.hazards
-            .iter()
-            .filter(|h| h.kind == HazardKind::BossRing)
-            .count()
-            >= 3,
-        "P3 Cascade Meltdown must emit cascade shockwave rings"
+        !s.hazards.iter().any(|h| h.kind == HazardKind::BossRing),
+        "P3 Cascade Meltdown must not spawn legacy concentric BossRing circles"
     );
 }
 
@@ -1603,13 +1599,13 @@ fn boss_overhaul_asymmetric_phases_anti_skip_and_special_boss_scaling() {
     s.counter_damage(0, max_hp * 2);
     assert_eq!(s.enemies[0].hp, p2_gate, "burst must clamp at 74% P2 gate");
     assert_eq!(s.enemies[0].phase, 1);
-    assert_eq!(s.enemies[0].phase_invuln, Fixed::from_ratio(7, 20));
-    // During the brief 0.35s guard, follow-up burst cannot skip P2.
+    assert_eq!(s.enemies[0].phase_invuln, Fixed::from_ratio(9, 20));
+    // During the brief 0.45s guard, follow-up burst cannot skip P2.
     s.counter_damage(0, max_hp * 2);
     assert_eq!(s.enemies[0].hp, p2_gate);
     assert_eq!(s.enemies[0].phase, 1);
-    // After 0.35s elapses, burst advances cleanly to P3 gate (28%), never skipping to death.
-    s.update_boss_arena(Fixed::from_ratio(2, 5));
+    // After 0.45s elapses, burst advances cleanly to P3 gate (28%), never skipping to death.
+    s.update_boss_arena(Fixed::HALF);
     assert_eq!(s.enemies[0].phase_invuln, Fixed::ZERO);
     s.counter_damage(0, max_hp * 2);
     assert_eq!(s.enemies[0].hp, p3_gate, "burst must clamp at 28% P3 gate");
@@ -3717,5 +3713,271 @@ fn batch_4_special_bosses_and_all_16_bosses_have_signature_spell_cards() {
                 card.mv
             );
         }
+    }
+}
+
+#[test]
+fn v131_boss_v2_mechanics_and_decoy_taunt_polish() {
+    use crate::sim::boss_ai::{BOSS_PHASE_INVULN, BossNode, BossNodeKind};
+    use crate::sim::pickups::{Hazard, HazardKind};
+
+    let f = Fixed::from_int;
+    let zero_move = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+
+    // 1. PieChartOverlord PieSlice grants real +4 armor per active slice.
+    {
+        let mut s = boss_room(EnemyId::PieChartOverlord);
+        let bi = 0;
+        s.boss_arena.nodes = [BossNode::default(); crate::sim::MAX_BOSS_NODES];
+        let base_armor = s.effective_enemy_armor(bi);
+        assert_eq!(base_armor, f(11));
+        for (k, slot) in s.boss_arena.nodes.iter_mut().enumerate().take(2) {
+            *slot = BossNode {
+                active: true,
+                kind: BossNodeKind::PieSlice,
+                x: f(520 + k as i32 * 220),
+                y: f(360),
+                radius: f(23),
+                hp: f(46),
+                max_hp: f(46),
+                timer: f(9),
+                aux: Fixed::ZERO,
+            };
+        }
+        assert_eq!(
+            s.effective_enemy_armor(bi),
+            base_armor + f(8),
+            "2 live PieSlices must grant +8 effective armor"
+        );
+        s.boss_arena.nodes[0].active = false;
+        assert_eq!(s.effective_enemy_armor(bi), base_armor + f(4));
+    }
+
+    // 2. ApprovalZone blocks HazardKind::Explosion & Laugh and emits BossDomeChime.
+    {
+        let mut s = Sim::new(cfg(WeaponId::Missile));
+        s.world_props.clear();
+        s.weapons.clear();
+        s.enemies.clear();
+        s.player.x = f(640);
+        s.player.y = f(360);
+        s.player.shield = Fixed::ZERO;
+        s.player.invuln = Fixed::ZERO;
+        s.stats.values[crate::data::Stat::Dodge as usize] = 0;
+        let hp_before = s.player.hp;
+        s.boss_arena.nodes[0] = BossNode {
+            active: true,
+            kind: BossNodeKind::ApprovalZone,
+            x: f(640),
+            y: f(360),
+            radius: f(76),
+            hp: f(999),
+            max_hp: f(999),
+            timer: f(10),
+            aux: Fixed::ZERO,
+        };
+        s.step(FIXED_DT, zero_move);
+        assert!(
+            s.drain_events()
+                .any(|e| matches!(e, SimEvent::BossDomeChime)),
+            "entering ApprovalZone should emit BossDomeChime"
+        );
+        s.boss_arena.approval_block_flash = Fixed::ZERO;
+        for kind in [HazardKind::Explosion, HazardKind::Laugh] {
+            s.add_hazard(Hazard {
+                x: f(640),
+                y: f(360),
+                radius: f(80),
+                delay: FIXED_DT,
+                total: FIXED_DT,
+                damage: f(25),
+                kind,
+                sky: None,
+                palm: false,
+                prop_ambush: false,
+            });
+        }
+        s.step(FIXED_DT, zero_move);
+        s.step(FIXED_DT, zero_move);
+        assert_eq!(
+            s.player.hp, hp_before,
+            "ApprovalZone dome must block both Explosion and Laugh hazards"
+        );
+        assert!(s.boss_arena.approval_block_flash > Fixed::ZERO);
+    }
+
+    // 3. Boss Phase Gate grants 0.45s invuln and pushes back a player hugging the Boss.
+    {
+        assert_eq!(BOSS_PHASE_INVULN, Fixed::from_ratio(9, 20));
+        let mut s = Sim::new(cfg(WeaponId::Missile));
+        s.world_props.clear();
+        s.weapons.clear();
+        s.enemies.clear();
+        s.spawn_enemy(EnemyId::Butcher, f(640), f(360), false);
+        let bi = 0;
+        let (bx, by) = (s.enemies[bi].x, s.enemies[bi].y);
+        s.player.x = bx + f(18);
+        s.player.y = by;
+        let d_before = crate::sim::dist(bx, by, s.player.x, s.player.y);
+        let big = s.enemies[bi].max_hp * 2;
+        s.counter_damage(bi, big);
+        assert_eq!(s.enemies[bi].phase, 1);
+        assert_eq!(s.enemies[bi].phase_invuln, BOSS_PHASE_INVULN);
+        let d_after = crate::sim::dist(s.enemies[bi].x, s.enemies[bi].y, s.player.x, s.player.y);
+        assert!(
+            d_after > d_before + f(10),
+            "phase transition must push back hugging player: before={d_before:?} after={d_after:?}"
+        );
+    }
+
+    // 4. ProdOutage P3 entry re-ignites blackout with ZERO legacy BossRing hazards.
+    {
+        let mut s = boss_room(EnemyId::ProdOutage);
+        s.hazards.clear();
+        let bi = 0;
+        s.enemies[bi].state = crate::sim::AiState::Chase;
+        s.enemies[bi].phase = 1;
+        s.enemies[bi].hp = s.enemies[bi].max_hp * Fixed::from_ratio(20, 100);
+        s.step(FIXED_DT, zero_move);
+        assert_eq!(s.enemies[bi].phase, 2);
+        assert!(s.boss_arena.blackout);
+        assert!(
+            !s.hazards.iter().any(|h| h.kind == HazardKind::BossRing),
+            "ProdOutage P3 must not spawn legacy concentric BossRing circles"
+        );
+    }
+
+    // 5. DebtCollector HP scales with boss_gear_factor().
+    {
+        let mut bare = Sim::new(cfg(WeaponId::Missile));
+        bare.enemies.clear();
+        bare.wave = 8;
+        let bare_uid = bare.spawn_debt_collector();
+        let bare_hp = bare
+            .enemies
+            .iter()
+            .find(|e| e.uid == bare_uid)
+            .expect("bare collector")
+            .max_hp;
+
+        let mut geared = Sim::new(cfg(WeaponId::Missile));
+        geared.enemies.clear();
+        geared.wave = 8;
+        for _ in 0..5 {
+            geared.grant_weapon(WeaponId::Fireball, 4);
+        }
+        geared.recompute_stats();
+        assert!(geared.boss_gear_factor() > bare.boss_gear_factor());
+        let geared_uid = geared.spawn_debt_collector();
+        let geared_hp = geared
+            .enemies
+            .iter()
+            .find(|e| e.uid == geared_uid)
+            .expect("geared collector")
+            .max_hp;
+        assert!(
+            geared_hp > bare_hp,
+            "DebtCollector HP must scale with boss_gear_factor: geared={geared_hp:?} bare={bare_hp:?}"
+        );
+    }
+
+    // 6. DecoyDummy redirects enemy chase & ranged aim toward decoy without hurting player at decoy.
+    {
+        let mut s = Sim::new(cfg(WeaponId::Missile));
+        s.world_props.clear();
+        s.weapons.clear();
+        s.enemies.clear();
+        s.projectiles.clear();
+        s.player.x = f(900);
+        s.player.y = f(360);
+        s.player.invuln = Fixed::ZERO;
+        let hp_before = s.player.hp;
+        s.active.decoy = crate::sim::active::DecoyState {
+            active: true,
+            x: f(360),
+            y: f(360),
+            timer: f(5),
+        };
+        push_enemy(&mut s, EnemyId::Chaser, f(500), f(360), f(100));
+        push_enemy(&mut s, EnemyId::Shooter, f(520), f(360), f(100));
+        s.enemies[0].state = crate::sim::AiState::Chase;
+        s.enemies[1].state = crate::sim::AiState::Chase;
+        s.enemies[1].attack_cd = Fixed::ZERO;
+        let chaser_x0 = s.enemies[0].x;
+        for _ in 0..8 {
+            s.step(FIXED_DT, zero_move);
+        }
+        assert!(
+            s.enemies[0].x < chaser_x0 - f(4),
+            "Chaser must run LEFT toward decoy (x=360), not RIGHT toward player (x=900): x0={chaser_x0:?} x1={:?}",
+            s.enemies[0].x
+        );
+        let shooter_shot = s
+            .projectiles
+            .iter()
+            .find(|p| !p.from_player)
+            .expect("shooter fired at decoy");
+        assert!(
+            shooter_shot.vx < Fixed::ZERO,
+            "Shooter bullet must aim LEFT toward decoy, got vx={:?}",
+            shooter_shot.vx
+        );
+        assert_eq!(s.player.hp, hp_before);
+    }
+
+    // 7. New Boss v2 audio events & recoil flashes (CoolZone sizzle, AlarmNode & FrogTotem
+    //    recoil flashes, Basketball wall bounce).
+    {
+        let mut s = boss_room(EnemyId::TheBurnout);
+        s.enemies[0].phase = 0;
+        s.boss_arena.heat_pct = f(60);
+        s.boss_arena.player_in_cool_zone = false;
+        s.boss_arena.cool_quench_flash = Fixed::ZERO;
+        s.player.x = f(420);
+        s.player.y = f(360);
+        s.boss_arena.nodes[0] = BossNode {
+            active: true,
+            kind: BossNodeKind::CoolZone,
+            x: f(420),
+            y: f(360),
+            radius: f(80),
+            hp: f(999),
+            max_hp: f(999),
+            timer: f(10),
+            aux: Fixed::ZERO,
+        };
+        s.step(FIXED_DT, zero_move);
+        assert!(
+            s.drain_events()
+                .any(|e| matches!(e, SimEvent::BossQuenchSizzle)),
+            "entering CoolZone while hot must emit BossQuenchSizzle"
+        );
+
+        // AlarmNode & FrogTotem shatter recoil flashes
+        s.on_boss_node_destroyed(BossNodeKind::AlarmNode, f(500), f(300));
+        assert!(s.alarm_rebound_flash > Fixed::ZERO);
+        s.on_boss_node_destroyed(BossNodeKind::FrogTotem, f(520), f(320));
+        assert!(s.frog_rebound_flash > Fixed::ZERO);
+
+        // Basketball wall bounce emits BossBallBounce
+        s.projectiles.clear();
+        s.spawn_enemy_bouncy_shot(
+            f(10),
+            f(360),
+            Fixed::PI,
+            f(400),
+            f(8),
+            crate::sim::ProjStyle::Basketball,
+            2,
+        );
+        s.step(FIXED_DT, zero_move);
+        assert!(
+            s.drain_events()
+                .any(|e| matches!(e, SimEvent::BossBallBounce)),
+            "Basketball wall bounce must emit BossBallBounce"
+        );
     }
 }

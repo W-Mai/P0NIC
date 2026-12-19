@@ -400,19 +400,23 @@ impl Sim {
                 HazardKind::Laugh => {
                     let d = dist(self.player.x, self.player.y, h.x, h.y);
                     if !self.cinematic && d <= h.radius + self.player.radius {
-                        self.hurt_from(super::Threat::Area(h), h.damage, h.x, h.y);
-                        // The laugh shockwave shoves the player away from the frog.
-                        let (bw, bh) = self.world_bounds();
-                        let (old_x, old_y) = (self.player.x, self.player.y);
-                        let dd = d.max(Fixed::from_ratio(1, 4));
-                        let push = Fixed::from_int(12);
-                        let kx = (old_x - h.x) / dd * push;
-                        let ky = (old_y - h.y) / dd * push;
-                        self.player.x =
-                            (old_x + kx).clamp(self.player.radius, bw - self.player.radius);
-                        self.player.y =
-                            (old_y + ky).clamp(self.player.radius, bh - self.player.radius);
-                        self.clamp_player_to_tower(old_x, old_y);
+                        if self.player_in_approval_zone() {
+                            self.trigger_approval_block();
+                        } else {
+                            self.hurt_from(super::Threat::Area(h), h.damage, h.x, h.y);
+                            // The laugh shockwave shoves the player away from the frog.
+                            let (bw, bh) = self.world_bounds();
+                            let (old_x, old_y) = (self.player.x, self.player.y);
+                            let dd = d.max(Fixed::from_ratio(1, 4));
+                            let push = Fixed::from_int(12);
+                            let kx = (old_x - h.x) / dd * push;
+                            let ky = (old_y - h.y) / dd * push;
+                            self.player.x =
+                                (old_x + kx).clamp(self.player.radius, bw - self.player.radius);
+                            self.player.y =
+                                (old_y + ky).clamp(self.player.radius, bh - self.player.radius);
+                            self.clamp_player_to_tower(old_x, old_y);
+                        }
                     }
                     self.emit(SimEvent::Explosion {
                         x: h.x,
@@ -424,14 +428,17 @@ impl Sim {
                     let d = dist(self.player.x, self.player.y, h.x, h.y);
                     let shielded_by_approval = matches!(
                         h.kind,
-                        HazardKind::BossRing | HazardKind::Slam | HazardKind::Intercept(_)
+                        HazardKind::BossRing
+                            | HazardKind::Slam
+                            | HazardKind::Explosion
+                            | HazardKind::Intercept(_)
                     ) && self.player_in_approval_zone();
                     if !self.cinematic
                         && h.reaches(self.mobility())
                         && d <= h.radius + self.player.radius
                     {
                         if shielded_by_approval {
-                            self.boss_arena.approval_block_flash = Fixed::from_ratio(7, 20);
+                            self.trigger_approval_block();
                         } else {
                             self.hurt_from(super::Threat::Area(h), h.damage, h.x, h.y);
                             if h.palm {

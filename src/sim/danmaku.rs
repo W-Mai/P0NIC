@@ -397,7 +397,7 @@ impl Sim {
         // Repeat Debt Collectors escalate with thematic flanking AuditStamp gavels
         // and a delayed golden InterestChain pincer per prior defeat!
         if role == super::boss_ai::BossRole::DebtCollector && self.debt.collectors_defeated >= 1 {
-            let (px, py) = (self.player.x, self.player.y);
+            let (px, py) = self.enemy_target(ex, ey);
             let aim = Fixed::atan2(py - ey, px - ex);
             let perp = aim + Fixed::PI * Fixed::HALF;
             let extra_gavels = i32::from(self.debt.collectors_defeated.min(2));
@@ -540,7 +540,8 @@ impl Sim {
     /// `95u / 185u / 275u` with `0.50s / 0.72s / 0.94s` cascading delays.
     fn cast_magma_fissures(&mut self, ex: Fixed, ey: Fixed, dmg: Fixed, lines: i32) {
         let f = Fixed::from_int;
-        let base = Fixed::atan2(self.player.y - ey, self.player.x - ex);
+        let (tx, ty) = self.enemy_target(ex, ey);
+        let base = Fixed::atan2(ty - ey, tx - ex);
         let steps: [(i32, Fixed, i32); 3] = [
             (95, Fixed::HALF, 38),                // 95u @ 0.50s
             (185, Fixed::from_ratio(18, 25), 42), // 185u @ 0.72s
@@ -575,7 +576,7 @@ impl Sim {
         dmg: Fixed,
         phase: u8,
     ) {
-        let (px, py) = (self.player.x, self.player.y);
+        let (px, py) = self.enemy_target(ex, ey);
         let f = Fixed::from_int;
         match mv {
             MoveKind::SkyFall(k) => {
@@ -917,6 +918,7 @@ impl Sim {
                         2,
                     );
                 }
+                self.emit(SimEvent::BossBallBounce);
             }
             MoveKind::FrogInhale => {
                 // MilkFrogKing: plant in place and open cheek-inflate vacuum inhale (1.15s) ->

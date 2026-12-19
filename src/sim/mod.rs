@@ -357,6 +357,18 @@ pub struct Sim {
     pub(crate) extra_shield_bonus: Fixed,
     /// Boss arena gimmicks, rotating occluded laser, KPI checkerboard, blackout & Debt Collector state.
     pub boss_arena: BossArenaState,
+    /// Transient edge-detection flag for `ApprovalZone` entry chime (not checkpointed).
+    pub(crate) was_in_approval_zone: bool,
+    /// Transient warning tick bucket during `PieChartOverlord` gold-trap countdown (not checkpointed).
+    pub(crate) pie_warn_tick_bucket: u8,
+    /// Transient visual recoil beam flash (`0.45s`) when shattering a `MilkFrogKing` `FrogTotem`.
+    pub frog_rebound_flash: Fixed,
+    pub frog_rebound_origin: (Fixed, Fixed),
+    /// Transient visual jam-bolt flash (`0.45s`) when smashing a `TheDeadline` `AlarmNode`.
+    pub alarm_rebound_flash: Fixed,
+    pub alarm_rebound_origin: (Fixed, Fixed),
+    /// Smoothly ratcheted visual safe-sector span for `PieChartOverlord` dividers (not checkpointed).
+    pub pie_visual_safe_span_deg: Fixed,
     /// Synced from camera rig: enables 3D On-Site sniper bonus (+30% range, +1 pierce) & 3x Boss antenna stagger.
     pub in_third_person: bool,
     /// Synced 3D over-the-shoulder forward heading in world radians (`atan2(dy, dx)`).
@@ -525,6 +537,13 @@ impl Sim {
             last_hit_slot: 0,
             extra_shield_bonus: Fixed::ZERO,
             boss_arena: BossArenaState::default(),
+            was_in_approval_zone: false,
+            pie_warn_tick_bucket: 0,
+            frog_rebound_flash: Fixed::ZERO,
+            frog_rebound_origin: (Fixed::ZERO, Fixed::ZERO),
+            alarm_rebound_flash: Fixed::ZERO,
+            alarm_rebound_origin: (Fixed::ZERO, Fixed::ZERO),
+            pie_visual_safe_span_deg: Fixed::from_int(120),
             in_third_person: false,
             cam_yaw_rad: Fixed::PI * Fixed::HALF,
             cam_shift_slow: Fixed::ZERO,

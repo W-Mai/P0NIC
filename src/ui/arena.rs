@@ -1235,14 +1235,8 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     },
                     text: ${
                         let width = boss_strip_width(&game);
-                        if game.hud().branch_hp.is_some() && width < 154 {
-                            active_tactical_phrase(&game)
-                        } else if game.hud().boss_is_collector && width < 212 {
-                            if game.hud().lock_pct > 0 && width < 154 {
-                                HIT_DRONE
-                            } else {
-                                Phrase::new("Audit", "审计官")
-                            }
+                        if game.hud().boss_is_collector && width < 212 {
+                            Phrase::new("Audit", "审计官")
                         } else {
                             boss_title(&game)
                         }
@@ -1264,7 +1258,7 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     },
                     text: ${
                         if !game.hud().boss_staggered {
-                            compact_card_or_cue(&game)
+                            active_spell_name(&game)
                         } else if boss_strip_width(&game) < 154 {
                             Phrase::new("x1.6", "x1.6")
                         } else {
@@ -1405,42 +1399,6 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             track_color: theme::TRACK,
                             fill_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
                             value: ${ ratio(game.hud().boss_posture_pct, 100) }
-                        )
-                        Text (
-                            visible: ${ has_boss_tactical_cue(&game) },
-                            style: CAPTION,
-                            shrink: 0,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ${ boss_tactical_color(&game) },
-                            text: ${ boss_tactical_text(&game) },
-                            capacity: 40
-                        )
-                    }
-                    // TheBurnout arena Heat Gauge (`0..=100%`): warns at >=60% slow, pulses red >=85%,
-                    // flips icy cyan while cooling inside an Iced Americano CoolZone!
-                    Row (
-                        visible: ${ is_burnout_hud(&game) },
-                        width: Dimension::FULL,
-                        gap: theme::GAP_XS,
-                        align: AlignItems::Center
-                    ) {
-                        Text (
-                            style: CAPTION_START,
-                            shrink: 0,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ${ burnout_heat_color(&game) },
-                            text: ${ burnout_heat_text(&game) },
-                            capacity: 24
-                        )
-                        ProgressBar (
-                            grow: 1,
-                            width: Dimension::Auto,
-                            min_width: 0,
-                            style: METER_BAR,
-                            height: Dimension::px(theme::METER_H_THIN),
-                            track_color: theme::TRACK,
-                            fill_color: ${ burnout_heat_color(&game) },
-                            value: ${ ratio(i32::from(game.hud().boss_heat_pct), 100) }
                         )
                     }
                 }
@@ -1832,8 +1790,6 @@ fn active_segment(game: &crate::model::GameHandle) -> usize {
     active
 }
 
-const HIT_DRONE: Phrase = Phrase::new("Hit drone", "击破无人机");
-
 /// Always returns the boss's actual current Spell Card name (never erased by
 /// tactical counter hints).
 fn active_spell_name(game: &crate::model::GameHandle) -> Phrase {
@@ -1843,109 +1799,6 @@ fn active_spell_name(game: &crate::model::GameHandle) -> Phrase {
     };
     crate::sim::encounter_card(hud.boss_role, kind, hud.boss_phase.saturating_sub(1))
         .map_or(Phrase::new("", ""), |card| i18n::phrase(card.name))
-}
-
-fn active_tactical_phrase(game: &crate::model::GameHandle) -> Phrase {
-    let hud = game.hud();
-    if let Some(hp) = hud.branch_hp {
-        return if hp[0] == 0 {
-            Phrase::new("Hit blue", "打蓝色")
-        } else if hp[1] == 0 {
-            Phrase::new("Hit red", "打红色")
-        } else {
-            Phrase::new("Sync 5s", "五秒同步")
-        };
-    }
-    if hud.lock_pct > 0 {
-        return HIT_DRONE;
-    }
-    Phrase::new("", "")
-}
-
-/// Phone boss strip shares a single caption slot: prioritize critical HUD locks
-/// (twin sync, ring-slot drone lock) and otherwise display the boss's spell card.
-fn compact_card_or_cue(game: &crate::model::GameHandle) -> Phrase {
-    let cue = active_tactical_phrase(game);
-    if !cue.en.is_empty() {
-        cue
-    } else {
-        active_spell_name(game)
-    }
-}
-
-fn has_boss_tactical_cue(game: &crate::model::GameHandle) -> bool {
-    let hud = game.hud();
-    hud.branch_hp.is_some() || hud.lock_pct > 0
-}
-
-fn boss_tactical_color(game: &crate::model::GameHandle) -> ColorToken {
-    let hud = game.hud();
-    if hud.lock_pct > 0 {
-        return ColorToken::Error;
-    }
-    if hud.branch_hp.is_some() {
-        return theme::METER_SHIELD;
-    }
-    theme::COIN
-}
-
-fn boss_tactical_text(game: &crate::model::GameHandle) -> String {
-    let hud = game.hud();
-    let zh = game.lang() == Lang::Zh;
-    if let Some(hp) = hud.branch_hp {
-        let p = if hp[0] == 0 {
-            Phrase::new("Hit blue", "打蓝色")
-        } else if hp[1] == 0 {
-            Phrase::new("Hit red", "打红色")
-        } else {
-            Phrase::new("Sync 5s", "五秒同步")
-        };
-        return if zh { p.zh } else { p.en }.to_string();
-    }
-    if hud.lock_pct > 0 {
-        return if zh { HIT_DRONE.zh } else { HIT_DRONE.en }.to_string();
-    }
-    String::new()
-}
-
-fn is_burnout_hud(game: &crate::model::GameHandle) -> bool {
-    let hud = game.hud();
-    hud.boss_role == crate::sim::BossRole::Standard && hud.boss_name == Some(EnemyId::TheBurnout)
-}
-
-fn burnout_heat_color(game: &crate::model::GameHandle) -> ColorToken {
-    let hud = game.hud();
-    if hud.boss_in_cool_zone {
-        theme::METER_SHIELD
-    } else if hud.boss_heat_pct >= 85 {
-        ColorToken::Error
-    } else if hud.boss_heat_pct >= 60 {
-        theme::COIN
-    } else {
-        ColorToken::Primary
-    }
-}
-
-fn burnout_heat_text(game: &crate::model::GameHandle) -> String {
-    let hud = game.hud();
-    let zh = game.lang() == Lang::Zh;
-    if hud.boss_in_cool_zone {
-        if zh {
-            format!("冷却 {}%", hud.boss_heat_pct)
-        } else {
-            format!("COOL {}%", hud.boss_heat_pct)
-        }
-    } else if hud.boss_heat_pct >= 60 {
-        if zh {
-            format!("过热 {}%", hud.boss_heat_pct)
-        } else {
-            format!("HOT {}%", hud.boss_heat_pct)
-        }
-    } else if zh {
-        format!("红温 {}%", hud.boss_heat_pct)
-    } else {
-        format!("HEAT {}%", hud.boss_heat_pct)
-    }
 }
 
 /// Bottom strip: the 6-slot Execution Ring (weapons + middlewares) on the left,
@@ -6805,6 +6658,145 @@ mod tests {
                 boss_name.intersect(&speed).is_none(),
                 "{w}x{h} 3d={third_person}: boss name {boss_name:?} overlaps speed {speed:?}"
             );
+        }
+    }
+
+    // Zero-tutorial-text HUD verification + new v1.3.1 Boss VFX (AlarmNode shake/tether/recoil,
+    // FrogTotem recoil, ProdOutage directional flashlight cone, KunIdol golden shoulder check).
+    #[test]
+    fn v131_boss_hud_zero_tutorial_text_and_vfx_render_cleanly() {
+        use crate::data::EnemyId;
+        use crate::sim::{AiState, BossNode, BossNodeKind};
+
+        let _clock = mock::install();
+        for third_person in [false, true] {
+            mock::set_ms(0);
+            let mut app = App::headless(1280, 720);
+            let game = crate::install(&mut app);
+            game.update(|g| {
+                g.set_mode(crate::sim::RunMode::Classic);
+                g.start_run();
+                g.skip_cine();
+                g.set_lang(Lang::Zh);
+                g.fx.rig.third_person = third_person;
+                g.sim.player.invuln = Fixed::from_int(10);
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.projectiles.clear();
+                g.sim.boss_arena.clear_arena();
+                g.sim.boss_arena.blackout = true;
+                g.sim.boss_arena.heat_pct = Fixed::from_int(82);
+                g.sim.boss_arena.locked_ring_slot = Some(0);
+                g.sim.boss_arena.locked_slot_timer = Fixed::from_int(6);
+                let px = g.sim.player.x;
+                let py = g.sim.player.y;
+                let uid = g.sim.spawn_debt_collector();
+                g.sim.boss_uid = Some(uid);
+                let push_boss = |sim: &mut crate::sim::Sim, kind: EnemyId, x: Fixed, y: Fixed| {
+                    let def = kind.def();
+                    let next = sim.next_uid;
+                    sim.next_uid += 1;
+                    sim.enemies.push(crate::sim::Enemy {
+                        uid: next,
+                        kind,
+                        x,
+                        y,
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        facing: Fixed::ZERO,
+                        hp: def.hp,
+                        max_hp: def.hp,
+                        radius: def.radius,
+                        elite: false,
+                        state: AiState::Chase,
+                        state_time: Fixed::ZERO,
+                        attack_cd: Fixed::from_int(5),
+                        burn: Fixed::ZERO,
+                        burn_dps: Fixed::ZERO,
+                        chill: Fixed::ZERO,
+                        hit_flash: Fixed::ZERO,
+                        anim: Fixed::ZERO,
+                        phase: 1,
+                        dash_x: Fixed::ONE,
+                        dash_y: Fixed::ZERO,
+                        alive: true,
+                        boss_role: crate::sim::BossRole::Standard,
+                        posture: Fixed::ZERO,
+                        stagger_timer: Fixed::ZERO,
+                        stagger_count: 0,
+                        dps_window: Fixed::ZERO,
+                        phase_invuln: Fixed::ZERO,
+                        charge_combo: 0,
+                        charge_total: 0,
+                        prop_ambush: false,
+                    });
+                };
+                push_boss(
+                    &mut g.sim,
+                    EnemyId::TheDeadline,
+                    px + Fixed::from_int(120),
+                    py - Fixed::from_int(60),
+                );
+                push_boss(
+                    &mut g.sim,
+                    EnemyId::KunIdol,
+                    px - Fixed::from_int(120),
+                    py + Fixed::from_int(40),
+                );
+                push_boss(
+                    &mut g.sim,
+                    EnemyId::MilkFrogKing,
+                    px + Fixed::from_int(140),
+                    py + Fixed::from_int(60),
+                );
+                if let Some(kun) = g
+                    .sim
+                    .enemies
+                    .iter_mut()
+                    .find(|e| e.kind == EnemyId::KunIdol)
+                {
+                    kun.state = AiState::Dash;
+                    kun.dash_x = Fixed::ONE;
+                    kun.dash_y = Fixed::ZERO;
+                }
+                g.sim.boss_arena.nodes[0] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::AlarmNode,
+                    x: px + Fixed::from_int(60),
+                    y: py - Fixed::from_int(50),
+                    radius: Fixed::from_int(22),
+                    hp: Fixed::from_int(40),
+                    max_hp: Fixed::from_int(40),
+                    timer: Fixed::from_ratio(7, 10),
+                    aux: Fixed::ZERO,
+                };
+                g.sim.alarm_rebound_flash = Fixed::from_ratio(3, 10);
+                g.sim.alarm_rebound_origin = (px + Fixed::from_int(60), py - Fixed::from_int(50));
+                g.sim.frog_rebound_flash = Fixed::from_ratio(3, 10);
+                g.sim.frog_rebound_origin = (px + Fixed::from_int(80), py + Fixed::from_int(40));
+                g.sim.active.decoy.active = true;
+                g.sim.active.decoy.x = px - Fixed::from_int(80);
+                g.sim.active.decoy.y = py;
+                g.sim.active.decoy.timer = Fixed::from_int(3);
+            });
+            for _ in 0..4 {
+                mock::advance_ms(32);
+                app.tick();
+            }
+            // Confirm ZERO forbidden tutorial instructions appear anywhere in visible HUD text.
+            for (e, t) in app.world.query::<Text>().iter() {
+                if mirui::ui::branch::is_hidden_in_tree(&app.world, e) {
+                    continue;
+                }
+                let s = t.resolve(None);
+                for forbidden in ["打蓝色", "打红色", "五秒同步", "击破无人机", "过热", "HEAT"]
+                {
+                    assert!(
+                        !s.contains(forbidden),
+                        "forbidden tutorial text {forbidden:?} found in visible HUD text {s:?}"
+                    );
+                }
+            }
         }
     }
 }
