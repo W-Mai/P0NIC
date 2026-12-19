@@ -13,7 +13,7 @@ fun readCargoVersion(): String {
         val match = line?.let { Regex("\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
         if (!match.isNullOrBlank()) return match
     }
-    return "1.2.0"
+    return "1.3.0"
 }
 
 fun computeVersionCode(ver: String): Int {
