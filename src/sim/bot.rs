@@ -224,6 +224,33 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
             }
         }
     }
+    if !sought_safe_zone
+        && sim.boss_arena.pie.active
+        && sim.boss_arena.pie.active_wedge != 0
+        && let Some(pie_boss) = sim.enemies.iter().find(|e| {
+            e.alive
+                && e.boss_role == super::BossRole::Standard
+                && e.kind == crate::data::EnemyId::PieChartOverlord
+        })
+    {
+        let target_sector = if sim.boss_arena.pie.active_wedge == 1 {
+            2u8
+        } else {
+            1u8
+        };
+        if sim.pie_sector_at(pie_boss.x, pie_boss.y, px, py) == Some(target_sector) {
+            let safe_mid = sim.boss_arena.pie_angle
+                + super::deg_to_rad(sim.boss_arena.pie.safe_span_deg * Fixed::HALF);
+            let sx = pie_boss.x + Fixed::cos_rad(safe_mid) * Fixed::from_int(180);
+            let sy = pie_boss.y + Fixed::sin_rad(safe_mid) * Fixed::from_int(180);
+            let sd = dist(px, py, sx, sy).max(Fixed::ONE);
+            let d64 = Fixed64::from_fixed(sd);
+            let pull = Fixed64::from_int(56);
+            ax += (Fixed64::from_fixed(sx) - px64) / d64 * pull;
+            ay += (Fixed64::from_fixed(sy) - py64) / d64 * pull;
+            sought_safe_zone = true;
+        }
+    }
     if !sought_safe_zone && sim.boss_arena.heat_pct >= Fixed::from_int(50) {
         let mut best_cool: Option<(Fixed, Fixed, Fixed)> = None;
         for n in &sim.boss_arena.nodes {

@@ -55,6 +55,8 @@ impl AstFlags {
     pub const KILL_PIPELINE: Self = Self(1 << 20);
     /// T4 QuantumSync: fires a synchronized shoulder-offset flanking shot + crit pulse.
     pub const QUANTUM_SYNC: Self = Self(1 << 21);
+    /// Shot gilded by standing inside PieChartOverlord's Gold Greed sector (+25% dmg & gold tint).
+    pub const GILDED_SHOT: Self = Self(1 << 22);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0

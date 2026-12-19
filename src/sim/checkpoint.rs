@@ -32,7 +32,8 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // 3 BossNodeKinds, and appends 4 BossArenaState runtime cycle fields.
 // v19 expands MAX_FLOOR_ZONES from 32 to 64 for 13-14 room Tower floors.
 // v20 appends WorldPropsState::scavenge budget counters and prop_ambush flags on Enemy & Hazard.
-const VERSION: u16 = 20;
+// v21 appends BossPieState, BossSpotlight, approval_block_flash, kun_rebound_flash/origin, and ProjStyle::Cleaver.
+const VERSION: u16 = 21;
 const V17_MAX_FLOOR_ZONES: usize = 32;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
@@ -385,6 +386,7 @@ tags!(ProjStyle {
     ReflectedBolt = 35,
     InterestChain = 36,
     Basketball = 37,
+    Cleaver = 38,
 });
 
 tags!(PropKind {
@@ -527,6 +529,38 @@ record!(BossArenaState {
     tether_cd: Fixed::ZERO,
     pie_angle: Fixed::ZERO,
     step_tick_cd: Fixed::ZERO,
+    pie: BossPieState::default(),
+    spotlight: BossSpotlight::default(),
+    approval_block_flash: Fixed::ZERO,
+    kun_rebound_flash: Fixed::ZERO,
+    kun_rebound_origin: (Fixed::ZERO, Fixed::ZERO),
+});
+record!(BossPieState {
+    active,
+    radius,
+    safe_span_deg,
+    gold_span_deg,
+    active_wedge,
+    charge_timer,
+    charge_total,
+    detonate_flash,
+    detonate_wedge,
+    coin_drip_cd,
+    gold_buff_active,
+    cycle_count,
+    cycle_cd,
+    slice_rebound_flash,
+    slice_rebound_origin,
+});
+record!(BossSpotlight {
+    active,
+    x,
+    y,
+    radius,
+    twin_active,
+    twin_x,
+    twin_y,
+    phase,
 });
 record!(BossCheckerboard {
     active,
@@ -1118,6 +1152,11 @@ impl Sim {
         for h in &self.hazards {
             h.prop_ambush.put(out);
         }
+        self.boss_arena.pie.put(out);
+        self.boss_arena.spotlight.put(out);
+        self.boss_arena.approval_block_flash.put(out);
+        self.boss_arena.kun_rebound_flash.put(out);
+        self.boss_arena.kun_rebound_origin.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1258,6 +1297,13 @@ impl Sim {
                 h.prop_ambush = bool::get(&mut payload)?;
             }
         }
+        if version >= 21 {
+            sim.boss_arena.pie = BossPieState::get(&mut payload)?;
+            sim.boss_arena.spotlight = BossSpotlight::get(&mut payload)?;
+            sim.boss_arena.approval_block_flash = Fixed::get(&mut payload)?;
+            sim.boss_arena.kun_rebound_flash = Fixed::get(&mut payload)?;
+            sim.boss_arena.kun_rebound_origin = Wire::get(&mut payload)?;
+        }
         sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
             return None;
@@ -1393,6 +1439,8 @@ impl Sim {
             && self.feats.venom >= Fixed::ZERO
             && self.boss_arena.laser.active == self.boss_arena.laser_uid.is_some()
             && (!self.boss_arena.laser.active || self.sweep_caster().is_some())
+            && self.boss_arena.pie.active_wedge <= 2
+            && self.boss_arena.pie.detonate_wedge <= 2
             && self.boss_arena.locked_ring_slot.is_none_or(valid_slot)
             && (Fixed::ZERO..=boss_ai::CHAIN_DURATION).contains(&self.boss_arena.locked_slot_timer)
             && (Fixed::ZERO..=boss_ai::AUDIT_DELAY).contains(&self.boss_arena.collector_countdown)
@@ -1531,6 +1579,11 @@ mod tests {
         for h in &s.hazards {
             h.prop_ambush.put(&mut suffix);
         }
+        s.boss_arena.pie.put(&mut suffix);
+        s.boss_arena.spotlight.put(&mut suffix);
+        s.boss_arena.approval_block_flash.put(&mut suffix);
+        s.boss_arena.kun_rebound_flash.put(&mut suffix);
+        s.boss_arena.kun_rebound_origin.put(&mut suffix);
         saved.truncate(saved.len() - suffix.len() - 5 - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&11u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -2157,6 +2210,11 @@ mod tests {
         for h in &s16.hazards {
             h.prop_ambush.put(&mut v17_tail);
         }
+        s16.boss_arena.pie.put(&mut v17_tail);
+        s16.boss_arena.spotlight.put(&mut v17_tail);
+        s16.boss_arena.approval_block_flash.put(&mut v17_tail);
+        s16.boss_arena.kun_rebound_flash.put(&mut v17_tail);
+        s16.boss_arena.kun_rebound_origin.put(&mut v17_tail);
         saved.truncate(saved.len() - v17_tail.len() - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&16u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -2210,6 +2268,11 @@ mod tests {
         for h in &s15.hazards {
             h.prop_ambush.put(&mut v16_plus_tail);
         }
+        s15.boss_arena.pie.put(&mut v16_plus_tail);
+        s15.boss_arena.spotlight.put(&mut v16_plus_tail);
+        s15.boss_arena.approval_block_flash.put(&mut v16_plus_tail);
+        s15.boss_arena.kun_rebound_flash.put(&mut v16_plus_tail);
+        s15.boss_arena.kun_rebound_origin.put(&mut v16_plus_tail);
         saved15.truncate(saved15.len() - v16_plus_tail.len() - 8);
         saved15[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&15u16.to_le_bytes());
         checksum(&saved15).put(&mut saved15);
@@ -2309,6 +2372,11 @@ mod tests {
         for h in &s17.hazards {
             h.prop_ambush.put(&mut v18_tail);
         }
+        s17.boss_arena.pie.put(&mut v18_tail);
+        s17.boss_arena.spotlight.put(&mut v18_tail);
+        s17.boss_arena.approval_block_flash.put(&mut v18_tail);
+        s17.boss_arena.kun_rebound_flash.put(&mut v18_tail);
+        s17.boss_arena.kun_rebound_origin.put(&mut v18_tail);
         saved.truncate(saved.len() - v18_tail.len() - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&17u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -2400,6 +2468,11 @@ mod tests {
         for h in &s.hazards {
             h.prop_ambush.put(&mut v20_tail);
         }
+        s.boss_arena.pie.put(&mut v20_tail);
+        s.boss_arena.spotlight.put(&mut v20_tail);
+        s.boss_arena.approval_block_flash.put(&mut v20_tail);
+        s.boss_arena.kun_rebound_flash.put(&mut v20_tail);
+        s.boss_arena.kun_rebound_origin.put(&mut v20_tail);
         saved19.truncate(saved19.len() - v20_tail.len() - 8);
         saved19[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&19u16.to_le_bytes());
         checksum(&saved19).put(&mut saved19);
@@ -2407,5 +2480,85 @@ mod tests {
         assert_eq!(from_v19.world_props.scavenge, ScavengeBudget::default());
         assert!(from_v19.enemies.iter().all(|e| !e.prop_ambush));
         assert!(from_v19.hazards.iter().all(|h| !h.prop_ambush));
+    }
+
+    #[test]
+    fn v21_roundtrips_pie_spotlight_rebound_and_loads_v20_checkpoints() {
+        let mut s = run(RunMode::Classic);
+        let f = Fixed::from_int;
+        s.spawn_enemy(EnemyId::PieChartOverlord, f(760), f(500), false);
+        s.boss_arena.pie = BossPieState {
+            active: true,
+            radius: f(352),
+            safe_span_deg: f(70),
+            gold_span_deg: f(125),
+            active_wedge: 2,
+            charge_timer: Fixed::from_ratio(3, 5),
+            charge_total: Fixed::from_ratio(11, 10),
+            detonate_flash: Fixed::from_ratio(1, 5),
+            detonate_wedge: 1,
+            coin_drip_cd: Fixed::from_ratio(2, 5),
+            gold_buff_active: true,
+            cycle_count: 1,
+            cycle_cd: Fixed::from_ratio(4, 5),
+            slice_rebound_flash: Fixed::from_ratio(3, 10),
+            slice_rebound_origin: (f(640), f(410)),
+        };
+        s.boss_arena.spotlight = BossSpotlight {
+            active: true,
+            x: f(620),
+            y: f(480),
+            radius: f(105),
+            twin_active: true,
+            twin_x: f(980),
+            twin_y: f(520),
+            phase: Fixed::from_ratio(5, 4),
+        };
+        s.boss_arena.approval_block_flash = Fixed::from_ratio(1, 4);
+        s.boss_arena.kun_rebound_flash = Fixed::from_ratio(3, 10);
+        s.boss_arena.kun_rebound_origin = (f(710), f(390));
+        s.spawn_enemy_boomerang_cleaver(f(700), f(500), Fixed::ZERO, f(380), f(14), 1);
+
+        let loaded = resume(&s);
+        assert_eq!(loaded.boss_arena.pie, s.boss_arena.pie);
+        assert_eq!(loaded.boss_arena.spotlight, s.boss_arena.spotlight);
+        assert_eq!(
+            loaded.boss_arena.approval_block_flash,
+            s.boss_arena.approval_block_flash
+        );
+        assert_eq!(
+            loaded.boss_arena.kun_rebound_flash,
+            s.boss_arena.kun_rebound_flash
+        );
+        assert_eq!(
+            loaded.boss_arena.kun_rebound_origin,
+            s.boss_arena.kun_rebound_origin
+        );
+        assert!(
+            loaded
+                .projectiles
+                .iter()
+                .any(|p| !p.from_player && p.style == ProjStyle::Cleaver)
+        );
+
+        // Strip v21 tail from a v20-compatible state (no Cleaver style) and verify v20 loads cleanly!
+        let mut s20 = run(RunMode::Classic);
+        s20.boss_arena.pie = s.boss_arena.pie;
+        s20.boss_arena.spotlight = s.boss_arena.spotlight;
+        s20.boss_arena.approval_block_flash = Fixed::from_ratio(1, 5);
+        let mut saved20 = bytes(&s20);
+        let mut v21_tail = Vec::new();
+        s20.boss_arena.pie.put(&mut v21_tail);
+        s20.boss_arena.spotlight.put(&mut v21_tail);
+        s20.boss_arena.approval_block_flash.put(&mut v21_tail);
+        s20.boss_arena.kun_rebound_flash.put(&mut v21_tail);
+        s20.boss_arena.kun_rebound_origin.put(&mut v21_tail);
+        saved20.truncate(saved20.len() - v21_tail.len() - 8);
+        saved20[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&20u16.to_le_bytes());
+        checksum(&saved20).put(&mut saved20);
+        let from_v20 = Sim::load_checkpoint(&saved20).expect("v20 checkpoint must load cleanly");
+        assert_eq!(from_v20.boss_arena.pie, BossPieState::default());
+        assert_eq!(from_v20.boss_arena.spotlight, BossSpotlight::default());
+        assert_eq!(from_v20.boss_arena.approval_block_flash, Fixed::ZERO);
     }
 }

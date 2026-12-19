@@ -101,24 +101,23 @@ pub fn mark_touch_detected() {
     });
 }
 
-/// Whether the current viewport point lies in the combat playfield where the
-/// floating virtual joystick may spawn (left side in landscape, wider thumb
-/// reach in portrait, clear of top/bottom HUD).
+/// Whether the current viewport point lies in the left combat playfield where
+/// the floating virtual movement joystick may spawn (clear of top/bottom HUD).
 pub fn in_joystick_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
     let compact = vw < Fixed::from_int(560) || vh < Fixed::from_int(540);
     let top_clear = Fixed::from_int(if compact { 60 } else { 96 });
     let bottom_clear = Fixed::from_int(if compact { 52 } else { 72 });
-    let x_frac = if vh > vw { 72 } else { 55 };
+    let x_frac = if vh > vw { 52 } else { 50 };
     x < vw * Fixed::from_ratio(x_frac, 100) && y > top_clear && y < vh - bottom_clear
 }
 
 /// Whether the point lies in the right-side playfield (clear of HUD buttons)
-/// for third-person swipe camera rotation.
+/// for twin-stick bullet aiming (2D top-down) or camera look + forward aim (3D).
 pub fn in_look_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
     let compact = vw < Fixed::from_int(560) || vh < Fixed::from_int(540);
     let top_clear = Fixed::from_int(if compact { 60 } else { 96 });
     let bottom_clear = Fixed::from_int(if compact { 52 } else { 76 });
-    let x_frac = if vh > vw { 72 } else { 55 };
+    let x_frac = if vh > vw { 52 } else { 50 };
     x >= vw * Fixed::from_ratio(x_frac, 100) && y > top_clear && y < vh - bottom_clear
 }
 
@@ -152,9 +151,16 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
 
     if !combat_input_enabled(game) {
         game.input.stick.tap = None;
-        if game.input.stick.active || game.input.stick.look_pointer_id.is_some() {
+        let had_move = game.input.stick.active;
+        let had_aim = game.input.stick.aim_active;
+        if had_move || had_aim || game.input.stick.look_pointer_id.is_some() {
             game.input.stick.clear();
-            game.input.stick.fade_ms = now_ms;
+            if had_move {
+                game.input.stick.fade_ms = now_ms;
+            }
+            if had_aim {
+                game.input.stick.aim_fade_ms = now_ms;
+            }
         }
         return false;
     }
@@ -202,6 +208,21 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             {
                 game.input.stick.look_pointer_id = Some(sample.id);
                 game.input.stick.look_last_x = sample.x;
+                game.input.stick.look_dragging = false;
+                return true;
+            }
+            if !game.fx.rig.third_person
+                && game.input.stick.aim_pointer_id.is_none()
+                && in_look_zone(x, y, vw, vh)
+            {
+                let ox = clamp_x(sample.x);
+                let oy = clamp_y(sample.y);
+                game.input.stick.aim_active = true;
+                game.input.stick.aim_pointer_id = Some(sample.id);
+                game.input.stick.aim_origin = [ox, oy];
+                game.input.stick.aim_current = [ox, oy];
+                game.input.stick.aim_radius = radius;
+                game.input.stick.aim_axis = [Fixed::ZERO; 2];
                 return true;
             }
             false
@@ -241,6 +262,37 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
                 }
                 return true;
             }
+            if game.input.stick.aim_pointer_id == Some(sample.id) {
+                let mut ox = game.input.stick.aim_origin[0];
+                let mut oy = game.input.stick.aim_origin[1];
+                let dx = sample.x - ox;
+                let dy = sample.y - oy;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let follow = radius * Fixed::from_ratio(FOLLOW_RATIO.0, FOLLOW_RATIO.1);
+                if dist > follow && dist > Fixed::ZERO {
+                    let shift = dist - follow;
+                    ox = clamp_x(ox + dx * shift / dist);
+                    oy = clamp_y(oy + dy * shift / dist);
+                    game.input.stick.aim_origin = [ox, oy];
+                }
+                let dx = sample.x - ox;
+                let dy = sample.y - oy;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let deadzone = radius * Fixed::from_ratio(DEADZONE_RATIO.0, DEADZONE_RATIO.1);
+                if dist > radius && dist > Fixed::ZERO {
+                    game.input.stick.aim_current =
+                        [ox + dx * radius / dist, oy + dy * radius / dist];
+                } else {
+                    game.input.stick.aim_current = [sample.x, sample.y];
+                }
+                if dist <= deadzone || dist.is_zero() {
+                    game.input.stick.aim_axis = [Fixed::ZERO; 2];
+                } else {
+                    // Normalize to a crisp unit aim direction once past deadzone.
+                    game.input.stick.aim_axis = [dx / dist, -(dy / dist)];
+                }
+                return true;
+            }
             if game.input.stick.look_pointer_id == Some(sample.id) {
                 let delta = sample.x - game.input.stick.look_last_x;
                 game.input.stick.look_last_x = sample.x;
@@ -248,6 +300,9 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
                     (delta / Fixed::from_int(LOOK_SENSITIVITY_PX)).clamp(-Fixed::ONE, Fixed::ONE);
                 game.input.stick.look_turn =
                     (game.input.stick.look_turn + turn).clamp(-Fixed::ONE, Fixed::ONE);
+                if game.input.stick.tap.is_none() || delta.abs() >= Fixed::from_int(4) {
+                    game.input.stick.look_dragging = true;
+                }
                 return true;
             }
             false
@@ -271,9 +326,17 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
                 game.input.stick.fade_ms = now_ms;
                 claimed = true;
             }
+            if game.input.stick.aim_pointer_id == Some(sample.id) {
+                game.input.stick.aim_active = false;
+                game.input.stick.aim_pointer_id = None;
+                game.input.stick.aim_axis = [Fixed::ZERO; 2];
+                game.input.stick.aim_fade_ms = now_ms;
+                claimed = true;
+            }
             if game.input.stick.look_pointer_id == Some(sample.id) {
                 game.input.stick.look_pointer_id = None;
                 game.input.stick.look_turn = Fixed::ZERO;
+                game.input.stick.look_dragging = false;
                 claimed = true;
             }
             claimed
@@ -310,8 +373,7 @@ pub fn should_capture_combat_touch(game: &Game, x: Fixed, y: Fixed) -> bool {
     let (x, y) = (x - rect.x, y - rect.y);
     x >= Fixed::ZERO
         && x < vw
-        && (in_joystick_zone(x, y, vw, vh)
-            || (game.fx.rig.third_person && in_look_zone(x, y, vw, vh)))
+        && (in_joystick_zone(x, y, vw, vh) || in_look_zone(x, y, vw, vh))
 }
 
 #[cfg(test)]
@@ -599,5 +661,110 @@ mod tests {
         };
         assert!(!apply_sample(&mut game, hud_tap, 100));
         assert!(!game.input.stick.active);
+    }
+
+    #[test]
+    fn right_half_floating_aim_stick_steers_bullets_independently_of_move_stick() {
+        use crate::data::{EnemyId, WeaponId};
+        use crate::sim::{AiState, RunMode};
+        let mut app = App::headless(1280, 720);
+        let save = crate::save::install(&mut app, None);
+        let mut game = Game::new(Signal::new(Locale::ZhCn), save);
+        game.set_mode(RunMode::Classic);
+        game.select_weapon(WeaponId::ShortArrow);
+        game.start_run();
+        game.cine = crate::model::Cine::None;
+        game.input.viewport = [Fixed::from_int(1280), Fixed::from_int(720)];
+
+        let f = Fixed::from_int;
+        // Put an enemy WEST of the player while we manually steer bullets EAST!
+        game.sim.enemies.clear();
+        let (px, py) = (game.sim.player.x, game.sim.player.y);
+        game.sim.spawn_enemy(EnemyId::Tank, px - f(120), py, false);
+        game.sim.enemies[0].state = AiState::Chase;
+        game.sim.weapons[0].cooldown = Fixed::ZERO;
+        game.sim.projectiles.clear();
+
+        // Touch 1 on left half walks left; Touch 2 on right half aims right (+x) & slightly up (+y).
+        assert!(should_capture_combat_touch(&game, f(960), f(400)));
+        assert!(apply_sample(
+            &mut game,
+            TouchSample { phase: TouchPhase::Down, id: 1, x: f(220), y: f(400) },
+            100,
+        ));
+        assert!(apply_sample(
+            &mut game,
+            TouchSample { phase: TouchPhase::Move, id: 1, x: f(170), y: f(400) },
+            110,
+        ));
+        assert!(apply_sample(
+            &mut game,
+            TouchSample { phase: TouchPhase::Down, id: 2, x: f(960), y: f(400) },
+            115,
+        ));
+        assert!(apply_sample(
+            &mut game,
+            TouchSample { phase: TouchPhase::Move, id: 2, x: f(1010), y: f(385) },
+            125,
+        ));
+        assert!(game.input.stick.active);
+        assert!(game.input.stick.aim_active);
+        assert!(game.input.move_input().x < Fixed::ZERO);
+        let aim = game.held_aim().expect("touch right stick should produce held_aim");
+        assert!(aim.x > Fixed::ZERO && aim.y > Fixed::ZERO);
+
+        // Fire one sim step: bullets MUST fly eastward along the manual aim vector, NOT backward at the west enemy!
+        let aim_in = crate::sim::AimInput::Steer(aim);
+        game.sim.update_weapons(crate::sim::FIXED_DT, aim_in);
+        let shot = game
+            .sim
+            .projectiles
+            .iter()
+            .find(|p| p.from_player)
+            .expect("twin-stick aim should free-fire along dragged vector");
+        assert!(
+            shot.vx > Fixed::ZERO && shot.vy > Fixed::ZERO,
+            "shot should follow right-stick east-up vector, got ({}, {})",
+            shot.vx,
+            shot.vy
+        );
+
+        // Releasing right stick clears manual aim cleanly while keeping left move stick alive.
+        assert!(apply_sample(
+            &mut game,
+            TouchSample { phase: TouchPhase::Up, id: 2, x: f(1010), y: f(385) },
+            150,
+        ));
+        assert!(!game.input.stick.aim_active);
+        assert!(game.held_aim().is_none());
+        assert!(game.input.stick.active);
+    }
+
+    #[test]
+    fn third_person_right_swipe_turns_camera_and_steers_forward() {
+        let mut game = test_game();
+        game.cine = crate::model::Cine::None;
+        game.fx.rig.restore(true, Fixed::ZERO);
+        let f = Fixed::from_int;
+        assert!(apply_sample(
+            &mut game,
+            TouchSample { phase: TouchPhase::Down, id: 7, x: f(960), y: f(400) },
+            100,
+        ));
+        assert!(game.held_aim().is_none(), "initial touch down before drag should not fire");
+        assert!(apply_sample(
+            &mut game,
+            TouchSample { phase: TouchPhase::Move, id: 7, x: f(992), y: f(400) },
+            120,
+        ));
+        assert!(game.input.stick.look_turn > Fixed::ZERO);
+        let aim = game.held_aim().expect("active 3D look drag should steer forward");
+        assert_eq!((aim.x, aim.y), (Fixed::ZERO, Fixed::ONE));
+        assert!(apply_sample(
+            &mut game,
+            TouchSample { phase: TouchPhase::Up, id: 7, x: f(992), y: f(400) },
+            160,
+        ));
+        assert!(game.held_aim().is_none());
     }
 }

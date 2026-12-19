@@ -428,22 +428,25 @@ impl Sim {
                     ) && self.player_in_approval_zone();
                     if !self.cinematic
                         && h.reaches(self.mobility())
-                        && !shielded_by_approval
                         && d <= h.radius + self.player.radius
                     {
-                        self.hurt_from(super::Threat::Area(h), h.damage, h.x, h.y);
-                        if h.palm {
-                            let (bw, bh) = self.world_bounds();
-                            let (old_x, old_y) = (self.player.x, self.player.y);
-                            let dd = d.max(Fixed::from_ratio(1, 4));
-                            let pull = Fixed::from_int(6);
-                            let kx = (h.x - old_x) / dd * pull;
-                            let ky = (h.y - old_y) / dd * pull;
-                            self.player.x =
-                                (old_x + kx).clamp(self.player.radius, bw - self.player.radius);
-                            self.player.y =
-                                (old_y + ky).clamp(self.player.radius, bh - self.player.radius);
-                            self.clamp_player_to_tower(old_x, old_y);
+                        if shielded_by_approval {
+                            self.boss_arena.approval_block_flash = Fixed::from_ratio(7, 20);
+                        } else {
+                            self.hurt_from(super::Threat::Area(h), h.damage, h.x, h.y);
+                            if h.palm {
+                                let (bw, bh) = self.world_bounds();
+                                let (old_x, old_y) = (self.player.x, self.player.y);
+                                let dd = d.max(Fixed::from_ratio(1, 4));
+                                let pull = Fixed::from_int(6);
+                                let kx = (h.x - old_x) / dd * pull;
+                                let ky = (h.y - old_y) / dd * pull;
+                                self.player.x =
+                                    (old_x + kx).clamp(self.player.radius, bw - self.player.radius);
+                                self.player.y =
+                                    (old_y + ky).clamp(self.player.radius, bh - self.player.radius);
+                                self.clamp_player_to_tower(old_x, old_y);
+                            }
                         }
                     }
                     self.emit(SimEvent::Explosion {

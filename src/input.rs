@@ -159,6 +159,17 @@ pub struct TouchStickState {
     pub look_last_x: Fixed,
     /// Accumulated horizontal swipe turn for the current frame (`-1..=1`).
     pub look_turn: Fixed,
+    /// True once a 3D look touch has actively dragged past tap threshold.
+    pub look_dragging: bool,
+    /// Right-half floating twin-stick aim joystick (2D top-down manual bullet steering).
+    pub aim_active: bool,
+    pub aim_pointer_id: Option<i32>,
+    pub aim_origin: [Fixed; 2],
+    pub aim_current: [Fixed; 2],
+    pub aim_radius: Fixed,
+    /// Normalized screen-space aim direction (`+x` right, `+y` up).
+    pub aim_axis: [Fixed; 2],
+    pub aim_fade_ms: u64,
 }
 
 impl Default for TouchStickState {
@@ -175,6 +186,14 @@ impl Default for TouchStickState {
             look_pointer_id: None,
             look_last_x: Fixed::ZERO,
             look_turn: Fixed::ZERO,
+            look_dragging: false,
+            aim_active: false,
+            aim_pointer_id: None,
+            aim_origin: [Fixed::ZERO; 2],
+            aim_current: [Fixed::ZERO; 2],
+            aim_radius: Fixed::from_int(46),
+            aim_axis: [Fixed::ZERO; 2],
+            aim_fade_ms: 0,
         }
     }
 }
@@ -187,6 +206,10 @@ impl TouchStickState {
         self.axis = [Fixed::ZERO; 2];
         self.look_pointer_id = None;
         self.look_turn = Fixed::ZERO;
+        self.look_dragging = false;
+        self.aim_active = false;
+        self.aim_pointer_id = None;
+        self.aim_axis = [Fixed::ZERO; 2];
     }
 }
 
@@ -313,7 +336,20 @@ impl InputState {
 
     pub(crate) fn aim_axis(&self, mode: InputMode) -> Option<MoveInput> {
         match mode {
-            InputMode::Touch => None,
+            InputMode::Touch => {
+                let [ax, ay] = self.stick.aim_axis;
+                if !ax.is_zero() || !ay.is_zero() {
+                    Some(MoveInput { x: ax, y: ay })
+                } else if self.stick.look_pointer_id.is_some() && self.stick.look_dragging {
+                    // While actively steering the 3D camera on touch, guide shots forward.
+                    Some(MoveInput {
+                        x: Fixed::ZERO,
+                        y: Fixed::ONE,
+                    })
+                } else {
+                    None
+                }
+            }
             InputMode::Keyboard => self.arrows.axis().or_else(|| self.dpad.axis()),
             InputMode::Gamepad => self.dpad.axis().or_else(|| self.arrows.axis()),
         }

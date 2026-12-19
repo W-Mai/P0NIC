@@ -35,6 +35,8 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
         blueprint_graze_ring(p, cam, view, &game.sim);
     }
     synergy_ground_fx(p, cam, view, &game.sim, game.clock_ms);
+    hero_invuln_ground_fx(p, cam, view, &game.sim, game.clock_ms);
+    tower_spawning_ground_fx(p, cam, view, &game.sim, game.clock_ms);
     statuses_ground(p, cam, view, &game.sim, &game.fx, game.clock_ms);
     if game.held_aim().is_none() {
         ctrl_f_lock(p, cam, view, &game.sim, &game.fx);
@@ -63,7 +65,12 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
 }
 
 pub(super) fn paint_airborne(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
-    if game.sim.hazards.iter().any(|h| h.sky.is_some() || h.palm) {
+    if game
+        .sim
+        .hazards
+        .iter()
+        .any(|h| h.sky.is_some() || h.palm || matches!(h.kind, HazardKind::Spore))
+    {
         let draw =
             |p: &mut ArenaPainter<'_, '_>| hazards_airborne(p, cam, view, &game.sim, game.clock_ms);
         let player = &game.sim.player;
@@ -142,7 +149,8 @@ pub fn paint_readouts(
         if game.sim.active.aim_mode == crate::sim::AimMode::Manual {
             manual_sight(&mut p, cam, view, &game.sim);
         } else if let Some(dir) = game.held_aim() {
-            priority_sight(&mut p, cam, view, &game.sim.player, dir);
+            let touch_steer = game.input_mode == crate::input::InputMode::Touch;
+            priority_sight(&mut p, cam, view, &game.sim.player, dir, touch_steer);
         }
     }
 }
@@ -158,20 +166,26 @@ fn sight_bounds(view: Rect) -> [f32; 4] {
 }
 
 /// Two short chevrons show the requested sector even when the nearest
-/// available target is elsewhere. This is a preference, not a target lock.
+/// available target is elsewhere. In touch twin-stick steering mode, adds a
+/// crisp cyan trajectory beam so mobile players can guide bullets with precision.
 fn priority_sight(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
     hero: &crate::sim::Player,
     dir: crate::sim::MoveInput,
+    touch_steer: bool,
 ) {
     let f = Fixed::from_int;
     let [x, y, depth] = to_camera(cam, [hero.x, f(14), hero.y]);
     let Some((center, scale)) = project_camera_space(cam, view, x, y, depth) else {
         return;
     };
-    let reach = (scale * 32 + f(18)).clamp(f(42), f(112));
+    let reach = if touch_steer {
+        (scale * 44 + f(26)).clamp(f(58), f(144))
+    } else {
+        (scale * 32 + f(18)).clamp(f(42), f(112))
+    };
     let (dx, dy) = (dir.x, -dir.y);
     let Some((_, _, x, y)) = super::paint::clip_segment(
         center.x.to_f32(),
@@ -183,11 +197,24 @@ fn priority_sight(
         return;
     };
     let tip = Point::new(Fixed::from_f32(x), Fixed::from_f32(y));
+    if touch_steer {
+        let start = Point::new(center.x + dx * f(14), center.y + dy * f(14));
+        p.line(start, tip, Color::rgba(20, 48, 72, 130), f(4));
+        p.line(start, tip, Color::rgba(92, 238, 255, 165), f(2));
+    }
     let at = |back, side| Point::new(tip.x - dx * back - dy * side, tip.y - dy * back + dx * side);
-    for (back, color) in [
-        (10, Color::rgb(238, 154, 54)),
-        (0, Color::rgb(255, 241, 138)),
-    ] {
+    let palette = if touch_steer {
+        [
+            (10, Color::rgb(78, 218, 255)),
+            (0, Color::rgb(220, 252, 255)),
+        ]
+    } else {
+        [
+            (10, Color::rgb(238, 154, 54)),
+            (0, Color::rgb(255, 241, 138)),
+        ]
+    };
+    for (back, color) in palette {
         for (width, ink) in [(6, Color::rgba(38, 19, 43, 212)), (3, color)] {
             for side in [-8, 8] {
                 p.line(at(back, 0), at(back + 8, side), ink, f(width));
@@ -1049,6 +1076,9 @@ fn boss_arena_ground_fx(
         );
     }
 
+    // 0b. KunIdol glowing hardwood basketball court markings & moving stage spotlight pool(s).
+    arena_sigils::paint_kun_court_and_spotlights(p, cam, view, sim, clock_ms);
+
     // 1. Tyrant P2 / NasdaqBehemoth 4x3 KPI Judgment Checkerboard (single world-locked
     //    0.6 texel/world pixel shader with diagonal caution trims, Bayer heat & molten flash).
     if sim.boss_arena.board.active {
@@ -1198,7 +1228,7 @@ fn boss_arena_ground_fx(
         let r = radius_px(cam, view, base, fixed(node.radius));
         match node.kind {
             BossNodeKind::ApprovalZone => {
-                arena_sigils::paint_zone_pad(
+                arena_sigils::paint_approval_dome_pad(
                     p,
                     cam,
                     view,
@@ -1206,11 +1236,6 @@ fn boss_arena_ground_fx(
                     node.x,
                     node.y,
                     node.radius,
-                    [104, 246, 156],
-                    [54, 198, 118],
-                    [12, 32, 22],
-                    None,
-                    false,
                     clock_ms,
                 );
             }
@@ -1495,11 +1520,68 @@ fn boss_arena_airborne_fx(
         }
         let r = radius_px(cam, view, base, fixed(node.radius));
         match node.kind {
-            BossNodeKind::ApprovalZone
-            | BossNodeKind::CoolZone
-            | BossNodeKind::PayRaisePack
-            | BossNodeKind::SupportPillar
-            | BossNodeKind::StonePillar => {}
+            BossNodeKind::ApprovalZone => {
+                arena_sigils::paint_approval_dome_airborne(p, cam, view, sim, node, clock_ms);
+            }
+            BossNodeKind::SupportPillar => {
+                // Hairline structural fracture cracks & pulsing impact-readiness glint on Butcher's
+                // load-bearing steel column (intensifies while Butcher is telegraphing/charging!).
+                let butcher_charging = sim.enemies.iter().any(|e| {
+                    e.alive
+                        && e.kind == crate::data::EnemyId::Butcher
+                        && matches!(
+                            e.state,
+                            crate::sim::AiState::Windup | crate::sim::AiState::Dash
+                        )
+                });
+                let pulse = if butcher_charging {
+                    ((clock_ms / 75) & 1) == 0
+                } else {
+                    ((clock_ms / 240) & 1) == 0
+                };
+                if let (Some(bot), Some(mid), Some(top)) = (
+                    project(cam, view, [fixed(node.x), Fixed::from_int(8), fixed(node.y)]),
+                    project(cam, view, [fixed(node.x), Fixed::from_int(22), fixed(node.y)]),
+                    project(cam, view, [fixed(node.x), Fixed::from_int(36), fixed(node.y)]),
+                ) {
+                    let ink = Color::rgba(20, 10, 16, 232);
+                    let amber = if butcher_charging && pulse {
+                        Color::rgba(255, 246, 176, 246)
+                    } else {
+                        Color::rgba(255, 186, 58, 224)
+                    };
+                    let k1 = Point::new(mid.x - Fixed::from_int(5), mid.y + Fixed::from_int(3));
+                    let k2 = Point::new(mid.x + Fixed::from_int(4), mid.y - Fixed::from_int(4));
+                    let k3 = Point::new(top.x - Fixed::from_int(3), top.y + Fixed::from_int(2));
+                    let k4 = Point::new(bot.x + Fixed::from_int(4), bot.y - Fixed::from_int(2));
+                    for seg in [(k4, k1), (k1, k2), (k2, k3)] {
+                        p.line(seg.0, seg.1, ink, Fixed::from_int(4));
+                        p.line(seg.0, seg.1, amber, Fixed::from_int(2));
+                    }
+                    // Pulsing waist impact-readiness diamond glint!
+                    let d = Fixed::from_int(if butcher_charging && pulse { 7 } else { 5 });
+                    p.quad(
+                        [
+                            Point::new(mid.x, mid.y - d),
+                            Point::new(mid.x + d, mid.y),
+                            Point::new(mid.x, mid.y + d),
+                            Point::new(mid.x - d, mid.y),
+                        ],
+                        ink,
+                    );
+                    let di = d - Fixed::from_int(2);
+                    p.quad(
+                        [
+                            Point::new(mid.x, mid.y - di),
+                            Point::new(mid.x + di, mid.y),
+                            Point::new(mid.x, mid.y + di),
+                            Point::new(mid.x - di, mid.y),
+                        ],
+                        amber,
+                    );
+                }
+            }
+            BossNodeKind::CoolZone | BossNodeKind::PayRaisePack | BossNodeKind::StonePillar => {}
             BossNodeKind::AlarmNode => {
                 let sz = draw_node_sprite(p, c, r, FX_NODE_ALARM);
                 draw_hp_bar(
@@ -1887,9 +1969,25 @@ fn boss_arena_airborne_fx(
                 );
             }
             BossNodeKind::PieSlice => {
-                // Floating holographic Empty Promise Pie Slice pulsing faster as detonation nears!
+                // Floating holographic Empty Promise Pie Slice tethered back to PieChartOverlord's
+                // chart rim — shattering it snaps a cyan-gold recoil wave back into the Boss!
                 let top = project(cam, view, [fixed(node.x), fixed(20.0), fixed(node.y)])
                     .unwrap_or(Point::new(c.x, c.y - Fixed::from_int(12)));
+                if let Some(boss) = sim.boss_node_owner(node.kind).map(|i| &sim.enemies[i])
+                    && let Some(bc) =
+                        project(cam, view, [fixed(boss.x), fixed(16.0), fixed(boss.y)])
+                {
+                    energy_tether(
+                        p,
+                        top,
+                        bc,
+                        Color::rgba(72, 232, 252, 132),
+                        Color::rgba(255, 228, 128, 225),
+                        clock_ms,
+                        (node.x.to_int().unsigned_abs() ^ node.y.to_int().unsigned_abs())
+                            .wrapping_add(89),
+                    );
+                }
                 let urgent = node.timer < Fixed::from_ratio(3, 2);
                 sky::sky_shape(
                     p,
@@ -1923,9 +2021,11 @@ fn boss_arena_airborne_fx(
     }
 
     // 2. Golem / Deadline / LegacyMonolith rotating laser beam (shadow cones already on ground).
+    //    Uses `sim.laser_clip()` so the beam physically stops right on any ApprovalZone shield dome
+    //    rim and erupts in crackling emerald-white deflection sparks!
     if sim.boss_arena.laser.active {
         let l = sim.boss_arena.laser;
-        let len = sim.laser_occluded_length(l.origin_x, l.origin_y, l.angle, l.length);
+        let (len, impact_xy) = sim.laser_clip();
         let ex = l.origin_x + Fixed::cos_rad(l.angle) * len;
         let ey = l.origin_y + Fixed::sin_rad(l.angle) * len;
         let is_monolith = sim
@@ -2037,12 +2137,13 @@ fn boss_arena_airborne_fx(
                         Fixed::ZERO,
                     );
                 }
-                // Blazing animated 8-frame pixel impact flare at both muzzle & occluded target!
+                // Blazing animated 8-frame pixel impact flare at muzzle & target!
                 let flare_f = ((clock_ms / 32) as usize) % crate::materials::FX_IMPACT_FRAMES;
-                for &(pt, sz) in &[(a, 24i32), (b, 34i32)] {
+                let end_cyan = cyan_spark || impact_xy.is_some();
+                for &(pt, sz, is_c) in &[(a, 24i32, cyan_spark), (b, 34i32, end_cyan)] {
                     let sx = (pt.x.to_int() & !1) - sz / 2;
                     let sy = (pt.y.to_int() & !1) - sz / 2;
-                    crate::materials::with_impact_fx(cyan_spark, flare_f, |tex| {
+                    crate::materials::with_impact_fx(is_c, flare_f, |tex| {
                         p.blit(
                             Rect::new(
                                 Fixed::from_int(sx),
@@ -2055,6 +2156,323 @@ fn boss_arena_airborne_fx(
                     });
                 }
             }
+
+            // Physical emerald shield deflection arc + crackling sparks when laser hits an ApprovalZone dome!
+            if let Some((ix, iy)) = impact_xy
+                && let Some(imp) = project(cam, view, [fixed(ix), fixed(16.0), fixed(iy)])
+            {
+                let firing = l.charge_timer <= Fixed::ZERO;
+                let beam_dir = norm([b.x - a.x, b.y - a.y]);
+                let tang = [-beam_dir[1], beam_dir[0]];
+                let arc_r = Fixed::from_int(if firing { 20 } else { 12 });
+                let curve_back = Fixed::from_int(if firing { 8 } else { 4 });
+                let mut prev_arc: Option<Point> = None;
+                for s in -2i32..=2 {
+                    let f = Fixed::from_int(s) * Fixed::from_ratio(5, 10);
+                    let bend = f * f;
+                    let pt = Point::new(
+                        imp.x + tang[0] * arc_r * f + beam_dir[0] * curve_back * bend,
+                        imp.y + tang[1] * arc_r * f + beam_dir[1] * curve_back * bend,
+                    );
+                    if let Some(p0) = prev_arc {
+                        p.line(
+                            p0,
+                            pt,
+                            Color::rgba(52, 242, 146, if firing { 205 } else { 135 }),
+                            Fixed::from_int(if firing { 6 } else { 4 }),
+                        );
+                        p.line(
+                            p0,
+                            pt,
+                            Color::rgba(232, 255, 244, if firing { 252 } else { 195 }),
+                            Fixed::from_int(2),
+                        );
+                    }
+                    prev_arc = Some(pt);
+                }
+                // Crackling emerald-white shield deflection sparks ricocheting off the dome surface!
+                let spark_n = if firing { 8i32 } else { 4i32 };
+                let tick = (clock_ms / 26) as i32;
+                for k in 0..spark_n {
+                    let life = (tick + k * 5) % 9;
+                    let side = if (k & 1) == 0 { Fixed::ONE } else { -Fixed::ONE };
+                    let spread = Fixed::from_int(6 + life * 4);
+                    let bounce = Fixed::from_int(3 + (life * 2) + ((k * 3) % 7));
+                    let sp_x = imp.x - beam_dir[0] * bounce
+                        + tang[0] * side * spread;
+                    let sp_y = imp.y - beam_dir[1] * bounce
+                        + tang[1] * side * spread
+                        - Fixed::from_int(life);
+                    let sx = (sp_x.to_int() & !1) - 1;
+                    let sy = (sp_y.to_int() & !1) - 1;
+                    let col = if life < 3 {
+                        Color::rgba(244, 255, 248, 252)
+                    } else if life < 6 {
+                        Color::rgba(92, 255, 174, 232)
+                    } else {
+                        Color::rgba(42, 206, 128, 155)
+                    };
+                    let sz = if life < 4 { 4 } else { 2 };
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx),
+                            Fixed::from_int(sy),
+                            Fixed::from_int(sz),
+                            Fixed::from_int(sz),
+                        ),
+                        col,
+                        Fixed::ZERO,
+                    );
+                }
+            }
+        }
+    }
+
+    // 2b. Hero-inside-ApprovalZone emerald shield aura + block-ripple pulse + Gold-buff uplift shimmer!
+    if sim.player.alive {
+        let hero_mid = [fixed(sim.player.x), fixed(16.0), fixed(sim.player.y)];
+        if !p.occluded(hero_mid)
+            && let Some(hc) = project(cam, view, hero_mid)
+            && on_screen(view, hc)
+        {
+            let hr = radius_px(cam, view, hero_mid, fixed(sim.player.radius) + Fixed::from_int(10))
+                .clamp(Fixed::from_int(16), Fixed::from_int(42));
+            if sim.player_in_approval_zone() {
+                let pulse = Fixed::sin_deg(Fixed::from_int(((clock_ms / 5) % 360) as i32))
+                    * Fixed::from_int(2);
+                let sr = hr + pulse;
+                // Translucent emerald bubble halo hugging the protected hero!
+                p.disc(hc, sr, Color::rgba(52, 234, 146, 44));
+                p.soft_ring(hc, sr, Color::rgba(96, 255, 178, 210), Fixed::from_int(2));
+                p.soft_ring(
+                    hc,
+                    (sr - Fixed::from_int(3)).max(Fixed::from_int(6)),
+                    Color::rgba(226, 255, 242, 150),
+                    Fixed::ONE,
+                );
+                // Upper-left crisp pixel specular gleam on the hero's personal shield bubble.
+                let gx = (hc.x - sr * Fixed::from_ratio(45, 100)).to_int() & !1;
+                let gy = (hc.y - sr * Fixed::from_ratio(48, 100)).to_int() & !1;
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(gx),
+                        Fixed::from_int(gy),
+                        Fixed::from_int(6),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(238, 255, 248, 232),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(gx - 2),
+                        Fixed::from_int(gy + 2),
+                        Fixed::from_int(2),
+                        Fixed::from_int(4),
+                    ),
+                    Color::rgba(238, 255, 248, 212),
+                    Fixed::ZERO,
+                );
+            }
+            if sim.boss_arena.approval_block_flash > Fixed::ZERO {
+                let t = (sim.boss_arena.approval_block_flash / Fixed::from_ratio(7, 20))
+                    .clamp(Fixed::ZERO, Fixed::ONE);
+                let prog = Fixed::ONE - t;
+                let rip_r = hr * (Fixed::from_ratio(9, 10) + prog * Fixed::from_ratio(165, 100));
+                let a = (t * Fixed::from_int(250)).to_int().clamp(20, 250) as u8;
+                p.soft_ring(hc, rip_r, Color::rgba(104, 255, 182, a), Fixed::from_int(4));
+                p.soft_ring(
+                    hc,
+                    (rip_r - Fixed::from_int(2)).max(Fixed::from_int(4)),
+                    Color::rgba(242, 255, 248, a),
+                    Fixed::from_int(2),
+                );
+            }
+            if sim.boss_arena.pie.active && sim.boss_arena.pie.gold_buff_active {
+                // Rising warm golden uplift sparkles around the hero in PieChartOverlord's Gold sector!
+                let spin = ((clock_ms / 18) % 360) as i32;
+                for k in 0..4i32 {
+                    let phase = ((clock_ms as i32 / 20) + k * 14) % 34;
+                    let ang = Fixed::from_int((spin + k * 90) % 360);
+                    let wpt = [
+                        fixed(sim.player.x) + Fixed::cos_deg(ang) * Fixed::from_int(20),
+                        Fixed::from_int(6 + phase),
+                        fixed(sim.player.y) + Fixed::sin_deg(ang) * Fixed::from_int(20),
+                    ];
+                    if let Some(gp) = project(cam, view, wpt) {
+                        let gx = gp.x.to_int() & !1;
+                        let gy = gp.y.to_int() & !1;
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(gx),
+                                Fixed::from_int(gy),
+                                Fixed::from_int(4),
+                                Fixed::from_int(2),
+                            ),
+                            if (k & 1) == 0 {
+                                Color::rgba(255, 246, 178, 232)
+                            } else {
+                                Color::rgba(255, 206, 62, 212)
+                            },
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 2c. PieChartOverlord `PieSlice` counterplay recoil beam snapping back into the Boss / dividers!
+    if sim.boss_arena.pie.slice_rebound_flash > Fixed::ZERO
+        && let Some(pie_boss) = sim
+            .enemies
+            .iter()
+            .find(|e| e.alive && e.kind == crate::data::EnemyId::PieChartOverlord)
+    {
+        let (ox, oy) = sim.boss_arena.pie.slice_rebound_origin;
+        let t = (sim.boss_arena.pie.slice_rebound_flash / Fixed::from_ratio(2, 5))
+            .clamp(Fixed::ZERO, Fixed::ONE);
+        let prog = Fixed::ONE - t;
+        if let (Some(p0), Some(p1)) = (
+            project(cam, view, [fixed(ox), fixed(20.0), fixed(oy)]),
+            project(
+                cam,
+                view,
+                [fixed(pie_boss.x), fixed(22.0), fixed(pie_boss.y)],
+            ),
+        ) {
+            let a = (t * Fixed::from_int(248)).to_int().clamp(28, 248) as u8;
+            p.line(p0, p1, Color::rgba(72, 242, 255, a / 2), Fixed::from_int(12));
+            p.line(p0, p1, Color::rgba(255, 216, 78, a), Fixed::from_int(6));
+            p.line(p0, p1, Color::rgba(244, 254, 255, a), Fixed::from_int(2));
+            let bolt = Point::new(p0.x + (p1.x - p0.x) * prog, p0.y + (p1.y - p0.y) * prog);
+            p.disc(bolt, Fixed::from_int(8), Color::rgba(92, 248, 255, a));
+            p.disc(bolt, Fixed::from_int(4), Color::rgba(255, 252, 224, a));
+            let flare_f = ((clock_ms / 28) as usize) % crate::materials::FX_IMPACT_FRAMES;
+            let sz = 36i32;
+            crate::materials::with_impact_fx(true, flare_f, |tex| {
+                p.blit_alpha(
+                    Rect::new(
+                        Fixed::from_int((p1.x.to_int() & !1) - sz / 2),
+                        Fixed::from_int((p1.y.to_int() & !1) - sz / 2),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    tex,
+                    a,
+                );
+            });
+        }
+    }
+
+    // 2d. KunIdol airborne stage spotlight cones + Golden Basketball dunk-rebound arc into head!
+    if sim.boss_arena.spotlight.active {
+        let spot = &sim.boss_arena.spotlight;
+        for &(sx, sy, active) in &[
+            (spot.x, spot.y, true),
+            (spot.twin_x, spot.twin_y, spot.twin_active),
+        ] {
+            if !active {
+                continue;
+            }
+            if let (Some(base_c), Some(sky_c)) = (
+                project(cam, view, [fixed(sx), Fixed::from_int(2), fixed(sy)]),
+                project(
+                    cam,
+                    view,
+                    [fixed(sx) - Fixed::from_int(24), Fixed::from_int(140), fixed(sy)],
+                ),
+            ) && on_screen(view, base_c)
+            {
+                let sr = radius_px(cam, view, [fixed(sx), Fixed::from_int(2), fixed(sy)], spot.radius)
+                    .clamp(Fixed::from_int(28), Fixed::from_int(96));
+                let top_w = (sr * Fixed::from_ratio(28, 100)).max(Fixed::from_int(8));
+                p.quad(
+                    [
+                        Point::new(sky_c.x - top_w, sky_c.y),
+                        Point::new(sky_c.x + top_w, sky_c.y),
+                        Point::new(base_c.x + sr * Fixed::from_ratio(82, 100), base_c.y),
+                        Point::new(base_c.x - sr * Fixed::from_ratio(82, 100), base_c.y),
+                    ],
+                    Color::rgba(255, 238, 168, 22),
+                );
+            }
+        }
+    }
+    if sim.boss_arena.kun_rebound_flash > Fixed::ZERO
+        && let Some(kun) = sim
+            .enemies
+            .iter()
+            .find(|e| e.alive && e.kind == crate::data::EnemyId::KunIdol)
+    {
+        let (ox, oy) = sim.boss_arena.kun_rebound_origin;
+        let t = (sim.boss_arena.kun_rebound_flash / Fixed::from_ratio(2, 5))
+            .clamp(Fixed::ZERO, Fixed::ONE);
+        let prog = Fixed::ONE - t;
+        let arc_pt = |u: Fixed| -> [Fixed; 3] {
+            let wx = ox + (kun.x - ox) * u;
+            let wz = oy + (kun.y - oy) * u;
+            let lift = u * (Fixed::ONE - u) * Fixed::from_int(4) * Fixed::from_int(76);
+            let wy = Fixed::from_int(22) + Fixed::from_int(12) * u + lift;
+            [fixed(wx), wy, fixed(wz)]
+        };
+        let a = (t * Fixed::from_int(250)).to_int().clamp(32, 250) as u8;
+        let mut prev: Option<Point> = None;
+        for step in 0..=8i32 {
+            let u = prog * Fixed::from_ratio(step, 8);
+            let cur = project(cam, view, arc_pt(u));
+            if let (Some(p0), Some(p1)) = (prev, cur) {
+                p.line(
+                    p0,
+                    p1,
+                    Color::rgba(255, 162, 42, (u16::from(a) * 2 / 3) as u8),
+                    Fixed::from_int(8),
+                );
+                p.line(p0, p1, Color::rgba(255, 224, 96, a), Fixed::from_int(4));
+                p.line(p0, p1, Color::rgba(255, 254, 228, a), Fixed::from_int(2));
+            }
+            prev = cur;
+        }
+        if let Some(ball_pt) = project(cam, view, arc_pt(prog)) {
+            p.disc(ball_pt, Fixed::from_int(14), Color::rgba(255, 214, 72, a / 2));
+            sky::sky_shape(
+                p,
+                ball_pt,
+                Fixed::from_int(32),
+                crate::sim::SkyKind::Basketball,
+                Fixed::ZERO,
+                Fixed::from_int((clock_ms / 45) as i32),
+                clock_ms,
+            );
+        }
+        // Explosive golden dunk impact starburst right on KunIdol's head as the ball slams in!
+        if prog > Fixed::from_ratio(62, 100)
+            && let Some(head) = project(cam, view, [fixed(kun.x), Fixed::from_int(36), fixed(kun.y)])
+        {
+            let burst_r = Fixed::from_int(14) + prog * Fixed::from_int(26);
+            p.soft_ring(head, burst_r, Color::rgba(255, 224, 88, a), Fixed::from_int(3));
+            for ray in 0..8i32 {
+                let ang = Fixed::from_int(ray * 45 + ((clock_ms / 18) % 45) as i32);
+                let tip = Point::new(
+                    head.x + Fixed::cos_deg(ang) * burst_r,
+                    head.y + Fixed::sin_deg(ang) * burst_r,
+                );
+                p.line(head, tip, Color::rgba(255, 246, 178, a), Fixed::from_int(2));
+            }
+            let flare_f = ((clock_ms / 28) as usize) % crate::materials::FX_IMPACT_FRAMES;
+            let sz = 40i32;
+            crate::materials::with_impact_fx(false, flare_f, |tex| {
+                p.blit_alpha(
+                    Rect::new(
+                        Fixed::from_int((head.x.to_int() & !1) - sz / 2),
+                        Fixed::from_int((head.y.to_int() & !1) - sz / 2),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    tex,
+                    a,
+                );
+            });
         }
     }
 
@@ -2220,6 +2638,55 @@ fn boss_arena_airborne_fx(
                     tex,
                 );
             });
+            // Unmistakable golden dizzy-star halo orbiting above the staggered Boss's crown!
+            if let Some(crown) = project(cam, view, [fixed(e.x), fixed(46.0), fixed(e.y)]) {
+                let orbit_r = (r * Fixed::from_ratio(62, 100))
+                    .clamp(Fixed::from_int(14), Fixed::from_int(32));
+                let orbit_ry = (orbit_r * Fixed::from_ratio(42, 100)).max(Fixed::from_int(6));
+                p.pixel_ring_ellipse(
+                    crown,
+                    orbit_r,
+                    orbit_ry,
+                    Color::rgba(255, 214, 72, 165),
+                    Fixed::from_int(2),
+                );
+                let spin_deg = ((clock_ms / 5) % 360) as i32;
+                for k in 0..3i32 {
+                    let ang = Fixed::from_int((spin_deg + k * 120) % 360);
+                    let sx = (crown.x + Fixed::cos_deg(ang) * orbit_r).to_int() & !1;
+                    let sy = (crown.y + Fixed::sin_deg(ang) * orbit_ry).to_int() & !1;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx - 4),
+                            Fixed::from_int(sy - 2),
+                            Fixed::from_int(10),
+                            Fixed::from_int(6),
+                        ),
+                        Color::rgba(24, 14, 28, 225),
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx - 2),
+                            Fixed::from_int(sy),
+                            Fixed::from_int(6),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgb(255, 224, 78),
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx),
+                            Fixed::from_int(sy - 2),
+                            Fixed::from_int(2),
+                            Fixed::from_int(6),
+                        ),
+                        Color::rgb(255, 250, 206),
+                        Fixed::ZERO,
+                    );
+                }
+            }
         } else if third_person
             && let Some(ant) = project(cam, view, [fixed(e.x), fixed(70.0), fixed(e.y)])
         {
@@ -3139,7 +3606,7 @@ fn hazards_ground(
                     HazardKind::Slam | HazardKind::Intercept(_) => {
                         ([255, 206, 104], [214, 124, 52], [28, 14, 18], 3)
                     }
-                    HazardKind::Spore => ([158, 246, 118], [76, 186, 84], [14, 30, 18], 4),
+                    HazardKind::Spore => ([196, 112, 248], [96, 36, 138], [22, 8, 34], 4),
                     HazardKind::BossRing => ([232, 126, 255], [168, 52, 226], [24, 8, 40], 1),
                     HazardKind::Laugh => ([255, 226, 116], [228, 152, 54], [28, 16, 14], 2),
                     HazardKind::Field(_) => continue,
@@ -3235,10 +3702,14 @@ fn hazards_ground(
                         }
                     }
                     _ => {
-                        // Spore: bubbling toxic pixel stipples.
-                        let h = floor_shader::hash2(tx, tz) & 31;
-                        if h == 0 && rn < prog {
-                            return [214, 255, 162, 232];
+                        // Spore: noxious dark-purple swirling mire + popping toxic rings & acid-chartreuse flecks!
+                        let bubble_tick = (clock_ms / 110) as i32;
+                        let h = floor_shader::hash2(tx + (bubble_tick & 3), tz ^ (bubble_tick >> 1));
+                        if (h & 31) == 0 && rn < 0.84 {
+                            return [196, 232, 68, 228]; // sickly acid-chartreuse spore fleck
+                        }
+                        if (h & 15) == 1 && rn < prog {
+                            return [212, 126, 255, 212]; // toxic violet bubble rim
                         }
                     }
                 }
@@ -3383,7 +3854,7 @@ fn hazards_airborne(
         if drawn >= 24 && !intercept {
             continue;
         }
-        if hazard.sky.is_none() && !hazard.palm {
+        if hazard.sky.is_none() && !hazard.palm && !matches!(hazard.kind, HazardKind::Spore) {
             continue;
         }
         let base = [fixed(hazard.x), Fixed::ZERO, fixed(hazard.y)];
@@ -3394,6 +3865,86 @@ fn hazards_airborne(
             continue;
         }
         drawn += 1;
+        if matches!(hazard.kind, HazardKind::Spore) && hazard.sky.is_none() && !hazard.palm {
+            // 3-4 rising animated toxic purple/acid-chartreuse bubble pops above the dark toxic mire!
+            let seed = ((hazard.x.to_int().wrapping_mul(29))
+                ^ (hazard.y.to_int().wrapping_mul(53))) as u64;
+            let rad_w = hazard.radius.max(Fixed::from_int(14));
+            for k in 0..4u64 {
+                let life = ((clock_ms / 24 + seed + k * 19) % 48) as i32;
+                let ang = Fixed::from_int(((seed as i32) * 37 + (k as i32) * 90) % 360);
+                let dist_f = rad_w * Fixed::from_ratio(22 + ((k as i32) * 19) % 52, 100);
+                let wy = Fixed::from_int(3 + life * 17 / 48);
+                let wpt = [
+                    fixed(hazard.x) + Fixed::cos_deg(ang) * dist_f,
+                    wy,
+                    fixed(hazard.y) + Fixed::sin_deg(ang) * dist_f,
+                ];
+                if let Some(bp) = project(cam, view, wpt)
+                    && !p.occluded(wpt)
+                {
+                    let bx = bp.x.to_int() & !1;
+                    let by = bp.y.to_int() & !1;
+                    if life >= 38 {
+                        // Popping toxic bubble ring!
+                        let pr = Fixed::from_int(4 + (life - 38) / 3);
+                        p.soft_ring(
+                            bp,
+                            pr,
+                            Color::rgba(208, 124, 255, 220),
+                            Fixed::from_int(2),
+                        );
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(bx - 2),
+                                Fixed::from_int(by - 4),
+                                Fixed::from_int(2),
+                                Fixed::from_int(2),
+                            ),
+                            Color::rgba(196, 232, 68, 224),
+                            Fixed::ZERO,
+                        );
+                    } else {
+                        let bsz = if life > 22 { 6i32 } else { 4i32 };
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(bx - bsz / 2 - 2),
+                                Fixed::from_int(by - bsz / 2 - 2),
+                                Fixed::from_int(bsz + 4),
+                                Fixed::from_int(bsz + 4),
+                            ),
+                            Color::rgba(24, 8, 38, 225),
+                            Fixed::ZERO,
+                        );
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(bx - bsz / 2),
+                                Fixed::from_int(by - bsz / 2),
+                                Fixed::from_int(bsz),
+                                Fixed::from_int(bsz),
+                            ),
+                            if (k & 1) == 0 {
+                                Color::rgba(168, 68, 228, 232)
+                            } else {
+                                Color::rgba(186, 226, 62, 228)
+                            },
+                            Fixed::ZERO,
+                        );
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(bx - bsz / 2),
+                                Fixed::from_int(by - bsz / 2),
+                                Fixed::from_int(2),
+                                Fixed::from_int(2),
+                            ),
+                            Color::rgba(242, 214, 255, 240),
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
+            continue;
+        }
         let r = radius_px(cam, view, base, fixed(hazard.radius));
         let left = if hazard.total > Fixed::ZERO {
             (hazard.delay / hazard.total).clamp(Fixed::ZERO, Fixed::ONE)
@@ -3656,6 +4207,7 @@ fn pixel_proj_sprite(style: ProjStyle, from_player: bool) -> Option<usize> {
         ProjStyle::Keycap
             | ProjStyle::InterestChain
             | ProjStyle::Basketball
+            | ProjStyle::Cleaver
             | ProjStyle::Copy
             | ProjStyle::Bsod
             | ProjStyle::Regex
@@ -3704,11 +4256,14 @@ fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
     if style == ProjStyle::Basketball {
         return Color::rgb(246, 126, 32);
     }
+    if style == ProjStyle::Cleaver {
+        return Color::rgb(224, 234, 246);
+    }
     if !from_player {
         return match style {
             ProjStyle::Bsod => Color::rgb(58, 174, 255),
             ProjStyle::Fireball => Color::rgb(255, 118, 36),
-            ProjStyle::Venom | ProjStyle::Spore => Color::rgb(148, 236, 76),
+            ProjStyle::Venom | ProjStyle::Spore => Color::rgb(186, 88, 242),
             ProjStyle::Ofuda => Color::rgb(255, 214, 72),
             ProjStyle::Ring => Color::rgb(255, 212, 68),
             ProjStyle::Star => Color::rgb(88, 238, 142),
@@ -3782,8 +4337,16 @@ fn projectiles(
             continue;
         }
         drawn += 1;
-        let color = projectile_color(proj.style, proj.from_player);
-        let r = radius_px(cam, view, base, fixed(proj.radius));
+        let gilded = proj.from_player && proj.ast.contains(crate::sim::AstFlags::GILDED_SHOT);
+        let color = if gilded {
+            Color::rgb(255, 222, 86)
+        } else {
+            projectile_color(proj.style, proj.from_player)
+        };
+        let mut r = radius_px(cam, view, base, fixed(proj.radius));
+        if gilded {
+            r = r * Fixed::from_ratio(118, 100);
+        }
         // Screen-space travel direction: project a point ahead on the world
         // path, so the camera's yaw and pitch turn the silhouette with it.
         let world_dir = norm([proj.vx, proj.vy]);
@@ -3813,12 +4376,23 @@ fn projectiles(
         // collapse to a crisp dark-outlined pixel bullet block.
         let lod_exempt = matches!(
             proj.style,
-            ProjStyle::Laser | ProjStyle::CurveLaser | ProjStyle::BigOrb | ProjStyle::OomSupernova
+            ProjStyle::Laser
+                | ProjStyle::CurveLaser
+                | ProjStyle::BigOrb
+                | ProjStyle::OomSupernova
+                | ProjStyle::Cleaver
         );
         if !lod_exempt && (r < Fixed::from_int(4) || full >= 96) {
             let sz = ((r.to_int() * 2) & !1).clamp(6, 12);
             let cx = (center.x.to_int() & !1) - sz / 2;
             let cy = (center.y.to_int() & !1) - sz / 2;
+            if gilded {
+                p.disc(
+                    center,
+                    Fixed::from_int(sz / 2 + 4),
+                    Color::rgba(255, 214, 68, 118),
+                );
+            }
             p.fill(
                 Rect::new(
                     Fixed::from_int(cx - 2),
@@ -3890,6 +4464,20 @@ fn projectiles(
                 ),
                 Color::rgba(8, 6, 12, 92),
                 Fixed::ZERO,
+            );
+        }
+        // PieChartOverlord Gold sector buff: gleaming gold-white aura halo on gilded player shots!
+        if gilded {
+            p.disc(
+                center,
+                r * Fixed::from_ratio(185, 100),
+                Color::rgba(255, 214, 68, 96),
+            );
+            p.soft_ring(
+                center,
+                r * Fixed::from_ratio(142, 100),
+                Color::rgba(255, 244, 178, 212),
+                Fixed::from_int(2),
             );
         }
         // Fast, razor-sharp 16x16 dark-outlined pixel-art sprite path for standard bullets
@@ -5152,6 +5740,71 @@ fn projectiles(
                     Color::rgb(255, 224, 152),
                 );
             }
+            ProjStyle::Cleaver => {
+                // Butcher's rapidly spinning boomerang heavy cleaver: metallic silver blade,
+                // crimson cutting edge, dark handle with brass rivet, & curved spin wake!
+                let cr = r.clamp(Fixed::from_int(10), Fixed::from_int(26));
+                let spin_deg = ((clock_ms * 11 / 10) % 360) as i32;
+                let a = Fixed::from_int(spin_deg);
+                let ca = Fixed::cos_deg(a);
+                let sa = Fixed::sin_deg(a);
+                let pt = |u: i32, v: i32| -> Point {
+                    let uf = cr * Fixed::from_ratio(u, 100);
+                    let vf = cr * Fixed::from_ratio(v, 100);
+                    Point::new(center.x + ca * uf - sa * vf, center.y + sa * uf + ca * vf)
+                };
+                // Curved spinning boomerang motion wake trailing behind the cleaver edge!
+                let wake_r = cr * Fixed::from_ratio(118, 100);
+                let mut prev_w: Option<Point> = None;
+                for k in 0..=4i32 {
+                    let wa = Fixed::from_int((spin_deg - 115 + k * 28).rem_euclid(360));
+                    let wp = Point::new(
+                        center.x + Fixed::cos_deg(wa) * wake_r,
+                        center.y + Fixed::sin_deg(wa) * wake_r,
+                    );
+                    if let Some(p0) = prev_w {
+                        let alpha = (48 + k * 34).clamp(40, 195) as u8;
+                        p.line(p0, wp, Color::rgba(226, 48, 66, alpha), Fixed::from_int(4));
+                        p.line(
+                            p0,
+                            wp,
+                            Color::rgba(232, 244, 255, (u16::from(alpha) * 4 / 5) as u8),
+                            Fixed::from_int(2),
+                        );
+                    }
+                    prev_w = Some(wp);
+                }
+                let ink = Color::rgba(18, 12, 26, 244);
+                // Dark obsidian ink silhouette behind handle + heavy rectangular blade.
+                p.quad([pt(-126, -34), pt(-14, -34), pt(-14, 34), pt(-126, 34)], ink);
+                p.quad([pt(-34, -80), pt(126, -80), pt(126, 80), pt(-34, 80)], ink);
+                // Stout dark-wood handle + bright brass rivet.
+                p.quad(
+                    [pt(-114, -22), pt(-22, -22), pt(-22, 22), pt(-114, 22)],
+                    Color::rgb(96, 52, 34),
+                );
+                p.quad(
+                    [pt(-108, -20), pt(-26, -20), pt(-26, -4), pt(-108, -4)],
+                    Color::rgb(148, 86, 52),
+                );
+                p.disc(pt(-74, 0), Fixed::from_int(2), Color::rgb(248, 206, 86));
+                // Heavy steel blade body + sunlit upper bevel + crimson stained edge!
+                p.quad(
+                    [pt(-24, -68), pt(114, -68), pt(114, 68), pt(-24, 68)],
+                    Color::rgb(164, 182, 208),
+                );
+                p.quad(
+                    [pt(-24, -68), pt(114, -68), pt(114, -18), pt(-24, -18)],
+                    Color::rgb(228, 240, 252),
+                );
+                p.quad(
+                    [pt(-24, 34), pt(114, 34), pt(114, 68), pt(-24, 68)],
+                    Color::rgb(226, 46, 62),
+                );
+                p.line(pt(-18, 56), pt(108, 56), Color::rgb(255, 198, 204), Fixed::from_int(2));
+                // Signature butcher cleaver hanging hole near outer blade corner.
+                p.disc(pt(82, -36), Fixed::from_int(2), ink);
+            }
             ProjStyle::BigOrb => {
                 // Dark-outlined pulsing orb with luminous inner core & subtle outer aura.
                 let pulse = Fixed::ONE + Fixed::sin_rad(proj.life * 8) * Fixed::from_ratio(12, 100);
@@ -6031,6 +6684,135 @@ fn spawns(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
 /// chilled foes stand inside a perspective-squashed crystalline frost base rim,
 /// burning foes stand over a flickering warm ember ring — zero flat stickers
 /// plastered across 3D bellies!
+/// Pulsing pixel-art ground halo under the hero while invulnerability frames are active.
+/// Keeps the hero's exact hitbox center unmistakable during arcade blink-off ticks and
+/// accelerates its warning pulse during the final 0.25s.
+fn hero_invuln_ground_fx(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    let invuln = sim.player.invuln;
+    if invuln <= Fixed::ZERO || !sim.player.alive {
+        return;
+    }
+    let base = [fixed(sim.player.x), Fixed::ZERO, fixed(sim.player.y)];
+    let Some(center) = project(cam, view, base) else {
+        return;
+    };
+    if !on_screen(view, center) {
+        return;
+    }
+    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(30, 100));
+    let ending = invuln <= Fixed::from_ratio(25, 100);
+    let fast_on = if ending {
+        ((clock_ms / 48) & 1) == 0
+    } else {
+        ((clock_ms / 70) & 1) == 0
+    };
+    let expand = if fast_on {
+        Fixed::from_ratio(148, 100)
+    } else {
+        Fixed::from_ratio(132, 100)
+    };
+    let rx = radius_px(cam, view, base, fixed(sim.player.radius) * expand)
+        .clamp(Fixed::from_int(14), Fixed::from_int(46));
+    let ry = (rx * squash).max(Fixed::from_int(6));
+    let col = if ending {
+        if fast_on {
+            Color::rgba(255, 240, 168, 240)
+        } else {
+            Color::rgba(116, 232, 255, 155)
+        }
+    } else if fast_on {
+        Color::rgba(156, 248, 255, 235)
+    } else {
+        Color::rgba(82, 206, 255, 168)
+    };
+    pixel_floor_pad(p, center, rx, ry, col, 2);
+}
+
+/// Crisp shrinking ground telegraph rings under Tower room enemies while they
+/// materialize during `AiState::Spawning` (`TOWER_SPAWN_TELEGRAPH`), matching
+/// Classic spawn telegraphs so incoming waves are readable before they can move.
+fn tower_spawning_ground_fx(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    if !sim.tower.active {
+        return;
+    }
+    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(30, 100));
+    let pulse = ((clock_ms / 80) & 1) == 0;
+    let mut drawn = 0usize;
+    for e in &sim.enemies {
+        if drawn >= 32 {
+            break;
+        }
+        if !e.alive
+            || e.state != crate::sim::AiState::Spawning
+            || e.prop_ambush
+            || e.kind.def().boss
+            || e.boss_role != crate::sim::BossRole::Standard
+        {
+            continue;
+        }
+        let base = [fixed(e.x), Fixed::ZERO, fixed(e.y)];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, center) {
+            continue;
+        }
+        drawn += 1;
+        let prog = (e.state_time / crate::sim::enemies::TOWER_SPAWN_TELEGRAPH)
+            .clamp(Fixed::ZERO, Fixed::ONE);
+        let base_r = radius_px(cam, view, base, fixed(e.radius) * Fixed::from_ratio(115, 100))
+            .clamp(Fixed::from_int(10), Fixed::from_int(40));
+        // Outer warning ring shrinks cleanly onto the footprint as materialization completes.
+        let outer = base_r * (Fixed::from_ratio(165, 100) - prog * Fixed::from_ratio(65, 100));
+        let outer_col = if e.elite {
+            if pulse {
+                Color::rgba(238, 128, 255, 240)
+            } else {
+                Color::rgba(176, 56, 228, 195)
+            }
+        } else if pulse {
+            Color::rgba(255, 118, 86, 238)
+        } else {
+            Color::rgba(218, 48, 58, 192)
+        };
+        pixel_floor_pad(
+            p,
+            center,
+            outer,
+            (outer * squash).max(Fixed::from_int(4)),
+            outer_col,
+            if e.elite { 3 } else { 2 },
+        );
+        // Inner lock-in footprint ring.
+        let inner = (base_r * Fixed::from_ratio(78, 100)).max(Fixed::from_int(6));
+        let inner_col = if e.elite {
+            Color::rgba(255, 224, 148, 220)
+        } else {
+            Color::rgba(255, 210, 170, 210)
+        };
+        pixel_floor_pad(
+            p,
+            center,
+            inner,
+            (inner * squash).max(Fixed::from_int(3)),
+            inner_col,
+            2,
+        );
+    }
+}
+
 fn statuses_ground(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,

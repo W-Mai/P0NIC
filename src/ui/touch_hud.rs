@@ -256,6 +256,174 @@ pub fn paint_virtual_joystick(
             Color::rgba(178, 170, 216, scale_a(190))
         },
     );
+
+    // 6. Right-side Twin-Stick Floating Aim Joystick (2D top-down manual bullet steering).
+    // Renders crisp cyan while active/fading, or a subtle breathing crosshair anchor above
+    // the right-hand Dash/Active buttons in 2D touch mode so players discover right-thumb aim.
+    let aim_visual = if st.aim_active {
+        Some((
+            st.aim_origin[0],
+            st.aim_origin[1],
+            st.aim_current[0],
+            st.aim_current[1],
+            st.aim_radius,
+            100i32,
+        ))
+    } else if st.aim_fade_ms > 0 && game.clock_ms.saturating_sub(st.aim_fade_ms) < FADE_MS {
+        let elapsed = game.clock_ms.saturating_sub(st.aim_fade_ms);
+        let pct = ((FADE_MS - elapsed) * 100 / FADE_MS) as i32;
+        Some((
+            st.aim_origin[0],
+            st.aim_origin[1],
+            st.aim_origin[0],
+            st.aim_origin[1],
+            st.aim_radius,
+            pct.clamp(0, 100),
+        ))
+    } else if !game.fx.rig.third_person {
+        let r = Fixed::from_int(if compact { 26 } else { 36 });
+        let ax = rect.x + rect.w - Fixed::from_int(if compact { 52 } else { 92 });
+        let portrait = rect.h > rect.w;
+        let bottom_offset = if portrait {
+            if game.hud.active_artifact.is_some() {
+                238
+            } else {
+                182
+            }
+        } else if compact {
+            156
+        } else {
+            210
+        };
+        let ay = (rect.y + rect.h - Fixed::from_int(bottom_offset))
+            .max(rect.y + Fixed::from_int(if compact { 84 } else { 120 }));
+        let phase = Fixed::from_ratio(((game.clock_ms + 700) % 2400) as i32, 2400);
+        let pulse = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
+        let pct = 38 + (pulse * Fixed::from_int(16)).to_int();
+        Some((ax, ay, ax, ay, r, pct))
+    } else {
+        None
+    };
+
+    if let Some((acx, acy, atx, aty, ar, a_pct)) = aim_visual {
+        let a_scale = |base: u8| -> u8 { ((i32::from(base) * a_pct) / 100).clamp(0, 255) as u8 };
+        let aim_engaged = !st.aim_axis[0].is_zero() || !st.aim_axis[1].is_zero();
+        draw_circle(
+            &mut *paint,
+            transform,
+            acx,
+            acy + Fixed::from_int(2),
+            ar + Fixed::from_int(3),
+            Color::rgba(6, 10, 20, a_scale(88)),
+        );
+        draw_circle(
+            &mut *paint,
+            transform,
+            acx,
+            acy,
+            ar,
+            Color::rgba(14, 22, 40, a_scale(130)),
+        );
+        draw_ring(
+            &mut *paint,
+            transform,
+            acx,
+            acy,
+            ar * Fixed::from_ratio(58, 100),
+            Fixed::ONE,
+            Color::rgba(92, 212, 246, a_scale(66)),
+        );
+        // Cardinal crosshair ticks around outer aim ring.
+        let t_in = ar - Fixed::from_int(6);
+        let t_out = ar - Fixed::from_int(1);
+        let t_col = Color::rgba(132, 232, 255, a_scale(128));
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let fdx = Fixed::from_int(dx);
+            let fdy = Fixed::from_int(dy);
+            paint.draw(&DrawCommand::Line {
+                p1: Point::new(acx + fdx * t_in, acy + fdy * t_in),
+                p2: Point::new(acx + fdx * t_out, acy + fdy * t_out),
+                transform,
+                color: Color::rgb(t_col.r, t_col.g, t_col.b),
+                width: Fixed::from_int(2),
+                opa: t_col.a,
+            });
+        }
+        draw_ring(
+            &mut *paint,
+            transform,
+            acx,
+            acy,
+            ar,
+            Fixed::from_int(2),
+            if aim_engaged {
+                Color::rgba(82, 232, 255, a_scale(225))
+            } else {
+                Color::rgba(96, 188, 232, a_scale(155))
+            },
+        );
+        if aim_engaged {
+            paint.draw(&DrawCommand::Line {
+                p1: Point::new(acx, acy),
+                p2: Point::new(atx, aty),
+                transform,
+                color: Color::rgb(82, 232, 255),
+                width: Fixed::from_int(3),
+                opa: a_scale(155),
+            });
+        }
+        let a_knob = (ar * Fixed::from_ratio(38, 100)).max(Fixed::from_int(11));
+        draw_circle(
+            &mut *paint,
+            transform,
+            atx,
+            aty + Fixed::from_int(2),
+            a_knob + Fixed::from_int(2),
+            Color::rgba(6, 10, 20, a_scale(120)),
+        );
+        draw_circle(
+            &mut *paint,
+            transform,
+            atx,
+            aty,
+            a_knob,
+            Color::rgba(26, 48, 78, a_scale(228)),
+        );
+        // Miniature reticle `+` inside the aim knob so players immediately distinguish Move vs Aim.
+        let cross = (a_knob * Fixed::from_ratio(48, 100)).max(Fixed::from_int(5));
+        let cross_col = Color::rgba(
+            188,
+            248,
+            255,
+            a_scale(if aim_engaged { 245 } else { 190 }),
+        );
+        for (p1, p2) in [
+            (Point::new(atx - cross, aty), Point::new(atx + cross, aty)),
+            (Point::new(atx, aty - cross), Point::new(atx, aty + cross)),
+        ] {
+            paint.draw(&DrawCommand::Line {
+                p1,
+                p2,
+                transform,
+                color: Color::rgb(cross_col.r, cross_col.g, cross_col.b),
+                width: Fixed::from_int(2),
+                opa: cross_col.a,
+            });
+        }
+        draw_ring(
+            &mut *paint,
+            transform,
+            atx,
+            aty,
+            a_knob,
+            Fixed::from_int(2),
+            if aim_engaged {
+                Color::rgba(156, 246, 255, a_scale(245))
+            } else {
+                Color::rgba(116, 206, 240, a_scale(185))
+            },
+        );
+    }
 }
 
 /// Overlay layer mounted inside the arena screen for the floating virtual

@@ -23,8 +23,15 @@ fn shield_undo_and_iframes_do_not_replace_the_last_three_red_hits() {
     assert!(s.injuries[0].is_none());
     assert!(!s.hurt_from(Threat::Grid(0), F(8), x, y));
     assert!(s.injuries[0].is_none());
+    // Shield Gate: breaking residual shield absorbs the overflow so red HP stays untouched.
     s.player.invuln = Fixed::ZERO;
     assert!(s.hurt_from(Threat::Heat, F(5), x, y));
+    assert_eq!(s.player.shield, Fixed::ZERO);
+    assert_eq!(s.player.hp, F(20));
+    assert!(s.injuries[0].is_none());
+    // Next unshielded hit records real red HP loss cleanly.
+    s.player.invuln = Fixed::ZERO;
+    assert!(s.hurt_from(Threat::Heat, F(3), x, y));
     let loss = s.injuries[0].unwrap();
     assert_eq!((loss.hp, loss.loss), (F(20), F(3)));
     s.items.push(ItemInst {

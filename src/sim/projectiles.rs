@@ -53,6 +53,8 @@ pub enum ProjStyle {
     InterestChain,
     /// KunIdol's spinning orange wall-bouncing basketball.
     Basketball,
+    /// Butcher's giant arcing returning boomerang cleaver.
+    Cleaver,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,8 +115,11 @@ impl Sim {
                 i += 1;
                 continue;
             }
-            // Accel / decel bullets scale their speed along the travel dir.
-            if self.projectiles[i].accel != Fixed::ZERO {
+            let is_cleaver = !self.projectiles[i].from_player
+                && self.projectiles[i].style == ProjStyle::Cleaver;
+            // Accel / decel bullets scale their speed along the travel dir
+            // (Boomerang cleavers manage their own curved outbound + return velocity below).
+            if !is_cleaver && self.projectiles[i].accel != Fixed::ZERO {
                 let (vx0, vy0) = (self.projectiles[i].vx, self.projectiles[i].vy);
                 let sp = (vx0 * vx0 + vy0 * vy0).sqrt().max(Fixed::ONE);
                 let ns = (sp + self.projectiles[i].accel * dt).max(Fixed::ZERO);
@@ -123,6 +128,7 @@ impl Sim {
             }
             let (vx, vy) = (self.projectiles[i].vx, self.projectiles[i].vy);
             let (old_x, old_y) = (self.projectiles[i].x, self.projectiles[i].y);
+            let mut cleaver_caught = false;
             // Orbital-lock shots circle the player first, then sling outward along tangent.
             if self.projectiles[i].from_player && self.projectiles[i].orbit_timer > Fixed::ZERO {
                 self.projectiles[i].orbit_timer =
@@ -138,6 +144,70 @@ impl Sim {
                     self.projectiles[i].vx = Fixed::cos_rad(tangent) * sp;
                     self.projectiles[i].vy = Fixed::sin_rad(tangent) * sp;
                 }
+            } else if is_cleaver {
+                // Butcher's Returning Boomerang Cleaver: arcs outward, decelerates to apex,
+                // then curves cleanly back toward Butcher (and gets caught on return!).
+                let move_dt = if self.active.hitstop_timer > Fixed::ZERO {
+                    dt * Fixed::from_ratio(15, 100)
+                } else if self.cam_shift_slow > Fixed::ZERO {
+                    dt * Fixed::from_ratio(45, 100)
+                } else {
+                    dt
+                };
+                let (cx, cy) = (self.projectiles[i].x, self.projectiles[i].y);
+                if self.projectiles[i].orbit_timer > Fixed::ZERO {
+                    // Outbound arc: decelerate along velocity + lateral curve via `sway`.
+                    self.projectiles[i].orbit_timer =
+                        (self.projectiles[i].orbit_timer - move_dt).max(Fixed::ZERO);
+                    let sp = (vx * vx + vy * vy).sqrt().max(Fixed::ONE);
+                    let ux = vx / sp;
+                    let uy = vy / sp;
+                    let ns = (sp + self.projectiles[i].accel * move_dt).max(Fixed::from_int(40));
+                    let curve = self.projectiles[i].sway * move_dt;
+                    let nvx = ux * ns - uy * curve;
+                    let nvy = uy * ns + ux * curve;
+                    self.projectiles[i].vx = nvx;
+                    self.projectiles[i].vy = nvy;
+                    self.projectiles[i].x += nvx * move_dt;
+                    self.projectiles[i].y += nvy * move_dt;
+                } else {
+                    // Return arc: curve and whip back toward live Butcher (or launch reverse).
+                    let butcher = self
+                        .enemies
+                        .iter()
+                        .find(|e| e.alive && e.kind == crate::data::EnemyId::Butcher)
+                        .map(|e| (e.x, e.y, e.radius));
+                    let (tx, ty, catch_r) = match butcher {
+                        Some((bx, by, br)) => (bx, by, br + Fixed::from_int(14)),
+                        None => {
+                            let rev = self.projectiles[i].orbit_angle + Fixed::PI;
+                            (
+                                cx + Fixed::cos_rad(rev) * Fixed::from_int(260),
+                                cy + Fixed::sin_rad(rev) * Fixed::from_int(260),
+                                Fixed::ZERO,
+                            )
+                        }
+                    };
+                    let desired = Fixed::atan2(ty - cy, tx - cx);
+                    let sp = (vx * vx + vy * vy).sqrt();
+                    let target_sp = (sp + Fixed::from_int(520) * move_dt).min(Fixed::from_int(380));
+                    let turn = Fixed::from_ratio(22, 100);
+                    let nvx =
+                        vx * (Fixed::ONE - turn) + Fixed::cos_rad(desired) * target_sp * turn;
+                    let nvy =
+                        vy * (Fixed::ONE - turn) + Fixed::sin_rad(desired) * target_sp * turn;
+                    // Re-normalize toward target_sp so return feels crisp & snappy.
+                    let nlen = (nvx * nvx + nvy * nvy).sqrt().max(Fixed::ONE);
+                    let fvx = nvx / nlen * target_sp;
+                    let fvy = nvy / nlen * target_sp;
+                    self.projectiles[i].vx = fvx;
+                    self.projectiles[i].vy = fvy;
+                    self.projectiles[i].x += fvx * move_dt;
+                    self.projectiles[i].y += fvy * move_dt;
+                    if catch_r > Fixed::ZERO && dist(self.projectiles[i].x, self.projectiles[i].y, tx, ty) <= catch_r {
+                        cleaver_caught = true;
+                    }
+                }
             } else {
                 // Homing steering (OOM Supernova, MiniCat, ReflectedBolt, HOMING AST).
                 if self.projectiles[i].from_player
@@ -151,7 +221,7 @@ impl Sim {
                     // step, keeping the original seek radius of each shot.
                     let lane = if !nova
                         && self.active.aim_mode == AimMode::Auto
-                        && let AimInput::Direction(dir) = input
+                        && let AimInput::Direction(dir) | AimInput::Steer(dir) = input
                     {
                         *guided.get_or_insert_with(|| {
                             self.directional_targets(dir, range, range, false)
@@ -290,7 +360,7 @@ impl Sim {
                 }
             }
             // Sine-wave bullets sway perpendicular to travel.
-            if self.projectiles[i].sway != Fixed::ZERO {
+            if !is_cleaver && self.projectiles[i].sway != Fixed::ZERO {
                 let sp = (vx * vx + vy * vy).sqrt().max(Fixed::ONE);
                 let s =
                     Fixed::sin_rad(self.projectiles[i].life * 6) * self.projectiles[i].sway * dt;
@@ -321,7 +391,7 @@ impl Sim {
                 || x > bw + Fixed::from_int(60)
                 || y < -Fixed::from_int(60)
                 || y > bh + Fixed::from_int(60);
-            if life <= Fixed::ZERO || out || impact.is_some() {
+            if cleaver_caught || life <= Fixed::ZERO || out || impact.is_some() {
                 let from_player = self.projectiles[i].from_player;
                 let explosion = self.projectiles[i].explosion;
                 let ast = self.projectiles[i].ast;
@@ -549,6 +619,8 @@ impl Sim {
                 i += 1;
             }
         }
+        // Clean up any stacked enemy bullets marked expired during hurt relief push.
+        self.projectiles.retain(|p| p.life > Fixed::ZERO);
         // Drain deferred Phase-Gate enemy bullet wipes and OOM Supernova fusion
         // safely outside the indexed projectile loop.
         if self.boss_arena.pending_clear_bullets {
@@ -607,6 +679,36 @@ impl Sim {
         self.emit(super::SimEvent::EnemyShot { x, y });
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spawn_enemy_boomerang_cleaver(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        aim: Fixed,
+        speed: Fixed,
+        damage: Fixed,
+        curve_sign: i32,
+    ) {
+        if self.projectiles.len() >= super::MAX_PROJECTILES {
+            return;
+        }
+        self.push_enemy_projectile(
+            x,
+            y,
+            [Fixed::cos_rad(aim) * speed, Fixed::sin_rad(aim) * speed],
+            damage,
+            ProjStyle::Cleaver,
+        );
+        if let Some(p) = self.projectiles.last_mut() {
+            p.life = Fixed::from_ratio(16, 5); // 3.2s total boomerang arc
+            p.accel = Fixed::from_int(-360);
+            p.sway = Fixed::from_int(curve_sign * 130);
+            p.orbit_timer = Fixed::from_ratio(19, 20); // 0.95s outbound before whipping back
+            p.orbit_angle = aim;
+        }
+        self.emit(super::SimEvent::EnemyShot { x, y });
+    }
+
     pub(super) fn push_enemy_projectile(
         &mut self,
         x: Fixed,
@@ -617,6 +719,7 @@ impl Sim {
     ) {
         debug_assert!(self.projectiles.len() < super::MAX_PROJECTILES);
         let radius = match style {
+            ProjStyle::Cleaver => Fixed::from_int(13),
             ProjStyle::Basketball => Fixed::from_int(10),
             ProjStyle::BossOrb | ProjStyle::InterestChain => Fixed::from_int(8),
             _ => Fixed::from_int(5),

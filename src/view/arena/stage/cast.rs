@@ -21,6 +21,7 @@ pub(in crate::view::arena) struct Actor {
     pub(super) palette: &'static [[u8; 4]],
     flash: Fixed,
     enemy: Option<EnemyId>,
+    hidden: bool,
 }
 
 impl Actor {
@@ -31,11 +32,17 @@ impl Actor {
             palette: stack.palette(),
             flash: Fixed::ZERO,
             enemy: None,
+            hidden: false,
         }
     }
 
     pub(super) fn with_enemy(mut self, kind: EnemyId) -> Self {
         self.enemy = Some(kind);
+        self
+    }
+
+    pub(super) fn with_hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
         self
     }
 
@@ -244,6 +251,9 @@ impl<'a> ActorPass<'a> {
 fn draw_batch(actors: &[Actor], cam: Camera, pixels: [u16; 2], tile: &mut SceneCanvas<'_, '_>) {
     let projection = camera::projection(cam, pixels);
     for actor in actors {
+        if actor.hidden {
+            continue;
+        }
         let transform = actor.transform(cam);
         if super::flat::draw(actor, transform, &projection, tile)
             || super::perspective::draw(actor, transform, &projection, tile)

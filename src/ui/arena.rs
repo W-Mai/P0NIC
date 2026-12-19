@@ -1224,7 +1224,15 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     grow: 1,
                     min_width: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurface,
+                    text_color: ${
+                        if game.hud().boss_is_collector {
+                            ColorToken::Error
+                        } else if game.hud().boss_role == crate::sim::BossRole::LegacyMonolith {
+                            ColorToken::Success
+                        } else {
+                            theme::COIN
+                        }
+                    },
                     text: ${
                         let width = boss_strip_width(&game);
                         if game.hud().branch_hp.is_some() && width < 154 {
@@ -1247,7 +1255,7 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     grow: 1,
                     min_width: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
+                    text_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { ColorToken::OnSurfaceVariant } },
                     text: ${
                         if !game.hud().boss_staggered {
                             compact_card_or_cue(&game)
@@ -1323,32 +1331,27 @@ fn boss_plate(game: model!(Game)) -> Entity {
                 ) {
                     Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Center) {
                         Text (
-                            style: CAPTION_START,
-                            shrink: 0,
-                            visible: @width { width >= Fixed::from_int(400) },
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ i18n::BOSS }
-                        )
-                        Text (
                             style: LABEL,
                             shrink: 0,
-                            font_size: theme::TEXT_CAPTION,
+                            font_size: theme::TEXT_BODY,
                             text_color: ${
                                 if game.hud().boss_is_collector {
                                     ColorToken::Error
                                 } else if game.hud().boss_role == crate::sim::BossRole::LegacyMonolith {
                                     ColorToken::Success
                                 } else {
-                                    ColorToken::OnSurface
+                                    theme::COIN
                                 }
                             },
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
                             text: ${ boss_title(&game) },
                             capacity: 32
                         )
                         Text (
                             style: CARD_NAME,
                             grow: 1,
+                            min_width: 0,
+                            text_color: ColorToken::OnSurfaceVariant,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: ${ active_spell_name(&game) },
                             capacity: 32
@@ -1645,16 +1648,17 @@ fn boss_arrow(game: model!(Game)) -> Entity {
     }
 }
 
-/// One phase of the boss's health: the band its spell card is up in. A phase
-/// behind the fight is empty, the one being fought is partly drained, and the
-/// ones ahead are full.
+/// One phase of the boss's health: the band its spell card is up in, scaled
+/// proportionally to its exact `(top - bottom)` HP-percentage span so every
+/// boss displays its true asymmetric phase structure.
 #[compose]
 fn boss_segment(game: model!(Game), slot: usize) -> Entity {
     ui! {
         ProgressBar (
             style: METER_BAR,
-            grow: 1,
-            width: Dimension::Auto,
+            width: ${ Dimension::Percent(Fixed::from_int(i32::from(segment_span(&game, slot)))) },
+            min_width: 0,
+            shrink: 1,
             track_color: theme::TRACK,
             fill_color: ${
                 if slot == 1 && game.hud().branch_hp.is_some() {
@@ -1703,11 +1707,9 @@ fn boss_cards(kind: EnemyId) -> ([Option<&'static SpellCard>; MAX_BOSS_CARDS], u
     (out, count)
 }
 
-/// A card's threshold as a percentage of the boss's health.
+/// A card's exact integer HP-percentage threshold (`0..=100`).
 fn threshold_pct(card: &SpellCard) -> u8 {
-    (card.threshold * Fixed::from_int(100))
-        .to_int()
-        .clamp(0, 100) as u8
+    card.hp_pct.min(100)
 }
 
 /// How many segments the bar has: one per spell card, or one for a boss that
@@ -1760,6 +1762,31 @@ fn segment_band(role: crate::sim::BossRole, kind: Option<EnemyId>, slot: usize) 
         0
     };
     (top, bottom)
+}
+
+/// Exact integer HP-percentage span for visual segment `slot` (`slot = 0` is
+/// the leftmost final-phase band, rightmost slot is the opening-phase band).
+/// Used as flex `grow` so asymmetric phase bands (e.g. `28% | 46% | 26%` for
+/// PieChartOverlord, `28% | 50% | 22%` for Butcher) render at true proportional
+/// widths on both desktop (`boss_plate`) and compact mobile (`boss_strip`).
+fn segment_span_for(
+    role: crate::sim::BossRole,
+    kind: Option<EnemyId>,
+    slot: usize,
+    has_branch: bool,
+) -> u8 {
+    if has_branch {
+        return 50;
+    }
+    let count = kind.map_or(1, |k| crate::sim::encounter_card_count(role, k));
+    let card_slot = count.saturating_sub(1).saturating_sub(slot);
+    let (top, bottom) = segment_band(role, kind, card_slot);
+    top.saturating_sub(bottom).max(1)
+}
+
+fn segment_span(game: &crate::model::GameHandle, slot: usize) -> u8 {
+    let hud = game.hud();
+    segment_span_for(hud.boss_role, hud.boss_name, slot, hud.branch_hp.is_some())
 }
 
 /// How full visual segment `slot` is (slot 0 = leftmost final-phase band
@@ -1826,31 +1853,11 @@ fn active_tactical_phrase(game: &crate::model::GameHandle) -> Phrase {
     if hud.lock_pct > 0 {
         return HIT_DRONE;
     }
-    if let Some(hint) = hud.counter {
-        use crate::sim::CounterHint::*;
-        return match hint {
-            Lead => Phrase::new("Bait gold", "引向金单"),
-            Dodge => Phrase::new("Dodge!", "快闪开"),
-            Drone => HIT_DRONE,
-            Pillar => Phrase::new("Bait dash", "诱撞黄柱"),
-            Egg => Phrase::new("Pop eggs", "引爆虫卵"),
-            Steam => Phrase::new("Cooler", "打冷饮机"),
-            Shelter => Phrase::new("Green pad", "进绿圈"),
-            Cover => Phrase::new("Take cover", "躲柱后"),
-            Alarm => Phrase::new("Hit clocks", "打闹钟"),
-            Repair => Phrase::new("Fix racks", "靠近机柜"),
-            Shard => Phrase::new("Hit shards", "打碎晶柱"),
-            PayRaise => Phrase::new("Grab raise", "吃加薪包"),
-            GoldenBall => Phrase::new("Dunk ball", "打爆金球"),
-            FrogTotem => Phrase::new("Hit totems", "打碎蛙碑"),
-            PieSlice => Phrase::new("Pop pies", "戳破大饼"),
-        };
-    }
     Phrase::new("", "")
 }
 
-/// Phone boss strip shares a single caption slot: prioritize urgent tactical
-/// cues (twin sync, drone lock, active counter) and fall back to the spell card.
+/// Phone boss strip shares a single caption slot: prioritize critical HUD locks
+/// (twin sync, ring-slot drone lock) and otherwise display the boss's spell card.
 fn compact_card_or_cue(game: &crate::model::GameHandle) -> Phrase {
     let cue = active_tactical_phrase(game);
     if !cue.en.is_empty() {
@@ -1862,33 +1869,16 @@ fn compact_card_or_cue(game: &crate::model::GameHandle) -> Phrase {
 
 fn has_boss_tactical_cue(game: &crate::model::GameHandle) -> bool {
     let hud = game.hud();
-    hud.boss_charge_total > 1
-        || hud.branch_hp.is_some()
-        || hud.lock_pct > 0
-        || hud.counter.is_some()
-        || hud.boss_sticky_count > 0
-        || hud.boss_armor_shred > 0
+    hud.branch_hp.is_some() || hud.lock_pct > 0
 }
 
 fn boss_tactical_color(game: &crate::model::GameHandle) -> ColorToken {
     let hud = game.hud();
-    if hud.boss_charge_total > 1 || hud.lock_pct > 0 {
+    if hud.lock_pct > 0 {
         return ColorToken::Error;
     }
     if hud.branch_hp.is_some() {
         return theme::METER_SHIELD;
-    }
-    if let Some(hint) = hud.counter {
-        use crate::sim::CounterHint::*;
-        return match hint {
-            Dodge | Drone | Alarm => ColorToken::Error,
-            Shelter | Shard => ColorToken::Success,
-            Cover | Steam => theme::METER_SHIELD,
-            _ => theme::COIN,
-        };
-    }
-    if hud.boss_armor_shred > 0 {
-        return ColorToken::Success;
     }
     theme::COIN
 }
@@ -1896,14 +1886,6 @@ fn boss_tactical_color(game: &crate::model::GameHandle) -> ColorToken {
 fn boss_tactical_text(game: &crate::model::GameHandle) -> String {
     let hud = game.hud();
     let zh = game.lang() == Lang::Zh;
-    // Live multi-charge combo readout (e.g. Butcher P2 "连冲 2/3" / "RUSH 2/3")!
-    if hud.boss_charge_total > 1 {
-        return if zh {
-            format!("连冲 {}/{}", hud.boss_charge_step, hud.boss_charge_total)
-        } else {
-            format!("RUSH {}/{}", hud.boss_charge_step, hud.boss_charge_total)
-        };
-    }
     if let Some(hp) = hud.branch_hp {
         let p = if hp[0] == 0 {
             Phrase::new("Hit blue", "打蓝色")
@@ -1916,85 +1898,6 @@ fn boss_tactical_text(game: &crate::model::GameHandle) -> String {
     }
     if hud.lock_pct > 0 {
         return if zh { HIT_DRONE.zh } else { HIT_DRONE.en }.to_string();
-    }
-    if let Some(hint) = hud.counter {
-        use crate::sim::CounterHint::*;
-        return match hint {
-            Pillar if hud.boss_obj_max > 0 => {
-                if zh {
-                    format!("诱撞黄柱 {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
-                } else {
-                    format!("Pillars {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
-                }
-            }
-            Alarm if hud.boss_obj_max > 0 => {
-                if zh {
-                    format!("打闹钟 {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
-                } else {
-                    format!("Clocks {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
-                }
-            }
-            Repair if hud.boss_obj_max > 0 => {
-                if zh {
-                    format!("机柜 {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
-                } else {
-                    format!("Racks {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
-                }
-            }
-            Shard if hud.boss_obj_max > 0 => {
-                if zh {
-                    format!("打碎晶柱 {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
-                } else {
-                    format!("Shards {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
-                }
-            }
-            Egg if hud.boss_obj_cur > 0 => {
-                if zh {
-                    format!("引爆虫卵 x{}", hud.boss_obj_cur)
-                } else {
-                    format!("Eggs x{}", hud.boss_obj_cur)
-                }
-            }
-            FrogTotem if hud.boss_obj_max > 0 => {
-                if zh {
-                    format!("打碎蛙碑 {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
-                } else {
-                    format!("Totems {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
-                }
-            }
-            PieSlice if hud.boss_obj_cur > 0 => {
-                if zh {
-                    format!("戳破大饼 x{}", hud.boss_obj_cur)
-                } else {
-                    format!("Pies x{}", hud.boss_obj_cur)
-                }
-            }
-            GoldenBall if hud.boss_obj_cur > 1 => {
-                if zh {
-                    format!("打爆金球 x{}", hud.boss_obj_cur)
-                } else {
-                    format!("Dunk balls x{}", hud.boss_obj_cur)
-                }
-            }
-            _ => {
-                let p = active_tactical_phrase(game);
-                if zh { p.zh } else { p.en }.to_string()
-            }
-        };
-    }
-    if hud.boss_sticky_count > 0 {
-        return if zh {
-            format!("便签护甲 x{}", hud.boss_sticky_count)
-        } else {
-            format!("Notes x{}", hud.boss_sticky_count)
-        };
-    }
-    if hud.boss_armor_shred > 0 {
-        return if zh {
-            format!("破甲 -{}", hud.boss_armor_shred)
-        } else {
-            format!("Shred -{}", hud.boss_armor_shred)
-        };
     }
     String::new()
 }
@@ -5826,6 +5729,337 @@ mod tests {
             let speed = find("1x").expect("speed control");
             assert!(prompt.x >= Fixed::from_int(130) && prompt.x + prompt.w < speed.x);
             assert!(prompt.y + prompt.h < Fixed::from_int(46));
+        }
+    }
+
+    #[test]
+    fn boss_hp_segments_use_true_asymmetric_phase_proportions() {
+        use crate::sim::BossRole;
+        let spans = |role, kind, branch| {
+            [
+                segment_span_for(role, Some(kind), 0, branch),
+                segment_span_for(role, Some(kind), 1, branch),
+                segment_span_for(role, Some(kind), 2, branch),
+            ]
+        };
+        assert_eq!(
+            spans(BossRole::Standard, EnemyId::PieChartOverlord, false),
+            [28, 46, 26]
+        );
+        assert_eq!(
+            spans(BossRole::Standard, EnemyId::Butcher, false),
+            [28, 50, 22]
+        );
+        assert_eq!(
+            spans(BossRole::Standard, EnemyId::TheDeadline, false),
+            [30, 42, 28]
+        );
+        assert_eq!(
+            spans(BossRole::Standard, EnemyId::KunIdol, false),
+            [25, 45, 30]
+        );
+        assert_eq!(
+            spans(BossRole::Standard, EnemyId::MergeHell, false),
+            [20, 60, 20]
+        );
+        assert_eq!(
+            segment_span_for(BossRole::Standard, Some(EnemyId::MergeHell), 0, true),
+            50
+        );
+        assert_eq!(
+            segment_span_for(BossRole::Standard, Some(EnemyId::MergeHell), 1, true),
+            50
+        );
+
+        // Verify actual laid-out ProgressBar widths in both desktop `boss_plate`
+        // and compact mobile `boss_strip` for `PieChartOverlord` (`28 : 46 : 26`).
+        let _clock = mock::install();
+        for (w, h, mode) in [
+            (1280, 720, InputMode::Keyboard),
+            (548, 280, InputMode::Touch),
+        ] {
+            mock::set_ms(0);
+            let mut app = App::headless(w, h);
+            let game = crate::install(&mut app);
+            game.update(|g| {
+                g.set_mode(crate::sim::RunMode::Classic);
+                g.start_run();
+                g.skip_cine();
+                g.set_input_mode(mode);
+                g.sim.enemies.clear();
+                let uid = g.sim.spawn_enemy(
+                    EnemyId::PieChartOverlord,
+                    g.sim.player.x + Fixed::from_int(140),
+                    g.sim.player.y,
+                    false,
+                );
+                g.sim.boss_uid = Some(uid);
+                drop(g.sim.drain_events());
+            });
+            for _ in 0..4 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            let boss_h = Fixed::from_int(theme::METER_H);
+            let mut bars: Vec<Rect> = app
+                .world
+                .query::<mirui::ui::widgets::ProgressBar>()
+                .iter()
+                .filter_map(|(e, _)| {
+                    if mirui::ui::branch::is_hidden_in_tree(&app.world, e) {
+                        return None;
+                    }
+                    let r = app.world.get::<ComputedRect>(e)?.0;
+                    // Boss HP segments share the exact METER_H height and sit in the top header.
+                    (r.w > Fixed::ZERO
+                        && (r.h - boss_h).abs() <= Fixed::from_int(1)
+                        && r.y < Fixed::from_int(80)
+                        && r.x >= Fixed::from_int(130))
+                    .then_some(r)
+                })
+                .collect();
+            bars.sort_by_key(|r| r.x.to_bits());
+            assert_eq!(bars.len(), 3, "{w}x{h}: expected 3 boss HP segments, got {bars:?}");
+            let (w0, w1, w2) = (bars[0].w, bars[1].w, bars[2].w);
+            assert!(
+                w1 > w0 && w1 > w2,
+                "{w}x{h}: middle 46% segment must be wider than 28% and 26% ({w0}, {w1}, {w2})"
+            );
+            assert!(
+                w0 >= w2,
+                "{w}x{h}: leftmost 28% segment should be >= rightmost 26% ({w0}, {w2})"
+            );
+        }
+    }
+
+    #[test]
+    fn batch1_boss_vfx_and_hud_render_cleanly_in_2d_and_3d() {
+        use crate::sim::{AstFlags, BossLaser, BossNode, BossNodeKind, Hazard, HazardKind, ProjStyle};
+
+        let _clock = mock::install();
+        for (w, h, third_person, mode) in [
+            (1280, 720, false, InputMode::Keyboard),
+            (1280, 720, true, InputMode::Keyboard),
+            (548, 280, false, InputMode::Touch),
+        ] {
+            mock::set_ms(0);
+            let mut app = App::headless(w, h);
+            let game = crate::install(&mut app);
+            game.update(|g| {
+                g.set_mode(crate::sim::RunMode::Classic);
+                g.start_run();
+                g.skip_cine();
+                g.set_input_mode(mode);
+                g.set_lang(Lang::Zh);
+                g.fx.rig.third_person = third_person;
+                g.sim.player.invuln = Fixed::from_int(10);
+                g.sim.enemies.clear();
+
+                let px = g.sim.player.x;
+                let py = g.sim.player.y;
+                // Spawn PieChartOverlord (active dynamic pie chart + Gold buff + PieSlice + rebound).
+                let pie_uid = g.sim.spawn_enemy(
+                    EnemyId::PieChartOverlord,
+                    px + Fixed::from_int(120),
+                    py,
+                    false,
+                );
+                g.sim.boss_uid = Some(pie_uid);
+                g.sim.boss_arena.pie.active = true;
+                g.sim.boss_arena.pie.radius = Fixed::from_int(340);
+                g.sim.boss_arena.pie.safe_span_deg = Fixed::from_int(70);
+                g.sim.boss_arena.pie.gold_span_deg = Fixed::from_int(125);
+                g.sim.boss_arena.pie.active_wedge = 1;
+                g.sim.boss_arena.pie.charge_total = Fixed::from_ratio(11, 10);
+                g.sim.boss_arena.pie.charge_timer = Fixed::from_ratio(4, 10);
+                g.sim.boss_arena.pie.gold_buff_active = true;
+                g.sim.boss_arena.pie.slice_rebound_flash = Fixed::from_ratio(3, 10);
+                g.sim.boss_arena.pie.slice_rebound_origin = (px + Fixed::from_int(190), py - Fixed::from_int(40));
+
+                // Spawn KunIdol with twin spotlights + dunk rebound flash + staggered Butcher.
+                let kun_uid = g.sim.spawn_enemy(
+                    EnemyId::KunIdol,
+                    px - Fixed::from_int(150),
+                    py - Fixed::from_int(40),
+                    false,
+                );
+                let _ = kun_uid;
+                g.sim.boss_arena.spotlight.active = true;
+                g.sim.boss_arena.spotlight.x = px - Fixed::from_int(80);
+                g.sim.boss_arena.spotlight.y = py;
+                g.sim.boss_arena.spotlight.twin_active = true;
+                g.sim.boss_arena.spotlight.twin_x = px + Fixed::from_int(80);
+                g.sim.boss_arena.spotlight.twin_y = py + Fixed::from_int(40);
+                g.sim.boss_arena.kun_rebound_flash = Fixed::from_ratio(3, 10);
+                g.sim.boss_arena.kun_rebound_origin = (px - Fixed::from_int(40), py - Fixed::from_int(90));
+
+                let butcher_uid = g.sim.spawn_enemy(
+                    EnemyId::Butcher,
+                    px,
+                    py + Fixed::from_int(130),
+                    false,
+                );
+                if let Some(b) = g.sim.enemies.iter_mut().find(|e| e.uid == butcher_uid) {
+                    b.stagger_timer = Fixed::from_int(2);
+                }
+
+                // ApprovalZone dome around hero + BossLaser hitting its rim + SupportPillar + PieSlice!
+                g.sim.boss_arena.nodes[0] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::ApprovalZone,
+                    x: px,
+                    y: py,
+                    radius: Fixed::from_int(76),
+                    hp: Fixed::from_int(1),
+                    max_hp: Fixed::from_int(1),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                g.sim.boss_arena.nodes[1] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::PieSlice,
+                    x: px + Fixed::from_int(180),
+                    y: py + Fixed::from_int(50),
+                    radius: Fixed::from_int(22),
+                    hp: Fixed::from_int(40),
+                    max_hp: Fixed::from_int(80),
+                    timer: Fixed::from_int(2),
+                    aux: Fixed::ZERO,
+                };
+                g.sim.boss_arena.nodes[2] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::SupportPillar,
+                    x: px - Fixed::from_int(120),
+                    y: py + Fixed::from_int(80),
+                    radius: Fixed::from_int(30),
+                    hp: Fixed::from_int(999),
+                    max_hp: Fixed::from_int(999),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                g.sim.boss_arena.approval_block_flash = Fixed::from_ratio(3, 10);
+                g.sim.boss_arena.laser = BossLaser {
+                    active: true,
+                    origin_x: px + Fixed::from_int(160),
+                    origin_y: py,
+                    angle: Fixed::PI,
+                    angular_vel: Fixed::ZERO,
+                    charge_timer: Fixed::ZERO,
+                    active_timer: Fixed::from_int(2),
+                    length: Fixed::from_int(420),
+                    width: Fixed::from_int(20),
+                    tick_cd: Fixed::ZERO,
+                    oscillate: false,
+                    half_time: Fixed::ZERO,
+                };
+                // Toxic purple Spore hazard + spinning Cleaver + Gilded player shot!
+                g.sim.hazards.push(Hazard {
+                    x: px + Fixed::from_int(60),
+                    y: py - Fixed::from_int(90),
+                    radius: Fixed::from_int(46),
+                    delay: Fixed::from_ratio(4, 10),
+                    total: Fixed::ONE,
+                    damage: Fixed::from_int(10),
+                    kind: HazardKind::Spore,
+                    sky: None,
+                    palm: false,
+                    prop_ambush: false,
+                });
+                g.sim.projectiles.push(crate::sim::Projectile {
+                    x: px + Fixed::from_int(50),
+                    y: py + Fixed::from_int(50),
+                    vx: Fixed::from_int(-180),
+                    vy: Fixed::from_int(40),
+                    radius: Fixed::from_int(13),
+                    damage: Fixed::from_int(12),
+                    crit: false,
+                    pierce_left: 0,
+                    life: Fixed::from_int(2),
+                    from_player: false,
+                    weapon: None,
+                    style: ProjStyle::Cleaver,
+                    explosion: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    chain: 0,
+                    last_hit: 0,
+                    hit_count: 0,
+                    len: Fixed::ZERO,
+                    path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                    path_n: 0,
+                    accel: Fixed::ZERO,
+                    sway: Fixed::ZERO,
+                    delay: Fixed::ZERO,
+                    ast: AstFlags::EMPTY,
+                    slot: 0,
+                    recurse_depth: 0,
+                    bounce_left: 0,
+                    orbit_timer: Fixed::ZERO,
+                    orbit_angle: Fixed::ZERO,
+                });
+                g.sim.projectiles.push(crate::sim::Projectile {
+                    x: px + Fixed::from_int(36),
+                    y: py - Fixed::from_int(16),
+                    vx: Fixed::from_int(260),
+                    vy: Fixed::ZERO,
+                    radius: Fixed::from_int(8),
+                    damage: Fixed::from_int(18),
+                    crit: true,
+                    pierce_left: 0,
+                    life: Fixed::ONE,
+                    from_player: true,
+                    weapon: None,
+                    style: ProjStyle::Bolt,
+                    explosion: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    chain: 0,
+                    last_hit: 0,
+                    hit_count: 0,
+                    len: Fixed::ZERO,
+                    path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                    path_n: 0,
+                    accel: Fixed::ZERO,
+                    sway: Fixed::ZERO,
+                    delay: Fixed::ZERO,
+                    ast: AstFlags::GILDED_SHOT,
+                    slot: 0,
+                    recurse_depth: 0,
+                    bounce_left: 0,
+                    orbit_timer: Fixed::ZERO,
+                    orbit_angle: Fixed::ZERO,
+                });
+                drop(g.sim.drain_events());
+            });
+            for step in 0..6 {
+                // Exercise both Magenta charge and Gold Greed-Trap fracture cracks!
+                if step == 3 {
+                    game.update(|g| {
+                        g.sim.boss_arena.pie.active_wedge = 2;
+                        g.sim.boss_arena.pie.charge_timer = Fixed::from_ratio(3, 10);
+                        g.sim.boss_arena.pie.detonate_flash = Fixed::from_ratio(1, 4);
+                        g.sim.boss_arena.pie.detonate_wedge = 1;
+                    });
+                }
+                mock::advance_ms(32);
+                app.tick();
+            }
+            // Verify Boss header & speed control render cleanly without colliding.
+            let find = |label: &str| {
+                app.world.query::<Text>().iter().find_map(|(e, t)| {
+                    if mirui::ui::branch::is_hidden_in_tree(&app.world, e) {
+                        return None;
+                    }
+                    let rect = app.world.get::<ComputedRect>(e)?.0;
+                    (rect.w > Fixed::ZERO && t.resolve(None).contains(label)).then_some(rect)
+                })
+            };
+            let boss_name = find("画饼总监").expect("visible PieChartOverlord nameplate");
+            let speed = find("1x").expect("visible speed button");
+            assert!(
+                boss_name.intersect(&speed).is_none(),
+                "{w}x{h} 3d={third_person}: boss name {boss_name:?} overlaps speed {speed:?}"
+            );
         }
     }
 }

@@ -392,7 +392,7 @@ impl Sim {
         self.spell_cd[i] = Fixed::from_int(base_cd);
         let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
         let dmg = self.enemy_damage(&self.enemies[i]);
-        self.cast_move(card.mv, ex, ey, dmg);
+        self.cast_move(card.mv, ex, ey, dmg, phase);
         // MergeHell P3 ("Force Push" / "强推主干"): radial pushback shockwave + knockback!
         if role == super::boss_ai::BossRole::Standard && kind == EnemyId::MergeHell && phase >= 2 {
             self.emit(super::SimEvent::Explosion {
@@ -426,7 +426,7 @@ impl Sim {
                 2 => MoveKind::MergeConflict,
                 _ => MoveKind::SkyFall(SkyKind::AuditStamp),
             };
-            self.cast_move(extra, ex, ey, dmg);
+            self.cast_move(extra, ex, ey, dmg, phase);
         }
     }
 
@@ -525,8 +525,8 @@ impl Sim {
         });
     }
 
-    /// Resolve a spell card's main move into circular telegraphed hazards.
-    fn cast_move(&mut self, mv: MoveKind, ex: Fixed, ey: Fixed, dmg: Fixed) {
+    /// Resolve a spell card's signature move into telegraphed hazards or signature projectiles.
+    fn cast_move(&mut self, mv: MoveKind, ex: Fixed, ey: Fixed, dmg: Fixed, phase: u8) {
         let (px, py) = (self.player.x, self.player.y);
         let f = Fixed::from_int;
         match mv {
@@ -776,6 +776,97 @@ impl Sim {
                         HazardKind::Slam,
                         Some(k),
                         false,
+                    );
+                }
+            }
+            MoveKind::PieSector => {
+                // Trigger an immediate interactive Pie Chart sector charge (if idle)
+                // plus 3 crisp divider-spoke shots — zero generic ring/box clutter!
+                if self.boss_arena.pie.active && self.boss_arena.pie.active_wedge == 0 {
+                    self.trigger_pie_sector_charge(phase);
+                }
+                for spoke in self.pie_divider_angles() {
+                    self.spawn_enemy_shot(
+                        ex,
+                        ey,
+                        spoke,
+                        f(300),
+                        dmg * Fixed::HALF,
+                        ProjStyle::Star,
+                    );
+                }
+            }
+            MoveKind::ClockHand => {
+                // Fast ticking Minute-Hand pulse ray stepping outward from TheDeadline
+                // (tight clockwork ray instead of generic MultiRing / horizontal SweepLine).
+                let aim = Fixed::atan2(py - ey, px - ex);
+                for j in 0..5i32 {
+                    let r = f(64 + j * 64);
+                    let delay = Fixed::from_ratio(9, 20) + f(j) * 8 / 100;
+                    self.push_hazard(
+                        ex + Fixed::cos_rad(aim) * r,
+                        ey + Fixed::sin_rad(aim) * r,
+                        f(32),
+                        delay,
+                        dmg * 2 / 5,
+                        HazardKind::Slam,
+                        Some(SkyKind::Calendar),
+                        false,
+                    );
+                }
+                if phase >= 2 {
+                    // P3 All-Nighter: second converging quarter-hour hand angled +60°!
+                    let second = aim + Fixed::PI / 3;
+                    for j in 0..4i32 {
+                        let r = f(72 + j * 68);
+                        let delay = Fixed::from_ratio(11, 20) + f(j) * 8 / 100;
+                        self.push_hazard(
+                            ex + Fixed::cos_rad(second) * r,
+                            ey + Fixed::sin_rad(second) * r,
+                            f(30),
+                            delay,
+                            dmg * 2 / 5,
+                            HazardKind::Slam,
+                            Some(SkyKind::Calendar),
+                            false,
+                        );
+                    }
+                }
+            }
+            MoveKind::BoomerangCleaver => {
+                // Pure physical melee juggernaut: giant returning boomerang cleaver(s)
+                // arcing out and whipping back toward Butcher (zero magic rings!).
+                let aim = Fixed::atan2(py - ey, px - ex);
+                if phase >= 1 {
+                    for side in [-1i32, 1i32] {
+                        self.spawn_enemy_boomerang_cleaver(
+                            ex,
+                            ey,
+                            aim + Fixed::from_ratio(side * 24, 100),
+                            f(390),
+                            dmg * 3 / 4,
+                            side,
+                        );
+                    }
+                } else {
+                    let sign = if (self.time.to_int() & 1) == 0 { 1 } else { -1 };
+                    self.spawn_enemy_boomerang_cleaver(ex, ey, aim, f(380), dmg * 3 / 4, sign);
+                }
+            }
+            MoveKind::CourtBank => {
+                // Cross-court 2-bounce wall-ricochet basketball array (zero SkyFall/BoxTrap!).
+                let aim = Fixed::atan2(py - ey, px - ex);
+                let count = if phase >= 2 { 4i32 } else { 3i32 };
+                for k in 0..count {
+                    let off = Fixed::from_ratio((k * 2 - (count - 1)) * 22, 100);
+                    self.spawn_enemy_bouncy_shot(
+                        ex,
+                        ey,
+                        aim + off,
+                        f(320),
+                        dmg * 3 / 5,
+                        ProjStyle::Basketball,
+                        2,
                     );
                 }
             }

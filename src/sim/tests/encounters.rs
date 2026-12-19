@@ -20,7 +20,7 @@ fn incoming_and_head_share_a_resumable_five_second_gate_in_either_order() {
     for first in [0, 1] {
         let mut s = split();
         let second = 1 - first;
-        s.apply_direct_damage(first, Fixed::from_int(100_000), false, None);
+        s.apply_direct_damage(first, Fixed::from_int(300_000), false, None);
         s.sync_branches(FIXED_DT);
         assert_eq!(s.enemies[first].phase, 1);
         assert_eq!(s.enemies[first].branch_percent(), 0);
@@ -38,7 +38,7 @@ fn incoming_and_head_share_a_resumable_five_second_gate_in_either_order() {
         assert!(s.save_checkpoint(&mut save));
         let mut s = Sim::load_checkpoint(&save).unwrap();
         s.sync_branches(Fixed::from_int(4));
-        s.apply_direct_damage(second, Fixed::from_int(100_000), false, None);
+        s.apply_direct_damage(second, Fixed::from_int(300_000), false, None);
         s.sync_branches(Fixed::ONE);
         s.reap_enemies();
         assert_eq!(s.enemies.len(), 1);
@@ -53,7 +53,7 @@ fn incoming_and_head_share_a_resumable_five_second_gate_in_either_order() {
             !s.drain_events()
                 .any(|e| matches!(e, SimEvent::EnemyKilled { .. }))
         );
-        s.apply_direct_damage(0, Fixed::from_int(100_000), false, None);
+        s.apply_direct_damage(0, Fixed::from_int(300_000), false, None);
         s.reap_enemies();
         assert_eq!(s.kills, 1);
         assert!(s.enemies.is_empty());
@@ -77,7 +77,7 @@ fn rebase_only_restores_the_waiting_side_and_burn_cannot_skip_sync() {
     assert_eq!(s.enemies[0].hp, initial);
     assert_eq!(s.boss_arena.merge_rebase_timer, Fixed::ZERO);
     for i in 0..2 {
-        s.apply_direct_damage(i, Fixed::from_int(100_000), false, None);
+        s.apply_direct_damage(i, Fixed::from_int(300_000), false, None);
     }
     s.sync_branches(FIXED_DT);
     s.reap_enemies();
@@ -1149,13 +1149,25 @@ fn meme_bosses_counterplay_nodes_and_rebounding_shots_work() {
             .position(|p| !p.from_player && p.bounce_left > 0);
     }
     let bi = bouncy_idx.expect("KunIdol must fire wall-bouncing basketballs");
+    assert_eq!(
+        kun.projectiles[bi].bounce_left, 2,
+        "KunIdol court basketballs must carry 2 wall ricochets"
+    );
     kun.projectiles[bi].x = f(10);
     kun.projectiles[bi].vx = f(-300);
     kun.projectiles[bi].vy = Fixed::ZERO;
     kun.step(FIXED_DT, idle);
     assert!(
-        kun.projectiles[bi].vx > Fixed::ZERO && kun.projectiles[bi].bounce_left == 0,
-        "KunIdol basketball must rebound off arena boundary and consume 1 bounce"
+        kun.projectiles[bi].vx > Fixed::ZERO && kun.projectiles[bi].bounce_left == 1,
+        "KunIdol basketball must rebound off first arena boundary (2 -> 1)"
+    );
+    kun.projectiles[bi].x = ARENA_W - f(10);
+    kun.projectiles[bi].vx = f(300);
+    kun.projectiles[bi].vy = Fixed::ZERO;
+    kun.step(FIXED_DT, idle);
+    assert!(
+        kun.projectiles[bi].vx < Fixed::ZERO && kun.projectiles[bi].bounce_left == 0,
+        "KunIdol basketball must rebound off second arena boundary (1 -> 0)"
     );
 
     // 2. MilkFrogKing P2 spawns 3 Golden FrogTotems; smashing all 3 triggers instant BSOD Stagger!
@@ -1497,15 +1509,453 @@ fn boss_audit_closures_cover_basketballs_rack_rollback_highest_tier_lock_and_all
         u4.enemies[0].dash_y
     );
 
-    // 7. PieChartOverlord P2 gimmick activates a real sweeping crimson BossLaser!
+    // 7. PieChartOverlord runs its dedicated 3-sector Pie Chart (ZERO generic BossLaser!).
     let mut pie = Sim::new(cfg(WeaponId::Missile));
     pie.world_props.clear();
     pie.spawn_enemy(EnemyId::PieChartOverlord, f(700), f(500), false);
     pie.enemies[0].phase = 1;
+    pie.on_boss_phase_enter(0, 1);
     pie.boss_arena.gimmick_timer = Fixed::ZERO;
     pie.step(FIXED_DT, idle);
     assert!(
-        pie.boss_arena.laser.active,
-        "PieChartOverlord P2 must fire its sweeping crimson Laser Pointer beam"
+        !pie.boss_arena.laser.active,
+        "PieChartOverlord must no longer share the generic BossLaser"
     );
+    assert!(
+        pie.boss_arena.pie.active && pie.boss_arena.pie.safe_span_deg == f(70),
+        "PieChartOverlord P2 must squeeze BossPieState safe_span_deg to 70°"
+    );
+}
+
+#[test]
+fn boss_overhaul_asymmetric_phases_anti_skip_and_special_boss_scaling() {
+    use crate::data::TransformTag;
+    let f = Fixed::from_int;
+
+    // 1. All 16 bosses have exact asymmetric P2/P3 HP thresholds per Spec Section 5.2.
+    let expected_std = [
+        (EnemyId::TheDeadline, 72u8, 30u8),
+        (EnemyId::Butcher, 78, 28),
+        (EnemyId::KunIdol, 70, 25),
+        (EnemyId::ScopeCreep, 75, 32),
+        (EnemyId::MilkFrogKing, 74, 28),
+        (EnemyId::Brood, 68, 24),
+        (EnemyId::TheBurnout, 74, 30),
+        (EnemyId::PieChartOverlord, 74, 28),
+        (EnemyId::MergeHell, 80, 20),
+        (EnemyId::Golem, 70, 26),
+        (EnemyId::ProdOutage, 78, 35),
+        (EnemyId::Tyrant, 72, 34),
+    ];
+    for (kind, p2, p3) in expected_std {
+        assert_eq!(encounter_card(BossRole::Standard, kind, 0).unwrap().hp_pct, 100);
+        assert_eq!(
+            encounter_card(BossRole::Standard, kind, 1).unwrap().hp_pct,
+            p2,
+            "{kind:?} P2 threshold"
+        );
+        assert_eq!(
+            encounter_card(BossRole::Standard, kind, 2).unwrap().hp_pct,
+            p3,
+            "{kind:?} P3 threshold"
+        );
+    }
+    for (role, kind, p2, p3) in [
+        (BossRole::DebtCollector, EnemyId::Tyrant, 65u8, 25u8),
+        (BossRole::NasdaqBehemoth, EnemyId::Tyrant, 68, 30),
+        (BossRole::LegacyMonolith, EnemyId::Golem, 70, 32),
+        (BossRole::Undefined404, EnemyId::ProdOutage, 72, 36),
+    ] {
+        assert_eq!(encounter_card(role, kind, 1).unwrap().hp_pct, p2, "{role:?} P2");
+        assert_eq!(encounter_card(role, kind, 2).unwrap().hp_pct, p3, "{role:?} P3");
+    }
+
+    // 2. Phase Gate single-hit anti-skip clamps P1->P2 at exact asymmetric threshold with 0.35s guard,
+    //    then P2->P3 at exact P3 threshold, never skipping P2 even on massive burst!
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.spawn_enemy(EnemyId::PieChartOverlord, f(700), f(500), false);
+    let max_hp = s.enemies[0].max_hp;
+    let p2_gate = boss_phase_threshold_hp(BossRole::Standard, EnemyId::PieChartOverlord, max_hp, 1)
+        .unwrap();
+    let p3_gate = boss_phase_threshold_hp(BossRole::Standard, EnemyId::PieChartOverlord, max_hp, 2)
+        .unwrap();
+    s.counter_damage(0, max_hp * 2);
+    assert_eq!(s.enemies[0].hp, p2_gate, "burst must clamp at 74% P2 gate");
+    assert_eq!(s.enemies[0].phase, 1);
+    assert_eq!(s.enemies[0].phase_invuln, Fixed::from_ratio(7, 20));
+    // During the brief 0.35s guard, follow-up burst cannot skip P2.
+    s.counter_damage(0, max_hp * 2);
+    assert_eq!(s.enemies[0].hp, p2_gate);
+    assert_eq!(s.enemies[0].phase, 1);
+    // After 0.35s elapses, burst advances cleanly to P3 gate (28%), never skipping to death.
+    s.update_boss_arena(Fixed::from_ratio(2, 5));
+    assert_eq!(s.enemies[0].phase_invuln, Fixed::ZERO);
+    s.counter_damage(0, max_hp * 2);
+    assert_eq!(s.enemies[0].hp, p3_gate, "burst must clamp at 28% P3 gate");
+    assert_eq!(s.enemies[0].phase, 2);
+
+    // 3. Special endgame bosses (5F Nasdaq, B2 Monolith, 6F 404) strictly exceed 4F Tyrant HP
+    //    in Tower mode AND maintain distinct role armors even when Undefined404 morphs!
+    let mut t = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    t.enter_tower_floor(4, 0);
+    t.enemies.clear();
+    t.spawn_enemy(EnemyId::Tyrant, f(700), f(500), false);
+    let tyrant_4f_hp = t.enemies[0].max_hp;
+    assert_eq!(t.enemies[0].base_armor(), f(15));
+
+    t.enter_tower_floor(5, 0);
+    t.enemies.clear();
+    t.spawn_nasdaq_behemoth(f(700), f(500));
+    let nasdaq_hp = t.enemies[0].max_hp;
+    assert_eq!(t.enemies[0].base_armor(), f(15));
+
+    t.enter_tower_floor(7, 0);
+    t.enemies.clear();
+    t.spawn_legacy_monolith(f(700), f(500));
+    let mono_hp = t.enemies[0].max_hp;
+    assert_eq!(t.enemies[0].base_armor(), f(18));
+
+    t.enter_tower_floor(6, 0);
+    t.enemies.clear();
+    t.spawn_undefined_404(f(700), f(500));
+    let void_hp = t.enemies[0].max_hp;
+    assert_eq!(t.enemies[0].base_armor(), f(14));
+    t.enemies[0].kind = EnemyId::Butcher; // Simulated shapeshift
+    assert_eq!(
+        t.enemies[0].base_armor(),
+        f(14),
+        "Undefined404 must retain armor 14 after shapeshifting"
+    );
+    assert!(
+        nasdaq_hp > tyrant_4f_hp && mono_hp > nasdaq_hp && void_hp > mono_hp,
+        "Tower endgame HP hierarchy must climb strictly: 4F Tyrant ({tyrant_4f_hp}) < 5F Nasdaq ({nasdaq_hp}) < B2 Monolith ({mono_hp}) < 6F 404 ({void_hp})"
+    );
+
+    // 4. boss_gear_factor() stays ~1.05..1.10 at 4 tiers and climbs to 2.45..2.65 at full T4 endgame.
+    let mut g = Sim::new(cfg(WeaponId::Missile));
+    g.weapons[0].tier = 4; // 4 tiers total, 0 items, 0 sets
+    let early_f = g.boss_gear_factor();
+    assert!(
+        early_f >= Fixed::from_ratio(105, 100) && early_f <= Fixed::from_ratio(112, 100),
+        "4-tier early gear factor should be ~1.05..1.10, got {early_f}"
+    );
+    for slot in 1..MAX_WEAPONS {
+        g.weapons.push(WeaponInst {
+            def: WeaponId::Missile,
+            tier: 4,
+            ring_slot: slot as u8,
+            cooldown: Fixed::ZERO,
+            cooldown_total: Fixed::ONE,
+            aim: Fixed::ZERO,
+            swing: Fixed::ZERO,
+            swing_dir: Fixed::ONE,
+            idle_angle: Fixed::ZERO,
+        });
+    }
+    for _ in 0..24 {
+        g.items.push(ItemInst {
+            def: ItemId::LifeStone,
+            tier: 3,
+        });
+    }
+    g.transformations = TransformTag::VoidKernel.bit() | TransformTag::CapitalDebt.bit();
+    let endgame_f = g.boss_gear_factor();
+    assert!(
+        endgame_f >= Fixed::from_ratio(245, 100) && endgame_f <= Fixed::from_ratio(265, 100),
+        "full T4 ring + 24 items + 2 sets should land in 2.45..2.65, got {endgame_f}"
+    );
+}
+
+#[test]
+fn approval_zone_dome_physically_clips_boss_laser_and_pulses_block_flash() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
+    s.player.shield = Fixed::ZERO;
+    s.player.invuln = Fixed::ZERO;
+    s.stats.values[crate::data::Stat::Dodge as usize] = 0;
+
+    let uid = s.spawn_enemy(EnemyId::TheDeadline, f(400), f(500), false);
+    s.boss_arena.laser_uid = Some(uid);
+    s.boss_arena.laser = BossLaser {
+        active: true,
+        origin_x: f(400),
+        origin_y: f(500),
+        angle: Fixed::ZERO,
+        angular_vel: Fixed::ZERO,
+        charge_timer: Fixed::ZERO,
+        active_timer: f(4),
+        length: f(900),
+        width: f(20),
+        tick_cd: Fixed::ZERO,
+        oscillate: false,
+        half_time: Fixed::ZERO,
+    };
+    // Place emerald ApprovalZone dome at (650, 500) radius 74 -> front rim at x = 576 (dist = 176)!
+    s.boss_arena.nodes[0] = BossNode {
+        active: true,
+        kind: BossNodeKind::ApprovalZone,
+        x: f(650),
+        y: f(500),
+        radius: f(74),
+        hp: Fixed::ONE,
+        max_hp: Fixed::ONE,
+        timer: f(5),
+        aux: Fixed::ZERO,
+    };
+    let (clip_len, hit_dome) = s.laser_clip_distance();
+    assert!(hit_dome, "laser hitting ApprovalZone dome must flag hit_dome");
+    assert!(
+        (clip_len - f(176)).abs() <= f(2),
+        "laser must clip right at front rim of dome (176u), got {clip_len}"
+    );
+    let (_, impact) = s.laser_clip();
+    let (ix, iy) = impact.expect("laser_clip must return dome impact coordinates");
+    assert!((ix - f(576)).abs() <= f(2) && (iy - f(500)).abs() <= f(2));
+
+    // Player standing BEHIND the dome at x = 820 takes ZERO damage and pulses approval_block_flash!
+    s.player.x = f(820);
+    s.player.y = f(500);
+    let hp0 = s.player.hp;
+    s.update_boss_arena(FIXED_DT);
+    assert_eq!(s.player.hp, hp0, "dome must physically shield player standing behind it");
+    assert!(
+        s.boss_arena.approval_block_flash > Fixed::ZERO,
+        "deflecting beam must pulse approval_block_flash"
+    );
+
+    // Player standing INSIDE the dome also stays unharmed and pulses approval_block_flash!
+    s.boss_arena.approval_block_flash = Fixed::ZERO;
+    s.player.x = f(650);
+    s.player.y = f(500);
+    s.update_boss_arena(FIXED_DT);
+    assert_eq!(s.player.hp, hp0, "standing inside dome must remain immune");
+    assert!(s.boss_arena.approval_block_flash > Fixed::ZERO);
+
+    // Removing the dome restores full beam length and hits the exposed player.
+    s.boss_arena.nodes[0].active = false;
+    s.player.x = f(820);
+    let (open_len, open_dome) = s.laser_clip_distance();
+    assert!(!open_dome && open_len > f(800));
+    s.update_boss_arena(FIXED_DT);
+    assert!(s.player.hp < hp0, "unshielded player in beam must take damage");
+}
+
+#[test]
+fn pie_chart_overlord_three_sectors_gold_buff_greed_trap_and_slice_widening() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
+    s.player.shield = Fixed::ZERO;
+    s.player.invuln = Fixed::ZERO;
+    s.stats.values[crate::data::Stat::Dodge as usize] = 0;
+
+    s.spawn_enemy(EnemyId::PieChartOverlord, f(800), f(500), false);
+    s.boss_arena.pie_angle = Fixed::ZERO;
+    assert!(s.boss_arena.pie.active);
+    assert_eq!(s.boss_arena.pie.safe_span_deg, f(120));
+    assert_eq!(s.boss_arena.pie.gold_span_deg, f(120));
+    assert_eq!(s.boss_arena.pie.danger_span_deg(), f(120));
+
+    // Verify polar sector classification: 0=Cyan [0..120), 1=Gold [120..240), 2=Magenta [240..360).
+    let at_deg = |deg: i32, dist_u: i32| {
+        let a = deg_to_rad(f(deg));
+        (f(800) + Fixed::cos_rad(a) * f(dist_u), f(500) + Fixed::sin_rad(a) * f(dist_u))
+    };
+    let (cx, cy) = at_deg(45, 180);
+    let (gx, gy) = at_deg(180, 180);
+    let (mx, my) = at_deg(300, 180);
+    assert_eq!(s.pie_sector_at(f(800), f(500), cx, cy), Some(0));
+    assert_eq!(s.pie_sector_at(f(800), f(500), gx, gy), Some(1));
+    assert_eq!(s.pie_sector_at(f(800), f(500), mx, my), Some(2));
+    assert_eq!(s.pie_sector_at(f(800), f(500), f(805), f(500)), None); // dead center < 22u
+    assert_eq!(s.pie_sector_at(f(800), f(500), f(1300), f(500)), None); // outside radius
+
+    // 1. Gold sector grants +25% weapon damage, gilds shots (GILDED_SHOT), and drips coins every 0.70s!
+    let base_hit = s.compute_hit_for_slot(f(100), WeaponKind::Ranged, Fixed::ONE, 0).0;
+    s.player.x = gx;
+    s.player.y = gy;
+    s.boss_arena.pie.cycle_cd = f(10); // pause blast cycle during buff check
+    let coins_before = s.pickups.len();
+    for _ in 0..48 {
+        s.boss_arena.pie_angle = Fixed::ZERO;
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert!(s.boss_arena.pie.gold_buff_active);
+    let gold_hit = s.compute_hit_for_slot(f(100), WeaponKind::Ranged, Fixed::ONE, 0).0;
+    assert_eq!(gold_hit, base_hit * Fixed::from_ratio(5, 4));
+    assert!(
+        s.pickups.len() > coins_before,
+        "standing in Gold sector must drip Material coins every 0.70s"
+    );
+    s.weapons[0].cooldown = Fixed::ZERO;
+    s.update_weapons(FIXED_DT, AimInput::Free);
+    assert!(
+        s.projectiles
+            .iter()
+            .any(|p| p.from_player && p.ast.contains(AstFlags::GILDED_SHOT)),
+        "projectiles fired inside Gold sector must carry AstFlags::GILDED_SHOT"
+    );
+
+    // 2. Magenta sector detonation damages player inside Magenta and spares player in Cyan!
+    s.boss_arena.pie_angle = Fixed::ZERO;
+    s.boss_arena.pie.active_wedge = 1; // Magenta charging
+    s.boss_arena.pie.charge_timer = FIXED_DT;
+    s.boss_arena.pie.charge_total = Fixed::from_ratio(6, 5);
+    s.player.x = cx;
+    s.player.y = cy;
+    let hp_cyan = s.player.hp;
+    s.update_boss_arena(FIXED_DT * 2);
+    assert_eq!(s.player.hp, hp_cyan, "Cyan Safe sector must take zero damage on Magenta blast");
+    assert!(s.boss_arena.pie.detonate_flash > Fixed::ZERO && s.boss_arena.pie.detonate_wedge == 1);
+
+    s.boss_arena.pie_angle = Fixed::ZERO;
+    s.boss_arena.pie.active_wedge = 1;
+    s.boss_arena.pie.charge_timer = FIXED_DT;
+    s.player.x = mx;
+    s.player.y = my;
+    s.player.invuln = Fixed::ZERO;
+    let hp_mag = s.player.hp;
+    s.update_boss_arena(FIXED_DT * 2);
+    assert!(s.player.hp < hp_mag, "standing inside Magenta sector during blast must deal damage");
+
+    // 3. Cycle alternates: after 2 Magenta charges, next charge targets Gold Greed-Trap (wedge 2)!
+    s.boss_arena.pie.active_wedge = 0;
+    s.boss_arena.pie.cycle_count = 2;
+    s.trigger_pie_sector_charge(1);
+    assert_eq!(s.boss_arena.pie.active_wedge, 2, "every 3rd cycle must target Gold Greed-Trap");
+    s.boss_arena.pie_angle = Fixed::ZERO;
+    s.boss_arena.pie.charge_timer = FIXED_DT;
+    s.player.x = gx;
+    s.player.y = gy;
+    s.player.invuln = Fixed::ZERO;
+    let hp_gold = s.player.hp;
+    s.update_boss_arena(FIXED_DT * 2);
+    assert!(s.player.hp < hp_gold, "Gold Greed-Trap detonation must punish greedy player in Gold");
+
+    // 4. P2 squeeze narrows safe_span_deg to 70°, and shooting a PieSlice widens it +25° (up to 120°)!
+    s.enemies[0].phase = 1;
+    s.on_boss_phase_enter(0, 1);
+    assert_eq!(s.boss_arena.pie.safe_span_deg, f(70));
+    let slice = s
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::PieSlice)
+        .copied()
+        .expect("PieChartOverlord P2 spawns PieSlices");
+    assert!(s.hit_boss_node(slice.x, slice.y, f(32), f(200)));
+    assert_eq!(
+        s.boss_arena.pie.safe_span_deg,
+        f(95),
+        "shooting a PieSlice must widen safe_span_deg by +25° (70 -> 95)"
+    );
+    assert!(s.boss_arena.pie.slice_rebound_flash > Fixed::ZERO);
+}
+
+#[test]
+fn butcher_boomerang_cleaver_deadline_alarm_jam_and_kun_spotlight_rebound() {
+    let f = Fixed::from_int;
+
+    // 1. Butcher P1/P2 casts pure BoomerangCleaver (zero magic BossRing hazards!) and cleaver returns!
+    let mut b = Sim::new(cfg(WeaponId::Missile));
+    b.world_props.clear();
+    b.weapons.clear();
+    b.spawn_enemy(EnemyId::Butcher, f(500), f(500), false);
+    b.enemies[0].state = AiState::Chase;
+    b.player.x = f(900);
+    b.player.y = f(500);
+    b.player.invuln = f(10);
+    b.hazards.clear();
+    b.spell_cd[0] = Fixed::ZERO;
+    b.boss_spell(0);
+    assert!(
+        b.hazards.is_empty(),
+        "Butcher P1 must cast zero magic floor circles"
+    );
+    let ci = b
+        .projectiles
+        .iter()
+        .position(|p| !p.from_player && p.style == ProjStyle::Cleaver)
+        .expect("Butcher must throw a Returning Boomerang Cleaver");
+    assert!(b.projectiles[ci].vx > Fixed::ZERO && b.projectiles[ci].orbit_timer > Fixed::ZERO);
+    // Advance past outbound apex (0.95s -> ~65 ticks) and verify cleaver reverses back toward Butcher!
+    for _ in 0..75 {
+        b.update_projectiles(FIXED_DT, AimInput::Free);
+    }
+    let returning = b
+        .projectiles
+        .iter()
+        .find(|p| !p.from_player && p.style == ProjStyle::Cleaver)
+        .expect("cleaver should still be flying back toward Butcher");
+    assert!(
+        returning.vx < Fixed::ZERO,
+        "boomerang cleaver must curve & return back toward Butcher, got vx={}",
+        returning.vx
+    );
+
+    // 2. TheDeadline AlarmNode destruction jams/cancels active laser + chunks HP!
+    let mut d = boss_room(EnemyId::TheDeadline);
+    d.boss_arena.gimmick_timer = Fixed::ZERO;
+    d.update_boss_arena(FIXED_DT);
+    assert!(d.boss_arena.laser.active);
+    let alarm = d
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::AlarmNode)
+        .copied()
+        .expect("TheDeadline P2 spawns AlarmNodes");
+    let hp_before = d.enemies[0].hp;
+    assert!(d.hit_boss_node(alarm.x, alarm.y, f(30), f(200)));
+    assert!(
+        !d.boss_arena.laser.active,
+        "smashing an AlarmNode must jam & cancel TheDeadline's active laser"
+    );
+    assert!(d.enemies[0].hp < hp_before, "AlarmNode smash must chunk HP");
+
+    // 3. KunIdol Stage Spotlight moves smoothly, boosts tempo inside beam, unlocks twin in P3,
+    //    and shattering GoldenBall sets kun_rebound_flash + kun_rebound_origin!
+    let mut k = boss_room(EnemyId::KunIdol);
+    let (sx0, sy0) = (k.boss_arena.spotlight.x, k.boss_arena.spotlight.y);
+    k.update_boss_arena(Fixed::from_ratio(1, 2));
+    assert!(k.boss_arena.spotlight.active);
+    assert_ne!(
+        (k.boss_arena.spotlight.x, k.boss_arena.spotlight.y),
+        (sx0, sy0),
+        "KunIdol Stage Spotlight must move along its figure-8 orbit"
+    );
+    // Tempo boost check inside vs outside spotlight:
+    k.player.x = k.boss_arena.spotlight.x;
+    k.player.y = k.boss_arena.spotlight.y;
+    assert!(k.in_stage_spotlight(k.player.x, k.player.y));
+    let mut k_out = k.clone();
+    k_out.player.x = f(40);
+    k_out.player.y = f(40);
+    assert!(!k_out.in_stage_spotlight(k_out.player.x, k_out.player.y));
+    let right = MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO,
+    };
+    k.step(FIXED_DT, right);
+    k_out.step(FIXED_DT, right);
+    assert!(
+        k.player.vx > k_out.player.vx,
+        "standing inside KunIdol Stage Spotlight must boost player tempo"
+    );
+    // P3 unlocks twin counter-orbit spotlight:
+    k.enemies[0].phase = 2;
+    k.update_boss_arena(FIXED_DT);
+    assert!(k.boss_arena.spotlight.twin_active);
+    // Shattering GoldenBall records rebound flash + exact origin!
+    let gball = k
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::GoldenBall)
+        .copied()
+        .expect("KunIdol P2 GoldenBall");
+    assert!(k.hit_boss_node(gball.x, gball.y, f(30), f(200)));
+    assert!(k.boss_arena.kun_rebound_flash > Fixed::ZERO);
+    assert_eq!(k.boss_arena.kun_rebound_origin, (gball.x, gball.y));
 }

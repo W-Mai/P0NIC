@@ -665,6 +665,16 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
         };
         stagger_dx = Fixed::from_int(jit);
     }
+    let tower_spawning = game.sim.tower.active
+        && !is_boss
+        && !e.prop_ambush
+        && e.state == crate::sim::AiState::Spawning;
+    if tower_spawning {
+        let p = (e.state_time / crate::sim::enemies::TOWER_SPAWN_TELEGRAPH)
+            .clamp(Fixed::ZERO, Fixed::ONE);
+        scale = scale * (Fixed::from_ratio(42, 100) + Fixed::from_ratio(58, 100) * p);
+        bob += (Fixed::ONE - p) * Fixed::from_int(10);
+    }
     if is_boss && e.state == crate::sim::AiState::Windup {
         // Coil crouch before bull-rush charge or frog leap!
         bob -= Fixed::from_int(if e.kind == crate::data::EnemyId::MilkFrogKing {
@@ -694,6 +704,7 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
             || (e.stagger_timer > Fixed::ZERO && ((game.clock_ms / 95) & 3) == 0));
     let flashing = pulse.is_some_and(|p| p.bright())
         || telegraph_flash
+        || (tower_spawning && ((game.clock_ms / 75) & 1) == 0)
         || (role == crate::sim::BossRole::Undefined404 && e.hit_flash > Fixed::from_ratio(21, 100));
     // Undefined404 real 3D model morphing: opens as the 404 hypercube, flashes
     // back to the hypercube briefly during each morph glitch, and otherwise
@@ -980,6 +991,9 @@ struct HeroFrame {
     /// The morph pop, for the sparkles.
     pop: Fixed,
     flash: Fixed,
+    /// Invulnerability blink pulse synced across hero body & worn accessories.
+    invuln_flash: Fixed,
+    blink_hidden: bool,
     /// Active `Cine::Transform` elapsed milliseconds & target set (drives additive piece-by-piece assembly).
     transform_ms: Option<u32>,
     transform_tag: Option<crate::data::TransformTag>,
@@ -992,6 +1006,8 @@ impl HeroFrame {
         let player = &game.sim.player;
         let mut pop = pop(game.clock_ms, game.sim.items.len() as u32);
         let mut flash = fixed(player.hurt_flash);
+        let mut invuln_flash = Fixed::ZERO;
+        let mut blink_hidden = false;
         let mut facing = player.facing;
         let (transform_tag, transform_ms) = match game.cine {
             crate::model::Cine::Transform { tag } => (Some(tag), Some(game.cine_ms)),
@@ -1086,6 +1102,31 @@ impl HeroFrame {
                 .max(Fixed::from_ratio(82, 100));
             }
         }
+        if player.invuln > Fixed::ZERO && transform_ms.is_none() && !game.aftermath.falling() {
+            if player.hurt_flash > Fixed::from_ratio(18, 100) {
+                // Crisp full impact flash right on taking a hit.
+                invuln_flash = Fixed::from_ratio(85, 100);
+                flash = Fixed::ONE;
+            } else if player.invuln <= Fixed::from_ratio(25, 100) {
+                // Final 0.25s: accelerate blink cadence to telegraph i-frames ending.
+                let slot = game.clock_ms % 96;
+                if slot < 38 {
+                    blink_hidden = true;
+                } else {
+                    invuln_flash = Fixed::from_ratio(86, 100);
+                    flash = flash.max(invuln_flash);
+                }
+            } else {
+                // Main i-frame window: clear retro blink (hidden -> white flash -> normal).
+                let slot = game.clock_ms % 140;
+                if slot < 44 {
+                    blink_hidden = true;
+                } else if slot < 100 {
+                    invuln_flash = Fixed::from_ratio(72, 100);
+                    flash = flash.max(invuln_flash);
+                }
+            }
+        }
         Self {
             x: fixed(player.x),
             z: fixed(player.y),
@@ -1096,6 +1137,8 @@ impl HeroFrame {
             spin: Fixed::from_int((game.clock_ms / 6) as i32 % 360),
             pop,
             flash: flash.clamp(Fixed::ZERO, Fixed::ONE),
+            invuln_flash,
+            blink_hidden,
             transform_ms,
             transform_tag,
         }
@@ -1138,6 +1181,7 @@ fn body_stack(frame: &HeroFrame) -> Actor {
         },
     )
     .with_flash(frame.flash)
+    .with_hidden(frame.blink_hidden)
 }
 
 fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
@@ -1360,8 +1404,13 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
             Fixed::ONE + left * Fixed::from_ratio(40, 100),
         )
     };
+    let sync_blink = slot != PART_SHADOW && slot < PART_ORBIT;
+    if sync_blink {
+        part_flash = part_flash.max(frame.invuln_flash);
+    }
     Actor::new(variant(model, model_slot, scale, None), pose)
         .with_flash(part_flash.clamp(Fixed::ZERO, Fixed::ONE))
+        .with_hidden(sync_blink && frame.blink_hidden)
 }
 
 /// Off-screen placeholder for a part slot whose item was just sold or replaced
@@ -2127,6 +2176,8 @@ fn portrait_frame(game: &Game) -> HeroFrame {
         spin: Fixed::from_int((clock / 6) as i32 % 360),
         pop: Fixed::ZERO,
         flash: Fixed::ZERO,
+        invuln_flash: Fixed::ZERO,
+        blink_hidden: false,
         transform_ms: None,
         transform_tag: None,
     }

@@ -124,6 +124,491 @@ pub(super) fn paint_zone_pad(
     });
 }
 
+/// World-locked translucent emerald shield sanctuary pad beneath an `ApprovalZone` dome:
+/// hexagonal emerald energy lattice, crisp segmented mint-emerald emitter rim, and soft
+/// inner sanctuary glow (zero text; visually opposite to toxic dark-purple hazards).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_approval_dome_pad(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    cx_f: Fixed,
+    cz_f: Fixed,
+    radius_f: Fixed,
+    clock_ms: u64,
+) {
+    let cx = f64::from(cx_f.to_f32());
+    let cz = f64::from(cz_f.to_f32());
+    let r_w = f64::from(radius_f.to_f32()).max(18.0);
+    let r_t = (r_w * TEX_PER_WORLD).max(10.0);
+    let inv_r_t = 1.0 / r_t;
+    let spin = (clock_ms as f64) * 0.0018;
+    let flash_t = (sim.boss_arena.approval_block_flash / Fixed::from_ratio(7, 20))
+        .clamp(Fixed::ZERO, Fixed::ONE)
+        .to_f32() as f64;
+    let hero_inside =
+        sim.player.alive && crate::sim::dist(sim.player.x, sim.player.y, cx_f, cz_f) <= radius_f;
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 8.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let dist = (sx * sx + sz * sz).sqrt();
+        let rn = dist * inv_r_t;
+        if rn > 1.14 {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        let ang = sz.atan2(sx);
+
+        if rn > 1.0 {
+            let d = (rn - 1.0) / 0.14;
+            return if (((1.0 - d) * 10.0) as i32) > bayer {
+                [10, 32, 22, 142]
+            } else {
+                [0, 0, 0, 0]
+            };
+        }
+
+        // Luminous 6-segment hexagonal-notched emerald-mint outer emitter ring.
+        if rn > 0.87 {
+            if rn > 0.96 || rn < 0.90 {
+                return [10, 34, 24, 242];
+            }
+            let seg = (((ang + spin * 0.45) * 6.0 / core::f64::consts::TAU).rem_euclid(1.0)) < 0.86;
+            if flash_t > 0.25 {
+                return [218, 255, 236, 250];
+            }
+            return if seg {
+                if hero_inside {
+                    [146, 255, 198, 248]
+                } else {
+                    [96, 248, 162, 244]
+                }
+            } else {
+                [26, 98, 66, 200]
+            };
+        }
+
+        // Crisp inner hexagonal perimeter band at `rn ≈ 0.78`.
+        let ha = (ang - spin * 0.25).rem_euclid(core::f64::consts::FRAC_PI_3)
+            - core::f64::consts::FRAC_PI_6;
+        let hex_r = 0.74 / ha.cos().max(0.84);
+        if (rn - hex_r).abs() < 0.032 {
+            return if flash_t > 0.2 || hero_inside {
+                [198, 255, 226, 228]
+            } else {
+                [112, 246, 174, 196]
+            };
+        }
+
+        // World-locked emerald hexagonal honeycomb energy lattice inside the dome base.
+        let hx = sx * 0.11;
+        let hz = sz * 0.127;
+        let gx = (hx - hz * 0.5).fract().abs();
+        let gy = hz.fract().abs();
+        let gz = (hx + hz * 0.5).fract().abs();
+        let hex_edge = gx < 0.08 || gx > 0.92 || gy < 0.08 || gy > 0.92 || gz < 0.08 || gz > 0.92;
+        if hex_edge && bayer < 11 {
+            let a = (92.0 + flash_t * 110.0 + if hero_inside { 32.0 } else { 0.0 }) as u8;
+            return [122, 252, 184, a];
+        }
+
+        // Soft emerald sanctuary radial underglow.
+        let boost = (if hero_inside { 2.4 } else { 0.0 }) + flash_t * 5.0;
+        let cut = (3.5 + (1.0 - rn) * 4.5 + boost) as i32;
+        if cut > bayer {
+            let a = (74.0 + flash_t * 88.0 + if hero_inside { 22.0 } else { 0.0 }).min(210.0) as u8;
+            [42, 206, 126, a]
+        } else {
+            [12, 46, 30, 34]
+        }
+    });
+}
+
+/// 3D translucent emerald energy shield dome rising above an `ApprovalZone`:
+/// 4 curved semi-dome meridian ribs (`y = 2..46u`), 2 translucent latitude energy bands,
+/// gentle rising emerald motes, a crisp geometric pixel-art shield crest floating at
+/// center (ZERO text!), and an expanding emerald block-ripple when absorbing Boss hits!
+pub(super) fn paint_approval_dome_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    node: &crate::sim::BossNode,
+    clock_ms: u64,
+) {
+    let r_w = node.radius.max(Fixed::from_int(28));
+    let dome_h = (r_w * Fixed::from_ratio(62, 100)).clamp(Fixed::from_int(38), Fixed::from_int(48));
+    let flash_t = (sim.boss_arena.approval_block_flash / Fixed::from_ratio(7, 20))
+        .clamp(Fixed::ZERO, Fixed::ONE);
+    let hero_inside = sim.player.alive
+        && crate::sim::dist(sim.player.x, sim.player.y, node.x, node.y) <= node.radius;
+    let spin_deg = ((clock_ms / 42) % 360) as i32;
+    let boost_a = (flash_t * Fixed::from_int(82)).to_int() + if hero_inside { 24 } else { 0 };
+
+    // 1. Two translucent horizontal latitude rings curving around the upper dome shell.
+    let lat_outer = Color::rgba(62, 236, 148, (88 + boost_a).clamp(60, 210) as u8);
+    let lat_core = Color::rgba(168, 255, 212, (148 + boost_a).clamp(110, 245) as u8);
+    for &(h_pct, r_pct, dir_sign) in &[(42i32, 90i32, 1i32), (76i32, 62i32, -1i32)] {
+        let wy = Fixed::from_int(2) + dome_h * Fixed::from_ratio(h_pct, 100);
+        let lr = r_w * Fixed::from_ratio(r_pct, 100);
+        let mut prev: Option<Point> = None;
+        let mut first: Option<Point> = None;
+        for seg in 0..=12i32 {
+            let deg = (seg * 30 + spin_deg * dir_sign).rem_euclid(360);
+            let a = Fixed::from_int(deg);
+            let wpt = [
+                fixed(node.x) + Fixed::cos_deg(a) * lr,
+                wy,
+                fixed(node.y) + Fixed::sin_deg(a) * lr,
+            ];
+            let cur = project(cam, view, wpt);
+            if seg == 0 {
+                first = cur;
+            }
+            if let (Some(p0), Some(p1)) = (prev, cur) {
+                p.line(p0, p1, lat_outer, Fixed::from_int(4));
+                p.line(p0, p1, lat_core, Fixed::from_int(2));
+            }
+            prev = cur;
+        }
+        if let (Some(p0), Some(p1)) = (prev, first) {
+            p.line(p0, p1, lat_outer, Fixed::from_int(4));
+            p.line(p0, p1, lat_core, Fixed::from_int(2));
+        }
+    }
+
+    // 2. Four 3D arched dome ribs rising vertically from rim (y=2) over zenith (y=dome_h).
+    let rib_glow = Color::rgba(52, 228, 142, (82 + boost_a).clamp(58, 205) as u8);
+    let rib_core = Color::rgba(156, 255, 206, (164 + boost_a).clamp(120, 248) as u8);
+    let rib_hot = Color::rgba(232, 255, 244, (128 + boost_a).clamp(90, 248) as u8);
+    for arch in 0..4i32 {
+        let az = Fixed::from_int((arch * 45 + spin_deg / 2) % 360);
+        let ca = Fixed::cos_deg(az);
+        let sa = Fixed::sin_deg(az);
+        let mut prev: Option<Point> = None;
+        for step in 0..=8i32 {
+            // `elev` sweeps 0° -> 180° across the semi-dome arch.
+            let elev = Fixed::from_int(step * 22 + if step == 8 { 4 } else { 0 });
+            let horiz = Fixed::cos_deg(elev) * r_w;
+            let wy = Fixed::from_int(2) + Fixed::sin_deg(elev) * dome_h;
+            let wpt = [fixed(node.x) + ca * horiz, wy, fixed(node.y) + sa * horiz];
+            let cur = project(cam, view, wpt);
+            if let (Some(p0), Some(p1)) = (prev, cur) {
+                p.line(p0, p1, rib_glow, Fixed::from_int(4));
+                p.line(p0, p1, rib_core, Fixed::from_int(2));
+                if (step == 3 || step == 4) && (hero_inside || flash_t > Fixed::ZERO) {
+                    p.line(p0, p1, rib_hot, Fixed::ONE);
+                }
+            }
+            prev = cur;
+        }
+    }
+
+    // 3. Soft emerald crown glint at the dome apex.
+    if let Some(apex) = project(cam, view, [fixed(node.x), dome_h + Fixed::from_int(2), fixed(node.y)])
+        && on_screen(view, apex)
+    {
+        let ax = apex.x.to_int() & !1;
+        let ay = apex.y.to_int() & !1;
+        let a_col = Color::rgba(218, 255, 236, (176 + boost_a / 2).clamp(140, 250) as u8);
+        p.fill(
+            Rect::new(
+                Fixed::from_int(ax - 4),
+                Fixed::from_int(ay),
+                Fixed::from_int(10),
+                Fixed::from_int(2),
+            ),
+            a_col,
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(
+                Fixed::from_int(ax),
+                Fixed::from_int(ay - 4),
+                Fixed::from_int(2),
+                Fixed::from_int(10),
+            ),
+            a_col,
+            Fixed::ZERO,
+        );
+    }
+
+    // 4. Six gentle rising emerald energy motes drifting up the dome surface.
+    let seed = ((node.x.to_int().wrapping_mul(19)) ^ (node.y.to_int().wrapping_mul(37))) as u64;
+    for k in 0..6u64 {
+        let phase = ((clock_ms / 22 + seed + k * 17) % 84) as i32;
+        let frac = Fixed::from_ratio(phase, 84);
+        let elev = Fixed::from_int(8 + phase * 76 / 84);
+        let az = Fixed::from_int((spin_deg + (k as i32) * 60 + phase * 2) % 360);
+        let horiz = Fixed::cos_deg(elev) * r_w * Fixed::from_ratio(94, 100);
+        let wy = Fixed::from_int(4) + Fixed::sin_deg(elev) * dome_h;
+        if let Some(mp) = project(
+            cam,
+            view,
+            [
+                fixed(node.x) + Fixed::cos_deg(az) * horiz,
+                wy,
+                fixed(node.y) + Fixed::sin_deg(az) * horiz,
+            ],
+        ) {
+            let fade = (Fixed::ONE - (frac - Fixed::HALF).abs() * 2).clamp(Fixed::ZERO, Fixed::ONE);
+            let a = (fade * Fixed::from_int(215)).to_int().clamp(40, 235) as u8;
+            let mx = mp.x.to_int() & !1;
+            let my = mp.y.to_int() & !1;
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(mx),
+                    Fixed::from_int(my),
+                    Fixed::from_int(2),
+                    Fixed::from_int(if (k & 1) == 0 { 4 } else { 2 }),
+                ),
+                Color::rgba(176, 255, 214, a),
+                Fixed::ZERO,
+            );
+        }
+    }
+
+    // 5. Crisp geometric pixel-art emerald shield crest floating softly in dome center (ZERO text!).
+    let bob = Fixed::sin_deg(Fixed::from_int(((clock_ms / 10) % 360) as i32)) * Fixed::from_int(3);
+    if let Some(sc) = project(
+        cam,
+        view,
+        [fixed(node.x), Fixed::from_int(22) + bob, fixed(node.y)],
+    ) && on_screen(view, sc)
+    {
+        const SHIELD_CREST: &[&[u8]] = &[
+            b"..kkkkkk..",
+            b".khhhllsk.",
+            b"khhllllssk",
+            b"khllwwllsk",
+            b"khlwwwwlsk",
+            b"khllwwllsk",
+            b".kllllssk.",
+            b".klllsssk.",
+            b"..kllssk..",
+            b"...kssk...",
+            b"....kk....",
+        ];
+        let step = 2i32;
+        let cx = sc.x.to_int() & !1;
+        let cy = sc.y.to_int() & !1;
+        let x0 = cx - 10;
+        let y0 = cy - 10;
+        let crest_a = if hero_inside || flash_t > Fixed::ZERO {
+            242u8
+        } else {
+            208u8
+        };
+        for (ry, row) in SHIELD_CREST.iter().enumerate() {
+            let mut i = 0usize;
+            while i < row.len() {
+                let ch = row[i];
+                if ch == b'.' {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < row.len() && row[i] == ch {
+                    i += 1;
+                }
+                let col = match ch {
+                    b'k' => Color::rgba(8, 28, 20, crest_a),
+                    b'h' => Color::rgba(182, 255, 216, crest_a),
+                    b'l' => Color::rgba(76, 242, 154, crest_a),
+                    b's' => Color::rgba(32, 174, 108, crest_a),
+                    b'w' => Color::rgba(236, 255, 246, 248),
+                    _ => continue,
+                };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(x0 + start as i32 * step),
+                        Fixed::from_int(y0 + ry as i32 * step),
+                        Fixed::from_int((i - start) as i32 * step),
+                        Fixed::from_int(step),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+            }
+        }
+    }
+
+    // 6. Expanding emerald block-ripple wave pulsing across the dome rim when absorbing a hit!
+    if flash_t > Fixed::ZERO {
+        let prog = Fixed::ONE - flash_t;
+        let rip_r = r_w * (Fixed::from_ratio(86, 100) + prog * Fixed::from_ratio(34, 100));
+        let rip_y = Fixed::from_int(6) + prog * Fixed::from_int(26);
+        let alpha = (flash_t * Fixed::from_int(248)).to_int().clamp(24, 248) as u8;
+        let col = Color::rgba(162, 255, 210, alpha);
+        let mut prev: Option<Point> = None;
+        let mut first: Option<Point> = None;
+        for seg in 0..=16i32 {
+            let a = Fixed::from_int((seg * 22 + spin_deg) % 360);
+            let cur = project(
+                cam,
+                view,
+                [
+                    fixed(node.x) + Fixed::cos_deg(a) * rip_r,
+                    rip_y,
+                    fixed(node.y) + Fixed::sin_deg(a) * rip_r,
+                ],
+            );
+            if seg == 0 {
+                first = cur;
+            }
+            if let (Some(p0), Some(p1)) = (prev, cur) {
+                p.line(p0, p1, col, Fixed::from_int(4));
+                p.line(p0, p1, Color::rgba(240, 255, 248, alpha), Fixed::from_int(2));
+            }
+            prev = cur;
+        }
+        if let (Some(p0), Some(p1)) = (prev, first) {
+            p.line(p0, p1, col, Fixed::from_int(4));
+            p.line(p0, p1, Color::rgba(240, 255, 248, alpha), Fixed::from_int(2));
+        }
+    }
+}
+
+/// World-locked hardwood neon basketball court markings (center circle, mid-court line,
+/// left/right three-point arcs) + moving golden-white stage spotlight pool(s) for `KunIdol`!
+pub(super) fn paint_kun_court_and_spotlights(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    clock_ms: u64,
+) {
+    let spot = &sim.boss_arena.spotlight;
+    let kun_alive = sim
+        .enemies
+        .iter()
+        .any(|e| e.alive && e.kind == crate::data::EnemyId::KunIdol);
+    if !spot.active && !kun_alive {
+        return;
+    }
+
+    let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
+    let x0_f = f64::from(rx0.to_f32());
+    let y0_f = f64::from(ry0.to_f32());
+    let rw_f = f64::from(rw.to_f32()).max(64.0);
+    let rh_f = f64::from(rh.to_f32()).max(64.0);
+    let rcx = x0_f + rw_f * 0.5;
+    let rcy = y0_f + rh_f * 0.5;
+    let center_r = (rh_f * 0.20).clamp(58.0, 94.0);
+    let arc_r = (rh_f * 0.42).clamp(112.0, 200.0);
+
+    // 1. Subtle glowing neon hardwood court floor lines (mid-court, center circle, 3pt arcs).
+    let y_f = Fixed::from_int(2);
+    let quad = [
+        [fixed(rx0), y_f, fixed(ry0)],
+        [fixed(rx0 + rw), y_f, fixed(ry0)],
+        [fixed(rx0 + rw), y_f, fixed(ry0 + rh)],
+        [fixed(rx0), y_f, fixed(ry0 + rh)],
+    ];
+    shade_floor_quad(p, cam, view, sim, quad, 2.0, |wx, wz| {
+        let lx = wx - x0_f;
+        let lz = wz - y0_f;
+        if lx < 10.0 || lz < 10.0 || lx > rw_f - 10.0 || lz > rh_f - 10.0 {
+            return [0, 0, 0, 0];
+        }
+        let dx_c = wx - rcx;
+        let dz_c = wz - rcy;
+        let d_center = (dx_c * dx_c + dz_c * dz_c).sqrt();
+        // Mid-court dividing stripe & center circle.
+        let on_mid = dx_c.abs() < 2.2;
+        let on_center_ring = (d_center - center_r).abs() < 2.4;
+        let on_inner_jump = (d_center - center_r * 0.36).abs() < 1.8;
+        // Left & right 3-point arcs anchored near the baselines.
+        let d_left = ((wx - (x0_f + 16.0)).powi(2) + dz_c * dz_c).sqrt();
+        let d_right = ((wx - (x0_f + rw_f - 16.0)).powi(2) + dz_c * dz_c).sqrt();
+        let on_three_pt =
+            (d_left - arc_r).abs() < 2.4 || (d_right - arc_r).abs() < 2.4;
+        // Subtle outer court sideline border.
+        let on_border = lx < 13.0 || lx > rw_f - 13.0 || lz < 13.0 || lz > rh_f - 13.0;
+        if on_center_ring || on_three_pt {
+            return [255, 212, 98, 128];
+        }
+        if on_mid || on_inner_jump {
+            return [255, 224, 138, 102];
+        }
+        if on_border {
+            return [92, 228, 255, 92];
+        }
+        [0, 0, 0, 0]
+    });
+
+    // 2. Warm golden-white moving neon stage spotlight pool(s) (single in P1/P2, twin in P3!).
+    if !spot.active {
+        return;
+    }
+    let spin = (clock_ms as f64) * 0.0028;
+    let pools: [(Fixed, Fixed, bool); 2] = [
+        (spot.x, spot.y, true),
+        (spot.twin_x, spot.twin_y, spot.twin_active),
+    ];
+    for (idx, &(sx_f, sy_f, active)) in pools.iter().enumerate() {
+        if !active {
+            continue;
+        }
+        let cx = f64::from(sx_f.to_f32());
+        let cz = f64::from(sy_f.to_f32());
+        let r_w = f64::from(spot.radius.to_f32()).max(48.0);
+        let r_t = (r_w * TEX_PER_WORLD).max(16.0);
+        let inv_r_t = 1.0 / r_t;
+        let dir_sign = if idx == 0 { 1.0 } else { -1.0 };
+
+        shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 8.0, 2.0, |wx, wz| {
+            let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+            let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+            let sx = f64::from(tx) + 0.5;
+            let sz = f64::from(tz) + 0.5;
+            let rn = (sx * sx + sz * sz).sqrt() * inv_r_t;
+            if rn > 1.08 {
+                return [0, 0, 0, 0];
+            }
+            let bayer = bayer_at(tx, tz);
+            let ang = sz.atan2(sx);
+
+            if rn > 0.96 {
+                let d = (rn - 0.96) / 0.12;
+                return if (((1.0 - d) * 8.0) as i32) > bayer {
+                    [255, 224, 118, 96]
+                } else {
+                    [0, 0, 0, 0]
+                };
+            }
+            // Crisp neon golden-white & cyan rotating stage rim!
+            if rn > 0.89 {
+                let seg = (((ang + spin * dir_sign) * 8.0 / core::f64::consts::TAU)
+                    .rem_euclid(1.0))
+                    < 0.68;
+                return if seg {
+                    [255, 248, 206, 226]
+                } else {
+                    [96, 240, 255, 198]
+                };
+            }
+            // Subtle warm shimmering sparkle motes & radial golden-white stage glow!
+            let glint = (hash2(tx + (clock_ms / 90) as i32, tz) & 63) == 0;
+            if glint && rn < 0.84 {
+                return [255, 254, 232, 220];
+            }
+            let cut = ((1.0 - rn * 0.55) * 11.0) as i32;
+            if cut > bayer + 5 {
+                [255, 244, 196, 86]
+            } else if cut > bayer {
+                [255, 212, 86, 56]
+            } else {
+                [0, 0, 0, 0]
+            }
+        });
+    }
+}
+
 /// Chunky pixel-art shattered stone rubble + scorched footing beneath broken pillars.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_pillar_rubble(
@@ -428,11 +913,11 @@ pub(super) fn paint_boss_role_sigils(
         }),
         BossRole::Standard => match e.kind {
             crate::data::EnemyId::TheDeadline => Some(RoleSigil {
-                mult: 1.58 * phase_boost,
+                mult: 1.85 * phase_boost,
                 rim: [255, 198, 76],
                 accent: [226, 56, 66],
                 dark: [32, 10, 18],
-                style: 7, // Clock dial with 12 hour ticks & ticking second hand!
+                style: 7, // Mechanical crimson clock dial with 12 ticks & ticking hand!
             }),
             crate::data::EnemyId::TheBurnout => {
                 let hot = sim.boss_arena.heat_pct >= Fixed::from_int(65);
@@ -512,9 +997,33 @@ pub(super) fn paint_boss_role_sigils(
     };
 
     let pie_rot = f64::from(sim.boss_arena.pie_angle.to_f32());
+    let pie_state = sim.boss_arena.pie;
+    let pie_dividers = sim.pie_divider_angles();
+    let pie_safe_rad = f64::from((pie_dividers[1] - pie_dividers[0]).to_f32()).clamp(0.05, 6.18);
+    let pie_gold_rad = f64::from((pie_dividers[2] - pie_dividers[1]).to_f32()).clamp(0.05, 6.18);
+    let pie_danger_start = (pie_safe_rad + pie_gold_rad).min(core::f64::consts::TAU - 0.05);
+    let pie_charge_prog = if pie_state.active_wedge != 0 && pie_state.charge_total > Fixed::ZERO {
+        (Fixed::ONE - (pie_state.charge_timer / pie_state.charge_total))
+            .clamp(Fixed::ZERO, Fixed::ONE)
+            .to_f32() as f64
+    } else {
+        0.0
+    };
+    let pie_det_t = (pie_state.detonate_flash / Fixed::from_ratio(7, 20))
+        .clamp(Fixed::ZERO, Fixed::ONE)
+        .to_f32() as f64;
+    let pie_rebound_t = (pie_state.slice_rebound_flash / Fixed::from_ratio(2, 5))
+        .clamp(Fixed::ZERO, Fixed::ONE)
+        .to_f32() as f64;
+    let pie_jitter = if ((clock_ms / 38) & 1) == 0 {
+        1.0
+    } else {
+        -1.0
+    };
     let hot_burnout = sim.boss_arena.heat_pct >= Fixed::from_int(65);
     let boss_phase = e.phase;
     let clock_step = ((clock_ms / 770) as f64) * (core::f64::consts::TAU / 12.0);
+    let clock_pulse_frac = ((clock_ms % 770) as f64) / 770.0;
     let strobe_on = ((clock_ms / 180) & 1) == 0;
 
     if let Some(RoleSigil {
@@ -525,9 +1034,18 @@ pub(super) fn paint_boss_role_sigils(
         style,
     }) = role_mode
     {
-        let r_w = er * mult;
+        let r_w = if style == 12 && pie_state.active {
+            f64::from(pie_state.radius.to_f32()).max(er * mult)
+        } else {
+            er * mult
+        };
         let r_t = (r_w * TEX_PER_WORLD).max(10.0);
         let inv_r_t = 1.0 / r_t;
+        let hub_rn = if style == 12 && pie_state.active {
+            (22.0 / r_w).clamp(0.05, 0.22)
+        } else {
+            0.0
+        };
         shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 8.0, 2.0, |wx, wz| {
             let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
             let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
@@ -544,6 +1062,218 @@ pub(super) fn paint_boss_role_sigils(
             }
             let bayer = bayer_at(tx, tz);
             let ang = sz.atan2(sx);
+
+            // Style 12: PieChartOverlord giant arena-scale interactive 3-sector Pie Chart!
+            // Matches exact polar sectors from `sim.pie_sector_at()` & `sim.pie_divider_angles()`:
+            // - Sector 0 [0, safe_rad): Cyan Safe
+            // - Sector 1 [safe_rad, safe_rad + gold_rad): Gold Greed-Trap
+            // - Sector 2 [safe_rad + gold_rad, TAU): Magenta Danger
+            if style == 12 {
+                let rel = (ang - pie_rot).rem_euclid(core::f64::consts::TAU);
+                let sector: u8 = if rel < pie_safe_rad {
+                    0
+                } else if rel < pie_danger_start {
+                    1
+                } else {
+                    2
+                };
+                let gold_charging = sector == 1 && pie_state.active_wedge == 2;
+                let danger_charging = sector == 2 && pie_state.active_wedge == 1;
+                let rim_r = if gold_charging {
+                    0.992 + 0.012 * pie_charge_prog * pie_jitter
+                } else {
+                    0.992
+                };
+                if rn > rim_r {
+                    let d = (rn - rim_r) / 0.06;
+                    return if d < 1.0 && (((1.0 - d) * 9.0) as i32) > bayer {
+                        [dark[0], dark[1], dark[2], 138]
+                    } else {
+                        [0, 0, 0, 0]
+                    };
+                }
+
+                // Dead-center boss pedestal hub ring (`< 22u`, matches `pie_sector_at` dead zone).
+                if rn < hub_rn {
+                    if rn > hub_rn - 0.014 {
+                        return [244, 248, 255, 224];
+                    }
+                    return if bayer < 6 {
+                        [24, 18, 42, 118]
+                    } else {
+                        [0, 0, 0, 0]
+                    };
+                }
+
+                // Exact distance in texels to the 3 live dynamic divider spokes (`0`, `safe`, `safe+gold`).
+                let ang_dist = |a: f64, b: f64| -> f64 {
+                    let d = (a - b).abs();
+                    d.min(core::f64::consts::TAU - d)
+                };
+                let spoke_t = ang_dist(rel, 0.0)
+                    .min(ang_dist(rel, pie_safe_rad))
+                    .min(ang_dist(rel, pie_danger_start))
+                    * dist;
+                if spoke_t < 2.6 {
+                    if spoke_t < 1.35 {
+                        return if pie_rebound_t > 0.08 {
+                            [132, 255, 246, 252]
+                        } else {
+                            [255, 248, 214, 246]
+                        };
+                    }
+                    return [dark[0], dark[1], dark[2], 236];
+                }
+
+                let (base_rim, base_fill) = match sector {
+                    0 => ([72, 236, 252], [44, 188, 218]),  // Cyan Safe
+                    1 => ([255, 210, 68], [238, 178, 44]),  // Gold Greed
+                    _ => ([242, 72, 138], [186, 36, 102]),  // Magenta Danger
+                };
+
+                // Full-wedge incandescent detonation flash (`pie.detonate_flash > 0`)!
+                let detonating = pie_det_t > 0.02
+                    && ((pie_state.detonate_wedge == 1 && sector == 2)
+                        || (pie_state.detonate_wedge == 2 && sector == 1));
+                if detonating {
+                    let a = (150.0 + pie_det_t * 98.0).min(248.0) as u8;
+                    if pie_det_t > 0.45 && bayer < 11 {
+                        return [255, 248, 252, a];
+                    }
+                    return if pie_state.detonate_wedge == 2 {
+                        [255, 86, 62, a]
+                    } else {
+                        [255, 76, 162, a]
+                    };
+                }
+
+                // Outer perimeter ring band (`rn > 0.945`).
+                if rn > 0.945 {
+                    if rn > rim_r - 0.012 || rn < 0.955 {
+                        return [dark[0], dark[1], dark[2], 238];
+                    }
+                    if danger_charging && pie_charge_prog > 0.65 && ((clock_ms / 55) & 1) == 0 {
+                        return [255, 240, 252, 252];
+                    }
+                    if gold_charging {
+                        return if ((clock_ms / 50) & 1) == 0 {
+                            [255, 68, 68, 252]
+                        } else {
+                            [255, 228, 118, 248]
+                        };
+                    }
+                    return [base_rim[0], base_rim[1], base_rim[2], 242];
+                }
+
+                match sector {
+                    0 => {
+                        // Sector 0 (Cyan Safe): smooth calm glass sheen, zero noise/hatching!
+                        let calm_cut = if pie_rebound_t > 0.1 { 7 } else { 5 };
+                        if calm_cut > bayer {
+                            return [
+                                base_fill[0],
+                                base_fill[1],
+                                base_fill[2],
+                                if pie_rebound_t > 0.1 { 96 } else { 58 },
+                            ];
+                        }
+                        return [16, 48, 66, 26];
+                    }
+                    1 => {
+                        // Sector 1 (Gold Greed): warm gold + coin flecks; cracks crimson-black when flipping!
+                        if gold_charging {
+                            let crack_reach = hub_rn + pie_charge_prog * (0.95 - hub_rn);
+                            if rn <= crack_reach {
+                                // 3 jagged branching crimson-black fracture lines across the Gold wedge!
+                                let rel_in_gold =
+                                    ((rel - pie_safe_rad) / pie_gold_rad.max(0.05)).clamp(0.0, 1.0);
+                                let zig = (((hash2(tx >> 1, tz >> 1) & 15) as f64) - 7.5) * 0.012;
+                                let crack_hit = (rel_in_gold - 0.25 + zig).abs() < 0.028
+                                    || (rel_in_gold - 0.52 - zig).abs() < 0.032
+                                    || (rel_in_gold - 0.78 + zig * 0.8).abs() < 0.026;
+                                if crack_hit {
+                                    return if ((tx + tz) & 1) == 0 {
+                                        [255, 58, 64, 246]
+                                    } else {
+                                        [28, 6, 16, 242]
+                                    };
+                                }
+                            }
+                            let wave_d = (rn - crack_reach).abs();
+                            if wave_d < 0.042 {
+                                return if wave_d < 0.018 {
+                                    [255, 244, 198, 248]
+                                } else {
+                                    [255, 62, 68, 224]
+                                };
+                            }
+                            if rn <= crack_reach {
+                                let hot_cut = (5.0 + pie_charge_prog * 7.0) as i32;
+                                if hot_cut > bayer {
+                                    return [
+                                        255,
+                                        (186.0 - pie_charge_prog * 124.0).clamp(52.0, 196.0) as u8,
+                                        (58.0 + pie_charge_prog * 14.0) as u8,
+                                        (96.0 + pie_charge_prog * 62.0) as u8,
+                                    ];
+                                }
+                            }
+                        }
+                        // Shimmering gold coin flecks (brighter while hero enjoys Gold Greed buff!).
+                        let glint_mask = if pie_state.gold_buff_active { 31 } else { 63 };
+                        let shimmer_tick = (clock_ms / 110) as i32;
+                        if (hash2(tx + shimmer_tick, tz ^ shimmer_tick) & glint_mask) == 0 {
+                            return [255, 248, 186, if pie_state.gold_buff_active { 232 } else { 188 }];
+                        }
+                        let gold_cut = if pie_state.gold_buff_active { 8 } else { 6 };
+                        if gold_cut > bayer {
+                            return [
+                                base_fill[0],
+                                base_fill[1],
+                                base_fill[2],
+                                if pie_state.gold_buff_active { 96 } else { 68 },
+                            ];
+                        }
+                        return [46, 32, 10, 26];
+                    }
+                    _ => {
+                        // Sector 2 (Magenta Danger): diagonal hazard hatch + radial charge sweep wave!
+                        let hatch = (tx + tz).rem_euclid(10) < 2;
+                        if danger_charging {
+                            let wave_rn = hub_rn + pie_charge_prog * (0.95 - hub_rn);
+                            let wave_d = (rn - wave_rn).abs();
+                            if wave_d < 0.045 {
+                                return if wave_d < 0.020 {
+                                    [255, 244, 255, 250]
+                                } else {
+                                    [255, 92, 178, 228]
+                                };
+                            }
+                            if rn <= wave_rn {
+                                if hatch {
+                                    return [255, 118, 186, 196];
+                                }
+                                let cut = (5.0 + pie_charge_prog * 7.5) as i32;
+                                if cut > bayer {
+                                    return [
+                                        248,
+                                        56,
+                                        138,
+                                        (98.0 + pie_charge_prog * 68.0) as u8,
+                                    ];
+                                }
+                            }
+                        }
+                        if hatch && bayer < 12 {
+                            return [base_rim[0], base_rim[1], base_rim[2], 126];
+                        }
+                        if 5 > bayer {
+                            return [base_fill[0], base_fill[1], base_fill[2], 66];
+                        }
+                        return [34, 8, 26, 28];
+                    }
+                }
+            }
 
             // Style-specific silhouette modulation.
             let target_r = match style {
@@ -567,46 +1297,69 @@ pub(super) fn paint_boss_role_sigils(
                 };
             }
 
-            // Style 7: TheDeadline giant pixel-art Clock Dial (12 hour ticks + ticking red hand!).
+            // Style 7: TheDeadline giant mechanical crimson Clock Dial (12 crisp ticks + ticking hands!).
             if style == 7 {
                 if rn > 0.87 {
                     if rn > 0.96 || rn < 0.90 {
-                        return [dark[0], dark[1], dark[2], 240];
+                        return [dark[0], dark[1], dark[2], 244];
                     }
-                    let hr_notch = ((ang * 6.0 / core::f64::consts::PI).rem_euclid(1.0)) < 0.18;
+                    let hr_notch = ((ang * 6.0 / core::f64::consts::PI).rem_euclid(1.0)) < 0.22;
                     return if hr_notch {
-                        [255, 242, 186, 248]
+                        [255, 86, 92, 250]
                     } else {
                         [rim[0], rim[1], rim[2], 228]
                     };
                 }
-                if (0.74..=0.86).contains(&rn) {
-                    let tick_a = ((ang + core::f64::consts::FRAC_PI_2)
-                        .rem_euclid(core::f64::consts::TAU / 12.0)
-                        - core::f64::consts::TAU / 24.0)
+                // 12 crisp crimson clock-dial tick marks (bold cardinal 12/3/6/9 ticks!).
+                if (0.71..=0.87).contains(&rn) {
+                    let step12 = core::f64::consts::TAU / 12.0;
+                    let idx12 =
+                        (((ang + core::f64::consts::FRAC_PI_2).rem_euclid(core::f64::consts::TAU))
+                            / step12)
+                            .round() as i32
+                            % 12;
+                    let tick_a = ((ang + core::f64::consts::FRAC_PI_2).rem_euclid(step12)
+                        - step12 * 0.5)
                         .abs();
-                    if tick_a * dist < 1.8 {
-                        return [255, 232, 148, 238];
+                    let dist_to_tick = (step12 * 0.5 - tick_a).abs() * dist;
+                    let is_cardinal = (idx12 % 3) == 0;
+                    if is_cardinal && dist_to_tick < 2.6 {
+                        return if dist_to_tick < 1.3 {
+                            [255, 242, 186, 250]
+                        } else {
+                            [236, 48, 62, 246]
+                        };
+                    }
+                    if !is_cardinal && rn >= 0.76 && dist_to_tick < 1.9 {
+                        return [246, 72, 82, 242];
                     }
                 }
-                // Ticking crimson second hand snapping every 0.77s + slow brass minute hand!
+                // Ticking mechanical pulse ripple expanding swiftly right after each 0.77s beat!
+                if clock_pulse_frac < 0.38 {
+                    let pulse_r = 0.22 + (clock_pulse_frac / 0.38) * 0.65;
+                    if (rn - pulse_r).abs() < 0.032 {
+                        let a = ((1.0 - clock_pulse_frac / 0.38) * 210.0) as u8;
+                        return [255, 92, 98, a];
+                    }
+                }
+                // Ticking crimson second hand snapping every 0.77s + crisp brass minute hand!
                 let sec_diff = ((ang - clock_step + core::f64::consts::PI)
                     .rem_euclid(core::f64::consts::TAU)
                     - core::f64::consts::PI)
                     .abs();
-                if rn > 0.14 && rn < 0.84 && sec_diff * dist < 2.0 {
-                    return [255, 76, 86, 244];
+                if rn > 0.14 && rn < 0.85 && sec_diff * dist < 2.2 {
+                    return [255, 76, 86, 248];
                 }
                 let min_diff = ((ang - spin * 0.25 + core::f64::consts::PI)
                     .rem_euclid(core::f64::consts::TAU)
                     - core::f64::consts::PI)
                     .abs();
-                if rn > 0.14 && rn < 0.62 && min_diff * dist < 2.2 {
-                    return [255, 212, 92, 230];
+                if rn > 0.14 && rn < 0.64 && min_diff * dist < 2.4 {
+                    return [255, 212, 92, 236];
                 }
                 let cut = (2.5 + rn * 3.5) as i32;
                 return if cut > bayer {
-                    [accent[0], accent[1], accent[2], 62]
+                    [accent[0], accent[1], accent[2], 64]
                 } else {
                     [0, 0, 0, 0]
                 };
@@ -669,38 +1422,7 @@ pub(super) fn paint_boss_role_sigils(
                 };
             }
 
-            // Style 12: PieChartOverlord rotating 3-color holographic Pie-Chart floor wedges!
-            if style == 12 {
-                let rel = (ang - pie_rot).rem_euclid(core::f64::consts::TAU);
-                let wedge = (rel / (core::f64::consts::TAU / 3.0)).floor() as i32;
-                let spoke_dist = (rel % (core::f64::consts::TAU / 3.0))
-                    .min((core::f64::consts::TAU / 3.0) - (rel % (core::f64::consts::TAU / 3.0)))
-                    * dist;
-                let wedge_col = match wedge {
-                    0 => [255, 210, 68], // Gold Q4 Promise slice
-                    1 => [72, 236, 252], // Cyan Synergy slice
-                    _ => [242, 82, 148], // Magenta Valuation slice
-                };
-                if rn > 0.88 {
-                    if rn > 0.96 || rn < 0.90 {
-                        return [dark[0], dark[1], dark[2], 242];
-                    }
-                    return [wedge_col[0], wedge_col[1], wedge_col[2], 246];
-                }
-                if spoke_dist < 2.2 {
-                    return if spoke_dist < 1.0 {
-                        [246, 252, 255, 245]
-                    } else {
-                        [dark[0], dark[1], dark[2], 235]
-                    };
-                }
-                let cut = (4.0 + rn * 5.0) as i32;
-                return if cut > bayer {
-                    [wedge_col[0], wedge_col[1], wedge_col[2], 96]
-                } else {
-                    [dark[0], dark[1], dark[2], 32]
-                };
-            }
+            // Style 12 handled above before silhouette modulation.
 
             // Outer rim band with style-distinct pixel detailing.
             if rn > target_r - 0.14 {
@@ -1897,6 +2619,63 @@ pub(super) fn paint_player_auras(
             [255, 96, 136],
             [212, 42, 86],
             [32, 10, 22],
+            None,
+            false,
+            clock_ms,
+        );
+    }
+    // Translucent emerald sanctuary feet halo while hero stands protected inside an ApprovalZone dome!
+    if sim.player.alive && sim.player_in_approval_zone() {
+        paint_zone_pad(
+            p,
+            cam,
+            view,
+            sim,
+            px,
+            py,
+            Fixed::from_int(28),
+            [132, 255, 192],
+            [52, 214, 134],
+            [10, 34, 24],
+            None,
+            false,
+            clock_ms,
+        );
+    }
+    // Warm golden uplift shimmer beneath the hero while claiming the PieChartOverlord Gold sector buff!
+    if sim.player.alive && sim.boss_arena.pie.active && sim.boss_arena.pie.gold_buff_active {
+        paint_zone_pad(
+            p,
+            cam,
+            view,
+            sim,
+            px,
+            py,
+            Fixed::from_int(26),
+            [255, 228, 108],
+            [242, 182, 46],
+            [38, 24, 10],
+            None,
+            true,
+            clock_ms,
+        );
+    }
+    // Subtle golden tempo halo when hero grooves inside KunIdol's moving neon stage spotlight!
+    if sim.player.alive
+        && sim.boss_arena.spotlight.active
+        && sim.in_stage_spotlight(px, py)
+    {
+        paint_zone_pad(
+            p,
+            cam,
+            view,
+            sim,
+            px,
+            py,
+            Fixed::from_int(25),
+            [255, 242, 168],
+            [96, 236, 255],
+            [26, 20, 28],
             None,
             false,
             clock_ms,

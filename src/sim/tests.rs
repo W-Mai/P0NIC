@@ -608,8 +608,8 @@ fn every_spell_card_spawns_hazards() {
             sim.hazards.clear();
             sim.boss_spell(i);
             assert!(
-                !sim.hazards.is_empty(),
-                "{kind:?} phase {phase} cast no hazards"
+                !sim.hazards.is_empty() || sim.projectiles.iter().any(|p| !p.from_player),
+                "{kind:?} phase {phase} cast neither hazards nor enemy projectiles"
             );
         }
     }
@@ -984,17 +984,16 @@ fn boss_phase_gate_blocks_single_frame_one_shot_and_emits_phase() {
     assert_ne!(uid, 0);
     let idx = sim.enemies.iter().position(|e| e.uid == uid).unwrap();
     let max_hp = sim.enemies[idx].max_hp;
-    // A massive 10,000-damage hit MUST clamp at the 66% Phase Gate!
-    sim.apply_direct_damage(idx, Fixed::from_int(10_000), true, None);
-    let gate = max_hp * Fixed::from_ratio(66, 100);
-    assert!(
-        sim.enemies[idx].hp >= gate - Fixed::ONE,
-        "10,000 dmg must clamp at 66% gate, got hp={} vs gate={}",
-        sim.enemies[idx].hp,
-        gate
+    // A massive 50,000-damage hit MUST clamp at Butcher's asymmetric 78% Phase Gate!
+    sim.apply_direct_damage(idx, Fixed::from_int(50_000), true, None);
+    let gate = boss_phase_threshold_hp(BossRole::Standard, EnemyId::Butcher, max_hp, 1)
+        .expect("Butcher P2 threshold");
+    assert_eq!(
+        sim.enemies[idx].hp, gate,
+        "massive burst must clamp exactly at Butcher's 78% gate"
     );
     assert_eq!(sim.enemies[idx].phase, 1);
-    assert!(sim.enemies[idx].phase_invuln > Fixed::ZERO);
+    assert_eq!(sim.enemies[idx].phase_invuln, BOSS_PHASE_INVULN);
     assert!(sim.drain_events().any(|e| matches!(
         e,
         SimEvent::BossPhase {
@@ -4677,5 +4676,165 @@ fn new_t4_middlewares_mirror_proxy_kill_pipeline_and_quantum_sync_work() {
     assert!(
         qs.projectiles.len() >= 2,
         "QuantumSync must fire a synchronized twin flank shot"
+    );
+}
+
+#[test]
+fn hurt_invuln_relief_push_and_shield_gate_scale_with_danger() {
+    let f = Fixed::from_int;
+    // 1. Hurt i-frames scale smoothly from 1.00s (D0) down to 0.50s (D5).
+    let expected = [
+        (0u8, Fixed::from_ratio(10, 10)),
+        (1, Fixed::from_ratio(9, 10)),
+        (2, Fixed::from_ratio(8, 10)),
+        (3, Fixed::from_ratio(7, 10)),
+        (4, Fixed::from_ratio(6, 10)),
+        (5, Fixed::from_ratio(5, 10)),
+    ];
+    for (danger, want) in expected {
+        let mut c = cfg(WeaponId::ShortClub);
+        c.danger = danger;
+        let mut s = Sim::new(c);
+        s.player.shield = Fixed::ZERO;
+        s.player.invuln = Fixed::ZERO;
+        assert!(s.hurt_player(f(4), s.player.x, s.player.y));
+        assert_eq!(s.player.invuln, want, "D{danger} hurt invuln");
+    }
+
+    // 2. Relief knockback nudges sticky regular mobs off the player (more on D0 than D5),
+    // spares bosses, and cleanly sweeps stacked enemy shots during update_projectiles.
+    let mut s = Sim::new(cfg(WeaponId::ShortClub));
+    s.player.shield = Fixed::ZERO;
+    s.player.invuln = Fixed::ZERO;
+    let (px, py) = (s.player.x, s.player.y);
+    push_enemy(&mut s, EnemyId::Chaser, px + f(18), py, f(80));
+    push_enemy(&mut s, EnemyId::Butcher, px - f(28), py, f(900));
+    s.enemies[0].state = AiState::Chase;
+    s.enemies[1].state = AiState::Chase;
+    let mob_x0 = s.enemies[0].x;
+    let boss_x0 = s.enemies[1].x;
+    for k in 0..4 {
+        s.push_enemy_projectile(
+            px + f(k),
+            py,
+            [Fixed::ZERO, Fixed::ZERO],
+            f(8),
+            ProjStyle::Orb,
+        );
+    }
+    let hp_before = s.player.hp;
+    s.update_projectiles(FIXED_DT, AimInput::Free);
+    assert!(
+        s.enemies[0].x > mob_x0 + f(8),
+        "close regular mob should be gently nudged away on hit: before={mob_x0}, after={}",
+        s.enemies[0].x
+    );
+    assert_eq!(s.enemies[1].x, boss_x0, "bosses must not be displaced by relief push");
+    assert!(
+        s.projectiles.is_empty(),
+        "stacked overlapping enemy bullets must clear cleanly without multi-hitting"
+    );
+    assert!(
+        hp_before - s.player.hp <= f(8),
+        "4 stacked bullets must only deal a single hit"
+    );
+
+    // 3. Shield Gate: 1 point of blue shield absorbs a massive 60-dmg hit with zero red HP bleed.
+    let mut sg = Sim::new(cfg(WeaponId::ShortClub));
+    let hp0 = sg.player.hp;
+    sg.player.shield = Fixed::ONE;
+    sg.player.invuln = Fixed::ZERO;
+    assert!(sg.hurt_player(f(60), sg.player.x, sg.player.y));
+    assert_eq!(sg.player.shield, Fixed::ZERO);
+    assert_eq!(sg.player.hp, hp0, "Shield Gate must absorb breaking hit overflow");
+    assert_eq!(sg.player.real_hp_lost_wave, Fixed::ZERO);
+    assert_eq!(sg.player.invuln, Fixed::ONE);
+    assert!(sg.drain_events().any(|e| matches!(e, SimEvent::ShieldBroken { .. })));
+}
+
+#[test]
+fn tower_rooms_spawn_safely_with_telegraph_staggered_shots_and_clean_wave_pacing() {
+    let f = Fixed::from_int;
+    for floor in 1..=3u8 {
+        let mut s = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+        s.enter_tower_floor(floor, 0);
+        let r = *s
+            .tower
+            .rooms
+            .iter()
+            .find(|r| r.active && r.kind == RoomKind::CombatCubicles)
+            .unwrap();
+        let (cx, cy) = r.center_world();
+        // Stand clearly past the doorway threshold on the west side of the room.
+        s.player.x = Fixed::from_int((i32::from(r.x0) + 2) * TOWER_TILE + 16);
+        s.player.y = cy;
+        s.update_tower(Fixed::ZERO);
+        assert_eq!(s.tower.active_combat_room, Some(r.id));
+        assert!(!s.enemies.is_empty(), "{floor}F room should spawn foes");
+        let mut visible_vanguard = 0usize;
+        for e in &s.enemies {
+            assert_eq!(
+                e.state,
+                AiState::Spawning,
+                "{floor}F foes must arrive in Spawning telegraph"
+            );
+            let d = dist(e.x, e.y, s.player.x, s.player.y);
+            assert!(
+                d >= f(108) + e.radius,
+                "{floor}F foe {:?} spawned too close to player: d={d}",
+                e.kind,
+            );
+            if !e.kind.is_clock() && d <= f(340) {
+                visible_vanguard += 1;
+            }
+            assert!(
+                e.attack_cd >= Fixed::from_ratio(6, 10),
+                "{floor}F foe {:?} should have staggered opening attack_cd, got {}",
+                e.kind,
+                e.attack_cd
+            );
+        }
+        assert!(
+            visible_vanguard >= 1,
+            "{floor}F room should place at least one vanguard foe in visible mid-room while letting the rest spread naturally"
+        );
+        // Still telegraphing at 0.40s -> zero contact damage & still Spawning!
+        let (px, py) = (s.player.x, s.player.y);
+        s.enemies[0].x = px;
+        s.enemies[0].y = py;
+        s.player.shield = Fixed::ZERO;
+        s.player.invuln = Fixed::ZERO;
+        let hp0 = s.player.hp;
+        for _ in 0..24 {
+            s.update_enemies(FIXED_DT);
+        }
+        assert_eq!(s.player.hp, hp0, "Spawning telegraph must not deal contact damage");
+        assert_eq!(s.enemies[0].state, AiState::Spawning);
+        // After full 0.85s telegraph, foe wakes into Chase.
+        for _ in 0..35 {
+            s.update_enemies(FIXED_DT);
+        }
+        assert_ne!(s.enemies[0].state, AiState::Spawning);
+        let _ = cx;
+    }
+
+    // 2F rooms must NOT early-reinforce while 2 enemies remain alive.
+    let mut t2 = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+    t2.enter_tower_floor(2, 0);
+    let r = *t2
+        .tower
+        .rooms
+        .iter()
+        .find(|r| r.active && r.kind == RoomKind::CombatCubicles)
+        .unwrap();
+    (t2.player.x, t2.player.y) = r.center_world();
+    t2.update_tower(Fixed::ZERO);
+    let waves_before = t2.tower.rooms[usize::from(r.id)].combat_waves_left;
+    assert!(waves_before > 0);
+    t2.enemies.truncate(2);
+    t2.update_tower(f(4));
+    assert_eq!(
+        t2.tower.rooms[usize::from(r.id)].combat_waves_left, waves_before,
+        "2F must finish current wave cleanly instead of piling wave 2 on top of 2 live foes"
     );
 }

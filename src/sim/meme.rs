@@ -287,6 +287,7 @@ impl Sim {
         if self.has_effect(ItemEffect::DropDb)
             && !self.dropdb_done
             && self.wave_time >= Fixed::from_int(10)
+            && (!self.tower.active || self.tower.active_combat_room.is_some())
         {
             self.dropdb_done = true;
             // Wipe non-boss enemies; against bosses, chunk 25% max HP + 40% BSOD posture!

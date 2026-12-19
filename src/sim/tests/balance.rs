@@ -365,7 +365,8 @@ fn repeated_status_hits_and_damage_over_time_share_the_phase_boundary() {
     let mut s = pressure_target();
     s.enemies[0].burn_dps = Fixed::from_int(200_000);
     s.enemies[0].burn = Fixed::from_int(3);
-    let gate = s.enemies[0].max_hp * Fixed::from_ratio(66, 100);
+    let gate = boss_phase_threshold_hp(BossRole::Standard, EnemyId::Golem, s.enemies[0].max_hp, 1)
+        .expect("Golem P2 threshold");
     s.update_enemies(FIXED_DT);
     assert!(s.enemies[0].hp > gate);
     for _ in 0..10 {
@@ -429,13 +430,14 @@ fn tower_economy_inflation_and_late_floor_scaling_stay_tight() {
         "5F Tank HP ({hp5}) should keep climbing past 3F ({hp3})"
     );
 
-    // Boss gear factor responds to both passive item stacks and unlocked sets up to 1.75x.
+    // Boss gear factor responds to tiers, passive item stacks, and unlocked sets in [0.95, 2.65].
     let base_gear = s.boss_gear_factor();
+    assert!(base_gear >= Fixed::from_ratio(95, 100));
     for _ in 0..20 {
         s.grant_item(ItemId::LifeStone, 2);
     }
     s.transformations |= TransformTag::VoidKernel.bit() | TransformTag::CrunchOverdrive.bit();
     let stacked_gear = s.boss_gear_factor();
     assert!(stacked_gear > base_gear);
-    assert!(stacked_gear <= Fixed::from_ratio(175, 100));
+    assert!(stacked_gear <= Fixed::from_ratio(265, 100));
 }

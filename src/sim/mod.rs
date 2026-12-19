@@ -64,8 +64,8 @@ pub use active::{
 };
 pub use boss_ai::{
     BOSS_DPS_CAP_PCT, BOSS_PHASE_INVULN, BOSS_STAGGER_DURATION, BossArenaState, BossCheckerboard,
-    BossLaser, BossNode, BossNodeKind, BossRole, MAX_BOSS_NODES, encounter_card,
-    encounter_card_count,
+    BossLaser, BossNode, BossNodeKind, BossPieState, BossRole, BossSpotlight, MAX_BOSS_NODES,
+    boss_phase_threshold_hp, encounter_card, encounter_card_count,
 };
 pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
@@ -105,8 +105,8 @@ pub use weapons::WeaponInst;
 use crate::data::RunStat;
 use crate::data::{CharacterId, EffectSpec, ItemEffect, ItemId, STAT_COUNT, Stat, WAVES, WeaponId};
 use stats::{
-    BASE_CRIT, BASE_PICKUP, BASE_SPEED, DODGE_CAP, HURT_INVULN, PLAYER_RADIUS, armor_multiplier,
-    clamp_stat,
+    BASE_CRIT, BASE_PICKUP, BASE_SPEED, DODGE_CAP, PLAYER_RADIUS, armor_multiplier, clamp_stat,
+    hurt_invuln_for_danger, hurt_relief_push_for_danger,
 };
 
 pub const ARENA_W: Fixed = Fixed::from_int(1600);
@@ -143,6 +143,9 @@ pub(crate) enum AimInput {
     Touch,
     /// A camera-relative key or D-pad direction rotated into world space.
     Direction(MoveInput),
+    /// Twin-stick touch steering: gently snaps to enemies/props in a narrow cone
+    /// around the dragged vector, and free-fires strictly along that vector otherwise.
+    Steer(MoveInput),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1180,7 +1183,9 @@ impl Sim {
         {
             dmg = dmg * Fixed::from_ratio(7, 10);
         }
-        // Blue Slack Shield absorbs damage first (with 50% armor mitigation already applied via half-armor).
+        // Blue Slack Shield absorbs damage first (with 50% armor mitigation via half-armor).
+        // Shield Gate: shattering a live shield absorbs all overflow from that breaking hit
+        // so residual blue shield always prevents single-hit bleed-through into red HP.
         let mut hp_loss = dmg;
         if self.player.shield > Fixed::ZERO {
             let shield_dmg = amount * armor_multiplier(armor * Fixed::HALF);
@@ -1189,9 +1194,8 @@ impl Sim {
                 hp_loss = Fixed::ZERO;
                 self.tainted_on_shield_hit();
             } else {
-                let overflow = shield_dmg - self.player.shield;
                 self.player.shield = Fixed::ZERO;
-                hp_loss = overflow * armor_multiplier(armor * Fixed::HALF);
+                hp_loss = Fixed::ZERO;
                 let (px, py) = (self.player.x, self.player.y);
                 self.emit(SimEvent::ShieldBroken { x: px, y: py });
                 self.tainted_on_shield_hit();
@@ -1227,15 +1231,67 @@ impl Sim {
         }
         self.damage_taken += dmg;
         self.wave_damage_taken += hp_loss;
-        self.player.invuln = HURT_INVULN;
+        self.player.invuln = self.player.invuln.max(self.hurt_invuln());
         self.player.hurt_flash = Fixed::from_ratio(3, 10);
+        let (px, py) = (self.player.x, self.player.y);
+        self.hurt_relief_push(px, py);
         self.emit(SimEvent::PlayerHit { amount: dmg, x, y });
         if self.has_effect(ItemEffect::Thorns) {
-            let (px, py) = (self.player.x, self.player.y);
             self.thorns_burst(px, py);
         }
         self.meme_on_hurt(dmg);
         true
+    }
+
+    /// Danger-scaled hurt invulnerability duration (1.00s at D0 down to 0.50s at D5).
+    pub fn hurt_invuln(&self) -> Fixed {
+        hurt_invuln_for_danger(self.config.danger)
+    }
+
+    /// Gentle danger-scaled relief push on hurt: nudges tightly crowded non-boss,
+    /// non-clock mobs slightly off the player's hitbox (wall-safe via `move_enemy_to`)
+    /// and expires stacked non-chain enemy shots directly overlapping the player.
+    fn hurt_relief_push(&mut self, px: Fixed, py: Fixed) {
+        let (reach, max_push) = hurt_relief_push_for_danger(self.config.danger);
+        let count = self.enemies.len();
+        for i in 0..count {
+            let e = self.enemies[i];
+            if !e.alive
+                || e.state == AiState::Spawning
+                || e.state == AiState::Burrowed
+                || e.kind.def().boss
+                || e.boss_role != BossRole::Standard
+                || e.kind.is_clock()
+            {
+                continue;
+            }
+            let lim = reach + e.radius;
+            let d = dist(e.x, e.y, px, py);
+            if d >= lim {
+                continue;
+            }
+            let (ux, uy) = if d > Fixed::from_ratio(1, 8) {
+                ((e.x - px) / d, (e.y - py) / d)
+            } else {
+                let ang = Fixed::from_int((e.uid as i32 * 53) % 360);
+                (Fixed::cos_deg(ang), Fixed::sin_deg(ang))
+            };
+            let falloff = Fixed::ONE - (d / lim.max(Fixed::ONE)) * Fixed::from_ratio(45, 100);
+            let resist = (Fixed::ONE - e.kind.def().knockback_resist).max(Fixed::from_ratio(3, 10));
+            let step = max_push * falloff * resist;
+            self.move_enemy_to(i, e.x + ux * step, e.y + uy * step);
+        }
+        // Mark stacked/overlapping non-chain enemy shots in personal space as expired
+        // (never mutates `self.projectiles.len()` while `update_projectiles` iterates).
+        let clear_pad = self.player.radius + Fixed::from_int(14);
+        for p in &mut self.projectiles {
+            if !p.from_player
+                && p.style != ProjStyle::InterestChain
+                && dist(p.x, p.y, px, py) <= clear_pad + p.radius
+            {
+                p.life = Fixed::ZERO;
+            }
+        }
     }
 
     fn thorns_burst(&mut self, x: Fixed, y: Fixed) {
@@ -1276,6 +1332,10 @@ impl Sim {
         {
             // TheBurnout arena overheat slows hero move speed by -15% outside cooling zones!
             speed = speed * Fixed::from_ratio(17, 20);
+        }
+        if self.in_stage_spotlight(self.player.x, self.player.y) {
+            // KunIdol neon Stage Spotlight: subtle +14% tempo boost!
+            speed = speed * Fixed::from_ratio(114, 100);
         }
         let (old_x, old_y) = (self.player.x, self.player.y);
         let dashing = self.dash.timer > Fixed::ZERO;
@@ -1404,8 +1464,10 @@ impl Sim {
         if idx >= self.enemies.len() || !self.enemies[idx].alive || amount <= Fixed::ZERO {
             return;
         }
-        let mut armor = self.enemies[idx].kind.def().armor;
-        if self.enemies[idx].kind == crate::data::EnemyId::Brood {
+        let mut armor = self.enemies[idx].base_armor();
+        if self.enemies[idx].boss_role == BossRole::Standard
+            && self.enemies[idx].kind == crate::data::EnemyId::Brood
+        {
             armor = (armor - self.boss_arena.armor_shred).max(Fixed::ZERO);
         }
         let dmg = amount * armor_multiplier(armor);

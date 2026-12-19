@@ -188,6 +188,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                 compact_pause_tabs (game.clone())
                 Column (
                     visible: @width { !is_compact(width) || pause_compact_tab().get() == 0 },
+                    width: Dimension::FULL,
                     row_gap: @width { gap(width, 4, 12) },
                     column_gap: @width { gap(width, 4, 12) },
                     align: AlignItems::Center
@@ -343,16 +344,14 @@ fn pause_content(game: model!(Game)) -> Entity {
                     }
                     Row (
                         width: Dimension::FULL,
-                        wrap: FlexWrap::Wrap,
-                        row_gap: 6,
-                        column_gap: theme::GAP_SM,
+                        gap: theme::GAP_SM,
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) {
                         language_switch (game.clone())
                         // 1x / 2x combat speed toggle (accessible on Gamepad/Touch too!).
                         View (
-                            width: Dimension::px(116),
+                            width: Dimension::px(110),
                             height: Dimension::px(34),
                             align: AlignItems::Center,
                             justify: JustifyContent::Center,
@@ -541,6 +540,89 @@ fn segment_label(game: model!(Game), lang: prop!(Lang), label: prop!(Phrase)) ->
                 },
                 text: ${ label }
             )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirui::core::model::ModelHandle;
+    use mirui::core::time::mock;
+    use mirui::ui::{ComputedRect, Parent, branch::is_hidden_in_tree, widgets::Text};
+
+    #[test]
+    fn pause_speed_button_sits_beside_language_switch_and_clears_circuit_strip() {
+        let _clock = mock::install();
+        for lang in [Lang::Zh, Lang::En] {
+            for (w, h, wide) in [(1280, 720, true), (960, 600, true), (390, 844, false)] {
+                mock::set_ms(0);
+                let mut app = App::headless(w, h);
+                let game = crate::install(&mut app);
+                game.update(|g| {
+                    g.set_lang(lang);
+                    g.set_mode(crate::sim::RunMode::Tower);
+                    g.start_run();
+                    g.skip_cine();
+                    g.toggle_pause();
+                });
+                for _ in 0..4 {
+                    mock::advance_ms(16);
+                    app.tick();
+                }
+                let find = |needle: &str| {
+                    app.world
+                        .query::<Text>()
+                        .iter()
+                        .find_map(|(e, t)| {
+                            if is_hidden_in_tree(&app.world, e) {
+                                return None;
+                            }
+                            let rect = app.world.get::<ComputedRect>(e)?.0;
+                            (rect.w > Fixed::ZERO
+                                && rect.h > Fixed::ZERO
+                                && t.resolve(None).contains(needle))
+                            .then_some((e, rect))
+                        })
+                        .unwrap_or_else(|| panic!("{lang:?} {w}x{h}: missing text {needle:?}"))
+                };
+                let (_, lang_en) = find(if lang == Lang::Zh { "EN" } else { "English" });
+                let (speed_e, speed) = find(if lang == Lang::Zh {
+                    "速度: 1x"
+                } else {
+                    "Speed: 1x"
+                });
+                let speed_box = app
+                    .world
+                    .get::<Parent>(speed_e)
+                    .and_then(|p| app.world.get::<ComputedRect>(p.0))
+                    .map(|r| r.0)
+                    .unwrap_or(speed);
+                // Language switch and Speed toggle share one horizontal row cleanly.
+                assert!(
+                    (lang_en.y - speed.y).abs() <= Fixed::from_int(8),
+                    "{lang:?} {w}x{h}: speed {speed:?} should align on same row as {lang_en:?}"
+                );
+                assert!(
+                    lang_en.x + lang_en.w <= speed_box.x,
+                    "{lang:?} {w}x{h}: speed box {speed_box:?} overlaps language switch {lang_en:?}"
+                );
+                assert!(
+                    speed_box.x + speed_box.w <= Fixed::from_int(w as i32),
+                    "{lang:?} {w}x{h}: speed box {speed_box:?} overflows right edge"
+                );
+                if wide {
+                    let (_, circuit) = find(if lang == Lang::Zh {
+                        "6环电路"
+                    } else {
+                        "6-Ring"
+                    });
+                    assert!(
+                        speed_box.y + speed_box.h + Fixed::from_int(10) <= circuit.y,
+                        "{lang:?} {w}x{h}: speed box {speed_box:?} overlaps/crowds circuit strip {circuit:?}"
+                    );
+                }
+            }
         }
     }
 }

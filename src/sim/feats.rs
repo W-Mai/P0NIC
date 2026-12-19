@@ -170,6 +170,9 @@ impl Sim {
             .meta
             .materials_earned
             .saturating_add(self.player.materials.saturating_sub(before).max(0) as u32);
+        if self.tower.active && self.tower.floor == 4 && self.tower.boss_defeated_this_floor {
+            self.refresh_endgame_rift_gates();
+        }
     }
 
     pub(super) fn spend_materials(&mut self, cost: i32) {

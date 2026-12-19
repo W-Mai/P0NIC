@@ -22,6 +22,9 @@ pub(crate) const BOSS_CHARGE_RECOVER: Fixed = Fixed::from_ratio(21, 50);
 pub(crate) const BOSS_BLINK_WINDUP: Fixed = Fixed::from_ratio(11, 20);
 /// Brief arrival recovery after a boss blink materializes.
 pub(crate) const BOSS_BLINK_RECOVER: Fixed = Fixed::from_ratio(7, 25);
+/// Readable materialize telegraph window for enemies arriving inside a Tower combat room
+/// (no contact damage, movement, or shots while materializing).
+pub(crate) const TOWER_SPAWN_TELEGRAPH: Fixed = Fixed::from_ratio(17, 20);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AiState {
@@ -159,16 +162,15 @@ impl Sim {
         } else {
             Fixed::ONE
         };
-        // Standard floor bosses already climb strongly in base `def.hp` (960 -> 7800),
-        // so apply a measured floor curve that pairs with `boss_gear_factor()` (up to 1.75x)
-        // without turning 4F Tyrant into a bullet sponge for low-item runs.
+        // Standard floor bosses climb strongly in base `def.hp` (1850 -> 13800),
+        // paired with a measured floor curve and `boss_gear_factor()` (0.95x..2.65x).
         let tower_boss_hp = if self.tower.active {
             match self.tower.floor {
                 0 | 1 => Fixed::ONE,
-                2 => Fixed::from_ratio(112, 100),
-                3 => Fixed::from_ratio(122, 100),
-                4 => Fixed::from_ratio(125, 100),
-                _ => Fixed::from_ratio(135, 100),
+                2 => Fixed::from_ratio(115, 100),
+                3 => Fixed::from_ratio(125, 100),
+                4 => Fixed::from_ratio(135, 100),
+                _ => Fixed::from_ratio(145, 100),
             }
         } else {
             Fixed::ONE
@@ -225,11 +227,13 @@ impl Sim {
             state: AiState::Spawning,
             state_time: Fixed::ZERO,
             // Leave a full readable warning after materialising. Clocks
-            // arriving together start on different beats.
+            // arriving together start on different beats, and ordinary foes
+            // stagger their opening shots (`0.6s..1.2s`) instead of volleying in unison.
             attack_cd: match def.behavior {
                 EnemyBehavior::Clock(ClockPattern::Cross) => Fixed::from_ratio(5, 4),
                 EnemyBehavior::Clock(ClockPattern::Skew) => Fixed::from_ratio(33, 20),
-                _ => Fixed::ZERO,
+                _ if def.boss => Fixed::ZERO,
+                _ => Fixed::from_ratio(6 + (uid % 7) as i32, 10),
             },
             hit_flash: Fixed::ZERO,
             burn: Fixed::ZERO,
@@ -260,6 +264,11 @@ impl Sim {
             if !has_other_boss {
                 self.boss_arena.clear_arena();
                 self.boss_uid = Some(uid);
+            }
+            if kind == EnemyId::PieChartOverlord {
+                self.init_pie_arena();
+            } else if kind == EnemyId::KunIdol {
+                self.init_kun_spotlight();
             }
             self.emit(SimEvent::BossSpawned { kind });
         }
@@ -468,7 +477,12 @@ impl Sim {
             let mut contact = false;
 
             if self.enemies[i].state == AiState::Spawning {
-                if self.enemies[i].state_time >= Fixed::from_ratio(1, 5) {
+                let spawn_wait = if self.tower.active && !is_boss && !self.enemies[i].prop_ambush {
+                    TOWER_SPAWN_TELEGRAPH
+                } else {
+                    Fixed::from_ratio(1, 5)
+                };
+                if self.enemies[i].state_time >= spawn_wait {
                     self.enemies[i].state = AiState::Chase;
                     self.enemies[i].state_time = Fixed::ZERO;
                 }
@@ -914,18 +928,25 @@ impl Sim {
                             self.emit(SimEvent::BossAccent {
                                 kind: EnemyId::TheDeadline,
                             });
-                            if phase >= 1 {
-                                let aim = Fixed::atan2(py - ey, px - ex);
-                                for k in -1..=1i32 {
-                                    self.spawn_enemy_shot(
-                                        ex,
-                                        ey,
-                                        aim + Fixed::from_ratio(k * 24, 100),
-                                        Fixed::from_int(265),
-                                        dmg * Fixed::HALF,
-                                        ProjStyle::Kunai,
-                                    );
-                                }
+                            // Crisp ticking Minute-Hand pulse along the fast minute-hand ray
+                            // (replaces generic 3-way Kunai spray!).
+                            let aim = Fixed::atan2(py - ey, px - ex);
+                            let ticks = if phase >= 2 {
+                                3
+                            } else if phase >= 1 {
+                                2
+                            } else {
+                                1
+                            };
+                            for step in 0..ticks {
+                                self.spawn_enemy_shot(
+                                    ex,
+                                    ey,
+                                    aim,
+                                    Fixed::from_int(320 + step * 55),
+                                    dmg * Fixed::HALF,
+                                    ProjStyle::Needle,
+                                );
                             }
                             self.enemies[i].attack_cd = (Fixed::from_ratio(24, 10)
                                 - Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(3, 10))
@@ -1583,7 +1604,13 @@ impl Sim {
                             self.boss_spell(i);
                         }
                         let phase = self.enemies[i].phase;
+                        let spot_mult = if self.in_stage_spotlight(ex, ey) {
+                            Fixed::from_ratio(114, 100)
+                        } else {
+                            Fixed::ONE
+                        };
                         let sp = speed
+                            * spot_mult
                             * (Fixed::ONE
                                 + Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(12, 100));
                         let in_charge = matches!(
@@ -1633,22 +1660,22 @@ impl Sim {
                                     vx = self.enemies[i].vx;
                                     vy = self.enemies[i].vy;
                                 } else {
-                                    // Twin wall-bouncing spinning basketballs!
+                                    // Multi-bounce wall-ricochet spinning basketballs (`bounce_left: 2`)!
                                     let aim = Fixed::atan2(py - ey, px - ex);
                                     let dmg = self.enemy_damage(&self.enemies[i])
                                         * Fixed::from_ratio(3, 5);
                                     let count = if phase >= 2 { 3 } else { 2 };
                                     for k in 0..count {
                                         let off =
-                                            Fixed::from_ratio((k * 2 - (count - 1)) * 18, 100);
+                                            Fixed::from_ratio((k * 2 - (count - 1)) * 22, 100);
                                         self.spawn_enemy_bouncy_shot(
                                             ex,
                                             ey,
                                             aim + off,
-                                            Fixed::from_int(305),
+                                            Fixed::from_int(310),
                                             dmg,
                                             ProjStyle::Basketball,
-                                            1,
+                                            2,
                                         );
                                     }
                                     self.emit(SimEvent::BossAccent {
@@ -1749,7 +1776,8 @@ impl Sim {
                     }
                     EnemyBehavior::BossPieOverlord => {
                         // PPT Overlord (画饼总监): smooth mid-range Orbital Presenter Glide
-                        // (~210u) firing 3-wedge rotating Pie-Chart sector laser bursts + PieSlice slams!
+                        // (~205u) keeping the dynamic 3-sector Pie Chart centered on the duel,
+                        // emitting light divider-spoke shots along the 3 real sector borders!
                         contact = true;
                         self.advance_boss_phase(i);
                         if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
@@ -1766,10 +1794,10 @@ impl Sim {
                             }
                         } else {
                             self.enemies[i].state = AiState::Chase;
-                            if route.is_some() || d > Fixed::from_int(265) {
+                            if route.is_some() || d > Fixed::from_int(255) {
                                 vx = dirx * sp;
                                 vy = diry * sp;
-                            } else if d < Fixed::from_int(165) {
+                            } else if d < Fixed::from_int(155) {
                                 vx = -dirx * sp * Fixed::from_ratio(7, 10)
                                     - diry * sp * Fixed::from_ratio(7, 10);
                                 vy = -diry * sp * Fixed::from_ratio(7, 10)
@@ -1781,71 +1809,24 @@ impl Sim {
                             }
                             if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                                 let dmg = self.enemy_damage(&self.enemies[i]);
-                                // 3-Wedge Rotating Pie-Chart Sector Blasts + Laser-Pointer Spokes!
-                                let base = self.boss_arena.pie_angle;
-                                let (rx0, ry0, rw, rh) = self.boss_arena_rect();
-                                let pad = Fixed::from_int(56);
-                                for w in 0..3i32 {
-                                    let spoke = base + Fixed::from_int(w * 2) * Fixed::PI / 3;
+                                // Secondary pressure: 3 crisp spoke bolts along the live sector dividers
+                                // (zero generic BossRing circles!).
+                                for spoke in self.pie_divider_angles() {
                                     self.spawn_enemy_shot(
                                         ex,
                                         ey,
                                         spoke,
-                                        Fixed::from_int(305),
-                                        dmg * Fixed::from_ratio(3, 5),
+                                        Fixed::from_int(295),
+                                        dmg * Fixed::from_ratio(11, 20),
                                         ProjStyle::Laser,
                                     );
-                                    // Project a real radial Pie-Chart Sector blast along each wedge!
-                                    let wx = (ex + Fixed::cos_rad(spoke) * Fixed::from_int(145))
-                                        .clamp(rx0 + pad, rx0 + rw - pad);
-                                    let wy = (ey + Fixed::sin_rad(spoke) * Fixed::from_int(120))
-                                        .clamp(ry0 + pad, ry0 + rh - pad);
-                                    self.add_hazard(Hazard {
-                                        x: wx,
-                                        y: wy,
-                                        radius: Fixed::from_int(64),
-                                        delay: Fixed::from_ratio(4, 5),
-                                        total: Fixed::from_ratio(4, 5),
-                                        damage: dmg * Fixed::from_ratio(13, 20),
-                                        kind: HazardKind::BossRing,
-                                        sky: None,
-                                        palm: false,
-                                        prop_ambush: false,
-                                    });
-                                    if phase >= 1 {
-                                        self.spawn_enemy_shot(
-                                            ex,
-                                            ey,
-                                            spoke + Fixed::from_ratio(14, 100),
-                                            Fixed::from_int(275),
-                                            dmg * Fixed::HALF,
-                                            ProjStyle::Star,
-                                        );
-                                    }
                                 }
-                                // Drop an executive Q4 Empty Promise PieSlice slam!
-                                let (tx, ty) = self.boss_target(
-                                    px + self.player.vx * Fixed::from_ratio(1, 2),
-                                    py + self.player.vy * Fixed::from_ratio(1, 2),
-                                );
-                                self.add_hazard(Hazard {
-                                    x: tx,
-                                    y: ty,
-                                    radius: Fixed::from_int(84),
-                                    delay: Fixed::from_ratio(17, 20),
-                                    total: Fixed::from_ratio(17, 20),
-                                    damage: dmg * Fixed::from_ratio(3, 4),
-                                    kind: HazardKind::BossRing,
-                                    sky: Some(SkyKind::PieSlice),
-                                    palm: false,
-                                    prop_ambush: false,
-                                });
                                 self.emit(SimEvent::BossAccent {
                                     kind: EnemyId::PieChartOverlord,
                                 });
-                                self.enemies[i].attack_cd = (Fixed::from_ratio(23, 10)
+                                self.enemies[i].attack_cd = (Fixed::from_ratio(26, 10)
                                     - Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(2, 10))
-                                .max(Fixed::from_ratio(17, 10));
+                                .max(Fixed::from_ratio(20, 10));
                             }
                         }
                     }
@@ -1909,19 +1890,20 @@ impl Sim {
                         self.enemies[i].state_time = Fixed::ZERO;
                         self.enemies[i].attack_cd = Fixed::from_int(2);
                         // Even when a wall cuts KunIdol's Iron Shoulder Check short,
-                        // unleash its 3-way impact shockwave fan!
+                        // unleash a 3-way 2-bounce court basketball scatter!
                         if brole == BossRole::Standard && bkind == EnemyId::KunIdol {
                             let aim = Fixed::atan2(py - by, px - bx);
                             let dmg =
                                 self.enemy_damage(&self.enemies[i]) * Fixed::from_ratio(11, 20);
                             for k in -1..=1 {
-                                self.spawn_enemy_shot(
+                                self.spawn_enemy_bouncy_shot(
                                     bx,
                                     by,
-                                    aim + Fixed::from_ratio(k * 20, 100),
+                                    aim + Fixed::from_ratio(k * 26, 100),
                                     Fixed::from_int(310),
                                     dmg,
-                                    ProjStyle::Kunai,
+                                    ProjStyle::Basketball,
+                                    2,
                                 );
                             }
                         }
@@ -2312,28 +2294,55 @@ impl Sim {
                             );
                         }
                         // Signature finish volleys on rush completion:
-                        // Butcher slashes a 5-way Cleaver Fan; KunIdol blasts a 3-way Iron Shoulder fan!
+                        // Butcher hurls arcing Returning Boomerang Cleaver(s);
+                        // KunIdol scatters a 3-way 2-bounce court basketball fan!
                         let bkind = self.enemies[i].kind;
-                        if self.enemies[i].boss_role == BossRole::Standard
-                            && matches!(bkind, EnemyId::Butcher | EnemyId::KunIdol)
-                        {
-                            let aim = Fixed::atan2(self.player.y - by, self.player.x - bx);
-                            let dmg =
-                                self.enemy_damage(&self.enemies[i]) * Fixed::from_ratio(11, 20);
-                            let half = if bkind == EnemyId::Butcher {
-                                2i32
-                            } else {
-                                1i32
-                            };
-                            for k in -half..=half {
-                                self.spawn_enemy_shot(
-                                    bx,
-                                    by,
-                                    aim + Fixed::from_ratio(k * 20, 100),
-                                    Fixed::from_int(310),
-                                    dmg,
-                                    ProjStyle::Kunai,
-                                );
+                        if self.enemies[i].boss_role == BossRole::Standard {
+                            if bkind == EnemyId::Butcher {
+                                let aim = Fixed::atan2(self.player.y - by, self.player.x - bx);
+                                let dmg =
+                                    self.enemy_damage(&self.enemies[i]) * Fixed::from_ratio(4, 5);
+                                if phase >= 1 {
+                                    for side in [-1i32, 1i32] {
+                                        self.spawn_enemy_boomerang_cleaver(
+                                            bx,
+                                            by,
+                                            aim + Fixed::from_ratio(side * 22, 100),
+                                            Fixed::from_int(385),
+                                            dmg,
+                                            side,
+                                        );
+                                    }
+                                } else {
+                                    let curve = if (self.enemies[i].anim.to_int() & 1) == 0 {
+                                        1
+                                    } else {
+                                        -1
+                                    };
+                                    self.spawn_enemy_boomerang_cleaver(
+                                        bx,
+                                        by,
+                                        aim,
+                                        Fixed::from_int(380),
+                                        dmg,
+                                        curve,
+                                    );
+                                }
+                            } else if bkind == EnemyId::KunIdol {
+                                let aim = Fixed::atan2(self.player.y - by, self.player.x - bx);
+                                let dmg =
+                                    self.enemy_damage(&self.enemies[i]) * Fixed::from_ratio(11, 20);
+                                for k in -1..=1 {
+                                    self.spawn_enemy_bouncy_shot(
+                                        bx,
+                                        by,
+                                        aim + Fixed::from_ratio(k * 26, 100),
+                                        Fixed::from_int(310),
+                                        dmg,
+                                        ProjStyle::Basketball,
+                                        2,
+                                    );
+                                }
                             }
                         }
                     }
@@ -2574,17 +2583,19 @@ impl Sim {
         if self.enemies[i].hp <= Fixed::ZERO || self.enemies[i].boss_role == BossRole::Phantom {
             return;
         }
-        let e = &self.enemies[i];
-        let p = if e.hp > e.max_hp * Fixed::from_ratio(66, 100) {
-            0
-        } else if e.hp > e.max_hp * Fixed::from_ratio(33, 100) {
-            1
-        } else {
-            2
-        };
         if self.enemies[i].merge_branch() && self.boss_arena.merge_split_done {
             return;
         }
+        let e = &self.enemies[i];
+        let p1_hp = super::boss_ai::boss_phase_threshold_hp(e.boss_role, e.kind, e.max_hp, 1);
+        let p2_hp = super::boss_ai::boss_phase_threshold_hp(e.boss_role, e.kind, e.max_hp, 2);
+        let p = if p2_hp.is_some_and(|th| e.hp <= th) {
+            2
+        } else if p1_hp.is_some_and(|th| e.hp <= th) {
+            1
+        } else {
+            0
+        };
         if p > self.enemies[i].phase {
             self.enemies[i].phase = p;
             // Phase switch: fade out the old barrage so the new card reads clean.

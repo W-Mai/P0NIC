@@ -49,10 +49,28 @@ pub fn encounter_card_count(role: BossRole, kind: EnemyId) -> usize {
 
 pub const MAX_BOSS_NODES: usize = 12;
 pub const BOSS_STAGGER_DURATION: Fixed = Fixed::from_ratio(7, 2); // 3.5s
-pub const BOSS_PHASE_INVULN: Fixed = Fixed::from_ratio(3, 4); // 0.75s
+pub const BOSS_PHASE_INVULN: Fixed = Fixed::from_ratio(7, 20); // 0.35s
 /// Full-strength damage available over a second of sustained fire.
 pub const BOSS_DPS_CAP_PCT: i32 = 5;
 const OPEN_DPS_PCT: i32 = 12;
+
+/// Exact HP threshold where a boss transitions into `next_phase` (`1` for P2, `2` for P3),
+/// read directly from `encounter_card(role, kind, next_phase).hp_pct`.
+pub fn boss_phase_threshold_hp(
+    role: BossRole,
+    kind: EnemyId,
+    max_hp: Fixed,
+    next_phase: u8,
+) -> Option<Fixed> {
+    if next_phase == 0 {
+        return None;
+    }
+    let card = encounter_card(role, kind, next_phase)?;
+    if card.hp_pct == 0 || card.hp_pct >= 100 {
+        return None;
+    }
+    Some(scaled(max_hp, i32::from(card.hp_pct), 100))
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum BossHit {
@@ -223,6 +241,104 @@ pub struct BossCheckerboard {
     pub fire_flash: Fixed,
 }
 
+/// Live dynamic 3-sector rotating Pie Chart arena state for `PieChartOverlord`.
+/// Sectors in boss-local angle starting from `boss_arena.pie_angle`:
+/// - Sector `0` (Cyan Safe): `[0, safe_span_deg)`
+/// - Sector `1` (Gold Greed): `[safe_span_deg, safe_span_deg + gold_span_deg)`
+/// - Sector `2` (Magenta Danger): `[safe_span_deg + gold_span_deg, 360)`
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BossPieState {
+    pub active: bool,
+    /// Arena-scale chart radius (`320..=360u`, clamped to fit room half-span).
+    pub radius: Fixed,
+    /// Cyan safe sector span in degrees (P1 `120°`, P2 `70°`, P3 `55°`; `+25°` per popped `PieSlice`).
+    pub safe_span_deg: Fixed,
+    /// Gold greed-temptation sector span in degrees (`120°` default, `125°` P2).
+    pub gold_span_deg: Fixed,
+    /// Active charging wedge: `0` = none, `1` = Magenta Danger, `2` = Gold Greed-Trap.
+    pub active_wedge: u8,
+    /// Countdown from `charge_total` down to `0` before the whole sector detonates.
+    pub charge_timer: Fixed,
+    /// Total telegraph duration for the active sector charge (`1.20s` P1, `1.10s` P2, `0.95s` P3).
+    pub charge_total: Fixed,
+    /// Visual blast flash timer (`0.35s`) right after a sector detonates.
+    pub detonate_flash: Fixed,
+    /// Which wedge just detonated (`1` = Magenta Danger, `2` = Gold Greed-Trap).
+    pub detonate_wedge: u8,
+    /// Cooldown between Gold sector coin drips (`0.70s`).
+    pub coin_drip_cd: Fixed,
+    /// True while hero stands in the Gold sector (not mid-blast) -> `+25%` damage & gilded shots.
+    pub gold_buff_active: bool,
+    /// Counts Magenta detonations so every 2 Magenta blasts, the next charge targets Gold!
+    pub cycle_count: u8,
+    /// Breath cooldown between sector charges.
+    pub cycle_cd: Fixed,
+    /// Visual recoil flash timer (`0.40s`) when a shattered `PieSlice` widens the safe sector.
+    pub slice_rebound_flash: Fixed,
+    /// World origin `(x, y)` of the shattered `PieSlice` for the energy recoil beam.
+    pub slice_rebound_origin: (Fixed, Fixed),
+}
+
+impl Default for BossPieState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            radius: Fixed::from_int(340),
+            safe_span_deg: Fixed::from_int(120),
+            gold_span_deg: Fixed::from_int(120),
+            active_wedge: 0,
+            charge_timer: Fixed::ZERO,
+            charge_total: Fixed::from_ratio(6, 5),
+            detonate_flash: Fixed::ZERO,
+            detonate_wedge: 0,
+            coin_drip_cd: Fixed::from_ratio(7, 10),
+            gold_buff_active: false,
+            cycle_count: 0,
+            cycle_cd: Fixed::from_ratio(11, 10),
+            slice_rebound_flash: Fixed::ZERO,
+            slice_rebound_origin: (Fixed::ZERO, Fixed::ZERO),
+        }
+    }
+}
+
+impl BossPieState {
+    /// Remaining Magenta Danger sector span (`360 - safe_span_deg - gold_span_deg`).
+    pub fn danger_span_deg(&self) -> Fixed {
+        (Fixed::from_int(360) - self.safe_span_deg - self.gold_span_deg).max(Fixed::ZERO)
+    }
+}
+
+/// Moving neon stage spotlight(s) for `KunIdol` (deterministic figure-8 orbit).
+/// Standing inside grants a subtle tempo boost (+14% movement speed to hero & KunIdol).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BossSpotlight {
+    pub active: bool,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub radius: Fixed,
+    /// Twin counter-orbit spotlight unlocked in KunIdol P3 ("2.5 Encore").
+    pub twin_active: bool,
+    pub twin_x: Fixed,
+    pub twin_y: Fixed,
+    /// Deterministic Lissajous phase accumulator (radians).
+    pub phase: Fixed,
+}
+
+impl Default for BossSpotlight {
+    fn default() -> Self {
+        Self {
+            active: false,
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            radius: Fixed::from_int(105),
+            twin_active: false,
+            twin_x: Fixed::ZERO,
+            twin_y: Fixed::ZERO,
+            phase: Fixed::ZERO,
+        }
+    }
+}
+
 /// Consolidated zero-alloc arena state for whichever boss fight is live.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BossArenaState {
@@ -270,6 +386,16 @@ pub struct BossArenaState {
     pub pie_angle: Fixed,
     /// Shared beat/cycle timer for rhythmic bosses (TheDeadline tick-tock / Nasdaq 6s cycle).
     pub step_tick_cd: Fixed,
+    /// Live interactive 3-sector Pie Chart state for `PieChartOverlord`.
+    pub pie: BossPieState,
+    /// Moving stage spotlight(s) for `KunIdol`.
+    pub spotlight: BossSpotlight,
+    /// Visual ripple timer (`0.35s`) when an emerald `ApprovalZone` dome absorbs a Boss laser/hazard.
+    pub approval_block_flash: Fixed,
+    /// Visual rebound timer (`0.40s`) when a shattered `GoldenBall` ricochets into `KunIdol`'s head.
+    pub kun_rebound_flash: Fixed,
+    /// World origin `(x, y)` of the shattered `GoldenBall` for the rebound dunk animation.
+    pub kun_rebound_origin: (Fixed, Fixed),
 }
 
 impl Default for BossArenaState {
@@ -299,6 +425,11 @@ impl Default for BossArenaState {
             tether_cd: Fixed::ZERO,
             pie_angle: Fixed::ZERO,
             step_tick_cd: Fixed::ZERO,
+            pie: BossPieState::default(),
+            spotlight: BossSpotlight::default(),
+            approval_block_flash: Fixed::ZERO,
+            kun_rebound_flash: Fixed::ZERO,
+            kun_rebound_origin: (Fixed::ZERO, Fixed::ZERO),
         }
     }
 }
@@ -326,10 +457,27 @@ impl BossArenaState {
         self.tether_cd = Fixed::ZERO;
         self.pie_angle = Fixed::ZERO;
         self.step_tick_cd = Fixed::ZERO;
+        self.pie = BossPieState::default();
+        self.spotlight = BossSpotlight::default();
+        self.approval_block_flash = Fixed::ZERO;
+        self.kun_rebound_flash = Fixed::ZERO;
+        self.kun_rebound_origin = (Fixed::ZERO, Fixed::ZERO);
     }
 }
 
 impl Enemy {
+    /// Role-aware base armor so hidden/special bosses keep distinct armor ratings
+    /// even when sharing a hull (or shapeshifting as `Undefined404`).
+    pub fn base_armor(&self) -> Fixed {
+        match self.boss_role {
+            BossRole::DebtCollector => Fixed::from_int(10),
+            BossRole::NasdaqBehemoth => Fixed::from_int(15),
+            BossRole::LegacyMonolith => Fixed::from_int(18),
+            BossRole::Undefined404 => Fixed::from_int(14),
+            _ => self.kind.def().armor,
+        }
+    }
+
     pub(super) fn guarded_boss(&self) -> bool {
         self.boss_role != BossRole::Phantom
             && (self.kind.def().boss || self.boss_role != BossRole::Standard)
@@ -345,10 +493,7 @@ impl Enemy {
             && self.hp > Fixed::ZERO
             && (self.boss_role == BossRole::LegacyMonolith
                 || (self.boss_role == BossRole::Standard
-                    && matches!(
-                        self.kind,
-                        EnemyId::Golem | EnemyId::TheDeadline | EnemyId::PieChartOverlord
-                    )))
+                    && matches!(self.kind, EnemyId::Golem | EnemyId::TheDeadline)))
     }
 }
 
@@ -380,9 +525,10 @@ impl Sim {
         }
     }
 
-    /// Gear-aware boss HP factor clamped strictly in `[0.90, 1.75]` so high-tier
-    /// loadouts, large passive stacks, and 3-piece transformations still feel
-    /// meaningfully stronger without deleting late bosses in 2 seconds.
+    /// Gear-aware boss HP factor clamped strictly in `[0.95, 2.65]` so starter
+    /// builds never feel spongy (~1.05..1.10x around 4 tiers) while stacked
+    /// 6-ring endgame loadouts (T4 ring + 24 items + 2 sets -> ~2.49..2.65x)
+    /// still play full 25–45s signature boss encounters.
     pub(crate) fn boss_gear_factor(&self) -> Fixed {
         let mut total_tiers = 0i32;
         for w in &self.weapons {
@@ -391,10 +537,18 @@ impl Sim {
         for m in self.middlewares.iter().flatten() {
             total_tiers += i32::from(m.tier.max(1));
         }
-        let item_score = (self.items.len() as i32 / 2).min(18);
+        let item_score = (self.items.len() as i32 / 2).min(20);
         let xform_score = self.transformations.count_ones() as i32 * 4;
-        // Baseline ~4 tiers = 1.00; full late-game T4 ring + 24 items + 2 sets -> 1.75.
-        let pct = (90 + (total_tiers + item_score + xform_score) * 21 / 10).clamp(90, 175);
+        // Two-slope curve keeps early/modest loadouts punchy (~1.05x at 4 tiers, ~1.55x at
+        // mid-tier 3-weapon builds) while scaling steeply into [2.45x, 2.65x] for full T4
+        // 6-ring + 24-item + multi-set endgame builds.
+        let score = total_tiers + item_score + xform_score;
+        let pct = if score <= 24 {
+            95 + score * 25 / 10
+        } else {
+            155 + (score - 24) * 45 / 10
+        }
+        .clamp(95, 265);
         Fixed::from_ratio(pct, 100)
     }
 
@@ -473,7 +627,7 @@ impl Sim {
         let wave_scale = Fixed::from_int((self.wave.max(1) as i32 + 3) / 4).max(Fixed::ONE);
         let repeat_scale =
             Fixed::ONE + Fixed::from_ratio(55 * i32::from(self.debt.collectors_defeated), 100);
-        let hp = (Fixed::from_int(1600) * wave_scale * repeat_scale)
+        let hp = (Fixed::from_int(2400) * wave_scale * repeat_scale)
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100));
         let radius = Fixed::from_int(56);
         let (sx, sy) = if self.tower.active {
@@ -587,7 +741,13 @@ impl Sim {
         }
         let lap_mult =
             Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(4, 5);
-        let hp = Fixed::from_int(7200)
+        let floor_mult = if self.tower.active {
+            Fixed::from_ratio(145, 100)
+        } else {
+            Fixed::ONE
+        };
+        let hp = Fixed::from_int(16500)
+            * floor_mult
             * lap_mult
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
             * self.boss_gear_factor();
@@ -656,7 +816,13 @@ impl Sim {
         }
         let lap_mult =
             Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(4, 5);
-        let hp = Fixed::from_int(8200)
+        let floor_mult = if self.tower.active {
+            Fixed::from_ratio(145, 100)
+        } else {
+            Fixed::ONE
+        };
+        let hp = Fixed::from_int(21000)
+            * floor_mult
             * lap_mult
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
             * self.boss_gear_factor();
@@ -721,7 +887,13 @@ impl Sim {
         }
         let lap_mult =
             Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(4, 5);
-        let hp = Fixed::from_int(7600)
+        let floor_mult = if self.tower.active {
+            Fixed::from_ratio(145, 100)
+        } else {
+            Fixed::ONE
+        };
+        let hp = Fixed::from_int(18500)
+            * floor_mult
             * lap_mult
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
             * self.boss_gear_factor();
@@ -908,13 +1080,15 @@ impl Sim {
             eff = eff.min((e.hp - e.merge_floor()).max(Fixed::ZERO));
         }
 
-        // Clamp overkill to the next threshold so its attack pattern still plays.
+        // Clamp overkill to the next asymmetric phase threshold so burst builds
+        // never accidentally skip P2 or P3 transitions.
         let cur_phase = self.enemies[idx].phase;
-        let gate_hp = match cur_phase {
-            0 => Some(max_hp * Fixed::from_ratio(66, 100)),
-            1 => Some(max_hp * Fixed::from_ratio(33, 100)),
-            _ => None,
-        };
+        let gate_hp = boss_phase_threshold_hp(
+            self.enemies[idx].boss_role,
+            self.enemies[idx].kind,
+            max_hp,
+            cur_phase + 1,
+        );
         if let Some(gate) = gate_hp
             && !(self.enemies[idx].merge_branch() && self.boss_arena.merge_split_done)
             && self.enemies[idx].hp > gate
@@ -1497,11 +1671,22 @@ impl Sim {
                 });
             }
             (EnemyId::PieChartOverlord, 1) => {
-                // Phase 2: pitch 2 gleaming Empty Promise Pie Slices!
+                // Phase 2 (KPI Squeeze / 硬挤绩效线): ratchet Cyan safe sector down to 70°
+                // (Gold 125°, Magenta Danger 165°) and pitch 2 shootable PieSlices!
+                self.boss_arena.pie.active = true;
+                self.boss_arena.pie.safe_span_deg = Fixed::from_int(70);
+                self.boss_arena.pie.gold_span_deg = Fixed::from_int(125);
                 self.spawn_pie_slices(bx, by, 2, rx0, ry0, rw, rh, pad);
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::PieChartOverlord,
+                });
             }
             (EnemyId::PieChartOverlord, 2) => {
-                // Phase 3: pitch 3 Empty Promise Pie Slices + executive presentation flash!
+                // Phase 3 (All-Hands Sync / 画饼翻红): squeeze safe corridor to 55°
+                // (Gold 120°, Magenta Danger 185°) + pitch 3 PieSlices!
+                self.boss_arena.pie.active = true;
+                self.boss_arena.pie.safe_span_deg = Fixed::from_int(55);
+                self.boss_arena.pie.gold_span_deg = Fixed::from_int(120);
                 self.spawn_pie_slices(bx, by, 3, rx0, ry0, rw, rh, pad);
                 self.emit(SimEvent::Explosion {
                     x: bx,
@@ -1517,7 +1702,7 @@ impl Sim {
         if self.enemies.len() >= MAX_ENEMIES {
             return;
         }
-        let hp = Fixed::from_int(1250) * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100));
+        let hp = Fixed::from_int(3200) * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100));
         let uid = self.next_uid;
         self.next_uid += 1;
         let (rx0, _, rw, _) = self.boss_arena_rect();
@@ -1684,29 +1869,6 @@ impl Sim {
             tick_cd: Fixed::ZERO,
             oscillate: false,
             half_time: Fixed::ZERO,
-        };
-    }
-
-    fn start_pie_laser(&mut self, idx: usize) {
-        if self.boss_arena.laser.active || idx >= self.enemies.len() {
-            return;
-        }
-        let (bx, by) = (self.enemies[idx].x, self.enemies[idx].y);
-        let aim = Fixed::atan2(self.player.y - by, self.player.x - bx) - Fixed::from_ratio(7, 10);
-        self.boss_arena.laser_uid = Some(self.enemies[idx].uid);
-        self.boss_arena.laser = BossLaser {
-            active: true,
-            origin_x: bx,
-            origin_y: by,
-            angle: aim,
-            angular_vel: Fixed::from_ratio(11, 10),
-            charge_timer: Fixed::ONE,
-            active_timer: Fixed::from_ratio(12, 5),
-            length: Fixed::from_int(760),
-            width: Fixed::from_int(15),
-            tick_cd: Fixed::ZERO,
-            oscillate: true,
-            half_time: Fixed::from_ratio(6, 5),
         };
     }
 
@@ -2121,7 +2283,8 @@ impl Sim {
         let boss_idx = self.boss_node_owner(kind);
         match kind {
             BossNodeKind::AlarmNode => {
-                // Smashing all 3 Alarm Nodes triggers instant BSOD Stagger!
+                // Smashing an AlarmNode jams & cancels TheDeadline's active clock laser,
+                // deals chunk damage (-6% HP) & heavy posture; all 3 trigger instant stagger!
                 let remaining = self
                     .boss_arena
                     .nodes
@@ -2129,10 +2292,16 @@ impl Sim {
                     .filter(|n| n.active && n.kind == BossNodeKind::AlarmNode)
                     .count();
                 if let Some(bi) = boss_idx {
+                    if self.boss_arena.laser_uid == Some(self.enemies[bi].uid) {
+                        self.boss_arena.laser.active = false;
+                        self.boss_arena.laser_uid = None;
+                    }
+                    let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(6, 100);
+                    self.counter_damage(bi, chunk);
                     if remaining == 0 {
                         self.trigger_boss_stagger(bi, BOSS_STAGGER_DURATION);
                     } else {
-                        self.add_boss_posture(bi, Fixed::from_int(35));
+                        self.add_boss_posture(bi, Fixed::from_int(40));
                     }
                 }
             }
@@ -2196,8 +2365,10 @@ impl Sim {
                 }
             }
             BossNodeKind::GoldenBall => {
-                // Dunk-Counter! Popping KunIdol's orbiting Golden Basketball chunks
-                // -8% HP, slams +50 posture, and bursts a shockwave around the Idol!
+                // Dunk-Counter! Popping KunIdol's orbiting Golden Basketball ricochets it
+                // straight into KunIdol's head (-8% HP, +50 posture) + rebound visual flash!
+                self.boss_arena.kun_rebound_flash = Fixed::from_ratio(2, 5);
+                self.boss_arena.kun_rebound_origin = (nx, ny);
                 if let Some(bi) = boss_idx {
                     let (kx, ky) = (self.enemies[bi].x, self.enemies[bi].y);
                     let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(8, 100);
@@ -2233,7 +2404,12 @@ impl Sim {
             }
             BossNodeKind::PieSlice => {
                 // Calling the PPT Overlord's bluff: popping an Empty Promise Pie Slice
-                // backfires (-7% HP, +35 posture) and rains real gold coins!
+                // backfires (-7% HP, +35 posture), rains gold coins, and physically recoils
+                // the Pie Chart dividers wider by +25° (capped at 120°)!
+                self.boss_arena.pie.safe_span_deg =
+                    (self.boss_arena.pie.safe_span_deg + Fixed::from_int(25)).min(Fixed::from_int(120));
+                self.boss_arena.pie.slice_rebound_flash = Fixed::from_ratio(2, 5);
+                self.boss_arena.pie.slice_rebound_origin = (nx, ny);
                 if let Some(bi) = boss_idx {
                     let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(7, 100);
                     self.counter_damage(bi, chunk);
@@ -2248,17 +2424,19 @@ impl Sim {
         }
     }
 
-    /// Compute the distance along a ray from `(ox, oy)` at `angle` until blocked
-    /// by a partition, a structural pier or destructible stone cover.
-    pub fn laser_occluded_length(
+    /// Compute the clipped distance along a ray from `(ox, oy)` at `angle` until
+    /// blocked by a partition/pier, `StonePillar` cover, or the outer rim of any
+    /// active emerald `ApprovalZone` shield dome. Returns `(clipped_len, hit_approval_dome)`.
+    pub fn laser_clip_ray(
         &self,
         ox: Fixed,
         oy: Fixed,
         angle: Fixed,
         max_len: Fixed,
-    ) -> Fixed {
+    ) -> (Fixed, bool) {
         let (dx, dy) = (Fixed::cos_rad(angle), Fixed::sin_rad(angle));
         let mut best = self.tower.ray_limit(ox, oy, dx, dy, max_len);
+        let mut hit_approval = false;
         for (x, y, radius) in self.laser_cover() {
             let rx = x - ox;
             let ry = y - oy;
@@ -2271,7 +2449,176 @@ impl Sim {
                 best = proj.max(Fixed::from_int(24));
             }
         }
-        best
+        // Physical ray-circle clip against active emerald ApprovalZone shield domes!
+        for n in &self.boss_arena.nodes {
+            if !n.active || n.kind != BossNodeKind::ApprovalZone {
+                continue;
+            }
+            let rx = n.x - ox;
+            let ry = n.y - oy;
+            let proj = rx * dx + ry * dy;
+            let perp = (rx * dy - ry * dx).abs();
+            let r = n.radius;
+            if perp > r {
+                continue;
+            }
+            let half_chord = (r * r - perp * perp).max(Fixed::ZERO).sqrt();
+            let entry = proj - half_chord;
+            if entry >= Fixed::ZERO && entry < best {
+                best = entry;
+                hit_approval = true;
+            } else if entry < Fixed::ZERO && proj + half_chord > Fixed::ZERO {
+                let clamp_t = Fixed::from_int(16).min(best);
+                if clamp_t < best {
+                    best = clamp_t;
+                    hit_approval = true;
+                }
+            }
+        }
+        (best, hit_approval)
+    }
+
+    /// Single source of truth for the active `BossLaser`'s clipped length and
+    /// whether it terminated against an emerald `ApprovalZone` shield dome.
+    pub fn laser_clip_distance(&self) -> (Fixed, bool) {
+        let l = self.boss_arena.laser;
+        if !l.active {
+            return (Fixed::ZERO, false);
+        }
+        self.laser_clip_ray(l.origin_x, l.origin_y, l.angle, l.length)
+    }
+
+    /// Returns `(clipped_len, approval_impact_xy)` for the live `BossLaser` so the
+    /// renderer can emit emerald shield-deflection sparks at the exact beam impact rim.
+    pub fn laser_clip(&self) -> (Fixed, Option<(Fixed, Fixed)>) {
+        let l = self.boss_arena.laser;
+        if !l.active {
+            return (Fixed::ZERO, None);
+        }
+        let (len, hit_dome) = self.laser_clip_ray(l.origin_x, l.origin_y, l.angle, l.length);
+        let impact = hit_dome.then(|| {
+            (
+                l.origin_x + Fixed::cos_rad(l.angle) * len,
+                l.origin_y + Fixed::sin_rad(l.angle) * len,
+            )
+        });
+        (len, impact)
+    }
+
+    /// Compute the distance along a ray from `(ox, oy)` at `angle` until blocked
+    /// by a partition, a structural pier, destructible stone cover, or an `ApprovalZone` dome.
+    pub fn laser_occluded_length(
+        &self,
+        ox: Fixed,
+        oy: Fixed,
+        angle: Fixed,
+        max_len: Fixed,
+    ) -> Fixed {
+        self.laser_clip_ray(ox, oy, angle, max_len).0
+    }
+
+    /// Initialize `BossPieState` when `PieChartOverlord` enters the arena.
+    pub(crate) fn init_pie_arena(&mut self) {
+        let (_, _, rw, rh) = self.boss_arena_rect();
+        let radius = (rw.min(rh) * Fixed::from_ratio(58, 100))
+            .clamp(Fixed::from_int(320), Fixed::from_int(360));
+        self.boss_arena.pie = BossPieState {
+            active: true,
+            radius,
+            ..BossPieState::default()
+        };
+    }
+
+    /// Initialize `BossSpotlight` when `KunIdol` enters the arena.
+    pub(crate) fn init_kun_spotlight(&mut self) {
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+        let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
+        self.boss_arena.spotlight = BossSpotlight {
+            active: true,
+            x: rcx,
+            y: rcy,
+            radius: Fixed::from_int(105),
+            twin_active: false,
+            twin_x: rcx,
+            twin_y: rcy,
+            phase: Fixed::ZERO,
+        };
+    }
+
+    /// Polar sector classification for `PieChartOverlord` centered at `(bx, by)`:
+    /// - `Some(0)` = Cyan Safe `[0, safe_span_deg)`
+    /// - `Some(1)` = Gold Greed-Trap `[safe_span_deg, safe_span_deg + gold_span_deg)`
+    /// - `Some(2)` = Magenta Danger `[safe_span_deg + gold_span_deg, 360)`
+    /// - `None` if outside `pie.radius` or inside dead-center `< 22u`.
+    pub fn pie_sector_at(&self, bx: Fixed, by: Fixed, x: Fixed, y: Fixed) -> Option<u8> {
+        let pie = &self.boss_arena.pie;
+        let d = dist(bx, by, x, y);
+        if d < Fixed::from_int(22) || d > pie.radius {
+            return None;
+        }
+        let world_ang = Fixed::atan2(y - by, x - bx);
+        let tau = Fixed::PI * 2;
+        let mut rel = world_ang - self.boss_arena.pie_angle;
+        while rel < Fixed::ZERO {
+            rel += tau;
+        }
+        while rel >= tau {
+            rel -= tau;
+        }
+        let deg = rel * Fixed::from_int(180) / Fixed::PI;
+        if deg < pie.safe_span_deg {
+            Some(0)
+        } else if deg < pie.safe_span_deg + pie.gold_span_deg {
+            Some(1)
+        } else {
+            Some(2)
+        }
+    }
+
+    /// World angles (radians) of the 3 live sector divider spokes for `PieChartOverlord`.
+    pub fn pie_divider_angles(&self) -> [Fixed; 3] {
+        let base = self.boss_arena.pie_angle;
+        let safe_rad = super::deg_to_rad(self.boss_arena.pie.safe_span_deg);
+        let gold_rad = super::deg_to_rad(self.boss_arena.pie.gold_span_deg);
+        [base, base + safe_rad, base + safe_rad + gold_rad]
+    }
+
+    /// Starts the next Pie Chart sector charge immediately if idle (used by `MoveKind::PieSector`
+    /// and the PieChartOverlord cycle loop).
+    pub(crate) fn trigger_pie_sector_charge(&mut self, phase: u8) {
+        let pie = &mut self.boss_arena.pie;
+        if !pie.active || pie.active_wedge != 0 {
+            return;
+        }
+        if pie.cycle_count >= 2 {
+            pie.active_wedge = 2; // Gold Greed-Trap flips red!
+            pie.cycle_count = 0;
+        } else {
+            pie.active_wedge = 1; // Magenta Danger sector!
+            pie.cycle_count = pie.cycle_count.saturating_add(1);
+        }
+        let total = match phase {
+            0 => Fixed::from_ratio(6, 5),   // 1.20s
+            1 => Fixed::from_ratio(11, 10), // 1.10s
+            _ => Fixed::from_ratio(19, 20), // 0.95s
+        };
+        pie.charge_total = total;
+        pie.charge_timer = total;
+        self.emit(SimEvent::BossAccent {
+            kind: EnemyId::PieChartOverlord,
+        });
+    }
+
+    /// True when `(x, y)` stands inside KunIdol's moving neon Stage Spotlight(s).
+    pub fn in_stage_spotlight(&self, x: Fixed, y: Fixed) -> bool {
+        let s = &self.boss_arena.spotlight;
+        if !s.active {
+            return false;
+        }
+        if dist(x, y, s.x, s.y) <= s.radius {
+            return true;
+        }
+        s.twin_active && dist(x, y, s.twin_x, s.twin_y) <= s.radius
     }
 
     /// Per-frame Boss arena tick: Debt Collector overflow timer, DPS window decay,
@@ -2283,6 +2630,10 @@ impl Sim {
             self.clear_enemy_bullets();
         }
         self.boss_arena.weakpoint_cd = (self.boss_arena.weakpoint_cd - dt).max(Fixed::ZERO);
+        self.boss_arena.approval_block_flash =
+            (self.boss_arena.approval_block_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.kun_rebound_flash =
+            (self.boss_arena.kun_rebound_flash - dt).max(Fixed::ZERO);
         // 1. Tech Debt 100% OVERFLOW -> Debt Collector spawns after 3s alarm countdown!
         if self.debt.pct < 100 || self.live_collector() {
             self.boss_arena.collector_countdown = Fixed::ZERO;
@@ -2311,6 +2662,7 @@ impl Sim {
         let mut merge_incoming = None;
         let mut nasdaq_idx = None;
         let mut pie_idx = None;
+        let mut kun_idx = None;
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive || self.enemies[i].hp <= Fixed::ZERO {
                 continue;
@@ -2328,6 +2680,7 @@ impl Sim {
                 (BossRole::MergeIncoming, _) => merge_incoming = Some(i),
                 (BossRole::NasdaqBehemoth, _) => nasdaq_idx = Some(i),
                 (BossRole::Standard, EnemyId::PieChartOverlord) => pie_idx = Some(i),
+                (BossRole::Standard, EnemyId::KunIdol) => kun_idx = Some(i),
                 _ => {}
             }
             // The phase shield overlaps the camera move. Beyond that shield,
@@ -2415,6 +2768,8 @@ impl Sim {
             if self.boss_arena.blackout
                 || self.boss_arena.laser.active
                 || self.boss_arena.board.active
+                || self.boss_arena.pie.active
+                || self.boss_arena.spotlight.active
             {
                 self.reset_boss_arena();
             }
@@ -2777,9 +3132,6 @@ impl Sim {
                                 pad,
                             );
                         }
-                        if phase >= 1 {
-                            self.start_pie_laser(bi);
-                        }
                     }
                     _ => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(5);
@@ -2904,17 +3256,19 @@ impl Sim {
                         self.boss_arena.nodes[ni].active = false;
                     }
                 }
-                BossNodeKind::AlarmNode
+                BossNodeKind::AlarmNode => {
+                    self.boss_arena.nodes[ni].timer += dt;
                     if dist(
                         px,
                         py,
                         self.boss_arena.nodes[ni].x,
                         self.boss_arena.nodes[ni].y,
-                    ) <= self.boss_arena.nodes[ni].radius + self.player.radius =>
-                {
-                    let (nx, ny) = (self.boss_arena.nodes[ni].x, self.boss_arena.nodes[ni].y);
-                    self.boss_arena.nodes[ni].active = false;
-                    self.on_boss_node_destroyed(BossNodeKind::AlarmNode, nx, ny);
+                    ) <= self.boss_arena.nodes[ni].radius + self.player.radius
+                    {
+                        let (nx, ny) = (self.boss_arena.nodes[ni].x, self.boss_arena.nodes[ni].y);
+                        self.boss_arena.nodes[ni].active = false;
+                        self.on_boss_node_destroyed(BossNodeKind::AlarmNode, nx, ny);
+                    }
                 }
                 BossNodeKind::DbShard => {
                     // LegacyMonolith DbShards slowly orbit the mainframe and fire emerald prism bolts!
@@ -3017,13 +3371,137 @@ impl Sim {
         self.boss_arena.player_in_cool_zone = in_cool_zone;
         self.boss_arena.coupling_tick_cd = (self.boss_arena.coupling_tick_cd - dt).max(Fixed::ZERO);
         self.boss_arena.tether_cd = (self.boss_arena.tether_cd - dt).max(Fixed::ZERO);
-        if let Some(pi_boss) = pie_idx
-            && self.enemies[pi_boss].stagger_timer <= Fixed::ZERO
-        {
-            self.boss_arena.pie_angle += Fixed::from_ratio(17, 20) * dt;
-            if self.boss_arena.pie_angle >= Fixed::PI * 2 {
-                self.boss_arena.pie_angle -= Fixed::PI * 2;
+        if let Some(pi_boss) = pie_idx {
+            let (pbx, pby) = (self.enemies[pi_boss].x, self.enemies[pi_boss].y);
+            let p_phase = self.enemies[pi_boss].phase;
+            let p_staggered = self.enemies[pi_boss].stagger_timer > Fixed::ZERO;
+            let (_, _, rw, rh) = self.boss_arena_rect();
+            let target_r = (rw.min(rh) * Fixed::from_ratio(58, 100))
+                .clamp(Fixed::from_int(320), Fixed::from_int(360));
+            self.boss_arena.pie.active = true;
+            self.boss_arena.pie.radius = target_r;
+            self.boss_arena.pie.detonate_flash =
+                (self.boss_arena.pie.detonate_flash - dt).max(Fixed::ZERO);
+            self.boss_arena.pie.slice_rebound_flash =
+                (self.boss_arena.pie.slice_rebound_flash - dt).max(Fixed::ZERO);
+
+            if !p_staggered {
+                let rot_speed = match p_phase {
+                    0 => Fixed::from_ratio(13, 20), // 0.65 rad/s
+                    1 => Fixed::from_ratio(4, 5),   // 0.80 rad/s
+                    _ => Fixed::from_ratio(19, 20), // 0.95 rad/s
+                };
+                self.boss_arena.pie_angle += rot_speed * dt;
+                if self.boss_arena.pie_angle >= Fixed::PI * 2 {
+                    self.boss_arena.pie_angle -= Fixed::PI * 2;
+                }
             }
+
+            let sector = self.pie_sector_at(pbx, pby, px, py);
+            let gold_mid_blast = self.boss_arena.pie.detonate_flash > Fixed::ZERO
+                && self.boss_arena.pie.detonate_wedge == 2;
+            if sector == Some(1) && !gold_mid_blast {
+                self.boss_arena.pie.gold_buff_active = true;
+                self.boss_arena.pie.coin_drip_cd -= dt;
+                if self.boss_arena.pie.coin_drip_cd <= Fixed::ZERO {
+                    self.boss_arena.pie.coin_drip_cd = Fixed::from_ratio(7, 10);
+                    self.spawn_pickup(super::PickupKind::Material, px, py, 2);
+                }
+            } else {
+                self.boss_arena.pie.gold_buff_active = false;
+                self.boss_arena.pie.coin_drip_cd = Fixed::from_ratio(7, 10);
+            }
+
+            if !p_staggered {
+                if self.boss_arena.pie.active_wedge == 0 {
+                    self.boss_arena.pie.cycle_cd -= dt;
+                    if self.boss_arena.pie.cycle_cd <= Fixed::ZERO {
+                        self.trigger_pie_sector_charge(p_phase);
+                    }
+                } else {
+                    self.boss_arena.pie.charge_timer -= dt;
+                    if self.boss_arena.pie.charge_timer <= Fixed::ZERO {
+                        let detonated = self.boss_arena.pie.active_wedge;
+                        let charge_total = self.boss_arena.pie.charge_total;
+                        let pie_radius = self.boss_arena.pie.radius;
+                        self.boss_arena.pie.active_wedge = 0;
+                        self.boss_arena.pie.charge_timer = Fixed::ZERO;
+                        self.boss_arena.pie.detonate_wedge = detonated;
+                        self.boss_arena.pie.detonate_flash = Fixed::from_ratio(7, 20);
+                        self.boss_arena.pie.cycle_cd = match p_phase {
+                            0 => Fixed::from_ratio(11, 10),
+                            1 => Fixed::from_ratio(9, 10),
+                            _ => Fixed::from_ratio(7, 10),
+                        };
+                        self.emit(SimEvent::Explosion {
+                            x: pbx,
+                            y: pby,
+                            radius: pie_radius,
+                        });
+                        self.emit(SimEvent::BossAccent {
+                            kind: EnemyId::PieChartOverlord,
+                        });
+                        let target_sector = if detonated == 1 { 2u8 } else { 1u8 };
+                        let dmg = self.enemy_damage(&self.enemies[pi_boss]);
+                        if sector == Some(target_sector) {
+                            if self.player_in_approval_zone() {
+                                self.boss_arena.approval_block_flash = Fixed::from_ratio(7, 20);
+                            } else {
+                                let blast = Hazard {
+                                    x: pbx,
+                                    y: pby,
+                                    radius: pie_radius,
+                                    delay: charge_total,
+                                    total: charge_total,
+                                    damage: dmg,
+                                    kind: HazardKind::BossRing,
+                                    sky: Some(SkyKind::PieSlice),
+                                    palm: false,
+                                    prop_ambush: false,
+                                };
+                                self.hurt_from(super::Threat::Area(blast), dmg, px, py);
+                            }
+                        }
+                        // Crisp divider spoke pressure shots along the 3 real pie divider lines.
+                        let dividers = self.pie_divider_angles();
+                        for spoke in dividers {
+                            self.spawn_enemy_shot(
+                                pbx,
+                                pby,
+                                spoke,
+                                Fixed::from_int(290),
+                                dmg * Fixed::HALF,
+                                ProjStyle::Star,
+                            );
+                        }
+                    }
+                }
+            }
+        } else if self.boss_arena.pie.active {
+            self.boss_arena.pie = BossPieState::default();
+        }
+        if let Some(ki_boss) = kun_idx {
+            let k_phase = self.enemies[ki_boss].phase;
+            let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+            let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
+            let amp_x = (rw * Fixed::from_ratio(28, 100)).min(Fixed::from_int(260));
+            let amp_y = (rh * Fixed::from_ratio(24, 100)).min(Fixed::from_int(150));
+            self.boss_arena.spotlight.active = true;
+            self.boss_arena.spotlight.radius = Fixed::from_int(105);
+            self.boss_arena.spotlight.phase += Fixed::from_ratio(7, 10) * dt;
+            if self.boss_arena.spotlight.phase >= Fixed::PI * 2 {
+                self.boss_arena.spotlight.phase -= Fixed::PI * 2;
+            }
+            let t = self.boss_arena.spotlight.phase;
+            let ox = Fixed::sin_rad(t) * amp_x;
+            let oy = Fixed::sin_rad(t * 2) * amp_y;
+            self.boss_arena.spotlight.x = rcx + ox;
+            self.boss_arena.spotlight.y = rcy + oy;
+            self.boss_arena.spotlight.twin_active = k_phase >= 2;
+            self.boss_arena.spotlight.twin_x = rcx - ox;
+            self.boss_arena.spotlight.twin_y = rcy - oy;
+        } else if self.boss_arena.spotlight.active {
+            self.boss_arena.spotlight = BossSpotlight::default();
         }
         if let Some(ni_boss) = nasdaq_idx
             && self.enemies[ni_boss].stagger_timer <= Fixed::ZERO
@@ -3189,22 +3667,22 @@ impl Sim {
                     if shatter {
                         self.shatter_golem_boulders(false);
                     }
-                } else if self.boss_arena.laser.tick_cd <= Fixed::ZERO
-                    && !self.player_in_approval_zone()
-                {
-                    let occ_len = self.laser_occluded_length(
-                        bx,
-                        by,
-                        self.boss_arena.laser.angle,
-                        self.boss_arena.laser.length,
-                    );
+                } else if self.boss_arena.laser.tick_cd <= Fixed::ZERO {
+                    let (occ_len, hit_dome) = self.laser_clip_distance();
                     let dx = Fixed::cos_rad(self.boss_arena.laser.angle);
                     let dy = Fixed::sin_rad(self.boss_arena.laser.angle);
                     let rx = px - bx;
                     let ry = py - by;
                     let proj = rx * dx + ry * dy;
                     let perp = (rx * dy - ry * dx).abs();
-                    if proj > Fixed::ZERO
+                    let in_corridor = proj > Fixed::ZERO
+                        && proj <= self.boss_arena.laser.length
+                        && perp <= self.boss_arena.laser.width + self.player.radius;
+                    if self.player_in_approval_zone() {
+                        if in_corridor {
+                            self.boss_arena.approval_block_flash = Fixed::from_ratio(7, 20);
+                        }
+                    } else if proj > Fixed::ZERO
                         && proj <= occ_len
                         && perp <= self.boss_arena.laser.width + self.player.radius
                     {
@@ -3215,6 +3693,9 @@ impl Sim {
                             px,
                             py,
                         );
+                    } else if hit_dome && in_corridor {
+                        // Sheltered in the physical shadow behind an emerald ApprovalZone dome!
+                        self.boss_arena.approval_block_flash = Fixed::from_ratio(7, 20);
                     }
                 }
             }
@@ -3284,6 +3765,11 @@ impl Sim {
                     }
                     EnemyId::Tyrant => a.board = BossCheckerboard::default(),
                     EnemyId::ProdOutage => a.blackout = false,
+                    EnemyId::PieChartOverlord => a.pie = BossPieState::default(),
+                    EnemyId::KunIdol => {
+                        a.spotlight = BossSpotlight::default();
+                        a.kun_rebound_flash = Fixed::ZERO;
+                    }
                     _ => {}
                 }
             }

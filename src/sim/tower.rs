@@ -1600,15 +1600,22 @@ impl Sim {
                     self.enemies[i].y = sy;
                 }
             }
-            // Kinetic wave reinforcement on 2F+: trigger the next wave smoothly as
-            // soon as <= 2 foes remain so late-floor rooms keep flowing without dead air!
+            // Let 1F–2F finish each wave cleanly without mid-fight pile-ups; on 3F
+            // overlap only once <= 1 foe remains (>= 3s), and on 4F+ endgame floors
+            // keep momentum once <= 2 foes remain (>= 4s).
             let hold_wave = matches!(
                 self.room_task.beat,
                 super::RoomBeat::Speech | super::RoomBeat::Trial
             );
+            let overlap_ready = (self.tower.floor == 3
+                && self.enemies.len() <= 1
+                && self.tower.combat_wave_timer >= Fixed::from_int(3))
+                || (self.tower.floor >= 4
+                    && self.enemies.len() <= 2
+                    && self.tower.combat_wave_timer >= Fixed::from_int(4));
             let reinforce_now = !hold_wave
                 && self.tower.rooms[ri].combat_waves_left > 0
-                && (self.enemies.is_empty() || (self.tower.floor >= 2 && self.enemies.len() <= 2));
+                && (self.enemies.is_empty() || overlap_ready);
             if reinforce_now {
                 self.spawn_tower_room_wave(ri);
             } else if self.enemies.is_empty() {
@@ -1620,6 +1627,16 @@ impl Sim {
                     self.tower.rooms[ri].cleared = true;
                     self.tower.active_combat_room = None;
                     self.tower.set_room_doors_locked(ri, false);
+                    // Satisfying room-clear coin vacuum: magnetize loose material drops in this room.
+                    let room_def = self.tower.rooms[ri];
+                    for p in &mut self.pickups {
+                        if p.kind == super::PickupKind::Material {
+                            let (c, r) = TowerState::world_to_tile(p.x, p.y);
+                            if room_def.contains_tile(c, r) {
+                                p.magnet = true;
+                            }
+                        }
+                    }
                     self.gain_active_charge(1);
                     self.gain_materials(6 + i32::from(self.tower.floor) * 2);
                     self.settle_wave_economy(true);
@@ -1756,6 +1773,7 @@ impl Sim {
 
     pub(super) fn spawn_tower_room_wave(&mut self, ri: usize) {
         let room = self.tower.rooms[ri];
+        self.tower.combat_wave_timer = Fixed::ZERO;
         if self.tower.rooms[ri].combat_waves_left > 0 {
             self.tower.rooms[ri].combat_waves_left -= 1;
         }
@@ -1969,26 +1987,7 @@ impl Sim {
             if self.debt_history_complete() && self.peak_debt() < 30 {
                 self.feats.scores.mark(super::RunStat::CleanTower);
             }
-            let can_nasdaq = self.debt.collectors_defeated >= 1
-                || self.config.danger >= 3
-                || self.player.materials >= 150;
-            let can_void = self.oom_fusions_count >= 2 || self.tower.secret_breached;
-            let installed_mw = self.middlewares.iter().filter(|m| m.is_some()).count();
-            let can_b2 = self.debt.pct < 30 || installed_mw >= 3;
-            self.tower.can_enter_nasdaq_5f = can_nasdaq;
-            self.tower.can_enter_void_404 = can_void;
-            self.tower.can_enter_prod_b2 = can_b2;
-            if can_nasdaq || can_void || can_b2 {
-                self.tower.glitch_rift_ready = true;
-                self.tower.glitch_rift_x = ex + Fixed::from_int(140);
-                self.tower.glitch_rift_y = ey;
-                self.spawn_prop(
-                    PropKind::GlitchRift,
-                    self.tower.glitch_rift_x,
-                    self.tower.glitch_rift_y,
-                    6,
-                );
-            }
+            self.refresh_endgame_rift_gates();
         }
         // Clean Architecture flawless floor reward (`real_hp_lost_wave == 0`):
         // - Tech Debt < 30%: Angel Pantry 3-pick free T4 pedestals + 20 Blue Shield.
@@ -2028,6 +2027,52 @@ impl Sim {
                     debt_refactored: cut.max(1),
                 });
             }
+        }
+    }
+
+    pub(super) fn refresh_endgame_rift_gates(&mut self) {
+        if !self.tower.active || self.tower.floor != 4 || !self.tower.boss_defeated_this_floor {
+            return;
+        }
+        // Include BossHall's freshly dropped / vacuuming material coins so beating the
+        // 4F Boss counts its own bounty immediately instead of missing the threshold by 0.2s.
+        let boss_room = self.tower.rooms[6];
+        let pending_boss_materials: i32 = self
+            .pickups
+            .iter()
+            .filter(|p| {
+                p.kind == super::PickupKind::Material
+                    && (p.magnet || {
+                        let (c, r) = TowerState::world_to_tile(p.x, p.y);
+                        boss_room.contains_tile(c, r)
+                    })
+            })
+            .map(|p| p.value)
+            .sum();
+        let can_nasdaq = self.debt.collectors_defeated >= 1
+            || self.config.danger >= 3
+            || self.player.materials.saturating_add(pending_boss_materials) >= 150;
+        let can_void = self.oom_fusions_count >= 2 || self.tower.secret_breached;
+        let installed_mw = self.middlewares.iter().filter(|m| m.is_some()).count();
+        let can_b2 = self.debt.pct < 30 || installed_mw >= 3;
+        self.tower.can_enter_nasdaq_5f |= can_nasdaq;
+        self.tower.can_enter_void_404 |= can_void;
+        self.tower.can_enter_prod_b2 |= can_b2;
+        if !self.tower.glitch_rift_ready
+            && (self.tower.can_enter_nasdaq_5f
+                || self.tower.can_enter_void_404
+                || self.tower.can_enter_prod_b2)
+        {
+            let (ex, ey) = (self.tower.elevator_x, self.tower.elevator_y);
+            self.tower.glitch_rift_ready = true;
+            self.tower.glitch_rift_x = ex + Fixed::from_int(140);
+            self.tower.glitch_rift_y = ey;
+            self.spawn_prop(
+                PropKind::GlitchRift,
+                self.tower.glitch_rift_x,
+                self.tower.glitch_rift_y,
+                6,
+            );
         }
     }
 

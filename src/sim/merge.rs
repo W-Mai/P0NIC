@@ -12,7 +12,11 @@ impl Enemy {
     }
 
     pub(crate) fn merge_floor(&self) -> Fixed {
-        (self.max_hp * Fixed::from_ratio(33, 100)).max(Fixed::ONE)
+        let pct = i32::from(
+            super::boss_ai::encounter_card(BossRole::Standard, EnemyId::MergeHell, 2)
+                .map_or(20, |c| c.hp_pct),
+        );
+        (self.max_hp * Fixed::from_ratio(pct, 100)).max(Fixed::ONE)
     }
 
     pub fn merge_frozen(&self) -> bool {
@@ -26,12 +30,16 @@ impl Enemy {
             && !self.merge_frozen()
     }
 
-    /// The original branch starts at 66%, the incoming copy at full HP.
+    /// The original branch starts at its split threshold (80%), the incoming copy at full HP.
     pub fn branch_percent(&self) -> i32 {
+        let split_pct = i32::from(
+            super::boss_ai::encounter_card(BossRole::Standard, EnemyId::MergeHell, 1)
+                .map_or(80, |c| c.hp_pct),
+        );
         let start = if self.boss_role == BossRole::MergeIncoming {
             self.max_hp
         } else {
-            self.max_hp * Fixed::from_ratio(66, 100)
+            self.max_hp * Fixed::from_ratio(split_pct, 100)
         };
         let span = (start - self.merge_floor()).max(Fixed::ONE);
         (((self.hp - self.merge_floor()).max(Fixed::ZERO) / span) * 100)

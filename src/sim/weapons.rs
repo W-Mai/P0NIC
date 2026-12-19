@@ -64,12 +64,14 @@ impl Sim {
 
     /// Intent belongs to the shot, including pellets delayed by a pattern.
     /// Changing modes after firing should never arm an old auto shot.
-    pub(super) fn fired_flags(&self, base: AstFlags) -> AstFlags {
+    pub(super) fn fired_flags(&self, mut base: AstFlags) -> AstFlags {
         if self.tower.active && self.aiming_at_gate() {
-            base.union(AstFlags::DIRECTED)
-        } else {
-            base
+            base.insert(AstFlags::DIRECTED);
         }
+        if self.boss_arena.pie.active && self.boss_arena.pie.gold_buff_active {
+            base.insert(AstFlags::GILDED_SHOT);
+        }
+        base
     }
 
     pub(crate) fn update_weapons(&mut self, dt: Fixed, input: AimInput) {
@@ -117,9 +119,9 @@ impl Sim {
             let (aim, tx, ty) = if self.active.aim_mode == AimMode::Manual {
                 let (mx, my) = (self.active.manual_aim_x, self.active.manual_aim_y);
                 // Movement and fast-forward substeps can displace the player
-                // after the crosshair was projected. Keep key shots on axis.
+                // after the crosshair was projected. Keep key/stick shots on axis.
                 let angle = match input {
-                    AimInput::Direction(v) => Fixed::atan2(v.y, v.x),
+                    AimInput::Direction(v) | AimInput::Steer(v) => Fixed::atan2(v.y, v.x),
                     _ => Fixed::atan2(my - py, mx - px),
                 };
                 (angle, mx, my)
@@ -193,6 +195,22 @@ impl Sim {
         input: AimInput,
     ) -> Option<(Fixed, Fixed)> {
         let (px, py) = (self.player.x, self.player.y);
+        if let AimInput::Steer(dir) = input {
+            // Touch twin-stick manual steering: snap crisply onto enemies or props
+            // inside a tight ±26° lane around the thumb vector, and free-fire directly
+            // along that vector when leading a target or blasting an empty lane.
+            if let Some(i) = self.steer_enemy_target(dir, base, extended, id == WeaponId::CtrlF) {
+                return Some((self.enemies[i].x, self.enemies[i].y));
+            }
+            if let Some(point) = self.directional_prop_target(dir, base, extended) {
+                return Some(point);
+            }
+            let len = (dir.x * dir.x + dir.y * dir.y).sqrt();
+            if len > Fixed::ZERO {
+                let reach = base.max(Fixed::from_int(120));
+                return Some((px + dir.x / len * reach, py + dir.y / len * reach));
+            }
+        }
         // A held direction temporarily overrides an old mark. Releasing
         // the key restores normal focus without mutating the saved mark.
         let (preferred, fallback) = match input {
@@ -249,6 +267,43 @@ impl Sim {
         target
             .map(|i| (self.enemies[i].x, self.enemies[i].y))
             .or_else(|| self.nearest_tower_auto_target(base.min(Fixed::from_int(180))))
+    }
+
+    /// Tight ±26.5° magnetic aim-assist lane for touch twin-stick bullet steering.
+    fn steer_enemy_target(
+        &self,
+        dir: MoveInput,
+        base: Fixed,
+        extended: Fixed,
+        highest_hp: bool,
+    ) -> Option<usize> {
+        let (px, py) = (self.player.x, self.player.y);
+        let mut best = None;
+        let mut best_score = (Fixed::MAX, Fixed::MAX);
+        for (i, e) in self.enemies.iter().enumerate() {
+            if !e.targetable() {
+                continue;
+            }
+            let (dx, dy) = (e.x - px, e.y - py);
+            let forward = dx * dir.x + dy * dir.y;
+            let side = (dx * dir.y - dy * dir.x).abs();
+            // `side <= forward / 2` => ±26.5° tight cone so off-axis mobs never hijack manual aim.
+            if forward <= Fixed::ZERO || side * 2 > forward {
+                continue;
+            }
+            let d = dist(px, py, e.x, e.y);
+            if d > extended + e.radius
+                || (d > base + e.radius && !self.in_3d_focus_cone(e.x, e.y, 35))
+            {
+                continue;
+            }
+            let score = (if highest_hp { -e.hp } else { Fixed::ZERO }, d + side * 2);
+            if score < best_score && self.tower.shot_path_clear(px, py, e.x, e.y) {
+                best_score = score;
+                best = Some(i);
+            }
+        }
+        best
     }
 
     /// One scan per ready weapon. Split at ±45° around the chosen world
@@ -451,6 +506,10 @@ impl Sim {
         if self.has_transformation(TransformTag::CapitalDebt) && self.player.materials >= 50 {
             let stacks = (self.player.materials / 50).min(5);
             dmg = dmg * (Fixed::ONE + Fixed::from_int(stacks * 8) / 100);
+        }
+        // PieChartOverlord Gold Greed sector: +25% player weapon damage while standing inside!
+        if self.boss_arena.pie.active && self.boss_arena.pie.gold_buff_active {
+            dmg = dmg * Fixed::from_ratio(5, 4);
         }
         let mut crit_chance = BASE_CRIT + Fixed::from_int(self.stat(Stat::CritChance)) / 100;
         if self.active.decoy.active {
@@ -752,8 +811,10 @@ impl Sim {
         if idx >= self.enemies.len() || !self.enemies[idx].alive || amount <= Fixed::ZERO {
             return;
         }
-        let mut armor = self.enemies[idx].kind.def().armor;
-        if self.enemies[idx].kind == crate::data::EnemyId::Brood {
+        let mut armor = self.enemies[idx].base_armor();
+        if self.enemies[idx].boss_role == super::BossRole::Standard
+            && self.enemies[idx].kind == crate::data::EnemyId::Brood
+        {
             armor = (armor - self.boss_arena.armor_shred).max(Fixed::ZERO);
         }
         let dmg = amount * armor_multiplier(armor);

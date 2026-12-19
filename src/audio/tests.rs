@@ -449,7 +449,8 @@ fn player_hurt_and_shield_cues_prioritize_front_of_queue() {
         "shield-only hit should push SHIELD_HIT to front: {cues:?}"
     );
 
-    // Next test: shield = 1 -> heavy hit shatters shield AND plays RubberDuck's hurt squeak!
+    // Next test: shield = 1 -> heavy hit shatters shield cleanly via Shield Gate (no HP bleed-through!)
+    // so SHIELD_BREAK takes slot 0 without stacking a red-HP hurt squeak on the same hit.
     game.update(|g| {
         g.sim.enemies.clear();
         g.sim.player.invuln = Fixed::ZERO;
@@ -471,10 +472,10 @@ fn player_hurt_and_shield_cues_prioritize_front_of_queue() {
         Some(SHIELD_BREAK.get()),
         "shield break should push SHIELD_BREAK to slot 0: {cues:?}"
     );
-    assert_eq!(
+    assert_ne!(
         cues[1].map(|c| c.get() % 256),
         Some(HURT_RUBBER_DUCK.get()),
-        "overflow HP damage should push hero-specific HURT_RUBBER_DUCK right behind SHIELD_BREAK: {cues:?}"
+        "Shield Gate absorbs overflow so breaking shield must not also push red-HP hurt squeak: {cues:?}"
     );
 
     // Finally drop shield to 0 and take a real HP hit -> RubberDuck's distinct hurt squeak!

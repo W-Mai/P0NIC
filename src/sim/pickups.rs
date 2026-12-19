@@ -79,8 +79,12 @@ impl Sim {
             self.pickups[i].vy = self.pickups[i].vy * decay;
             let (x, y) = (self.pickups[i].x, self.pickups[i].y);
             let d = dist(x, y, px, py).max(Fixed::from_ratio(1, 256));
-            if d < self.player.pickup_range {
-                let pull = Fixed::from_int(900);
+            let room_vacuum = self.tower.active
+                && self.pickups[i].kind == PickupKind::Material
+                && self.pickups[i].magnet
+                && self.tower.active_combat_room.is_none();
+            if d < self.player.pickup_range || room_vacuum {
+                let pull = Fixed::from_int(if room_vacuum { 1250 } else { 900 });
                 self.pickups[i].vx += (px - x) / d * pull * dt;
                 self.pickups[i].vy += (py - y) / d * pull * dt;
                 self.pickups[i].magnet = true;
@@ -92,14 +96,17 @@ impl Sim {
                 (self.pickups[i].x + self.pickups[i].vx * dt).clamp(Fixed::ZERO, bw);
             self.pickups[i].y =
                 (self.pickups[i].y + self.pickups[i].vy * dt).clamp(Fixed::ZERO, bh);
-            // A magnet can pull loot through the air. Loose drops always
-            // settle on dry land, including those left by airborne foes.
-            if !self.tower.fits(
-                self.pickups[i].x,
-                self.pickups[i].y,
-                Fixed::from_int(4),
-                super::Mobility::Ground,
-            ) && (!self.pickups[i].magnet || !self.tower.shot_path_clear(x, y, px, py))
+            // A magnet can pull loot through the air, and room-clear coin vacuum
+            // glides over interior cover so earned drops never snag behind pillars.
+            // Loose drops always settle on dry land, including those left by airborne foes.
+            if !room_vacuum
+                && !self.tower.fits(
+                    self.pickups[i].x,
+                    self.pickups[i].y,
+                    Fixed::from_int(4),
+                    super::Mobility::Ground,
+                )
+                && (!self.pickups[i].magnet || !self.tower.shot_path_clear(x, y, px, py))
             {
                 let (sx, sy) = self.floor_drop(x, y, Fixed::from_int(4));
                 self.pickups[i].x = sx;

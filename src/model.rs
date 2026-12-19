@@ -1617,7 +1617,10 @@ impl Game {
             // Left alone, the camera turns toward wherever the fight is.
             if !self.has_camera_cine() {
                 if self.sim.active.aim_mode == AimMode::Auto
-                    && !matches!(self.aim_input(), AimInput::Direction(_))
+                    && !matches!(
+                        self.aim_input(),
+                        AimInput::Direction(_) | AimInput::Steer(_)
+                    )
                 {
                     let threat = self.threat();
                     self.fx.rig.drift(elapsed_ms, threat);
@@ -1797,6 +1800,12 @@ impl Game {
     pub fn toggle_camera(&mut self) {
         let facing = self.sim.player.facing * Fixed::from_int(180) / Fixed::PI;
         self.fx.rig.toggle(facing);
+        self.input.stick.aim_active = false;
+        self.input.stick.aim_pointer_id = None;
+        self.input.stick.aim_axis = [Fixed::ZERO; 2];
+        self.input.stick.look_pointer_id = None;
+        self.input.stick.look_turn = Fixed::ZERO;
+        self.input.stick.look_dragging = false;
         self.sync_camera();
         if self.screen == Screen::Arena && self.sim.phase == Phase::Arena && !self.paused {
             self.sim.cam_shift_slow = Fixed::from_ratio(35, 100);
@@ -1824,7 +1833,12 @@ impl Game {
 
     fn aim_input(&self) -> AimInput {
         if let Some(axis) = self.held_aim() {
-            return AimInput::Direction(Self::camera_relative(axis, self.fx.rig.yaw()));
+            let world_dir = Self::camera_relative(axis, self.fx.rig.yaw());
+            return if self.input_mode == InputMode::Touch {
+                AimInput::Steer(world_dir)
+            } else {
+                AimInput::Direction(world_dir)
+            };
         }
         if self.input_mode == InputMode::Touch && self.autoplay == Autoplay::Off {
             return AimInput::Touch;
@@ -1839,7 +1853,7 @@ impl Game {
         let (bw, bh) = self.sim.world_bounds();
         let [x, y] = self.input.analog_aim;
         let direction = match self.aim_input() {
-            AimInput::Direction(dir) => Some(dir),
+            AimInput::Direction(dir) | AimInput::Steer(dir) => Some(dir),
             _ if !x.is_zero() || !y.is_zero() => Some(Self::camera_relative(
                 crate::sim::MoveInput { x, y },
                 self.fx.rig.yaw(),

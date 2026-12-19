@@ -585,11 +585,11 @@ fn cine_labels(game: model!(Game)) -> Entity {
             }
 
             // BossIntro name plate (strictly BossIntro only — never on BossDeath!)
-            // with Act badge, boss name, typed tagline, dark scrim plate, and click-to-skip.
+            // with prominent centered Boss nameplate, subtle Act badge, quote, and tap-to-skip.
             Column (
                 visible: ${ matches!(game.cine(), Cine::BossIntro { .. }) },
                 position: Position::Absolute,
-                top: @width { Dimension::Percent(Fixed::from_int(pick(width, 46, 56))) },
+                top: @width { Dimension::Percent(Fixed::from_int(pick(width, 44, 54))) },
                 left: 0,
                 width: Dimension::FULL,
                 padding: (Dimension::px(12), Dimension::px(0)),
@@ -599,22 +599,22 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 Column (
-                    max_width: @width { Dimension::px((width.to_int() - 24).clamp(180, 560)) },
-                    padding: @width { Padding::hv_px(pick(width, 12, 18), 10) },
+                    max_width: @width { Dimension::px((width.to_int() - 24).clamp(200, 620)) },
+                    padding: @width { Padding::hv_px(pick(width, 16, 28), pick(width, 10, 14)) },
                     align: AlignItems::Center,
-                    row_gap: 4,
+                    row_gap: 6,
                     column_gap: 4
                 ) [
                     Surface {
                         skin: Skin::Panel,
-                        accent: ColorToken::Primary,
+                        accent: theme::COIN,
                     },
                 ] {
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::Primary,
+                        text_color: ColorToken::OnSurfaceVariant,
                         text: ${
                             match game.cine() {
                                 Cine::BossIntro { boss, major } => {
@@ -625,16 +625,25 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         }
                     )
                     Text (
+                        width: Dimension::FULL,
+                        paragraph: ParagraphStyle::new().with_align(TextAlign::Center),
                         font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_DISPLAY) },
                         height: @width {
                             Dimension::px(
                                 pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY)),
                             )
                         },
-                        text_color: ColorToken::OnSurface,
+                        text_color: theme::COIN,
                         text: ${ name_of(game.cine(), role_of(&game), game.lang()) },
                         capacity: 48
                     )
+                    View (
+                        width: @width { Dimension::px(pick(width, 72, 140)) },
+                        height: Dimension::px(2),
+                        bg_color: theme::COIN
+                    ) [
+                        IgnoreHitTest,
+                    ]
                     Text (
                         width: Dimension::FULL,
                         paragraph: ParagraphStyle::new().with_align(TextAlign::Center),
