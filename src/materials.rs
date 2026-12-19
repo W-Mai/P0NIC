@@ -29,7 +29,9 @@ pub const FLOOR_TILE_SIZE: u16 = 48;
 pub const FLOOR_TILE_COUNT: usize = 8;
 pub const TOWER_FLOOR_COUNT: usize = 7;
 pub const TOWER_FLOOR_VARIANTS: usize = 4;
-pub const TECH_ICON_COUNT: usize = 30;
+pub const TECH_ICON_COUNT: usize = crate::data::MiddlewareId::COUNT
+    + crate::data::ActiveArtifactId::COUNT
+    + crate::data::HotfixMacroId::COUNT;
 pub const UI_CHROME_COUNT: usize = 4;
 pub const WALL_TILE_SIZE: u16 = 32;
 pub const WALL_TILE_COUNT: usize = 12;
@@ -1161,22 +1163,22 @@ pub fn with_tower_floor_pixels<R>(
     })
 }
 
-/// Chunk index inside `tech_icons.mirx` for a Middleware plugin (`0..16`).
+/// Chunk index inside `tech_icons.mirx` for a Middleware plugin (`0..19`).
 pub const fn middleware_icon_index(id: crate::data::MiddlewareId) -> usize {
     id as usize
 }
 
-/// Chunk index inside `tech_icons.mirx` for an Active Artifact (`16..22`).
+/// Chunk index inside `tech_icons.mirx` for an Active Artifact (`19..25`).
 pub const fn active_icon_index(id: crate::data::ActiveArtifactId) -> usize {
-    16 + id as usize
+    crate::data::MiddlewareId::COUNT + id as usize
 }
 
-/// Chunk index inside `tech_icons.mirx` for a Hotfix Macro (`22..30`).
+/// Chunk index inside `tech_icons.mirx` for a Hotfix Macro (`25..33`).
 pub const fn macro_icon_index(id: crate::data::HotfixMacroId) -> usize {
-    22 + id as usize
+    crate::data::MiddlewareId::COUNT + crate::data::ActiveArtifactId::COUNT + id as usize
 }
 
-/// Borrow a cached `24×24` `RGBA8888` pixel-art tech icon (`0..30`).
+/// Borrow a cached `24×24` `RGBA8888` pixel-art tech icon (`0..33`).
 pub fn with_tech_icon<R>(index: usize, f: impl FnOnce(&Texture<'static>) -> R) -> Option<R> {
     if index >= TECH_ICON_COUNT {
         return None;
@@ -1294,6 +1296,31 @@ mod tests {
             let dims = with_tech_icon(idx, |tex| (tex.width(), tex.height()));
             assert_eq!(dims, Some((24, 24)), "tech icon {idx}");
         }
+        // Every Middleware, ActiveArtifact, and HotfixMacro must map to a unique,
+        // non-overlapping icon slot inside `0..TECH_ICON_COUNT`.
+        let mut seen = [false; TECH_ICON_COUNT];
+        for id in crate::data::MiddlewareId::ALL {
+            let idx = middleware_icon_index(id);
+            assert!(
+                !seen[idx],
+                "duplicate icon index {idx} for middleware {id:?}"
+            );
+            seen[idx] = true;
+        }
+        for id in crate::data::ActiveArtifactId::ALL {
+            let idx = active_icon_index(id);
+            assert!(!seen[idx], "duplicate icon index {idx} for active {id:?}");
+            seen[idx] = true;
+        }
+        for id in crate::data::HotfixMacroId::ALL {
+            let idx = macro_icon_index(id);
+            assert!(!seen[idx], "duplicate icon index {idx} for macro {id:?}");
+            seen[idx] = true;
+        }
+        assert!(
+            seen.iter().all(|&used| used),
+            "every tech_icons.mirx chunk must be mapped"
+        );
         for idx in 0..UI_CHROME_COUNT {
             assert!(with_ui_chrome(idx, |t| t.width() > 0).unwrap_or(false));
         }

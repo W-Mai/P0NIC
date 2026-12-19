@@ -761,10 +761,10 @@ fn bake_tower_floors_mirx(path: &Path) -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------
-// Crisp 24x24 16-bit Pixel-Art Icon Synthesizer (30 Icons -> tech_icons.mirx)
-// Chunks 0..16  : MiddlewareId (16)
-// Chunks 16..22 : ActiveArtifactId (6)
-// Chunks 22..30 : HotfixMacroId (8)
+// Crisp 24x24 16-bit Pixel-Art Icon Synthesizer (33 Icons -> tech_icons.mirx)
+// Chunks 0..19  : MiddlewareId (19)
+// Chunks 19..25 : ActiveArtifactId (6)
+// Chunks 25..33 : HotfixMacroId (8)
 // ---------------------------------------------------------------------------
 
 const ICON_SIZE: usize = 24;
@@ -1144,9 +1144,66 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.line(9, 11, 14, 11, WHITE);
         }
 
-        // --- 6 Active Artifact Icons (16..22) ---
-        // 16: CtrlZDice — glowing cyber die with crisp gold pips
+        // 16: MirrorProxy — vertical crystal prism splitting one beam into twin ±18° rays
         16 => {
+            c.badge([16, 26, 52, 255], CYAN_DK, CYAN_HI);
+            // Incoming magenta-gold beam from left into center crystal prism
+            c.rect(5, 11, 10, 12, MAGENTA);
+            c.line(5, 11, 10, 11, WHITE);
+            // Vertical crystal mirror bar
+            c.rect(11, 5, 12, 18, CYAN);
+            c.line(11, 5, 11, 18, WHITE);
+            c.line(12, 6, 12, 17, CYAN_HI);
+            // Twin reflected prism rays fanning upward-right and downward-right
+            c.line(13, 11, 19, 6, CYAN);
+            c.line(13, 10, 18, 6, WHITE);
+            c.line(13, 12, 19, 17, CYAN);
+            c.line(13, 13, 18, 17, WHITE);
+            c.set(19, 6, GOLD_HI);
+            c.set(19, 17, GOLD_HI);
+        }
+        // 17: KillPipeline — crimson-hot lightning slash severing an industrial data pipe
+        17 => {
+            c.badge([48, 14, 24, 255], RED_DK, ORANGE);
+            // Left and right severed pipe halves
+            c.rect(4, 10, 9, 14, STEEL_DK);
+            c.rect(5, 11, 9, 13, STEEL_HI);
+            c.line(5, 11, 9, 11, CYAN_HI);
+            c.rect(14, 10, 19, 14, STEEL_DK);
+            c.rect(14, 11, 18, 13, STEEL_HI);
+            c.line(14, 11, 18, 11, CYAN_HI);
+            // Diagonal blazing kill-slash cleaving the pipeline
+            c.line(15, 5, 8, 18, RED_HI);
+            c.line(16, 5, 9, 18, ORANGE);
+            c.line(15, 6, 9, 17, GOLD_HI);
+            c.line(14, 8, 10, 15, WHITE);
+            // Overclock sparks bursting from the cut
+            c.set(10, 7, GOLD_HI);
+            c.set(14, 17, GOLD_HI);
+            c.set(12, 12, WHITE);
+        }
+        // 18: QuantumSync — entangled opposite-pole cyan & magenta quantum nodes
+        18 => {
+            c.badge([28, 14, 52, 255], VIOLET_DK, MAGENTA);
+            // Outer orbital entanglement ring
+            c.ring(12, 12, 6, 7, VIOLET);
+            c.ring(12, 12, 7, 7, VIOLET_HI);
+            // Entanglement wave link connecting opposite poles
+            c.line(8, 8, 16, 16, CYAN);
+            c.line(9, 8, 16, 15, MAGENTA);
+            c.line(10, 10, 14, 14, WHITE);
+            // Opposite entangled orbs (#k cyan top-left, #k+3 magenta bottom-right)
+            c.disc(7, 7, 3, CYAN);
+            c.disc(7, 7, 2, CYAN_HI);
+            c.set(6, 6, WHITE);
+            c.disc(16, 16, 3, MAGENTA);
+            c.disc(16, 16, 2, RED_HI);
+            c.set(15, 15, WHITE);
+        }
+
+        // --- 6 Active Artifact Icons (19..25) ---
+        // 19: CtrlZDice — glowing cyber die with crisp gold pips
+        19 => {
             c.badge([16, 32, 52, 255], CYAN_DK, GOLD);
             c.rect(6, 6, 17, 17, CYAN_DK);
             c.rect(7, 7, 16, 16, CYAN);
@@ -1157,8 +1214,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.set(11, 12, GOLD);
             c.set(12, 11, GOLD);
         }
-        // 17: GitRevertHourglass — violet & cyan reversing hourglass
-        17 => {
+        // 20: GitRevertHourglass — violet & cyan reversing hourglass
+        20 => {
             c.badge([28, 16, 52, 255], VIOLET_DK, CYAN);
             c.rect(6, 5, 17, 6, GOLD);
             c.rect(6, 17, 17, 18, GOLD);
@@ -1170,8 +1227,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.rect(9, 14, 14, 16, CYAN);
             c.line(11, 10, 12, 14, WHITE);
         }
-        // 18: SudoRmRfTerminal — crimson root terminal prompt >_
-        18 => {
+        // 21: SudoRmRfTerminal — crimson root terminal prompt >_
+        21 => {
             c.badge([44, 12, 18, 255], RED_DK, RED);
             c.rect(4, 5, 19, 18, INK);
             c.frame(4, 5, 19, 18, RED);
@@ -1184,8 +1241,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.line(7, 15, 10, 13, WHITE);
             c.rect(12, 15, 16, 16, GOLD_HI);
         }
-        // 19: DecoyDummy — golden cyber-duck decoy with aggro waves
-        19 => {
+        // 22: DecoyDummy — golden cyber-duck decoy with aggro waves
+        22 => {
             c.badge([40, 30, 16, 255], GOLD_DK, GOLD_HI);
             c.disc(11, 15, 4, GOLD);
             c.disc(11, 9, 3, GOLD_HI);
@@ -1194,8 +1251,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.line(17, 6, 19, 8, CYAN);
             c.line(18, 11, 20, 13, CYAN);
         }
-        // 20: RollbackShield — emerald/cyan double rewind aegis
-        20 => {
+        // 23: RollbackShield — emerald/cyan double rewind aegis
+        23 => {
             c.badge([14, 38, 36, 255], GREEN_DK, CYAN);
             c.ring(12, 12, 6, 7, CYAN);
             c.ring(12, 12, 3, 5, GREEN);
@@ -1203,8 +1260,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.rect(5, 9, 8, 10, GOLD_HI);
             c.rect(5, 9, 6, 12, GOLD_HI);
         }
-        // 21: VoidProjector — violet twin-lens reality projector
-        21 => {
+        // 24: VoidProjector — violet twin-lens reality projector
+        24 => {
             c.badge([26, 14, 48, 255], VIOLET_DK, CYAN);
             c.rect(4, 9, 12, 15, STEEL_DK);
             c.frame(4, 9, 12, 15, VIOLET);
@@ -1215,9 +1272,9 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.line(14, 12, 19, 10, WHITE);
         }
 
-        // --- 8 Hotfix Macro Icons (22..30) ---
-        // 22: Kill9 — crimson crosshair execute skull
-        22 => {
+        // --- 8 Hotfix Macro Icons (25..33) ---
+        // 25: Kill9 — crimson crosshair execute skull
+        25 => {
             c.badge([48, 12, 18, 255], RED_DK, RED_HI);
             c.disc(12, 11, 5, WHITE);
             c.rect(9, 15, 14, 18, WHITE);
@@ -1228,8 +1285,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.line(5, 5, 8, 8, RED);
             c.line(18, 5, 15, 8, RED);
         }
-        // 23: GitCherryPick — ruby cherries on cyan git branch
-        23 => {
+        // 26: GitCherryPick — ruby cherries on cyan git branch
+        26 => {
             c.badge([20, 26, 46, 255], CYAN_DK, RED);
             c.line(12, 5, 9, 12, GREEN);
             c.line(12, 5, 15, 13, GREEN_HI);
@@ -1239,8 +1296,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.set(7, 14, WHITE);
             c.set(14, 15, WHITE);
         }
-        // 24: Chmod777 — golden master key
-        24 => {
+        // 27: Chmod777 — golden master key
+        27 => {
             c.badge([40, 32, 14, 255], GOLD_DK, GOLD_HI);
             c.ring(8, 12, 2, 4, GOLD);
             c.ring(8, 12, 3, 3, GOLD_HI);
@@ -1249,8 +1306,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.rect(15, 14, 16, 16, GOLD);
             c.rect(18, 14, 19, 17, GOLD_HI);
         }
-        // 25: OomKiller — violet/gold memory lightning blast
-        25 => {
+        // 28: OomKiller — violet/gold memory lightning blast
+        28 => {
             c.badge([32, 14, 52, 255], VIOLET_DK, GOLD);
             c.line(14, 4, 8, 12, GOLD);
             c.line(15, 4, 9, 12, WHITE);
@@ -1260,8 +1317,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.set(6, 7, MAGENTA);
             c.set(17, 16, CYAN);
         }
-        // 26: HotfixShield — cyan medical-cross cyber shield
-        26 => {
+        // 29: HotfixShield — cyan medical-cross cyber shield
+        29 => {
             c.badge([14, 34, 48, 255], CYAN_DK, GREEN_HI);
             c.rect(6, 6, 17, 15, CYAN);
             c.rect(8, 15, 15, 17, CYAN);
@@ -1270,8 +1327,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.rect(8, 10, 15, 13, GREEN_HI);
             c.rect(11, 9, 12, 14, WHITE);
         }
-        // 27: RefactorClean — emerald sparkle clean sweep
-        27 => {
+        // 30: RefactorClean — emerald sparkle clean sweep
+        30 => {
             c.badge([14, 38, 28, 255], GREEN_DK, GREEN_HI);
             // Big crisp 4-point star sparkle
             c.line(12, 5, 12, 19, GREEN_HI);
@@ -1284,8 +1341,8 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.set(17, 17, GOLD_HI);
             c.set(7, 17, CYAN_HI);
         }
-        // 28: SudoSu — regal golden root crown
-        28 => {
+        // 31: SudoSu — regal golden root crown
+        31 => {
             c.badge([44, 28, 14, 255], GOLD_DK, GOLD_HI);
             c.rect(5, 13, 18, 17, GOLD);
             c.rect(6, 16, 17, 17, GOLD_DK);
@@ -1300,7 +1357,7 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
             c.set(9, 14, WHITE);
             c.set(14, 14, WHITE);
         }
-        // 29: DockerComposeUp — cerulean cargo whale with stacked containers
+        // 32: DockerComposeUp — cerulean cargo whale with stacked containers
         _ => {
             c.badge([14, 28, 52, 255], CYAN_DK, CYAN_HI);
             // Stacked shipping containers
@@ -1320,15 +1377,15 @@ fn draw_tech_icon(id: usize) -> IconCanvas {
     c
 }
 
-/// Bake all 30 pixel-art icons (`24×24`, `I4`) into a multi-chunk `.mirx` file
-/// (`tech_icons.mirx`) and also return a 4× zoomed 6×5 RGBA preview grid.
+/// Bake all 33 pixel-art icons (`24×24`, `I4`) into a multi-chunk `.mirx` file
+/// (`tech_icons.mirx`) and also return a 4× zoomed 6×6 RGBA preview grid.
 fn bake_tech_icons_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
-    const TOTAL: usize = 30;
+    const TOTAL: usize = 33;
     let mut doc = mirx::Document::new();
     let mut primary = None;
 
     let cols = 6usize;
-    let rows = 5usize;
+    let rows = 6usize;
     let scale = 4usize;
     let cell = ICON_SIZE * scale + 8;
     let pw = cols * cell + 8;
