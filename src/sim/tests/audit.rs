@@ -381,7 +381,7 @@ fn collector_cards_replace_the_tyrants_blades_without_changing_his_own_attacks()
             sim.spell_cd[0] = Fixed::ZERO;
             sim.boss_spell(0);
             let expected = if role == BossRole::DebtCollector {
-                if phase == 0 { 3 } else { 8 }
+                if phase == 0 { 1 } else { 3 }
             } else if phase == 0 {
                 4
             } else {
@@ -389,6 +389,14 @@ fn collector_cards_replace_the_tyrants_blades_without_changing_his_own_attacks()
             };
             assert_eq!(sim.hazards.len(), expected);
             assert!(sim.hazards.iter().all(|h| h.sky == Some(sky)));
+            if role == BossRole::DebtCollector {
+                assert!(
+                    sim.projectiles
+                        .iter()
+                        .any(|p| !p.from_player && p.style == ProjStyle::InterestChain),
+                    "DebtCollector DebtAudit must sweep golden InterestChain projectiles"
+                );
+            }
         }
     }
 }

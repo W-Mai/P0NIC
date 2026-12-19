@@ -36,7 +36,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // ProjStyle::Cleaver & ProjStyle::Sword, Batch 2 BossArenaState fields (frog_inhale_timer/total,
 // scope_peel_flash, brood_backlash_flash/origin, cool_quench_flash, cryo_shatter_flash/origin),
 // and Batch 3 BossArenaState fields (pillar_shatter_warn, merge_mirror_flash/pos, lights_on_flash,
-// rack_repaired_flash/origin, planted_swords, pay_raise_blast_flash/origin).
+// rack_repaired_flash/origin, planted_swords, pay_raise_blast_flash/origin),
+// and Batch 4 BossArenaState fields (chain_break_flash/origin, market_flip_flash,
+// glitch_morph_flash, void_rifts, void_rift_tick_cd, sql_grid, shard_break_flash/origin).
 const VERSION: u16 = 21;
 const V17_MAX_FLOOR_ZONES: usize = 32;
 const MAX_SAVED_ITEMS: usize = 8192;
@@ -556,6 +558,33 @@ record!(BossArenaState {
     planted_swords: [PlantedSword::default(); MAX_PLANTED_SWORDS],
     pay_raise_blast_flash: Fixed::ZERO,
     pay_raise_blast_origin: (Fixed::ZERO, Fixed::ZERO),
+    chain_break_flash: Fixed::ZERO,
+    chain_break_origin: (Fixed::ZERO, Fixed::ZERO),
+    market_flip_flash: Fixed::ZERO,
+    glitch_morph_flash: Fixed::ZERO,
+    void_rifts: [VoidRift::default(); MAX_VOID_RIFTS],
+    void_rift_tick_cd: Fixed::ZERO,
+    sql_grid: SqlGridLock::default(),
+    shard_break_flash: Fixed::ZERO,
+    shard_break_origin: (Fixed::ZERO, Fixed::ZERO),
+});
+record!(VoidRift {
+    active,
+    x,
+    y,
+    radius,
+    warn_timer,
+    life,
+});
+record!(SqlGridLock {
+    active,
+    horizontal,
+    lanes,
+    lane_count,
+    half_width,
+    warn_timer,
+    warn_total,
+    fire_flash,
 });
 record!(PlantedSword {
     active,
@@ -1203,6 +1232,15 @@ impl Sim {
         self.boss_arena.planted_swords.put(out);
         self.boss_arena.pay_raise_blast_flash.put(out);
         self.boss_arena.pay_raise_blast_origin.put(out);
+        self.boss_arena.chain_break_flash.put(out);
+        self.boss_arena.chain_break_origin.put(out);
+        self.boss_arena.market_flip_flash.put(out);
+        self.boss_arena.glitch_morph_flash.put(out);
+        self.boss_arena.void_rifts.put(out);
+        self.boss_arena.void_rift_tick_cd.put(out);
+        self.boss_arena.sql_grid.put(out);
+        self.boss_arena.shard_break_flash.put(out);
+        self.boss_arena.shard_break_origin.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1366,6 +1404,27 @@ impl Sim {
             sim.boss_arena.planted_swords = Wire::get(&mut payload)?;
             sim.boss_arena.pay_raise_blast_flash = Fixed::get(&mut payload)?;
             sim.boss_arena.pay_raise_blast_origin = Wire::get(&mut payload)?;
+            sim.boss_arena.chain_break_flash = Fixed::get(&mut payload)?;
+            sim.boss_arena.chain_break_origin = Wire::get(&mut payload)?;
+            sim.boss_arena.market_flip_flash = Fixed::get(&mut payload)?;
+            sim.boss_arena.glitch_morph_flash = Fixed::get(&mut payload)?;
+            sim.boss_arena.void_rifts = Wire::get(&mut payload)?;
+            sim.boss_arena.void_rift_tick_cd = Fixed::get(&mut payload)?;
+            sim.boss_arena.sql_grid = SqlGridLock::get(&mut payload)?;
+            sim.boss_arena.shard_break_flash = Fixed::get(&mut payload)?;
+            sim.boss_arena.shard_break_origin = Wire::get(&mut payload)?;
+        }
+        // Pre-v21 saves may still hold LegacyMonolith's retired rotating BossLaser.
+        if version < 21
+            && sim.boss_arena.laser.active
+            && let Some(uid) = sim.boss_arena.laser_uid
+            && sim
+                .enemies
+                .iter()
+                .any(|e| e.uid == uid && e.boss_role == BossRole::LegacyMonolith)
+        {
+            sim.boss_arena.laser = BossLaser::default();
+            sim.boss_arena.laser_uid = None;
         }
         sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
@@ -1516,6 +1575,23 @@ impl Sim {
                 .planted_swords
                 .iter()
                 .all(|s| !s.active || (s.timer >= Fixed::ZERO && s.total > Fixed::ZERO))
+            && self.boss_arena.chain_break_flash >= Fixed::ZERO
+            && self.boss_arena.market_flip_flash >= Fixed::ZERO
+            && self.boss_arena.glitch_morph_flash >= Fixed::ZERO
+            && self.boss_arena.void_rift_tick_cd >= Fixed::ZERO
+            && self.boss_arena.void_rifts.iter().all(|r| {
+                !r.active
+                    || (r.radius > Fixed::ZERO
+                        && r.warn_timer >= Fixed::ZERO
+                        && r.life >= Fixed::ZERO)
+            })
+            && self.boss_arena.sql_grid.lane_count <= 3
+            && (!self.boss_arena.sql_grid.active
+                || (self.boss_arena.sql_grid.half_width > Fixed::ZERO
+                    && self.boss_arena.sql_grid.warn_timer >= Fixed::ZERO
+                    && self.boss_arena.sql_grid.warn_total > Fixed::ZERO
+                    && self.boss_arena.sql_grid.fire_flash >= Fixed::ZERO))
+            && self.boss_arena.shard_break_flash >= Fixed::ZERO
             && self.boss_arena.locked_ring_slot.is_none_or(valid_slot)
             && (Fixed::ZERO..=boss_ai::CHAIN_DURATION).contains(&self.boss_arena.locked_slot_timer)
             && (Fixed::ZERO..=boss_ai::AUDIT_DELAY).contains(&self.boss_arena.collector_countdown)
@@ -1625,6 +1701,15 @@ mod tests {
         s.boss_arena.planted_swords.put(out);
         s.boss_arena.pay_raise_blast_flash.put(out);
         s.boss_arena.pay_raise_blast_origin.put(out);
+        s.boss_arena.chain_break_flash.put(out);
+        s.boss_arena.chain_break_origin.put(out);
+        s.boss_arena.market_flip_flash.put(out);
+        s.boss_arena.glitch_morph_flash.put(out);
+        s.boss_arena.void_rifts.put(out);
+        s.boss_arena.void_rift_tick_cd.put(out);
+        s.boss_arena.sql_grid.put(out);
+        s.boss_arena.shard_break_flash.put(out);
+        s.boss_arena.shard_break_origin.put(out);
     }
 
     #[test]
@@ -2626,6 +2711,39 @@ mod tests {
         };
         s.boss_arena.pay_raise_blast_flash = Fixed::from_ratio(2, 5);
         s.boss_arena.pay_raise_blast_origin = (f(770), f(495));
+        s.boss_arena.chain_break_flash = Fixed::from_ratio(7, 20);
+        s.boss_arena.chain_break_origin = (f(640), f(420));
+        s.boss_arena.market_flip_flash = Fixed::from_ratio(2, 5);
+        s.boss_arena.glitch_morph_flash = Fixed::from_ratio(3, 10);
+        s.boss_arena.void_rifts[0] = VoidRift {
+            active: true,
+            x: f(580),
+            y: f(440),
+            radius: VOID_RIFT_RADIUS,
+            warn_timer: Fixed::from_ratio(1, 2),
+            life: VOID_RIFT_LIFE,
+        };
+        s.boss_arena.void_rifts[2] = VoidRift {
+            active: true,
+            x: f(920),
+            y: f(560),
+            radius: VOID_RIFT_RADIUS,
+            warn_timer: Fixed::ZERO,
+            life: Fixed::from_int(2),
+        };
+        s.boss_arena.void_rift_tick_cd = Fixed::from_ratio(1, 5);
+        s.boss_arena.sql_grid = SqlGridLock {
+            active: true,
+            horizontal: true,
+            lanes: [f(200), f(500), f(800)],
+            lane_count: 3,
+            half_width: SQL_GRID_HALF_WIDTH,
+            warn_timer: Fixed::from_ratio(3, 5),
+            warn_total: SQL_GRID_WARN,
+            fire_flash: Fixed::from_ratio(1, 5),
+        };
+        s.boss_arena.shard_break_flash = Fixed::from_ratio(7, 20);
+        s.boss_arena.shard_break_origin = (f(860), f(480));
         s.spawn_enemy_boomerang_cleaver(f(700), f(500), Fixed::ZERO, f(380), f(14), 1);
         s.spawn_enemy_shot(f(820), f(440), Fixed::PI, f(460), f(16), ProjStyle::Sword);
 
@@ -2712,6 +2830,36 @@ mod tests {
             loaded.boss_arena.pay_raise_blast_origin,
             s.boss_arena.pay_raise_blast_origin
         );
+        assert_eq!(
+            loaded.boss_arena.chain_break_flash,
+            s.boss_arena.chain_break_flash
+        );
+        assert_eq!(
+            loaded.boss_arena.chain_break_origin,
+            s.boss_arena.chain_break_origin
+        );
+        assert_eq!(
+            loaded.boss_arena.market_flip_flash,
+            s.boss_arena.market_flip_flash
+        );
+        assert_eq!(
+            loaded.boss_arena.glitch_morph_flash,
+            s.boss_arena.glitch_morph_flash
+        );
+        assert_eq!(loaded.boss_arena.void_rifts, s.boss_arena.void_rifts);
+        assert_eq!(
+            loaded.boss_arena.void_rift_tick_cd,
+            s.boss_arena.void_rift_tick_cd
+        );
+        assert_eq!(loaded.boss_arena.sql_grid, s.boss_arena.sql_grid);
+        assert_eq!(
+            loaded.boss_arena.shard_break_flash,
+            s.boss_arena.shard_break_flash
+        );
+        assert_eq!(
+            loaded.boss_arena.shard_break_origin,
+            s.boss_arena.shard_break_origin
+        );
         assert!(
             loaded
                 .projectiles
@@ -2741,6 +2889,13 @@ mod tests {
         s20.boss_arena.rack_repaired_flash = Fixed::from_ratio(1, 4);
         s20.boss_arena.planted_swords[0] = s.boss_arena.planted_swords[0];
         s20.boss_arena.pay_raise_blast_flash = Fixed::from_ratio(1, 4);
+        s20.boss_arena.chain_break_flash = Fixed::from_ratio(1, 4);
+        s20.boss_arena.market_flip_flash = Fixed::from_ratio(1, 4);
+        s20.boss_arena.glitch_morph_flash = Fixed::from_ratio(1, 4);
+        s20.boss_arena.void_rifts[0] = s.boss_arena.void_rifts[0];
+        s20.boss_arena.void_rift_tick_cd = Fixed::from_ratio(1, 5);
+        s20.boss_arena.sql_grid = s.boss_arena.sql_grid;
+        s20.boss_arena.shard_break_flash = Fixed::from_ratio(1, 4);
         let mut saved20 = bytes(&s20);
         let mut v21_tail = Vec::new();
         put_v21_tail(&s20, &mut v21_tail);
@@ -2784,6 +2939,24 @@ mod tests {
         assert_eq!(from_v20.boss_arena.pay_raise_blast_flash, Fixed::ZERO);
         assert_eq!(
             from_v20.boss_arena.pay_raise_blast_origin,
+            (Fixed::ZERO, Fixed::ZERO)
+        );
+        assert_eq!(from_v20.boss_arena.chain_break_flash, Fixed::ZERO);
+        assert_eq!(
+            from_v20.boss_arena.chain_break_origin,
+            (Fixed::ZERO, Fixed::ZERO)
+        );
+        assert_eq!(from_v20.boss_arena.market_flip_flash, Fixed::ZERO);
+        assert_eq!(from_v20.boss_arena.glitch_morph_flash, Fixed::ZERO);
+        assert_eq!(
+            from_v20.boss_arena.void_rifts,
+            [VoidRift::default(); MAX_VOID_RIFTS]
+        );
+        assert_eq!(from_v20.boss_arena.void_rift_tick_cd, Fixed::ZERO);
+        assert_eq!(from_v20.boss_arena.sql_grid, SqlGridLock::default());
+        assert_eq!(from_v20.boss_arena.shard_break_flash, Fixed::ZERO);
+        assert_eq!(
+            from_v20.boss_arena.shard_break_origin,
             (Fixed::ZERO, Fixed::ZERO)
         );
     }

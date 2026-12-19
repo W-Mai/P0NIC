@@ -1698,18 +1698,18 @@ pub(super) fn paint_boss_role_sigils(
         }),
         BossRole::NasdaqBehemoth => Some(if sim.boss_arena.nasdaq_bull {
             RoleSigil {
-                mult: 1.48 * phase_boost,
-                rim: [86, 248, 152],
-                accent: [255, 214, 72],
-                dark: [12, 32, 20],
+                mult: 1.88 * phase_boost,
+                rim: [76, 252, 152],
+                accent: [255, 222, 74],
+                dark: [10, 32, 20],
                 style: 3,
             }
         } else {
             RoleSigil {
-                mult: 1.48 * phase_boost,
-                rim: [255, 78, 84],
-                accent: [255, 198, 66],
-                dark: [36, 10, 14],
+                mult: 1.88 * phase_boost,
+                rim: [255, 58, 72],
+                accent: [255, 162, 54],
+                dark: [38, 8, 14],
                 style: 3,
             }
         }),
@@ -1858,6 +1858,13 @@ pub(super) fn paint_boss_role_sigils(
         -1.0
     };
     let hot_burnout = sim.burnout_overheated();
+    let nasdaq_bull = sim.boss_arena.nasdaq_bull;
+    let market_flip_t = (sim.boss_arena.market_flip_flash / crate::sim::MARKET_FLIP_FLASH)
+        .clamp(Fixed::ZERO, Fixed::ONE)
+        .to_f32() as f64;
+    let glitch_morph_t = (sim.boss_arena.glitch_morph_flash / crate::sim::GLITCH_MORPH_FLASH)
+        .clamp(Fixed::ZERO, Fixed::ONE)
+        .to_f32() as f64;
     let boss_phase = e.phase;
     let clock_step = ((clock_ms / 770) as f64) * (core::f64::consts::TAU / 12.0);
     let clock_pulse_frac = ((clock_ms % 770) as f64) / 770.0;
@@ -1888,9 +1895,13 @@ pub(super) fn paint_boss_role_sigils(
             let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
             let mut sx = f64::from(tx) + 0.5;
             let sz = f64::from(tz) + 0.5;
-            if style == 4 && ((tz + tick) & 3) == 0 {
-                // Undefined404: horizontal pixel scanline glitch shear!
-                sx += if ((tz + tick) & 4) == 0 { 2.0 } else { -2.0 };
+            if style == 4 {
+                // Undefined404: horizontal pixel scanline glitch shear (amplified intensely during RGB morph!).
+                let shear_mask = if glitch_morph_t > 0.05 { 1 } else { 3 };
+                if ((tz + tick) & shear_mask) == 0 {
+                    let amp = 2.0 + glitch_morph_t * 6.5;
+                    sx += if ((tz + tick) & 4) == 0 { amp } else { -amp };
+                }
             }
             let dist = (sx * sx + sz * sz).sqrt();
             let rn = dist * inv_r_t;
@@ -2134,6 +2145,95 @@ pub(super) fn paint_boss_role_sigils(
                 };
             }
 
+            // Style 3: NasdaqBehemoth Bull Green <-> Bear Red financial candlestick floor theater!
+            if style == 3 {
+                if rn > 0.88 {
+                    if rn > 0.96 || rn < 0.90 {
+                        return [dark[0], dark[1], dark[2], 244];
+                    }
+                    let dir_spin = if nasdaq_bull { -spin * 1.4 } else { spin * 1.8 };
+                    let tick_on =
+                        (((ang + dir_spin) * 16.0 / core::f64::consts::TAU).rem_euclid(1.0)) < 0.68;
+                    if market_flip_t > 0.25 && ((tx + tz + tick) & 3) == 0 {
+                        return if nasdaq_bull {
+                            [226, 255, 238, 252]
+                        } else {
+                            [255, 236, 232, 252]
+                        };
+                    }
+                    return if tick_on {
+                        [rim[0], rim[1], rim[2], 248]
+                    } else {
+                        [accent[0], accent[1], accent[2], 238]
+                    };
+                }
+                // Quantized candlestick K-line columns embedded across the trading floor disc!
+                let col_w = 7i32;
+                let col_idx = tx.div_euclid(col_w);
+                let col_local = tx.rem_euclid(col_w);
+                let candle_seed = hash2(col_idx, if nasdaq_bull { 17 } else { 53 });
+                let drift = ((clock_ms / 48) as i32) * if nasdaq_bull { -1 } else { 1 };
+                let bar_phase = (tz + drift + (candle_seed & 15) as i32).rem_euclid(22);
+                let bar_len = 8 + ((candle_seed >> 4) & 5) as i32;
+                let in_body = (1..=4).contains(&col_local) && bar_phase >= 4 && bar_phase < 4 + bar_len;
+                let in_wick = col_local == 2 && bar_phase < 4 + bar_len + 4;
+                if rn < 0.86 && (in_body || in_wick) {
+                    if in_body {
+                        let top_glint = if nasdaq_bull {
+                            bar_phase <= 5
+                        } else {
+                            bar_phase >= 2 + bar_len
+                        };
+                        return if nasdaq_bull {
+                            if top_glint {
+                                [208, 255, 224, 226]
+                            } else {
+                                [58, 242, 138, 168]
+                            }
+                        } else if top_glint {
+                            [255, 228, 178, 232]
+                        } else {
+                            [255, 52, 68, 178]
+                        };
+                    }
+                    return if nasdaq_bull {
+                        [134, 255, 186, 152]
+                    } else {
+                        [255, 118, 92, 164]
+                    };
+                }
+                if nasdaq_bull {
+                    // Inward-pulling emerald-gold FOMO vacuum ripples converging straight into the Bull!
+                    let vac = ((rn * 3.0 + (clock_ms as f64) * 0.0042).rem_euclid(1.0) - 0.5).abs();
+                    if vac < 0.075 {
+                        return if vac < 0.032 {
+                            [255, 244, 156, 238]
+                        } else {
+                            [76, 252, 152, 198]
+                        };
+                    }
+                } else {
+                    // Bear Red outward-slamming crash warning ripples + blazing crimson danger glow!
+                    let crash = ((rn * 2.8 - (clock_ms as f64) * 0.0046).rem_euclid(1.0) - 0.5).abs();
+                    if crash < 0.08 {
+                        return if crash < 0.035 {
+                            [255, 236, 196, 242]
+                        } else {
+                            [255, 52, 68, 212]
+                        };
+                    }
+                }
+                let cut = (3.5 + (1.0 - rn) * 5.0 + market_flip_t * 4.5) as i32;
+                if cut > bayer {
+                    return if nasdaq_bull {
+                        [38, 206, 118, 86]
+                    } else {
+                        [228, 36, 52, 108]
+                    };
+                }
+                return [dark[0], dark[1], dark[2], 32];
+            }
+
             // Style 7: TheDeadline giant mechanical crimson Clock Dial (12 crisp ticks + ticking hands!).
             if style == 7 {
                 if rn > 0.87 {
@@ -2267,7 +2367,15 @@ pub(super) fn paint_boss_role_sigils(
                     return [dark[0], dark[1], dark[2], 240];
                 }
                 if style == 4 {
-                    // Chromatic cyan/magenta split ring!
+                    // Chromatic cyan/magenta/lime split ring (intensified during glitch morph)!
+                    if glitch_morph_t > 0.05 {
+                        return match (tz + tick) & 3 {
+                            0 => [56, 248, 255, 252],
+                            1 => [255, 48, 198, 252],
+                            2 => [118, 255, 72, 248],
+                            _ => [250, 252, 255, 252],
+                        };
+                    }
                     let split = ((ang * 4.0 + spin * 3.0).sin()) >= 0.0;
                     return if split {
                         [rim[0], rim[1], rim[2], 244]
@@ -2346,6 +2454,20 @@ pub(super) fn paint_boss_role_sigils(
                 }
                 if (hash2(tx + tick / 2, tz) & 31) == 0 && rn < 0.84 {
                     return [196, 232, 68, 212];
+                }
+            }
+
+            // Undefined404 RGB VRAM chromatic tear bands inside the floor sigil during morph flash!
+            if style == 4 && glitch_morph_t > 0.05 {
+                let row_h = hash2(tz >> 1, tick);
+                if (row_h & 3) == 0 {
+                    let a = (150.0 + glitch_morph_t * 102.0).min(252.0) as u8;
+                    return match (row_h >> 2) % 4 {
+                        0 => [56, 248, 255, a],
+                        1 => [255, 48, 198, a],
+                        2 => [116, 255, 68, a],
+                        _ => [246, 252, 255, a],
+                    };
                 }
             }
 
@@ -3980,4 +4102,440 @@ pub(super) fn paint_shock_band(
             [0, 0, 0, 0]
         }
     });
+}
+
+/// Arena-wide NasdaqBehemoth Market-Flip (`market_flip_flash > 0`) color-inversion
+/// pulse ring bursting emerald-gold when flipping to Bull Green or violent crash-crimson
+/// when slamming into Bear Red!
+pub(super) fn paint_nasdaq_market_flip_ground(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    clock_ms: u64,
+) {
+    if sim.boss_arena.market_flip_flash <= Fixed::ZERO {
+        return;
+    }
+    let t_fix = (sim.boss_arena.market_flip_flash / crate::sim::MARKET_FLIP_FLASH)
+        .clamp(Fixed::ZERO, Fixed::ONE);
+    let tf = f64::from(t_fix.to_f32());
+    let prog = 1.0 - tf;
+    let bull = sim.boss_arena.nasdaq_bull;
+    let (ox, oy) = sim
+        .enemies
+        .iter()
+        .find(|e| e.alive && e.boss_role == BossRole::NasdaqBehemoth && sim.tower.live_at(e.x, e.y))
+        .map_or_else(
+            || {
+                let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
+                (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF)
+            },
+            |b| (b.x, b.y),
+        );
+    let cx = f64::from(ox.to_f32());
+    let cz = f64::from(oy.to_f32());
+    let r_w = 52.0 + prog * 420.0;
+    let r_t = (r_w * TEX_PER_WORLD).max(12.0);
+    let inv_r_t = 1.0 / r_t;
+    let band_in = (1.0 - (24.0 / r_t).clamp(0.14, 0.42)).max(0.42);
+    let tick = (clock_ms / 36) as i32;
+
+    let (crest, hot, invert_col, dark) = if bull {
+        ([64, 252, 148], [255, 246, 168], [18, 96, 58], [10, 32, 20])
+    } else {
+        ([255, 48, 68], [255, 232, 178], [116, 14, 28], [38, 8, 14])
+    };
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 10.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let rn = (sx * sx + sz * sz).sqrt() * inv_r_t;
+        if rn > 1.04 || rn < band_in {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        if rn > 0.995 {
+            return [dark[0], dark[1], dark[2], (228.0 * tf) as u8];
+        }
+        if rn > 0.92 {
+            // Blazing leading market-flip edge!
+            let alt = ((tx + tz + tick) & 3) == 0;
+            return if alt {
+                [hot[0], hot[1], hot[2], (252.0 * tf) as u8]
+            } else {
+                [crest[0], crest[1], crest[2], (244.0 * tf) as u8]
+            };
+        }
+        // High-contrast color-inversion checkered ticker wash trailing the shockwave crest!
+        let trail = ((rn - band_in) / (0.92 - band_in).max(0.05)).clamp(0.0, 1.0);
+        let checker = (((tx >> 2) + (tz >> 2) + tick) & 1) == 0;
+        let cut = (trail * 14.0) as i32;
+        if cut > bayer {
+            if checker {
+                [crest[0], crest[1], crest[2], (182.0 * tf) as u8]
+            } else {
+                [invert_col[0], invert_col[1], invert_col[2], (198.0 * tf) as u8]
+            }
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+}
+
+/// Undefined404 corrupted mosaic floor `VoidRift` hole (`warn_timer > 0` flickering
+/// checkered cyan/magenta corruption preview -> active deep pitch-black mosaic void hole
+/// framed by strobing RGB glitch pixel tiles & drifting corrupted squares!).
+pub(super) fn paint_void_rift_ground(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    rift: &crate::sim::VoidRift,
+    clock_ms: u64,
+) {
+    if !rift.active || !sim.tower.live_at(rift.x, rift.y) {
+        return;
+    }
+    let cx = f64::from(rift.x.to_f32());
+    let cz = f64::from(rift.y.to_f32());
+    let r_w = f64::from(rift.radius.to_f32()).max(20.0);
+    let r_t = (r_w * TEX_PER_WORLD).max(10.0);
+    let inv_r_t = 1.0 / r_t;
+    let warning = rift.warn_timer > Fixed::ZERO;
+    let warn_prog = if warning {
+        (Fixed::ONE - (rift.warn_timer / crate::sim::VOID_RIFT_WARN))
+            .clamp(Fixed::ZERO, Fixed::ONE)
+            .to_f32() as f64
+    } else {
+        1.0
+    };
+    let fade_out = if !warning && rift.life < Fixed::from_ratio(1, 4) {
+        (rift.life / Fixed::from_ratio(1, 4))
+            .clamp(Fixed::ZERO, Fixed::ONE)
+            .to_f32() as f64
+    } else {
+        1.0
+    };
+    let tick = (clock_ms / 44) as i32;
+    let slow_tick = (clock_ms / 95) as i32;
+    let seed = rift.x.to_int().wrapping_mul(31) ^ rift.y.to_int().wrapping_mul(73);
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 18.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        // Quantize onto 4x4 texel mosaic corruption blocks so edges read as chunky VRAM tiles!
+        let bx = tx >> 2;
+        let bz = tz >> 2;
+        let bsx = f64::from(bx * 4 + 2);
+        let bsz = f64::from(bz * 4 + 2);
+        let brn = (bsx * bsx + bsz * bsz).sqrt() * inv_r_t;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let rn = (sx * sx + sz * sz).sqrt() * inv_r_t;
+        if rn > 1.28 {
+            return [0, 0, 0, 0];
+        }
+        let tile_h = hash2(bx + seed, bz ^ (seed >> 1));
+        let anim_h = hash2(bx + tick, bz ^ tick);
+        let bayer = bayer_at(tx, tz);
+
+        if warning {
+            // Jittering pixelated warning rim & checkered cyan/magenta corruption preview!
+            let edge_jit = (f64::from((anim_h & 7) as i32) - 3.5) * 0.022;
+            let eff_rn = rn + edge_jit;
+            if eff_rn > 1.08 {
+                return [0, 0, 0, 0];
+            }
+            // Flickering checkered cyan/magenta outer preview ring (`0.84..1.05`).
+            if eff_rn > 0.84 {
+                if eff_rn > 1.02 || eff_rn < 0.88 {
+                    return [14, 4, 24, 236];
+                }
+                let chk = ((bx + bz + tick) & 1) == 0;
+                return if chk {
+                    [56, 248, 255, 246]
+                } else {
+                    [255, 48, 198, 244]
+                };
+            }
+            // Converging corruption front (`0.12 + warn_prog * 0.72`).
+            let front_rn = 0.12 + warn_prog * 0.72;
+            if (eff_rn - front_rn).abs() < 0.055 {
+                return if ((bx + bz + tick) & 1) == 0 {
+                    [248, 252, 255, 248]
+                } else {
+                    [255, 58, 206, 236]
+                };
+            }
+            // Spreading checkered cyan/magenta/black corruption blocks inside the preview disc!
+            if brn <= front_rn + 0.06 {
+                let active_tile = (anim_h & 15) < (4 + (warn_prog * 10.0) as u32);
+                if active_tile {
+                    let chk = ((bx + bz + slow_tick) & 3) as u32;
+                    return match chk {
+                        0 => [56, 248, 255, (118.0 + warn_prog * 88.0) as u8],
+                        1 => [255, 48, 198, (118.0 + warn_prog * 88.0) as u8],
+                        2 => [8, 4, 16, (165.0 + warn_prog * 75.0) as u8],
+                        _ => [118, 255, 72, (92.0 + warn_prog * 76.0) as u8],
+                    };
+                }
+            }
+            if bayer < (3 + (warn_prog * 5.0) as i32) {
+                return [28, 8, 42, 84];
+            }
+            return [0, 0, 0, 0];
+        }
+
+        // ACTIVE VOID RIFT: deep pitch-black corrupted mosaic hole + strobing RGB pixel frame!
+        let rim_jit = (f64::from((tile_h & 7) as i32) - 3.5) * 0.032;
+        let block_edge = 0.92 + rim_jit;
+
+        // 1. Drifting detached corrupted RGB mosaic squares just outside the void hole (`1.04..1.25`)!
+        if brn > block_edge + 0.08 {
+            let drift_h = hash2(bx + slow_tick, bz - slow_tick);
+            if brn <= 1.24 && (drift_h & 7) == 0 {
+                let a = (224.0 * fade_out) as u8;
+                return match (drift_h >> 3) & 3 {
+                    0 => [56, 248, 255, a],
+                    1 => [255, 48, 198, a],
+                    2 => [116, 255, 72, a],
+                    _ => [6, 3, 12, a],
+                };
+            }
+            return [0, 0, 0, 0];
+        }
+
+        // 2. Strobing RGB glitch pixel tile frame along the jagged mosaic hole perimeter!
+        if brn >= block_edge - 0.14 {
+            let border_in_tile = (tx & 3) == 0 || (tz & 3) == 0;
+            if border_in_tile && (anim_h & 3) == 0 {
+                return [12, 4, 22, (242.0 * fade_out) as u8];
+            }
+            let a = (248.0 * fade_out) as u8;
+            return match (bx.wrapping_mul(3) + bz.wrapping_mul(5) + tick) & 7 {
+                0 | 4 => [56, 248, 255, a],  // electric cyan
+                1 | 5 => [255, 48, 198, a],  // glitch magenta
+                2 => [116, 255, 72, a],      // corrupted acid lime
+                3 => [250, 252, 255, a],     // hot VRAM white strobe
+                _ => [6, 3, 14, a],          // jagged black void bite
+            };
+        }
+
+        // 3. Deep pitch-black corrupted mosaic abyss interior (polar opposite of emerald ApprovalZone!).
+        let dead_px = (hash2(bx + tick, bz ^ (tick * 3)) & 31) == 0 && (tx & 3) < 2 && (tz & 3) < 2;
+        if dead_px {
+            let a = (212.0 * fade_out) as u8;
+            return match (anim_h >> 4) % 3 {
+                0 => [56, 248, 255, a],
+                1 => [255, 48, 198, a],
+                _ => [116, 255, 72, a],
+            };
+        }
+        // Subtle pitch-black stepped mosaic void texture so it feels like missing world tiles.
+        let void_a = (252.0 * fade_out) as u8;
+        if ((bx + bz) & 1) == 0 {
+            [4, 2, 10, void_a]
+        } else {
+            [9, 4, 18, (246.0 * fade_out) as u8]
+        }
+    });
+}
+
+/// LegacyMonolith full-room orthogonal SQL Table-Lock Row/Column grid (`sim.boss_arena.sql_grid`):
+/// - Warning (`warn_timer > 0`): crisp emerald-amber database scanline grid tracks with
+///   inward-converging edge laser rails & scrolling data-cursor ticks matching `sql_grid_progress()`.
+/// - Firing (`fire_flash > 0`): blinding emerald-white high-energy SQL matrix laser beams
+///   spanning every locked row/column across `sim.boss_arena_rect()`.
+pub(super) fn paint_sql_grid_lock_ground(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    clock_ms: u64,
+) {
+    let g = sim.boss_arena.sql_grid;
+    if !g.active || g.lane_count == 0 {
+        return;
+    }
+    let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
+    let rx0_f = f64::from(rx0.to_f32());
+    let ry0_f = f64::from(ry0.to_f32());
+    let rw_f = f64::from(rw.to_f32());
+    let rh_f = f64::from(rh.to_f32());
+    let hw = f64::from(g.half_width.to_f32()).max(8.0);
+    let pad = 4.0;
+    let count = usize::from(g.lane_count).min(3);
+    let warning = g.warn_timer > Fixed::ZERO;
+    let prog = f64::from(sim.sql_grid_progress().to_f32()).clamp(0.0, 1.0);
+    let fire_t = if !warning {
+        (g.fire_flash / crate::sim::SQL_GRID_FIRE_FLASH)
+            .clamp(Fixed::ZERO, Fixed::ONE)
+            .to_f32() as f64
+    } else {
+        0.0
+    };
+    if !warning && fire_t <= 0.01 {
+        return;
+    }
+    let urgent = warning && prog > 0.72;
+    let scroll = ((clock_ms / 24) as i32) % 100_000;
+    let fast_scroll = ((clock_ms / 11) as i32) % 100_000;
+    let tick = (clock_ms / 40) as i32;
+    let y_f = Fixed::from_int(2);
+
+    for (k, &lane) in g.lanes.iter().enumerate().take(count) {
+        let lane_f = f64::from(lane.to_f32());
+        let margin_fix = g.half_width + Fixed::from_int(4);
+        let quad = if g.horizontal {
+            let z0 = lane - margin_fix;
+            let z1 = lane + margin_fix;
+            [
+                [fixed(rx0), y_f, fixed(z0)],
+                [fixed(rx0 + rw), y_f, fixed(z0)],
+                [fixed(rx0 + rw), y_f, fixed(z1)],
+                [fixed(rx0), y_f, fixed(z1)],
+            ]
+        } else {
+            let x0 = lane - margin_fix;
+            let x1 = lane + margin_fix;
+            [
+                [fixed(x0), y_f, fixed(ry0)],
+                [fixed(x1), y_f, fixed(ry0)],
+                [fixed(x1), y_f, fixed(ry0 + rh)],
+                [fixed(x0), y_f, fixed(ry0 + rh)],
+            ]
+        };
+
+        shade_floor_quad(p, cam, view, sim, quad, 2.0, |wx, wz| {
+            let (along, span, cross) = if g.horizontal {
+                (wx - rx0_f, rw_f, wz - lane_f)
+            } else {
+                (wz - ry0_f, rh_f, wx - lane_f)
+            };
+            if along < 0.0 || along > span {
+                return [0, 0, 0, 0];
+            }
+            let ac = cross.abs();
+            if ac > hw + pad {
+                return [0, 0, 0, 0];
+            }
+            let rn = ac / hw;
+            let at = (along * TEX_PER_WORLD).floor() as i32;
+            let ct = (cross * TEX_PER_WORLD).floor() as i32;
+            let bayer = bayer_at(at, ct);
+
+            if !warning {
+                // FIRING: Blinding emerald-white high-energy SQL matrix laser beam!
+                if rn > 1.03 {
+                    let edge_d = (rn - 1.03) / (pad / hw);
+                    return if edge_d < 1.0 && (((1.0 - edge_d) * 9.0) as i32) > bayer {
+                        [10, 42, 26, (180.0 * fire_t) as u8]
+                    } else {
+                        [0, 0, 0, 0]
+                    };
+                }
+                let core_half = 0.28 + 0.16 * fire_t;
+                if rn <= core_half {
+                    return [242, 255, 248, (252.0 * fire_t).clamp(72.0, 252.0) as u8];
+                }
+                // Crisp high-speed emerald-white data-bus pulse lines running along the beam!
+                let on_bus = (rn - 0.56).abs() < 0.065 || (rn - 0.84).abs() < 0.055;
+                if on_bus {
+                    let pkt = (at - fast_scroll * if (k & 1) == 0 { 1 } else { -1 }).rem_euclid(18) < 7;
+                    return if pkt {
+                        [236, 255, 246, (250.0 * fire_t) as u8]
+                    } else {
+                        [56, 252, 162, (238.0 * fire_t) as u8]
+                    };
+                }
+                if rn > 0.93 {
+                    return [12, 48, 30, (238.0 * fire_t) as u8];
+                }
+                // Matrix plasma interior with streaking bright binary ticks!
+                let bit = (hash2(at - fast_scroll, ct) & 15) == 0;
+                if bit {
+                    return [218, 255, 236, (242.0 * fire_t) as u8];
+                }
+                return [42, 238, 146, (218.0 * fire_t).clamp(48.0, 224.0) as u8];
+            }
+
+            // WARNING: Crisp emerald-amber database scanline grid tracks + inward-converging rails!
+            if rn > 1.0 {
+                return [10, 28, 20, 228];
+            }
+            // Crisp dark-outlined outer track borders (`0.86..1.00`).
+            if rn > 0.86 {
+                if rn > 0.96 || rn < 0.89 {
+                    return [12, 28, 20, 238];
+                }
+                let dash = (at - scroll).rem_euclid(14) < 9;
+                if dash {
+                    return if urgent && ((tick & 1) == 0) {
+                        [255, 236, 138, 250]
+                    } else if urgent {
+                        [255, 168, 56, 246]
+                    } else {
+                        [76, 248, 162, 244]
+                    };
+                }
+                return [255, 204, 68, 224];
+            }
+
+            // Inward-converging laser rails sweeping symmetrically from `rn = 0.86 -> 0.0`!
+            let rail_rn = ((1.0 - prog) * 0.84).max(0.03);
+            let rail_d = (rn - rail_rn).abs();
+            if rail_d < 0.085 {
+                return if rail_d < 0.038 {
+                    if urgent {
+                        [255, 250, 198, 252]
+                    } else {
+                        [224, 255, 240, 248]
+                    }
+                } else if urgent {
+                    [255, 178, 58, 236]
+                } else {
+                    [72, 252, 164, 228]
+                };
+            }
+
+            // Scrolling center-axis SQL data-cursor ticks marching along the lane!
+            let cur_pos = (at - scroll * if (k & 1) == 0 { 1 } else { -1 }).rem_euclid(22);
+            if rn < 0.14 && cur_pos < 8 {
+                return if cur_pos < 3 {
+                    [255, 246, 178, 244]
+                } else {
+                    [255, 206, 68, 226]
+                };
+            }
+
+            // Orthogonal SQL database row/column cell scanline dividers!
+            let cell_bar = at.rem_euclid(18) == 0;
+            let sub_rail = (rn - 0.45).abs() < 0.035;
+            if (cell_bar || sub_rail) && bayer < 11 {
+                return if urgent {
+                    [255, 198, 72, 152]
+                } else {
+                    [78, 244, 162, 136]
+                };
+            }
+
+            // Clean Bayer-dithered interior emerald-amber wash intensifying cleanly with `prog`.
+            let locked_band = rn >= rail_rn;
+            let cut = (2.8 + prog * 5.2 + if locked_band { 2.5 } else { 0.0 }) as i32;
+            if cut > bayer {
+                if urgent {
+                    [242, 168, 48, 108]
+                } else if locked_band {
+                    [44, 212, 134, 102]
+                } else {
+                    [28, 162, 102, 72]
+                }
+            } else {
+                [10, 38, 26, 32]
+            }
+        });
+    }
 }

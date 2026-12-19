@@ -73,6 +73,24 @@ pub const PLANTED_SWORD_WARN: Fixed = Fixed::from_ratio(11, 20);
 /// Tyrant P3 `PayRaisePack` golden counter-shockwave visual duration (`0.45s`) & bullet-wipe radius (`180u`).
 pub const PAY_RAISE_BLAST_FLASH: Fixed = Fixed::from_ratio(9, 20);
 pub const PAY_RAISE_BLAST_RADIUS: Fixed = Fixed::from_int(180);
+/// DebtCollector golden lock-chain snap visual flash (`0.40s`) on popping `BillDrone`.
+pub const CHAIN_BREAK_FLASH: Fixed = Fixed::from_ratio(2, 5);
+/// NasdaqBehemoth Bull Green <-> Bear Red market flip visual flash (`0.45s`).
+pub const MARKET_FLIP_FLASH: Fixed = Fixed::from_ratio(9, 20);
+/// Undefined404 chromatic RGB glitch silhouette morph flash (`0.45s`).
+pub const GLITCH_MORPH_FLASH: Fixed = Fixed::from_ratio(9, 20);
+/// Maximum simultaneous Undefined404 corrupted mosaic floor void holes (zero heap).
+pub const MAX_VOID_RIFTS: usize = 4;
+/// Undefined404 corrupted mosaic `VoidRift` radius (`68u`), warn telegraph (`0.90s`), & active life (`3.20s`).
+pub const VOID_RIFT_RADIUS: Fixed = Fixed::from_int(68);
+pub const VOID_RIFT_WARN: Fixed = Fixed::from_ratio(9, 10);
+pub const VOID_RIFT_LIFE: Fixed = Fixed::from_ratio(16, 5);
+/// LegacyMonolith orthogonal SQL Table-Lock beam half-width (`24u`), warn (`1.05s`), & fire flash (`0.40s`).
+pub const SQL_GRID_HALF_WIDTH: Fixed = Fixed::from_int(24);
+pub const SQL_GRID_WARN: Fixed = Fixed::from_ratio(21, 20);
+pub const SQL_GRID_FIRE_FLASH: Fixed = Fixed::from_ratio(2, 5);
+/// LegacyMonolith linked `DbShard` shield-wall shatter visual flash (`0.40s`).
+pub const SHARD_BREAK_FLASH: Fixed = Fixed::from_ratio(2, 5);
 /// Full-strength damage available over a second of sustained fire.
 pub const BOSS_DPS_CAP_PCT: i32 = 5;
 const OPEN_DPS_PCT: i32 = 12;
@@ -373,6 +391,48 @@ pub struct PlantedSword {
     pub total: Fixed,
 }
 
+/// Corrupted mosaic floor void hole torn open by `Undefined404`.
+/// Telegraphs for `warn_timer` (`0.90s`), then tears open for `life` (`3.20s`),
+/// damaging unshielded/non-dashing players stepping inside (bypassed inside `ApprovalZone`!).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VoidRift {
+    pub active: bool,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub radius: Fixed,
+    pub warn_timer: Fixed,
+    pub life: Fixed,
+}
+
+/// Orthogonal full-room SQL Table-Lock Row/Column beam grid for `LegacyMonolith`
+/// (replaces the old rotating laser so it never overlaps with `Golem`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SqlGridLock {
+    pub active: bool,
+    pub horizontal: bool,
+    pub lanes: [Fixed; 3],
+    pub lane_count: u8,
+    pub half_width: Fixed,
+    pub warn_timer: Fixed,
+    pub warn_total: Fixed,
+    pub fire_flash: Fixed,
+}
+
+impl Default for SqlGridLock {
+    fn default() -> Self {
+        Self {
+            active: false,
+            horizontal: false,
+            lanes: [Fixed::ZERO; 3],
+            lane_count: 0,
+            half_width: SQL_GRID_HALF_WIDTH,
+            warn_timer: Fixed::ZERO,
+            warn_total: SQL_GRID_WARN,
+            fire_flash: Fixed::ZERO,
+        }
+    }
+}
+
 /// Consolidated zero-alloc arena state for whichever boss fight is live.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BossArenaState {
@@ -464,6 +524,24 @@ pub struct BossArenaState {
     pub pay_raise_blast_flash: Fixed,
     /// World origin `(x, y)` of the collected `PayRaisePack` counter-wave.
     pub pay_raise_blast_origin: (Fixed, Fixed),
+    /// DebtCollector golden lock-chain snap visual flash (`0.40s`) on popping `BillDrone`.
+    pub chain_break_flash: Fixed,
+    /// World origin `(x, y)` of the popped `BillDrone` where the lock chain snapped.
+    pub chain_break_origin: (Fixed, Fixed),
+    /// NasdaqBehemoth Bull Green <-> Bear Red market flip visual flash (`0.45s`).
+    pub market_flip_flash: Fixed,
+    /// Undefined404 chromatic RGB glitch silhouette morph flash (`0.45s`).
+    pub glitch_morph_flash: Fixed,
+    /// Undefined404 corrupted mosaic floor void holes (`MAX_VOID_RIFTS = 4`).
+    pub void_rifts: [VoidRift; MAX_VOID_RIFTS],
+    /// Cooldown between `VoidRift` floor corruption damage ticks (`0.45s`).
+    pub void_rift_tick_cd: Fixed,
+    /// LegacyMonolith full-room orthogonal SQL Table-Lock Row/Column scanline grid.
+    pub sql_grid: SqlGridLock,
+    /// LegacyMonolith `DbShard` shield-wall shatter visual flash (`0.40s`).
+    pub shard_break_flash: Fixed,
+    /// World origin `(x, y)` of the shattered `DbShard` pylon.
+    pub shard_break_origin: (Fixed, Fixed),
 }
 
 impl Default for BossArenaState {
@@ -515,6 +593,15 @@ impl Default for BossArenaState {
             planted_swords: [PlantedSword::default(); MAX_PLANTED_SWORDS],
             pay_raise_blast_flash: Fixed::ZERO,
             pay_raise_blast_origin: (Fixed::ZERO, Fixed::ZERO),
+            chain_break_flash: Fixed::ZERO,
+            chain_break_origin: (Fixed::ZERO, Fixed::ZERO),
+            market_flip_flash: Fixed::ZERO,
+            glitch_morph_flash: Fixed::ZERO,
+            void_rifts: [VoidRift::default(); MAX_VOID_RIFTS],
+            void_rift_tick_cd: Fixed::ZERO,
+            sql_grid: SqlGridLock::default(),
+            shard_break_flash: Fixed::ZERO,
+            shard_break_origin: (Fixed::ZERO, Fixed::ZERO),
         }
     }
 }
@@ -564,6 +651,15 @@ impl BossArenaState {
         self.planted_swords = [PlantedSword::default(); MAX_PLANTED_SWORDS];
         self.pay_raise_blast_flash = Fixed::ZERO;
         self.pay_raise_blast_origin = (Fixed::ZERO, Fixed::ZERO);
+        self.chain_break_flash = Fixed::ZERO;
+        self.chain_break_origin = (Fixed::ZERO, Fixed::ZERO);
+        self.market_flip_flash = Fixed::ZERO;
+        self.glitch_morph_flash = Fixed::ZERO;
+        self.void_rifts = [VoidRift::default(); MAX_VOID_RIFTS];
+        self.void_rift_tick_cd = Fixed::ZERO;
+        self.sql_grid = SqlGridLock::default();
+        self.shard_break_flash = Fixed::ZERO;
+        self.shard_break_origin = (Fixed::ZERO, Fixed::ZERO);
     }
 }
 
@@ -593,9 +689,8 @@ impl Enemy {
     fn can_sweep(&self) -> bool {
         self.alive
             && self.hp > Fixed::ZERO
-            && (self.boss_role == BossRole::LegacyMonolith
-                || (self.boss_role == BossRole::Standard
-                    && matches!(self.kind, EnemyId::Golem | EnemyId::TheDeadline)))
+            && self.boss_role == BossRole::Standard
+            && matches!(self.kind, EnemyId::Golem | EnemyId::TheDeadline)
     }
 }
 
@@ -604,13 +699,15 @@ impl Sim {
     /// - `MilkFrogKing`: `+4` resonance armor per active `FrogTotem`.
     /// - `ScopeCreep`: `+2` bloat armor per active `StickyNote`.
     /// - `Brood`: `+3` carapace armor per active `BugEgg`, minus accumulated `armor_shred`.
+    /// - `DebtCollector`: `+6` golden audit-shell armor while `locked_ring_slot.is_some()`.
+    /// - `LegacyMonolith`: `+5` mainframe shield-wall armor per active `DbShard`.
     pub fn effective_enemy_armor(&self, idx: usize) -> Fixed {
         let Some(e) = self.enemies.get(idx) else {
             return Fixed::ZERO;
         };
         let mut armor = e.base_armor();
-        if e.boss_role == BossRole::Standard {
-            match e.kind {
+        match e.boss_role {
+            BossRole::Standard => match e.kind {
                 EnemyId::MilkFrogKing => {
                     let totems = self
                         .boss_arena
@@ -641,7 +738,22 @@ impl Sim {
                             .max(Fixed::ZERO);
                 }
                 _ => {}
+            },
+            BossRole::DebtCollector => {
+                if self.boss_arena.locked_ring_slot.is_some() {
+                    armor += Fixed::from_int(6);
+                }
             }
+            BossRole::LegacyMonolith => {
+                let shards = self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .filter(|n| n.active && n.kind == BossNodeKind::DbShard)
+                    .count() as i32;
+                armor += Fixed::from_int(shards * 5);
+            }
+            _ => {}
         }
         armor
     }
@@ -652,13 +764,19 @@ impl Sim {
         let Some(e) = self.enemies.get(idx) else {
             return 0;
         };
+        if e.boss_role == BossRole::DebtCollector {
+            return if self.boss_arena.locked_ring_slot.is_some() {
+                2
+            } else {
+                0
+            };
+        }
         let node_kind = match (e.boss_role, e.kind) {
             (BossRole::Standard, EnemyId::MilkFrogKing) => BossNodeKind::FrogTotem,
             (BossRole::Standard, EnemyId::ScopeCreep) => BossNodeKind::StickyNote,
             (BossRole::Standard, EnemyId::Brood) => BossNodeKind::BugEgg,
             (BossRole::Standard, EnemyId::PieChartOverlord) => BossNodeKind::PieSlice,
             (BossRole::LegacyMonolith, _) => BossNodeKind::DbShard,
-            (BossRole::DebtCollector, _) => BossNodeKind::BillDrone,
             _ => return 0,
         };
         self.boss_arena
@@ -1359,6 +1477,10 @@ impl Sim {
             self.boss_arena.frog_inhale_timer = Fixed::ZERO;
             self.boss_arena.frog_inhale_total = Fixed::ZERO;
         }
+        if self.enemies[idx].boss_role == BossRole::LegacyMonolith {
+            self.boss_arena.sql_grid = SqlGridLock::default();
+            self.boss_arena.step_tick_cd = Fixed::ZERO;
+        }
         let (uid, x, y) = (
             self.enemies[idx].uid,
             self.enemies[idx].x,
@@ -1514,10 +1636,10 @@ impl Sim {
         }
         if role == BossRole::LegacyMonolith {
             if phase == 1 {
-                // Data Flood (核心数据死光): launch emerald Data Flood rotating laser immediately!
-                self.start_monolith_laser(idx);
+                // Data Flood (核心数据死光): fire 3-lane orthogonal SQL Table-Lock grid immediately!
+                self.trigger_sql_grid_lock(1, false);
             } else if phase >= 2 {
-                // Core Collapse (主库级联崩溃): re-deploy shards if cleared + emerald boulder quake!
+                // Core Collapse (主库级联崩溃): re-deploy shards if cleared + alternating H+V SQL cross-lock!
                 let active_shards = self
                     .boss_arena
                     .nodes
@@ -1532,9 +1654,7 @@ impl Sim {
                     y: by,
                     radius: Fixed::from_int(145),
                 });
-                let (px, py) = (self.player.x, self.player.y);
-                self.stamp_hazard(px, py, Fixed::from_int(20), SkyKind::Boulder);
-                self.start_monolith_laser(idx);
+                self.trigger_sql_grid_lock(2, true);
             }
             return;
         }
@@ -2291,27 +2411,211 @@ impl Sim {
         };
     }
 
-    fn start_monolith_laser(&mut self, idx: usize) {
-        if self.boss_arena.laser.active || idx >= self.enemies.len() {
+    /// True while the player stands inside any active (post-warning) `VoidRift` hole.
+    pub fn player_in_void_rift(&self) -> bool {
+        let (px, py) = (self.player.x, self.player.y);
+        let pr = self.player.radius;
+        self.boss_arena.void_rifts.iter().any(|r| {
+            r.active
+                && r.warn_timer <= Fixed::ZERO
+                && r.life > Fixed::ZERO
+                && dist(px, py, r.x, r.y) <= r.radius + pr
+        })
+    }
+
+    /// Normalized `[0, 1]` charge progress for `LegacyMonolith`'s active `SqlGridLock`.
+    pub fn sql_grid_progress(&self) -> Fixed {
+        let g = self.boss_arena.sql_grid;
+        if !g.active || g.warn_total <= Fixed::ZERO {
+            return Fixed::ZERO;
+        }
+        if g.warn_timer <= Fixed::ZERO {
+            return Fixed::ONE;
+        }
+        ((g.warn_total - g.warn_timer) / g.warn_total).clamp(Fixed::ZERO, Fixed::ONE)
+    }
+
+    fn sql_grid_hit_lane(&self, x: Fixed, y: Fixed, radius: Fixed) -> Option<Fixed> {
+        let g = self.boss_arena.sql_grid;
+        if !g.active {
+            return None;
+        }
+        let coord = if g.horizontal { y } else { x };
+        let limit = g.half_width + radius;
+        let count = usize::from(g.lane_count).min(3);
+        let mut best: Option<(Fixed, Fixed)> = None;
+        for &lane in &g.lanes[..count] {
+            let d = (coord - lane).abs();
+            if d <= limit && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, lane));
+            }
+        }
+        best.map(|(_, lane)| lane)
+    }
+
+    /// True if `(x, y)` with `radius` overlaps any locked lane of the live `SqlGridLock`.
+    pub fn point_in_sql_grid_lane(&self, x: Fixed, y: Fixed, radius: Fixed) -> bool {
+        self.sql_grid_hit_lane(x, y, radius).is_some()
+    }
+
+    /// Initiate `LegacyMonolith`'s orthogonal SQL Table-Lock Row/Column scanline grid:
+    /// - P1 (`phase == 0`): 2 lanes spaced `40%` of room span apart.
+    /// - P2 (`phase == 1`): 3 lanes spaced `30%` of room span apart.
+    /// - P3 (`phase >= 2`): 3 lanes + chains an immediate perpendicular H<->V cross-lock!
+    ///
+    /// Lanes always leave generous safe corridors between every beam & near walls.
+    pub(crate) fn trigger_sql_grid_lock(&mut self, phase: u8, allow_p3_chain: bool) {
+        if self.boss_arena.sql_grid.active && self.boss_arena.sql_grid.warn_timer > Fixed::ZERO {
             return;
         }
-        let (bx, by) = (self.enemies[idx].x, self.enemies[idx].y);
-        let aim = Fixed::atan2(self.player.y - by, self.player.x - bx) - Fixed::from_ratio(3, 5);
-        self.boss_arena.laser_uid = Some(self.enemies[idx].uid);
-        self.boss_arena.laser = BossLaser {
-            active: true,
-            origin_x: bx,
-            origin_y: by,
-            angle: aim,
-            angular_vel: Fixed::from_ratio(13, 10),
-            charge_timer: Fixed::from_ratio(6, 5),
-            active_timer: Fixed::from_ratio(18, 5),
-            length: Fixed::from_int(920),
-            width: Fixed::from_int(20),
-            tick_cd: Fixed::ZERO,
-            oscillate: false,
-            half_time: Fixed::ZERO,
+        let horizontal = !self.boss_arena.sql_grid.horizontal;
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+        let (start, span, p_coord) = if horizontal {
+            (ry0, rh, self.player.y)
+        } else {
+            (rx0, rw, self.player.x)
         };
+        let mut lanes = [Fixed::ZERO; 3];
+        let lane_count: u8;
+        if phase == 0 {
+            lane_count = 2;
+            const PATTERNS: [[i32; 2]; 3] = [[22, 62], [30, 70], [38, 78]];
+            let mut best_p = PATTERNS[1];
+            let mut best_d = Fixed::MAX;
+            for pat in PATTERNS {
+                let d0 = (p_coord - (start + span * Fixed::from_ratio(pat[0], 100))).abs();
+                let d1 = (p_coord - (start + span * Fixed::from_ratio(pat[1], 100))).abs();
+                let d = d0.min(d1);
+                if d < best_d {
+                    best_d = d;
+                    best_p = pat;
+                }
+            }
+            lanes[0] = start + span * Fixed::from_ratio(best_p[0], 100);
+            lanes[1] = start + span * Fixed::from_ratio(best_p[1], 100);
+        } else {
+            lane_count = 3;
+            const PATTERNS: [[i32; 3]; 3] = [[15, 45, 75], [20, 50, 80], [25, 55, 85]];
+            let mut best_p = PATTERNS[1];
+            let mut best_d = Fixed::MAX;
+            for pat in PATTERNS {
+                let d0 = (p_coord - (start + span * Fixed::from_ratio(pat[0], 100))).abs();
+                let d1 = (p_coord - (start + span * Fixed::from_ratio(pat[1], 100))).abs();
+                let d2 = (p_coord - (start + span * Fixed::from_ratio(pat[2], 100))).abs();
+                let d = d0.min(d1).min(d2);
+                if d < best_d {
+                    best_d = d;
+                    best_p = pat;
+                }
+            }
+            for k in 0..3 {
+                lanes[k] = start + span * Fixed::from_ratio(best_p[k], 100);
+            }
+        }
+        self.boss_arena.sql_grid = SqlGridLock {
+            active: true,
+            horizontal,
+            lanes,
+            lane_count,
+            half_width: SQL_GRID_HALF_WIDTH,
+            warn_timer: SQL_GRID_WARN,
+            warn_total: SQL_GRID_WARN,
+            fire_flash: Fixed::ZERO,
+        };
+        if phase >= 2 && allow_p3_chain {
+            self.boss_arena.step_tick_cd = Fixed::ONE;
+        }
+        self.emit(SimEvent::BossAccent {
+            kind: EnemyId::Golem,
+        });
+    }
+
+    /// Trigger NasdaqBehemoth's Bear Red crash impulse (gently pushing close players
+    /// `< 260u` away safely via `tower.fits` + emitting `Explosion`) and drop `pillar_count`
+    /// (`3..=4`) descending staircase Bear Candlestick pillars (`HazardKind::Slam` + `AuditStamp`).
+    pub(crate) fn trigger_nasdaq_bear_crash(
+        &mut self,
+        bx: Fixed,
+        by: Fixed,
+        dmg: Fixed,
+        pillar_count: i32,
+    ) {
+        self.emit(SimEvent::Explosion {
+            x: bx,
+            y: by,
+            radius: Fixed::from_int(260),
+        });
+        let (px, py) = (self.player.x, self.player.y);
+        let d = dist(bx, by, px, py);
+        if self.dash.timer <= Fixed::ZERO && d > Fixed::from_int(8) && d < Fixed::from_int(260) {
+            let ux = (px - bx) / d;
+            let uy = (py - by) / d;
+            let push = Fixed::from_int(72);
+            let (bw, bh) = self.world_bounds();
+            let pr = self.player.radius;
+            let mob = self.mobility();
+            let tx = (px + ux * push).clamp(pr, bw - pr);
+            let ty = (py + uy * push).clamp(pr, bh - pr);
+            if self.tower.shot_path_clear(px, py, tx, ty) && self.tower.fits(tx, ty, pr, mob) {
+                self.player.x = tx;
+                self.player.y = ty;
+            } else if self.tower.shot_path_clear(px, py, tx, py)
+                && self.tower.fits(tx, py, pr, mob)
+            {
+                self.player.x = tx;
+            } else if self.tower.shot_path_clear(px, py, px, ty)
+                && self.tower.fits(px, ty, pr, mob)
+            {
+                self.player.y = ty;
+            }
+        }
+        // Descending K-line staircase candlesticks across the room (upper-left -> lower-right)!
+        let count = pillar_count.clamp(3, 4);
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+        let pad_x = (rw * Fixed::from_ratio(16, 100)).max(Fixed::from_int(80));
+        let pad_y = (rh * Fixed::from_ratio(18, 100)).max(Fixed::from_int(80));
+        let span_x = (rw - pad_x * 2).max(Fixed::from_int(120));
+        let span_y = (rh - pad_y * 2).max(Fixed::from_int(100));
+        let slam_dmg = dmg * Fixed::from_ratio(11, 20);
+        let denom = Fixed::from_int((count - 1).max(1));
+        for k in 0..count {
+            let frac = Fixed::from_int(k) / denom;
+            let cx = rx0 + pad_x + span_x * frac;
+            let cy = ry0 + pad_y + span_y * frac;
+            let (tx, ty) = self.boss_target(cx, cy);
+            let delay = Fixed::from_ratio(13, 20) + Fixed::from_int(k) * Fixed::from_ratio(4, 25);
+            self.add_hazard(Hazard {
+                x: tx,
+                y: ty,
+                radius: Fixed::from_int(48),
+                delay,
+                total: delay,
+                damage: slam_dmg,
+                kind: HazardKind::Slam,
+                sky: Some(SkyKind::AuditStamp),
+                palm: false,
+                prop_ambush: false,
+            });
+        }
+    }
+
+    /// Flip NasdaqBehemoth between Bull Green (`nasdaq_bull == true`) and Bear Red
+    /// (`nasdaq_bull == false`), pulsing `market_flip_flash` (`0.45s`) and triggering
+    /// the Bear crash impulse + descending K-line staircase whenever entering Bear!
+    pub(crate) fn flip_nasdaq_market(&mut self, bi: usize, reset_cycle: bool) {
+        self.boss_arena.nasdaq_bull = !self.boss_arena.nasdaq_bull;
+        if reset_cycle {
+            self.boss_arena.step_tick_cd = Fixed::ZERO;
+        }
+        self.boss_arena.market_flip_flash = MARKET_FLIP_FLASH;
+        self.emit(SimEvent::BossAccent {
+            kind: EnemyId::Golem,
+        });
+        if !self.boss_arena.nasdaq_bull && bi < self.enemies.len() {
+            let (bx, by) = (self.enemies[bi].x, self.enemies[bi].y);
+            let dmg = self.enemy_damage(&self.enemies[bi]);
+            self.trigger_nasdaq_bear_crash(bx, by, dmg, 3);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2464,7 +2768,7 @@ impl Sim {
         }
     }
 
-    fn morph_undefined_404(&mut self, bi: usize) {
+    pub(crate) fn morph_undefined_404(&mut self, bi: usize) {
         if bi >= self.enemies.len() {
             return;
         }
@@ -2514,11 +2818,101 @@ impl Sim {
         };
         self.enemies[bi].kind = next_form;
         self.enemies[bi].hit_flash = Fixed::from_ratio(1, 4);
+        self.boss_arena.glitch_morph_flash = GLITCH_MORPH_FLASH;
         self.emit(SimEvent::Explosion {
             x: bx,
             y: by,
             radius: Fixed::from_int(130),
         });
+    }
+
+    /// Tear open `count` (`2..=4`) corrupted mosaic `VoidRift` floor patches (`radius = 68u`,
+    /// `warn_timer = 0.90s`, active `life = 3.20s`), always accompanied by a live emerald
+    /// `ApprovalZone` sanctuary dome that stays clear of the rifts.
+    pub(crate) fn spawn_void_rifts(&mut self, count: usize) {
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+        let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
+        let pad = Fixed::from_int(80);
+        // Ensure a live emerald ApprovalZone sanctuary dome outlives the rifts (5.0s > 0.9s + 3.2s)!
+        let safe_xy = if let Some(n) = self
+            .boss_arena
+            .nodes
+            .iter_mut()
+            .find(|n| n.active && n.kind == BossNodeKind::ApprovalZone)
+        {
+            n.timer = n.timer.max(Fixed::from_int(5));
+            (n.x, n.y)
+        } else {
+            let sx = (rcx + self.rng.range(Fixed::from_int(-150), Fixed::from_int(150)))
+                .clamp(rx0 + pad, rx0 + rw - pad);
+            let sy = (rcy + self.rng.range(Fixed::from_int(-105), Fixed::from_int(105)))
+                .clamp(ry0 + pad, ry0 + rh - pad);
+            let (sx, sy) = self.boss_target(sx, sy);
+            self.spawn_boss_node(BossNode {
+                active: true,
+                kind: BossNodeKind::ApprovalZone,
+                x: sx,
+                y: sy,
+                radius: Fixed::from_int(72),
+                hp: Fixed::ONE,
+                max_hp: Fixed::ONE,
+                timer: Fixed::from_int(5),
+                aux: Fixed::ZERO,
+            });
+            (sx, sy)
+        };
+        self.spawn_void_rifts_avoiding(count, rx0, ry0, rw, rh, pad, safe_xy);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_void_rifts_avoiding(
+        &mut self,
+        count: usize,
+        rx0: Fixed,
+        ry0: Fixed,
+        rw: Fixed,
+        rh: Fixed,
+        pad: Fixed,
+        safe_xy: (Fixed, Fixed),
+    ) {
+        let n = count.clamp(2, MAX_VOID_RIFTS);
+        let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
+        let (px, py) = (self.player.x, self.player.y);
+        let base_ang = Fixed::atan2(py - rcy, px - rcx);
+        let tau = Fixed::PI * 2;
+        let min_safe_sep = Fixed::from_int(116);
+        for k in 0..n {
+            let (mut cx, mut cy) = if k == 0 {
+                (px, py)
+            } else {
+                let a = base_ang + tau * Fixed::from_int(k as i32) / Fixed::from_int(n as i32);
+                let rx_off = (rw * Fixed::from_ratio(24, 100)).min(Fixed::from_int(220));
+                let ry_off = (rh * Fixed::from_ratio(24, 100)).min(Fixed::from_int(160));
+                (rcx + Fixed::cos_rad(a) * rx_off, rcy + Fixed::sin_rad(a) * ry_off)
+            };
+            cx = cx.clamp(rx0 + pad, rx0 + rw - pad);
+            cy = cy.clamp(ry0 + pad, ry0 + rh - pad);
+            // Keep the sanctuary dome unobstructed so players always have a clean safe landing!
+            if dist(cx, cy, safe_xy.0, safe_xy.1) < min_safe_sep {
+                cx = (rcx * 2 - safe_xy.0).clamp(rx0 + pad, rx0 + rw - pad);
+                cy = (rcy * 2 - safe_xy.1).clamp(ry0 + pad, ry0 + rh - pad);
+            }
+            let (fx, fy) = self.boss_target(cx, cy);
+            let slot = self
+                .boss_arena
+                .void_rifts
+                .iter()
+                .position(|r| !r.active)
+                .unwrap_or(k % MAX_VOID_RIFTS);
+            self.boss_arena.void_rifts[slot] = VoidRift {
+                active: true,
+                x: fx,
+                y: fy,
+                radius: VOID_RIFT_RADIUS,
+                warn_timer: VOID_RIFT_WARN,
+                life: VOID_RIFT_LIFE,
+            };
+        }
     }
 
     fn trigger_404_void_storm(&mut self, rx0: Fixed, ry0: Fixed, rw: Fixed, rh: Fixed, pad: Fixed) {
@@ -2527,6 +2921,7 @@ impl Sim {
             .clamp(rx0 + pad, rx0 + rw - pad);
         let sy = (rcy + self.rng.range(Fixed::from_int(-110), Fixed::from_int(110)))
             .clamp(ry0 + pad, ry0 + rh - pad);
+        let (sx, sy) = self.boss_target(sx, sy);
         self.spawn_boss_node(BossNode {
             active: true,
             kind: BossNodeKind::ApprovalZone,
@@ -2535,7 +2930,7 @@ impl Sim {
             radius: Fixed::from_int(72),
             hp: Fixed::ONE,
             max_hp: Fixed::ONE,
-            timer: Fixed::from_int(4),
+            timer: Fixed::from_int(5),
             aux: Fixed::ZERO,
         });
         let (px, py) = (self.player.x, self.player.y);
@@ -2548,6 +2943,7 @@ impl Sim {
                 SkyKind::CodeBlock,
             );
         }
+        self.spawn_void_rifts_avoiding(3, rx0, ry0, rw, rh, pad, (sx, sy));
     }
 
     fn spawn_server_racks(&mut self) {
@@ -2632,7 +3028,7 @@ impl Sim {
         self.debt.collector_active = self.debt.pct == 100 || self.live_collector();
     }
 
-    fn spawn_bill_drone(&mut self, bx: Fixed, by: Fixed) {
+    pub(crate) fn spawn_bill_drone(&mut self, bx: Fixed, by: Fixed) {
         let (bw, bh) = self.world_bounds();
         let dx = (bx + Fixed::from_int(110)).clamp(Fixed::from_int(80), bw - Fixed::from_int(80));
         let dy = (by - Fixed::from_int(70)).clamp(Fixed::from_int(80), bh - Fixed::from_int(80));
@@ -2816,15 +3212,19 @@ impl Sim {
                 }
             }
             BossNodeKind::BillDrone => {
-                // Unlock Collector's chained ring slot & +35 posture!
+                // Unlock Collector's chained ring slot, snap golden lock-chain flash, & +35 posture!
                 self.break_chain();
+                self.boss_arena.chain_break_flash = CHAIN_BREAK_FLASH;
+                self.boss_arena.chain_break_origin = (nx, ny);
                 if let Some(bi) = boss_idx {
                     self.add_boss_posture(bi, Fixed::from_int(35));
                 }
             }
             BossNodeKind::DbShard => {
-                // Cracking each DB Shard chunks LegacyMonolith 6% HP & +35 posture;
-                // shattering all 3 breaks Monolithic Armor for a 4.0s BSOD Stagger!
+                // Cracking each DB Shard snaps its shield-wall link, chunks LegacyMonolith 6% HP
+                // & +35 posture; shattering all 3 breaks Monolithic Armor for a 4.0s BSOD Stagger!
+                self.boss_arena.shard_break_flash = SHARD_BREAK_FLASH;
+                self.boss_arena.shard_break_origin = (nx, ny);
                 let remaining = self
                     .boss_arena
                     .nodes
@@ -3127,6 +3527,16 @@ impl Sim {
             (self.boss_arena.rack_repaired_flash - dt).max(Fixed::ZERO);
         self.boss_arena.pay_raise_blast_flash =
             (self.boss_arena.pay_raise_blast_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.chain_break_flash =
+            (self.boss_arena.chain_break_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.market_flip_flash =
+            (self.boss_arena.market_flip_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.glitch_morph_flash =
+            (self.boss_arena.glitch_morph_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.shard_break_flash =
+            (self.boss_arena.shard_break_flash - dt).max(Fixed::ZERO);
+        self.boss_arena.void_rift_tick_cd =
+            (self.boss_arena.void_rift_tick_cd - dt).max(Fixed::ZERO);
         // 1. Tech Debt 100% OVERFLOW -> Debt Collector spawns after 3s alarm countdown!
         if self.debt.pct < 100 || self.live_collector() {
             self.boss_arena.collector_countdown = Fixed::ZERO;
@@ -3159,6 +3569,8 @@ impl Sim {
         let mut milk_frog_idx = None;
         let mut golem_idx = None;
         let mut tyrant_idx = None;
+        let mut void404_idx = None;
+        let mut monolith_idx = None;
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive || self.enemies[i].hp <= Fixed::ZERO {
                 continue;
@@ -3175,6 +3587,8 @@ impl Sim {
                 (BossRole::Standard, EnemyId::MergeHell) => merge_head = Some(i),
                 (BossRole::MergeIncoming, _) => merge_incoming = Some(i),
                 (BossRole::NasdaqBehemoth, _) => nasdaq_idx = Some(i),
+                (BossRole::Undefined404, _) => void404_idx = Some(i),
+                (BossRole::LegacyMonolith, _) => monolith_idx = Some(i),
                 (BossRole::Standard, EnemyId::PieChartOverlord) => pie_idx = Some(i),
                 (BossRole::Standard, EnemyId::KunIdol) => kun_idx = Some(i),
                 (BossRole::Standard, EnemyId::MilkFrogKing) => milk_frog_idx = Some(i),
@@ -3271,6 +3685,8 @@ impl Sim {
                 || self.boss_arena.spotlight.active
                 || self.boss_arena.pillar_shatter_warn > Fixed::ZERO
                 || self.boss_arena.planted_swords.iter().any(|s| s.active)
+                || self.boss_arena.void_rifts.iter().any(|r| r.active)
+                || self.boss_arena.sql_grid.active
             {
                 self.reset_boss_arena();
             }
@@ -3348,7 +3764,7 @@ impl Sim {
                     self.trigger_404_void_storm(rx0, ry0, rw, rh, Fixed::from_int(80));
                 }
             } else if role == BossRole::LegacyMonolith {
-                // LegacyMonolith: re-deploy 3 linked DB Shards when shattered + sweep Data Flood laser!
+                // LegacyMonolith: re-deploy 3 linked DB Shards when shattered + fire orthogonal SQL Table-Lock grid!
                 self.boss_arena.gimmick_timer = Fixed::from_ratio(11, 2);
                 let active_shards = self
                     .boss_arena
@@ -3359,18 +3775,7 @@ impl Sim {
                 if active_shards == 0 {
                     self.spawn_db_shards(bx, by, Fixed::from_ratio(1, 2));
                 }
-                self.start_monolith_laser(bi);
-                // SQL Table-Lock Checkerboard: stamp an alternating 5-cell checkerboard around player!
-                let (px, py) = (self.player.x, self.player.y);
-                let offsets = [(-112, -112), (112, -112), (0, 0), (-112, 112), (112, 112)];
-                for (ox, oy) in offsets {
-                    self.stamp_hazard(
-                        px + Fixed::from_int(ox),
-                        py + Fixed::from_int(oy),
-                        Fixed::from_int(14),
-                        SkyKind::Boulder,
-                    );
-                }
+                self.trigger_sql_grid_lock(phase, phase >= 2);
             } else {
                 let (rx0, ry0, rw, rh) = self.boss_arena_rect();
                 let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
@@ -4143,23 +4548,34 @@ impl Sim {
         {
             self.boss_arena.step_tick_cd += dt;
             if self.boss_arena.step_tick_cd >= Fixed::from_int(6) {
-                self.boss_arena.step_tick_cd = Fixed::ZERO;
-                self.boss_arena.nasdaq_bull = !self.boss_arena.nasdaq_bull;
-                self.emit(SimEvent::BossAccent {
-                    kind: EnemyId::Golem,
-                });
+                self.flip_nasdaq_market(ni_boss, true);
             }
-            // Bull Market FOMO Pull: gently attracts player AND loose coins toward the Bell Bull!
+            // Bull Market FOMO Vacuum Pull: unmistakably pulls player AND loose coins
+            // toward the Bell Bull while respecting Dash i-frames & walls!
             if self.boss_arena.nasdaq_bull {
                 let (nx, ny) = (self.enemies[ni_boss].x, self.enemies[ni_boss].y);
                 if self.dash.timer <= Fixed::ZERO {
-                    let d_n = dist(px, py, nx, ny);
-                    if d_n > Fixed::from_int(95) && d_n < Fixed::from_int(350) {
-                        let pull = Fixed::from_int(26) * dt;
-                        let tx = px + (nx - px) / d_n * pull;
-                        let ty = py + (ny - py) / d_n * pull;
-                        if self.tower.fits(tx, ty, self.player.radius, self.mobility()) {
+                    let (cpx, cpy) = (self.player.x, self.player.y);
+                    let d_n = dist(cpx, cpy, nx, ny);
+                    if d_n > Fixed::from_int(88) && d_n < Fixed::from_int(400) {
+                        let pull = Fixed::from_int(48) * dt;
+                        let (bw, bh) = self.world_bounds();
+                        let pr = self.player.radius;
+                        let mob = self.mobility();
+                        let tx = (cpx + (nx - cpx) / d_n * pull).clamp(pr, bw - pr);
+                        let ty = (cpy + (ny - cpy) / d_n * pull).clamp(pr, bh - pr);
+                        if self.tower.shot_path_clear(cpx, cpy, tx, ty)
+                            && self.tower.fits(tx, ty, pr, mob)
+                        {
                             self.player.x = tx;
+                            self.player.y = ty;
+                        } else if self.tower.shot_path_clear(cpx, cpy, tx, cpy)
+                            && self.tower.fits(tx, cpy, pr, mob)
+                        {
+                            self.player.x = tx;
+                        } else if self.tower.shot_path_clear(cpx, cpy, cpx, ty)
+                            && self.tower.fits(cpx, ty, pr, mob)
+                        {
                             self.player.y = ty;
                         }
                     }
@@ -4167,8 +4583,8 @@ impl Sim {
                 for p in &mut self.pickups {
                     if p.kind == super::PickupKind::Material {
                         let dp = dist(p.x, p.y, nx, ny);
-                        if dp > Fixed::from_int(54) && dp < Fixed::from_int(320) {
-                            let cp = Fixed::from_int(42) * dt;
+                        if dp > Fixed::from_int(48) && dp < Fixed::from_int(380) {
+                            let cp = Fixed::from_int(78) * dt;
                             p.x += (nx - p.x) / dp * cp;
                             p.y += (ny - p.y) / dp * cp;
                         }
@@ -4285,7 +4701,7 @@ impl Sim {
             }
         }
 
-        // 7. Golem / Deadline / Monolith rotating laser (occluded by StonePillars & shielded by ApprovalZone!).
+        // 7. Golem / Deadline rotating laser (occluded by StonePillars & shielded by ApprovalZone!).
         if self.boss_arena.laser.active {
             let Some(caster) = self.sweep_caster() else {
                 self.boss_arena.laser.active = false;
@@ -4354,7 +4770,7 @@ impl Sim {
             }
         }
 
-        // 8. Tyrant P2 4x3 KPI Judgment Checkerboard.
+        // 8. Tyrant P2 / Nasdaq 4x3 KPI Judgment Checkerboard.
         if self.boss_arena.board.active {
             self.boss_arena.board.fire_flash =
                 (self.boss_arena.board.fire_flash - dt).max(Fixed::ZERO);
@@ -4367,6 +4783,128 @@ impl Sim {
                 self.boss_arena.board.parity ^= 1;
                 self.boss_arena.board.warn_timer = Fixed::from_ratio(11, 10);
                 self.boss_arena.board.fire_flash = Fixed::from_ratio(3, 10);
+            }
+        }
+
+        // 9. Undefined404 corrupted mosaic VoidRift floor holes (0.90s warn -> 3.20s active).
+        let (cpx, cpy) = (self.player.x, self.player.y);
+        if void404_idx.is_some() {
+            let mut handled_rift = false;
+            for ri in 0..MAX_VOID_RIFTS {
+                if !self.boss_arena.void_rifts[ri].active {
+                    continue;
+                }
+                if self.boss_arena.void_rifts[ri].warn_timer > Fixed::ZERO {
+                    self.boss_arena.void_rifts[ri].warn_timer =
+                        (self.boss_arena.void_rifts[ri].warn_timer - dt).max(Fixed::ZERO);
+                    if self.boss_arena.void_rifts[ri].warn_timer <= Fixed::ZERO {
+                        let r = self.boss_arena.void_rifts[ri];
+                        self.emit(SimEvent::Explosion {
+                            x: r.x,
+                            y: r.y,
+                            radius: r.radius,
+                        });
+                    }
+                    continue;
+                }
+                self.boss_arena.void_rifts[ri].life -= dt;
+                if self.boss_arena.void_rifts[ri].life <= Fixed::ZERO {
+                    self.boss_arena.void_rifts[ri] = VoidRift::default();
+                    continue;
+                }
+                if !handled_rift {
+                    let r = self.boss_arena.void_rifts[ri];
+                    if dist(cpx, cpy, r.x, r.y) <= r.radius + self.player.radius {
+                        if self.player_in_approval_zone() {
+                            self.boss_arena.approval_block_flash = Fixed::from_ratio(7, 20);
+                            handled_rift = true;
+                        } else if self.dash.just_window > Fixed::ZERO {
+                            self.try_just_dodge(r.x, r.y);
+                            handled_rift = true;
+                        } else if self.dash.timer <= Fixed::ZERO
+                            && self.boss_arena.void_rift_tick_cd <= Fixed::ZERO
+                        {
+                            let rift_dmg = Fixed::from_int(14);
+                            self.boss_arena.void_rift_tick_cd = Fixed::from_ratio(9, 20);
+                            let rift_haz = Hazard {
+                                x: r.x,
+                                y: r.y,
+                                radius: r.radius,
+                                delay: VOID_RIFT_WARN,
+                                total: VOID_RIFT_WARN,
+                                damage: rift_dmg,
+                                kind: HazardKind::Slam,
+                                sky: Some(SkyKind::CodeBlock),
+                                palm: false,
+                                prop_ambush: false,
+                            };
+                            self.hurt_from(super::Threat::Area(rift_haz), rift_dmg, r.x, r.y);
+                            handled_rift = true;
+                        }
+                    }
+                }
+            }
+        } else if self.boss_arena.void_rifts.iter().any(|r| r.active) {
+            self.boss_arena.void_rifts = [VoidRift::default(); MAX_VOID_RIFTS];
+            self.boss_arena.void_rift_tick_cd = Fixed::ZERO;
+        }
+
+        // 10. LegacyMonolith full-room orthogonal SQL Table-Lock Row/Column Grid!
+        if self.boss_arena.sql_grid.active {
+            if monolith_idx.is_none() {
+                self.boss_arena.sql_grid = SqlGridLock::default();
+            } else if self.boss_arena.sql_grid.warn_timer > Fixed::ZERO {
+                self.boss_arena.sql_grid.warn_timer =
+                    (self.boss_arena.sql_grid.warn_timer - dt).max(Fixed::ZERO);
+                if self.boss_arena.sql_grid.warn_timer <= Fixed::ZERO {
+                    let grid = self.boss_arena.sql_grid;
+                    if let Some(lane_coord) = self.sql_grid_hit_lane(cpx, cpy, self.player.radius) {
+                        if self.player_in_approval_zone() {
+                            self.boss_arena.approval_block_flash = Fixed::from_ratio(7, 20);
+                        } else if self.dash.just_window > Fixed::ZERO {
+                            self.try_just_dodge(cpx, cpy);
+                        } else if self.dash.timer <= Fixed::ZERO {
+                            let (hx, hy) = if grid.horizontal {
+                                (cpx, lane_coord)
+                            } else {
+                                (lane_coord, cpy)
+                            };
+                            let sql_dmg = Fixed::from_int(18);
+                            let beam_haz = Hazard {
+                                x: hx,
+                                y: hy,
+                                radius: grid.half_width,
+                                delay: grid.warn_total,
+                                total: grid.warn_total,
+                                damage: sql_dmg,
+                                kind: HazardKind::Slam,
+                                sky: Some(SkyKind::Boulder),
+                                palm: false,
+                                prop_ambush: false,
+                            };
+                            self.hurt_from(super::Threat::Area(beam_haz), sql_dmg, hx, hy);
+                        }
+                    }
+                    self.boss_arena.sql_grid.fire_flash = SQL_GRID_FIRE_FLASH;
+                    self.emit(SimEvent::BossAccent {
+                        kind: EnemyId::Golem,
+                    });
+                }
+            } else {
+                self.boss_arena.sql_grid.fire_flash =
+                    (self.boss_arena.sql_grid.fire_flash - dt).max(Fixed::ZERO);
+                if self.boss_arena.sql_grid.fire_flash <= Fixed::ZERO {
+                    self.boss_arena.sql_grid.active = false;
+                    // P3 alternating H <-> V cross-lock follow-up!
+                    if let Some(mi) = monolith_idx
+                        && self.enemies[mi].phase >= 2
+                        && self.enemies[mi].stagger_timer <= Fixed::ZERO
+                        && self.boss_arena.step_tick_cd > Fixed::ZERO
+                    {
+                        self.boss_arena.step_tick_cd = Fixed::ZERO;
+                        self.trigger_sql_grid_lock(2, false);
+                    }
+                }
             }
         }
     }
@@ -4449,6 +4987,38 @@ impl Sim {
                     EnemyId::KunIdol => {
                         a.spotlight = BossSpotlight::default();
                         a.kun_rebound_flash = Fixed::ZERO;
+                    }
+                    _ => {}
+                }
+            } else {
+                let has_tyrant = self.enemies.iter().any(|e| {
+                    e.alive
+                        && e.hp > Fixed::ZERO
+                        && e.boss_role == BossRole::Standard
+                        && e.kind == EnemyId::Tyrant
+                });
+                let a = &mut self.boss_arena;
+                match role {
+                    BossRole::DebtCollector => {
+                        a.chain_break_flash = Fixed::ZERO;
+                        a.chain_break_origin = (Fixed::ZERO, Fixed::ZERO);
+                    }
+                    BossRole::NasdaqBehemoth => {
+                        a.market_flip_flash = Fixed::ZERO;
+                        a.nasdaq_bull = true;
+                        if !has_tyrant {
+                            a.board = BossCheckerboard::default();
+                        }
+                    }
+                    BossRole::Undefined404 => {
+                        a.glitch_morph_flash = Fixed::ZERO;
+                        a.void_rifts = [VoidRift::default(); MAX_VOID_RIFTS];
+                        a.void_rift_tick_cd = Fixed::ZERO;
+                    }
+                    BossRole::LegacyMonolith => {
+                        a.sql_grid = SqlGridLock::default();
+                        a.shard_break_flash = Fixed::ZERO;
+                        a.shard_break_origin = (Fixed::ZERO, Fixed::ZERO);
                     }
                     _ => {}
                 }

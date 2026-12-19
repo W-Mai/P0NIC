@@ -6561,4 +6561,234 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn batch4_special_boss_vfx_render_cleanly_in_2d_and_3d() {
+        use crate::sim::{
+            BossNode, BossNodeKind, CHAIN_BREAK_FLASH, GLITCH_MORPH_FLASH, MARKET_FLIP_FLASH,
+            ProjStyle, SHARD_BREAK_FLASH, SQL_GRID_FIRE_FLASH, SQL_GRID_HALF_WIDTH,
+            SQL_GRID_WARN, SqlGridLock, VOID_RIFT_LIFE, VOID_RIFT_RADIUS, VOID_RIFT_WARN,
+            VoidRift,
+        };
+
+        let _clock = mock::install();
+        for (w, h, third_person, mode) in [
+            (1280, 720, false, InputMode::Keyboard),
+            (1280, 720, true, InputMode::Keyboard),
+            (548, 280, false, InputMode::Touch),
+        ] {
+            mock::set_ms(0);
+            let mut app = App::headless(w, h);
+            let game = crate::install(&mut app);
+            game.update(|g| {
+                g.set_mode(crate::sim::RunMode::Classic);
+                g.start_run();
+                g.skip_cine();
+                g.set_input_mode(mode);
+                g.set_lang(Lang::Zh);
+                g.fx.rig.third_person = third_person;
+                g.sim.player.invuln = Fixed::from_int(10);
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.projectiles.clear();
+                g.sim.boss_arena.clear_arena();
+
+                let px = g.sim.player.x;
+                let py = g.sim.player.y;
+                let (rx0, ry0, rw, rh) = g.sim.boss_arena_rect();
+
+                // 1. DebtCollector: live slot-lock chain to BillDrone + chain_break_flash + InterestChain shots!
+                let _collector_uid = g.sim.spawn_debt_collector();
+                g.sim.boss_arena.locked_ring_slot = Some(0);
+                g.sim.boss_arena.locked_slot_timer = Fixed::from_int(3);
+                g.sim.boss_arena.chain_break_flash = CHAIN_BREAK_FLASH;
+                g.sim.boss_arena.chain_break_origin =
+                    (px + Fixed::from_int(76), py - Fixed::from_int(52));
+                g.sim.boss_arena.nodes[0] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::BillDrone,
+                    x: px + Fixed::from_int(96),
+                    y: py - Fixed::from_int(44),
+                    radius: Fixed::from_int(20),
+                    hp: Fixed::from_int(40),
+                    max_hp: Fixed::from_int(50),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                for ang in [Fixed::ZERO, Fixed::from_ratio(1, 2)] {
+                    g.sim.spawn_enemy_shot(
+                        px + Fixed::from_int(110),
+                        py + Fixed::from_int(18),
+                        ang,
+                        Fixed::from_int(280),
+                        Fixed::from_int(14),
+                        ProjStyle::InterestChain,
+                    );
+                }
+
+                // 2. NasdaqBehemoth: Bull Green rising candlesticks + FOMO vacuum + market_flip_flash!
+                let _nasdaq_uid =
+                    g.sim
+                        .spawn_nasdaq_behemoth(px - Fixed::from_int(165), py - Fixed::from_int(65));
+                g.sim.boss_arena.nasdaq_bull = true;
+                g.sim.boss_arena.market_flip_flash = MARKET_FLIP_FLASH;
+
+                // 3. Undefined404: RGB glitch morph flash + warning & active VoidRifts + ApprovalZone dome!
+                let _u404_uid =
+                    g.sim
+                        .spawn_undefined_404(px + Fixed::from_int(155), py + Fixed::from_int(62));
+                g.sim.boss_arena.glitch_morph_flash = GLITCH_MORPH_FLASH;
+                g.sim.boss_arena.void_rifts[0] = VoidRift {
+                    active: true,
+                    x: px - Fixed::from_int(86),
+                    y: py + Fixed::from_int(74),
+                    radius: VOID_RIFT_RADIUS,
+                    warn_timer: VOID_RIFT_WARN * Fixed::HALF,
+                    life: VOID_RIFT_LIFE,
+                };
+                g.sim.boss_arena.void_rifts[1] = VoidRift {
+                    active: true,
+                    x: px + Fixed::from_int(84),
+                    y: py + Fixed::from_int(84),
+                    radius: VOID_RIFT_RADIUS,
+                    warn_timer: Fixed::ZERO,
+                    life: VOID_RIFT_LIFE * Fixed::HALF,
+                };
+                g.sim.boss_arena.nodes[1] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::ApprovalZone,
+                    x: px - Fixed::from_int(36),
+                    y: py - Fixed::from_int(12),
+                    radius: Fixed::from_int(72),
+                    hp: Fixed::ONE,
+                    max_hp: Fixed::ONE,
+                    timer: Fixed::from_int(5),
+                    aux: Fixed::ZERO,
+                };
+
+                // 4. LegacyMonolith: horizontal warning SqlGridLock + 3 linked DbShard polygon + shard_break_flash!
+                let monolith_uid =
+                    g.sim
+                        .spawn_legacy_monolith(px - Fixed::from_int(24), py - Fixed::from_int(145));
+                g.sim.boss_uid = Some(monolith_uid);
+                g.sim.boss_arena.sql_grid = SqlGridLock {
+                    active: true,
+                    horizontal: true,
+                    lanes: [
+                        ry0 + rh * Fixed::from_ratio(28, 100),
+                        ry0 + rh * Fixed::from_ratio(68, 100),
+                        Fixed::ZERO,
+                    ],
+                    lane_count: 2,
+                    half_width: SQL_GRID_HALF_WIDTH,
+                    warn_timer: SQL_GRID_WARN * Fixed::HALF,
+                    warn_total: SQL_GRID_WARN,
+                    fire_flash: Fixed::ZERO,
+                };
+                for (slot, (dx, dy)) in [
+                    (2usize, (-96, -86)),
+                    (3usize, (52, -86)),
+                    (4usize, (-24, -210)),
+                ] {
+                    g.sim.boss_arena.nodes[slot] = BossNode {
+                        active: true,
+                        kind: BossNodeKind::DbShard,
+                        x: px + Fixed::from_int(dx),
+                        y: py + Fixed::from_int(dy),
+                        radius: Fixed::from_int(22),
+                        hp: Fixed::from_int(80),
+                        max_hp: Fixed::from_int(90),
+                        timer: Fixed::ZERO,
+                        aux: Fixed::ZERO,
+                    };
+                }
+                g.sim.boss_arena.shard_break_flash = SHARD_BREAK_FLASH;
+                g.sim.boss_arena.shard_break_origin =
+                    (px + Fixed::from_int(52), py - Fixed::from_int(86));
+
+                // Verify all Batch 4 visual predicates are live before rendering!
+                assert!(g.sim.boss_arena.locked_ring_slot.is_some());
+                assert!(g.sim.boss_arena.chain_break_flash > Fixed::ZERO);
+                assert!(g.sim.projectiles.iter().any(|p| p.style == ProjStyle::InterestChain));
+                assert!(g.sim.boss_arena.nasdaq_bull);
+                assert!(g.sim.boss_arena.market_flip_flash > Fixed::ZERO);
+                assert!(g.sim.boss_arena.glitch_morph_flash > Fixed::ZERO);
+                assert!(
+                    g.sim
+                        .boss_arena
+                        .void_rifts
+                        .iter()
+                        .any(|r| r.active && r.warn_timer > Fixed::ZERO)
+                );
+                assert!(
+                    g.sim
+                        .boss_arena
+                        .void_rifts
+                        .iter()
+                        .any(|r| r.active && r.warn_timer <= Fixed::ZERO && r.life > Fixed::ZERO)
+                );
+                assert!(g.sim.boss_arena.sql_grid.active && g.sim.boss_arena.sql_grid.horizontal);
+                assert!(g.sim.sql_grid_progress() > Fixed::ZERO);
+                assert!(g.sim.boss_arena.shard_break_flash > Fixed::ZERO);
+                assert!(rx0 + rw > rx0 && ry0 + rh > ry0);
+
+                drop(g.sim.drain_events());
+            });
+
+            for step in 0..10 {
+                if step == 3 {
+                    // Flip NasdaqBehemoth into Bear Red crash + switch LegacyMonolith to FIRING horizontal beams!
+                    game.update(|g| {
+                        g.sim.boss_arena.nasdaq_bull = false;
+                        g.sim.boss_arena.market_flip_flash = MARKET_FLIP_FLASH;
+                        g.sim.boss_arena.sql_grid.warn_timer = Fixed::ZERO;
+                        g.sim.boss_arena.sql_grid.fire_flash = SQL_GRID_FIRE_FLASH;
+                    });
+                } else if step == 6 {
+                    // Switch LegacyMonolith to VERTICAL warning SqlGridLock (3 lanes)!
+                    game.update(|g| {
+                        let (rx0, _, rw, _) = g.sim.boss_arena_rect();
+                        g.sim.boss_arena.sql_grid = SqlGridLock {
+                            active: true,
+                            horizontal: false,
+                            lanes: [
+                                rx0 + rw * Fixed::from_ratio(20, 100),
+                                rx0 + rw * Fixed::from_ratio(50, 100),
+                                rx0 + rw * Fixed::from_ratio(80, 100),
+                            ],
+                            lane_count: 3,
+                            half_width: SQL_GRID_HALF_WIDTH,
+                            warn_timer: SQL_GRID_WARN * Fixed::from_ratio(2, 10), // urgent warning!
+                            warn_total: SQL_GRID_WARN,
+                            fire_flash: Fixed::ZERO,
+                        };
+                    });
+                } else if step == 8 {
+                    // Fire VERTICAL SqlGridLock beams!
+                    game.update(|g| {
+                        g.sim.boss_arena.sql_grid.warn_timer = Fixed::ZERO;
+                        g.sim.boss_arena.sql_grid.fire_flash = SQL_GRID_FIRE_FLASH;
+                    });
+                }
+                mock::advance_ms(32);
+                app.tick();
+            }
+
+            let find = |label: &str| {
+                app.world.query::<Text>().iter().find_map(|(e, t)| {
+                    if mirui::ui::branch::is_hidden_in_tree(&app.world, e) {
+                        return None;
+                    }
+                    let rect = app.world.get::<ComputedRect>(e)?.0;
+                    (rect.w > Fixed::ZERO && t.resolve(None).contains(label)).then_some(rect)
+                })
+            };
+            let boss_name = find("祖传单体巨石").expect("visible LegacyMonolith nameplate");
+            let speed = find("1x").expect("visible speed button");
+            assert!(
+                boss_name.intersect(&speed).is_none(),
+                "{w}x{h} 3d={third_person}: boss name {boss_name:?} overlaps speed {speed:?}"
+            );
+        }
+    }
 }

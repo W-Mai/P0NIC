@@ -222,6 +222,8 @@ impl Sim {
         s.boss_arena.laser.active = false;
         s.boss_arena.laser_uid = None;
         s.boss_arena.board.active = false;
+        s.boss_arena.sql_grid = super::SqlGridLock::default();
+        s.boss_arena.void_rifts = [super::VoidRift::default(); super::MAX_VOID_RIFTS];
         s.boss_arena.locked_ring_slot = None;
         for n in &mut s.boss_arena.nodes {
             n.active &= matches!(

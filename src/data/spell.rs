@@ -80,6 +80,18 @@ pub enum MoveKind {
     SwordRecall,
     /// Tyrant P2: accelerates 4×3 KPI Checkerboard parity flip + Golden Scepter star arc.
     KpiVerdict,
+    /// DebtCollector: golden InterestChain sweeps + targeted AuditStamp gavel strike(s), scaling with prior defeats.
+    DebtAudit,
+    /// NasdaqBehemoth P1/P2: forces Bull Green <-> Bear Red market flip with FOMO rally or Bear crash impulse & K-line pillars.
+    MarketFlip,
+    /// NasdaqBehemoth P3: forced Bear Red liquidation impulse + 4 descending staircase K-line candlestick pillars.
+    BearCrash,
+    /// Undefined404 P1/P2: chromatic RGB glitch silhouette morph + wall-rebounding BSOD glitch burst.
+    GlitchMorph,
+    /// Undefined404 P3: tears open corrupted mosaic VoidRift floor holes paired with an emerald ApprovalZone sanctuary dome.
+    VoidCorrupt,
+    /// LegacyMonolith: full-room orthogonal SQL Table-Lock row/column beams (2 lanes P1 -> 3 lanes P2 -> H+V cross-locks P3).
+    SqlGridLock,
 }
 
 pub struct SpellCard {
@@ -328,21 +340,21 @@ pub(crate) fn audit_card(phase: u8) -> &'static SpellCard {
             "Seal Rain",
             "审计章雨",
             100,
-            MoveKind::SkyFall(SkyKind::AuditStamp)
+            MoveKind::DebtAudit
         ),
         card!(
             EnemyId::Tyrant as u16,
             "Interest",
             "复利震荡",
             65,
-            MoveKind::MultiRing
+            MoveKind::DebtAudit
         ),
         card!(
             EnemyId::Tyrant as u16,
             "Seizure",
             "强制清算",
             25,
-            MoveKind::LaserSweep(SkyKind::AuditStamp)
+            MoveKind::DebtAudit
         ),
     ];
     &CARDS[usize::from(phase.min(2))]
@@ -356,21 +368,21 @@ pub(crate) fn nasdaq_card(phase: u8) -> &'static SpellCard {
             "Valuation Grid",
             "估值审判盘",
             100,
-            MoveKind::SkyFall(SkyKind::AuditStamp)
+            MoveKind::MarketFlip
         ),
         card!(
             EnemyId::Tyrant as u16,
             "Margin Call",
             "杠杆爆仓潮",
             68,
-            MoveKind::MultiRing
+            MoveKind::MarketFlip
         ),
         card!(
             EnemyId::Tyrant as u16,
             "Bell Liquidation",
             "敲钟终极清算",
             30,
-            MoveKind::LaserSweep(SkyKind::AuditStamp)
+            MoveKind::BearCrash
         ),
     ];
     &CARDS[usize::from(phase.min(2))]
@@ -384,21 +396,21 @@ pub(crate) fn monolith_card(phase: u8) -> &'static SpellCard {
             "Schema Lock",
             "祖传表锁死",
             100,
-            MoveKind::SkyFall(SkyKind::Boulder)
+            MoveKind::SqlGridLock
         ),
         card!(
             EnemyId::Golem as u16,
             "Data Flood",
             "核心数据死光",
             70,
-            MoveKind::LaserSweep(SkyKind::Boulder)
+            MoveKind::SqlGridLock
         ),
         card!(
             EnemyId::Golem as u16,
             "Core Collapse",
             "主库级联崩溃",
             32,
-            MoveKind::MultiRing
+            MoveKind::SqlGridLock
         ),
     ];
     &CARDS[usize::from(phase.min(2))]
@@ -412,21 +424,21 @@ pub(crate) fn void404_card(phase: u8) -> &'static SpellCard {
             "Memory Shift",
             "越界形态变换",
             100,
-            MoveKind::CodeRain
+            MoveKind::GlitchMorph
         ),
         card!(
             EnemyId::ProdOutage as u16,
             "Null Cascade",
             "空指针雪崩",
             72,
-            MoveKind::CrossSlash(SkyKind::CodeBlock)
+            MoveKind::GlitchMorph
         ),
         card!(
             EnemyId::ProdOutage as u16,
             "Segfault Void",
             "段错误虚空",
             36,
-            MoveKind::MergeConflict
+            MoveKind::VoidCorrupt
         ),
     ];
     &CARDS[usize::from(phase.min(2))]

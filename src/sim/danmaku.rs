@@ -394,15 +394,49 @@ impl Sim {
         let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
         let dmg = self.enemy_damage(&self.enemies[i]);
         self.cast_move(card.mv, i, ex, ey, dmg, phase);
-        // Repeat Debt Collectors unlock an extra high-tier spell move per prior defeat!
+        // Repeat Debt Collectors escalate with thematic flanking AuditStamp gavels
+        // and a delayed golden InterestChain pincer per prior defeat!
         if role == super::boss_ai::BossRole::DebtCollector && self.debt.collectors_defeated >= 1 {
-            let extra = match (self.rng.below(4) + u32::from(self.debt.collectors_defeated)) % 4 {
-                0 => MoveKind::MultiRing,
-                1 => MoveKind::LaserSweep(SkyKind::AuditStamp),
-                2 => MoveKind::MergeConflict,
-                _ => MoveKind::SkyFall(SkyKind::AuditStamp),
+            let (px, py) = (self.player.x, self.player.y);
+            let aim = Fixed::atan2(py - ey, px - ex);
+            let perp = aim + Fixed::PI * Fixed::HALF;
+            let extra_gavels = i32::from(self.debt.collectors_defeated.min(2));
+            for k in 0..extra_gavels {
+                let sign = if (k & 1) == 0 { 1 } else { -1 };
+                let dist_off = Fixed::from_int(108 * sign);
+                self.push_hazard(
+                    px + Fixed::cos_rad(perp) * dist_off,
+                    py + Fixed::sin_rad(perp) * dist_off,
+                    Fixed::from_int(44),
+                    Fixed::from_ratio(19, 20) + Fixed::from_int(k) * Fixed::from_ratio(3, 25),
+                    dmg * Fixed::HALF,
+                    HazardKind::Slam,
+                    Some(SkyKind::AuditStamp),
+                    false,
+                );
+            }
+            let style = if self
+                .boss_arena
+                .nodes
+                .iter()
+                .any(|n| n.active && n.kind == super::BossNodeKind::BillDrone)
+            {
+                ProjStyle::InterestChain
+            } else {
+                ProjStyle::BossOrb
             };
-            self.cast_move(extra, i, ex, ey, dmg, phase);
+            for side in [-1i32, 1i32] {
+                self.spawn_enemy_delayed_shot(
+                    ex,
+                    ey,
+                    aim + Fixed::from_ratio(side * 28, 100),
+                    Fixed::from_int(325),
+                    dmg * Fixed::HALF,
+                    style,
+                    Fixed::from_ratio(11, 50),
+                    Fixed::ZERO,
+                );
+            }
         }
     }
 
@@ -1301,6 +1335,248 @@ impl Sim {
                 self.emit(SimEvent::BossAccent {
                     kind: EnemyId::Tyrant,
                 });
+            }
+            MoveKind::DebtAudit => {
+                // DebtCollector signature card: crisp golden InterestChain sweep + targeted
+                // AuditStamp gavel strike(s), scaling cleanly with `collectors_defeated`!
+                let has_drone = self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .any(|n| n.active && n.kind == super::BossNodeKind::BillDrone);
+                if !has_drone
+                    && boss_idx < self.enemies.len()
+                    && self.enemies[boss_idx].boss_role == super::BossRole::DebtCollector
+                {
+                    self.spawn_bill_drone(ex, ey);
+                }
+                let chain_style = if self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .any(|n| n.active && n.kind == super::BossNodeKind::BillDrone)
+                {
+                    ProjStyle::InterestChain
+                } else {
+                    ProjStyle::BossOrb
+                };
+                let defeated = i32::from(self.debt.collectors_defeated.min(3));
+                let aim = Fixed::atan2(py - ey, px - ex);
+                let half = 1 + i32::from(phase >= 1) + i32::from(defeated >= 1);
+                let speed = f(305 + i32::from(phase) * 15 + defeated * 15);
+                let chain_dmg = dmg * Fixed::from_ratio(11, 20);
+                for k in -half..=half {
+                    let step = k + half;
+                    let a = aim + Fixed::from_ratio(k * 16, 100);
+                    let delay = Fixed::from_ratio(step * 7, 100);
+                    self.spawn_enemy_delayed_shot(
+                        ex,
+                        ey,
+                        a,
+                        speed,
+                        chain_dmg,
+                        chain_style,
+                        delay,
+                        Fixed::ZERO,
+                    );
+                }
+                // Targeted AuditStamp gavel strike(s): 1 in P1, 2 in P2, 3 in P3.
+                let gavel_dmg = dmg * Fixed::from_ratio(3, 5);
+                self.push_hazard(
+                    px,
+                    py,
+                    f(50),
+                    Fixed::from_ratio(4, 5),
+                    gavel_dmg,
+                    HazardKind::Slam,
+                    Some(SkyKind::AuditStamp),
+                    false,
+                );
+                let perp = aim + Fixed::PI * Fixed::HALF;
+                if phase == 1 {
+                    self.push_hazard(
+                        px + Fixed::cos_rad(aim) * f(96),
+                        py + Fixed::sin_rad(aim) * f(96),
+                        f(44),
+                        Fixed::from_ratio(24, 25),
+                        gavel_dmg * Fixed::from_ratio(4, 5),
+                        HazardKind::Slam,
+                        Some(SkyKind::AuditStamp),
+                        false,
+                    );
+                } else if phase >= 2 {
+                    for side in [-1i32, 1i32] {
+                        let off = f(side * 112);
+                        self.push_hazard(
+                            px + Fixed::cos_rad(perp) * off,
+                            py + Fixed::sin_rad(perp) * off,
+                            f(44),
+                            Fixed::from_ratio(47, 50),
+                            gavel_dmg * Fixed::from_ratio(4, 5),
+                            HazardKind::Slam,
+                            Some(SkyKind::AuditStamp),
+                            false,
+                        );
+                    }
+                }
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::Tyrant,
+                });
+            }
+            MoveKind::MarketFlip => {
+                // NasdaqBehemoth P1/P2: forces a Bull Green <-> Bear Red market flip!
+                self.flip_nasdaq_market(boss_idx, true);
+                let aim = Fixed::atan2(py - ey, px - ex);
+                if self.boss_arena.nasdaq_bull {
+                    // Bull Green rally: rising emerald-gold Star fan spread!
+                    let half = if phase >= 1 { 3i32 } else { 2i32 };
+                    let rally_dmg = dmg * Fixed::from_ratio(11, 20);
+                    for k in -half..=half {
+                        self.spawn_enemy_shot(
+                            ex,
+                            ey,
+                            aim + Fixed::from_ratio(k * 14, 100),
+                            f(270),
+                            rally_dmg,
+                            ProjStyle::Star,
+                        );
+                    }
+                } else if phase >= 1 {
+                    // Bear Red P2 Margin Call: 3-bolt chain / laser follow-up alongside the crash!
+                    let style = if self
+                        .boss_arena
+                        .nodes
+                        .iter()
+                        .any(|n| n.active && n.kind == super::BossNodeKind::BillDrone)
+                    {
+                        ProjStyle::InterestChain
+                    } else {
+                        ProjStyle::Laser
+                    };
+                    for k in -1..=1i32 {
+                        self.spawn_enemy_shot(
+                            ex,
+                            ey,
+                            aim + Fixed::from_ratio(k * 18, 100),
+                            f(310),
+                            dmg * Fixed::from_ratio(11, 20),
+                            style,
+                        );
+                    }
+                }
+            }
+            MoveKind::BearCrash => {
+                // NasdaqBehemoth P3 ("Bell Liquidation"): forces Bear Red, blasts outward
+                // crash impulse + drops 4 descending staircase Bear Candlestick pillars
+                // + 5-column crimson K-line laser plunge!
+                self.boss_arena.nasdaq_bull = false;
+                self.boss_arena.step_tick_cd = Fixed::ZERO;
+                self.boss_arena.market_flip_flash = super::MARKET_FLIP_FLASH;
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::Golem,
+                });
+                self.trigger_nasdaq_bear_crash(ex, ey, dmg, 4);
+                let (rx0, ry0, rw, _) = self.boss_arena_rect();
+                let top_y = ry0 + f(34);
+                let plunge_dmg = dmg * Fixed::from_ratio(11, 20);
+                for k in -2..=2i32 {
+                    let sx = (px + f(k * 84)).clamp(rx0 + f(44), rx0 + rw - f(44));
+                    self.spawn_enemy_delayed_shot(
+                        sx,
+                        top_y,
+                        Fixed::PI * Fixed::HALF,
+                        f(345),
+                        plunge_dmg,
+                        ProjStyle::Laser,
+                        Fixed::from_ratio((k + 2) * 3, 50),
+                        Fixed::ZERO,
+                    );
+                }
+            }
+            MoveKind::GlitchMorph => {
+                // Undefined404 P1/P2: chromatic RGB glitch silhouette shift + wall-rebounding
+                // BSOD glitch shards + spatial mirror-blink!
+                if boss_idx < self.enemies.len()
+                    && self.enemies[boss_idx].boss_role == super::BossRole::Undefined404
+                {
+                    self.morph_undefined_404(boss_idx);
+                }
+                let aim = Fixed::atan2(py - ey, px - ex);
+                let count = if phase >= 1 { 8i32 } else { 6i32 };
+                let shard_dmg = dmg * Fixed::from_ratio(11, 20);
+                for k in 0..count {
+                    let a = aim + tau() * f(k) / f(count);
+                    self.spawn_enemy_bouncy_shot(
+                        ex,
+                        ey,
+                        a,
+                        f(295),
+                        shard_dmg,
+                        ProjStyle::Bsod,
+                        1,
+                    );
+                }
+                if phase >= 1 {
+                    for k in -1..=1i32 {
+                        self.spawn_enemy_delayed_shot(
+                            ex,
+                            ey,
+                            aim + Fixed::from_ratio(k * 16, 100),
+                            f(330),
+                            shard_dmg,
+                            ProjStyle::Bsod,
+                            Fixed::from_ratio(6, 25),
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+                if boss_idx < self.enemies.len()
+                    && self.enemies[boss_idx].state == super::AiState::Chase
+                {
+                    let _ = self.try_start_boss_blink(boss_idx);
+                }
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::ProdOutage,
+                });
+            }
+            MoveKind::VoidCorrupt => {
+                // Undefined404 P3 ("Segfault Void"): tears open 3–4 corrupted mosaic VoidRift
+                // floor holes accompanied by a live emerald ApprovalZone sanctuary dome!
+                let rift_count = if phase >= 2 { 4 } else { 3 };
+                self.spawn_void_rifts(rift_count);
+                let base = Fixed::PI / 4;
+                let shard_dmg = dmg * Fixed::from_ratio(11, 20);
+                for k in 0..4i32 {
+                    self.spawn_enemy_bouncy_shot(
+                        ex,
+                        ey,
+                        base + Fixed::PI * Fixed::HALF * f(k),
+                        f(295),
+                        shard_dmg,
+                        ProjStyle::Bsod,
+                        1,
+                    );
+                }
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::ProdOutage,
+                });
+            }
+            MoveKind::SqlGridLock => {
+                // LegacyMonolith: full-room orthogonal SQL Table-Lock Row/Column Grid
+                // (2 lanes P1 -> 3 lanes P2 -> alternating H+V cross-locks P3) + 4-way
+                // orthogonal emerald prism bolts!
+                self.trigger_sql_grid_lock(phase, phase >= 2);
+                let bolt_dmg = dmg * Fixed::HALF;
+                for k in 0..4i32 {
+                    self.spawn_enemy_shot(
+                        ex,
+                        ey,
+                        Fixed::PI * Fixed::HALF * f(k),
+                        f(265),
+                        bolt_dmg,
+                        ProjStyle::Star,
+                    );
+                }
             }
         }
     }

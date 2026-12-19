@@ -571,8 +571,209 @@ impl OpticsField {
             }
         }
 
-        // 3. GC Singularity Black Holes: negative void light + swirling gravitational lensing!
+        // 2e. Batch 4 Special/Hidden Boss optics:
+        //     - DebtCollector golden-crimson chain-break flash + shockwave
+        //     - NasdaqBehemoth Bull Green <-> Bear Red market-flip arena light & shockwave
+        //     - Undefined404 active VoidRift abyss darkening + gravitational lensing
+        //     - LegacyMonolith orthogonal SQL Table-Lock emerald matrix glow & DbShard shatter!
         let spin_tick = ((clock / 18) % 360) as i32;
+        if sim.boss_arena.chain_break_flash > Fixed::ZERO {
+            let (ox, oy) = sim.boss_arena.chain_break_origin;
+            let t = (sim.boss_arena.chain_break_flash / crate::sim::CHAIN_BREAK_FLASH)
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            let prog = Fixed::ONE - t;
+            let wave_r = Fixed::from_int(26) + prog * Fixed::from_int(110);
+            if let Some((cx, cy, rx, ry)) = to_buf(fixed(ox), Fixed::ZERO, fixed(oy), wave_r) {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx: (rx * 125 / 100).max(24),
+                    ry: (ry * 125 / 100).max(18),
+                    r: 172,
+                    g: 132,
+                    b: 28,
+                    intensity: ((t * Fixed::from_int(235)).to_int()).clamp(40, 235) as i16,
+                });
+                out.push_shock(ShockWarp {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    band: (rx / 6).clamp(4, 9),
+                    strength: (((4 * warp_scale) / 100).clamp(1, 5)) as i16,
+                    tint: [255, 214, 72],
+                });
+            }
+        }
+        if sim.boss_arena.market_flip_flash > Fixed::ZERO {
+            let t = (sim.boss_arena.market_flip_flash / crate::sim::MARKET_FLIP_FLASH)
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            let prog = Fixed::ONE - t;
+            let bull = sim.boss_arena.nasdaq_bull;
+            let (ox, oy) = sim
+                .enemies
+                .iter()
+                .find(|e| {
+                    e.alive
+                        && e.boss_role == BossRole::NasdaqBehemoth
+                        && sim.tower.live_at(e.x, e.y)
+                })
+                .map_or_else(
+                    || {
+                        let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
+                        (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF)
+                    },
+                    |b| (b.x, b.y),
+                );
+            let wave_r = Fixed::from_int(56) + prog * Fixed::from_int(380);
+            if let Some((cx, cy, rx, ry)) = to_buf(fixed(ox), Fixed::ZERO, fixed(oy), wave_r) {
+                let (lr, lg, lb, tint) = if bull {
+                    (32, 168, 92, [76, 255, 152])
+                } else {
+                    (184, 30, 44, [255, 52, 74])
+                };
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx: (rx * 115 / 100).max(36),
+                    ry: (ry * 115 / 100).max(24),
+                    r: lr,
+                    g: lg,
+                    b: lb,
+                    intensity: ((t * Fixed::from_int(235)).to_int()).clamp(36, 235) as i16,
+                });
+                out.push_shock(ShockWarp {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    band: (rx / 7).clamp(4, 11),
+                    strength: (((5 * warp_scale) / 100).clamp(1, 5)) as i16,
+                    tint,
+                });
+            }
+        }
+        for rift in &sim.boss_arena.void_rifts {
+            if !rift.active
+                || rift.warn_timer > Fixed::ZERO
+                || rift.life <= Fixed::ZERO
+                || !sim.tower.live_at(rift.x, rift.y)
+            {
+                continue;
+            }
+            if let Some((cx, cy, rx, ry)) = to_buf(
+                fixed(rift.x),
+                Fixed::ZERO,
+                fixed(rift.y),
+                fixed(rift.radius) * Fixed::from_ratio(135, 100),
+            ) {
+                // Negative void light carves deep abyssal contrast around each VoidRift hole!
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: -88,
+                    g: -92,
+                    b: -56,
+                    intensity: 220,
+                });
+                out.push_lens(GravityWarp {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    strength: (((5 * warp_scale) / 100).clamp(2, 6)) as i16,
+                    horizon_q8: 72,
+                    rim: [255, 54, 198],
+                    spin: -spin_tick,
+                });
+            }
+        }
+        if sim.boss_arena.sql_grid.active && sim.boss_arena.sql_grid.lane_count > 0 {
+            let g = sim.boss_arena.sql_grid;
+            let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
+            let count = usize::from(g.lane_count).min(3);
+            let firing = g.warn_timer <= Fixed::ZERO && g.fire_flash > Fixed::ZERO;
+            let fire_t = if firing {
+                (g.fire_flash / crate::sim::SQL_GRID_FIRE_FLASH).clamp(Fixed::ZERO, Fixed::ONE)
+            } else {
+                Fixed::ZERO
+            };
+            let (lr, lg, lb, inten, rad_w) = if firing {
+                (
+                    36i16,
+                    174i16,
+                    112i16,
+                    ((fire_t * Fixed::from_int(238)).to_int()).clamp(48, 238) as i16,
+                    155i32,
+                )
+            } else {
+                let p_t = sim.sql_grid_progress();
+                (
+                    (28 + (p_t * Fixed::from_int(86)).to_int()) as i16,
+                    138i16,
+                    (78 - (p_t * Fixed::from_int(38)).to_int()) as i16,
+                    (118 + (p_t * Fixed::from_int(62)).to_int()).clamp(110, 185) as i16,
+                    110i32,
+                )
+            };
+            for &lane in g.lanes.iter().take(count) {
+                let sample_fracs: &[i32] = if firing { &[25, 75] } else { &[50] };
+                for &f_pct in sample_fracs {
+                    let frac = Fixed::from_ratio(f_pct, 100);
+                    let (wx, wy) = if g.horizontal {
+                        (rx0 + rw * frac, lane)
+                    } else {
+                        (lane, ry0 + rh * frac)
+                    };
+                    if let Some((cx, cy, rx, ry)) =
+                        to_buf(fixed(wx), Fixed::ZERO, fixed(wy), Fixed::from_int(rad_w))
+                    {
+                        out.push_light(PointLight {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            r: lr,
+                            g: lg,
+                            b: lb,
+                            intensity: inten,
+                        });
+                    }
+                }
+            }
+        }
+        if sim.boss_arena.shard_break_flash > Fixed::ZERO {
+            let (ox, oy) = sim.boss_arena.shard_break_origin;
+            let t = (sim.boss_arena.shard_break_flash / crate::sim::SHARD_BREAK_FLASH)
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            let prog = Fixed::ONE - t;
+            let wave_r = Fixed::from_int(26) + prog * Fixed::from_int(130);
+            if let Some((cx, cy, rx, ry)) = to_buf(fixed(ox), Fixed::ZERO, fixed(oy), wave_r) {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx: (rx * 125 / 100).max(24),
+                    ry: (ry * 125 / 100).max(18),
+                    r: 32,
+                    g: 176,
+                    b: 118,
+                    intensity: ((t * Fixed::from_int(238)).to_int()).clamp(42, 238) as i16,
+                });
+                out.push_shock(ShockWarp {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    band: (rx / 6).clamp(4, 10),
+                    strength: (((4 * warp_scale) / 100).clamp(1, 5)) as i16,
+                    tint: [72, 254, 168],
+                });
+            }
+        }
+
+        // 3. GC Singularity Black Holes: negative void light + swirling gravitational lensing!
         for bh in &sim.black_holes {
             if !bh.active || !sim.tower.live_at(bh.x, bh.y) {
                 continue;
@@ -698,24 +899,41 @@ impl OpticsField {
                 continue;
             }
             if e.boss_role == BossRole::Undefined404 {
-                glitch_sev = glitch_sev.max(195);
+                let morphing = sim.boss_arena.glitch_morph_flash > Fixed::ZERO;
+                glitch_sev = glitch_sev.max(if morphing { 248 } else { 195 });
                 glitch_chroma = glitch_chroma.max(2);
                 if let Some((cx, cy, rx, ry)) = to_buf(
                     fixed(e.x),
                     Fixed::ZERO,
                     fixed(e.y),
-                    fixed(e.radius) * Fixed::from_ratio(22, 10),
+                    fixed(e.radius) * Fixed::from_ratio(if morphing { 30 } else { 22 }, 10),
                 ) {
                     out.push_lens(GravityWarp {
                         cx,
                         cy,
                         rx,
                         ry,
-                        strength: (((6 * warp_scale) / 100).clamp(2, 7)) as i16,
+                        strength: ((((if morphing { 8 } else { 6 }) * warp_scale) / 100).clamp(2, 8))
+                            as i16,
                         horizon_q8: 44,
-                        rim: [68, 244, 255],
+                        rim: if morphing {
+                            [255, 52, 198]
+                        } else {
+                            [68, 244, 255]
+                        },
                         spin: -spin_tick,
                     });
+                    if morphing {
+                        out.push_shock(ShockWarp {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            band: (rx / 5).clamp(4, 10),
+                            strength: (((5 * warp_scale) / 100).clamp(1, 5)) as i16,
+                            tint: [68, 248, 255],
+                        });
+                    }
                 }
             } else if e.boss_role == BossRole::DebtCollector
                 && let Some((cx, cy, rx, ry)) = to_buf(
@@ -938,12 +1156,12 @@ impl OpticsField {
                 let boss_light: Option<([i16; 3], i16, bool)> = match (e.boss_role, e.kind) {
                     (crate::sim::BossRole::NasdaqBehemoth, _) => {
                         if sim.boss_arena.nasdaq_bull {
-                            Some(([34, 152, 84], 205, false))
+                            Some(([34, 168, 92], 220, false))
                         } else {
-                            Some(([172, 34, 42], 215, false))
+                            Some(([186, 30, 42], 230, true))
                         }
                     }
-                    (crate::sim::BossRole::LegacyMonolith, _) => Some(([22, 134, 84], 195, false)),
+                    (crate::sim::BossRole::LegacyMonolith, _) => Some(([26, 148, 92], 205, false)),
                     (crate::sim::BossRole::Standard, crate::data::EnemyId::TheBurnout) => {
                         let hot = sim.boss_arena.heat_pct >= Fixed::from_int(65);
                         Some((
@@ -974,12 +1192,17 @@ impl OpticsField {
                     }
                     _ => None,
                 };
+                let light_radius_mul = if e.boss_role == crate::sim::BossRole::NasdaqBehemoth {
+                    Fixed::from_ratio(40, 10)
+                } else {
+                    Fixed::from_ratio(28, 10)
+                };
                 if let Some(([r, g, b], intensity, heat)) = boss_light
                     && let Some((cx, cy, rx, ry)) = to_buf(
                         fixed(e.x),
                         Fixed::ZERO,
                         fixed(e.y),
-                        fixed(e.radius) * Fixed::from_ratio(28, 10),
+                        fixed(e.radius) * light_radius_mul,
                     )
                 {
                     out.push_light(PointLight {
@@ -1998,11 +2221,21 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
     }) {
         fg_glitch = fg_glitch.max(145);
     }
+    let morph_glitch = sim.boss_arena.glitch_morph_flash > Fixed::ZERO;
+    if morph_glitch {
+        fg_glitch = fg_glitch.max(245);
+    }
     if fg_glitch > 0 && crate::settings::shake() && !crate::is_reduced_mobile_budget() {
-        let gt = (clock / 56) as u32;
+        let gt = (clock / if morph_glitch { 32 } else { 56 }) as u32;
         let vw = view.w.to_int().max(64);
         let vh = view.h.to_int().max(64);
-        let count = if fg_glitch >= 160 { 5 } else { 3 };
+        let count = if morph_glitch {
+            9
+        } else if fg_glitch >= 160 {
+            5
+        } else {
+            3
+        };
         for k in 0..count {
             let mut h = gt
                 .wrapping_mul(265_443_576)
@@ -2010,9 +2243,10 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
             h = (h ^ (h >> 15)).wrapping_mul(2_246_822_519);
             let gx = view.x.to_int() + ((h & 0xFFFF) as i32 % (vw - 48).max(16));
             let gy = view.y.to_int() + (((h >> 16) & 0xFFFF) as i32 % (vh - 16).max(16));
-            let gw = (24 + ((h >> 8) as i32 % 56)) & !1;
+            let gw = (24 + ((h >> 8) as i32 % if morph_glitch { 96 } else { 56 })) & !1;
             let sx = gx & !1;
             let sy = gy & !1;
+            let sliver_a = if morph_glitch { 158 } else { 118 };
             p.fill(
                 Rect::new(
                     Fixed::from_int(sx - 2),
@@ -2020,7 +2254,7 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
                     Fixed::from_int(gw),
                     Fixed::from_int(2),
                 ),
-                Color::rgba(255, 48, 128, 118),
+                Color::rgba(255, 48, 168, sliver_a),
                 Fixed::ZERO,
             );
             p.fill(
@@ -2030,9 +2264,21 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
                     Fixed::from_int(gw),
                     Fixed::from_int(2),
                 ),
-                Color::rgba(64, 244, 255, 118),
+                Color::rgba(64, 244, 255, sliver_a),
                 Fixed::ZERO,
             );
+            if morph_glitch && (k & 1) == 0 {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy - 2),
+                        Fixed::from_int((gw * 3 / 4).max(14) & !1),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(116, 255, 68, 138),
+                    Fixed::ZERO,
+                );
+            }
         }
     }
 }

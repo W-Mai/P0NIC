@@ -1479,6 +1479,45 @@ fn boss_arena_ground_fx(
                     clock_ms,
                 );
             }
+            BossNodeKind::BillDrone => {
+                let locked = sim.boss_arena.locked_ring_slot.is_some();
+                arena_sigils::paint_zone_pad(
+                    p,
+                    cam,
+                    view,
+                    sim,
+                    node.x,
+                    node.y,
+                    node.radius * Fixed::from_ratio(if locked { 155 } else { 125 }, 100),
+                    if locked && ((clock_ms / 110) & 1) == 0 {
+                        [255, 224, 78]
+                    } else {
+                        [255, 76, 92]
+                    },
+                    [224, 48, 72],
+                    [34, 8, 18],
+                    None,
+                    locked,
+                    clock_ms,
+                );
+            }
+            BossNodeKind::DbShard => {
+                arena_sigils::paint_zone_pad(
+                    p,
+                    cam,
+                    view,
+                    sim,
+                    node.x,
+                    node.y,
+                    node.radius * Fixed::from_ratio(145, 100),
+                    [72, 252, 166],
+                    [32, 192, 122],
+                    [10, 30, 20],
+                    None,
+                    false,
+                    clock_ms,
+                );
+            }
             _ => {}
         }
     }
@@ -1703,6 +1742,85 @@ fn boss_arena_ground_fx(
                 (wave_r * Fixed::from_ratio(72, 100)).max(Fixed::from_int(16)),
                 Color::rgb(255, 250, 198),
                 t * Fixed::from_ratio(82, 100),
+            );
+        }
+    }
+
+    // 4i. DebtCollector golden-crimson chain-break ground shockwave (`chain_break_flash > 0`).
+    if sim.boss_arena.chain_break_flash > Fixed::ZERO {
+        let (ox, oy) = sim.boss_arena.chain_break_origin;
+        if sim.tower.live_at(ox, oy) {
+            let t = (sim.boss_arena.chain_break_flash / crate::sim::CHAIN_BREAK_FLASH)
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            let prog = Fixed::ONE - t;
+            let wave_r = Fixed::from_int(20) + prog * Fixed::from_int(115);
+            arena_sigils::paint_shock_band(
+                p,
+                cam,
+                view,
+                sim,
+                ox,
+                oy,
+                wave_r,
+                Color::rgb(255, 214, 68),
+                t,
+            );
+            arena_sigils::paint_shock_band(
+                p,
+                cam,
+                view,
+                sim,
+                ox,
+                oy,
+                (wave_r * Fixed::from_ratio(68, 100)).max(Fixed::from_int(14)),
+                Color::rgb(255, 76, 98),
+                t * Fixed::from_ratio(85, 100),
+            );
+        }
+    }
+
+    // 4j. NasdaqBehemoth arena-wide Bull Green <-> Bear Red market-flip color-inversion ring!
+    arena_sigils::paint_nasdaq_market_flip_ground(p, cam, view, sim, clock_ms);
+
+    // 4k. Undefined404 corrupted mosaic floor VoidRift holes (warning preview + active abyss).
+    for rift in &sim.boss_arena.void_rifts {
+        if rift.active {
+            arena_sigils::paint_void_rift_ground(p, cam, view, sim, rift, clock_ms);
+        }
+    }
+
+    // 4l. LegacyMonolith full-room orthogonal SQL Table-Lock Row/Column scanline tracks & beams!
+    arena_sigils::paint_sql_grid_lock_ground(p, cam, view, sim, clock_ms);
+
+    // 4m. LegacyMonolith DbShard shatter expanding emerald crystal shockwave!
+    if sim.boss_arena.shard_break_flash > Fixed::ZERO {
+        let (ox, oy) = sim.boss_arena.shard_break_origin;
+        if sim.tower.live_at(ox, oy) {
+            let t = (sim.boss_arena.shard_break_flash / crate::sim::SHARD_BREAK_FLASH)
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            let prog = Fixed::ONE - t;
+            let wave_r = Fixed::from_int(22) + prog * Fixed::from_int(135);
+            arena_sigils::paint_shock_band(
+                p,
+                cam,
+                view,
+                sim,
+                ox,
+                oy,
+                wave_r,
+                Color::rgb(68, 252, 162),
+                t,
+            );
+            arena_sigils::paint_shock_band(
+                p,
+                cam,
+                view,
+                sim,
+                ox,
+                oy,
+                (wave_r * Fixed::from_ratio(72, 100)).max(Fixed::from_int(16)),
+                Color::rgb(228, 255, 244),
+                t * Fixed::from_ratio(84, 100),
             );
         }
     }
@@ -3304,6 +3422,20 @@ fn boss_arena_airborne_fx(
     // 2l. Tyrant P3 Golden PayRaisePack executive shockwave halo & fluttering golden sparkles!
     paint_pay_raise_blast_airborne(p, cam, view, sim, clock_ms);
 
+    // 2m. DebtCollector live crimson-gold slot-lock chain tether + padlock icon & chain-break burst!
+    paint_debt_slot_lock_chain_airborne(p, cam, view, sim, clock_ms);
+    paint_debt_chain_break_airborne(p, cam, view, sim, clock_ms);
+
+    // 2n. NasdaqBehemoth Bull Green candlesticks & FOMO vacuum vs Bear Red crash & flip shockwave!
+    paint_nasdaq_market_theater_airborne(p, cam, view, sim, clock_ms);
+
+    // 2o. Undefined404 corrupted mosaic VoidRift rising RGB glitch sparks & drifting squares!
+    paint_void_rifts_airborne(p, cam, view, sim, clock_ms);
+
+    // 2p. LegacyMonolith orthogonal SQL matrix laser beams, linked emerald DbShard shield wall & shatter!
+    paint_sql_grid_lock_airborne(p, cam, view, sim, clock_ms);
+    paint_monolith_shard_shield_wall_airborne(p, cam, view, sim, clock_ms);
+
     // 4. Elevated Boss FX (entrance rubble, 404 chromatic scanlines, Mechanic-Shell
     //    orbiting armor pips, BSOD stagger lightning, and 3D weakpoint antenna).
     //    (Floor-plane Boss role rings now live strictly BELOW actors in `boss_arena_ground_fx`.)
@@ -3407,31 +3539,7 @@ fn boss_arena_airborne_fx(
                 );
             }
         } else if e.boss_role == BossRole::Undefined404 {
-            // Horizontal chromatic red/cyan pixel-tear scanline slices over the glitch silhouette!
-            let tick = (e.anim * 24).to_int();
-            let cx = c.x.to_int() & !1;
-            let cy = c.y.to_int() & !1;
-            let r_px = (r.to_int() & !1).max(12);
-            for band in 0..6i32 {
-                let shift = ((((tick + band * 7) % 15) - 7) * 2) & !1;
-                let by = (cy - r_px - 10 + band * ((r_px * 2 / 5).max(6))) & !1;
-                let bw = (((r_px * (12 + (band % 3) * 3)) / 10) & !1).max(16);
-                let col = match band % 3 {
-                    0 => Color::rgba(64, 244, 255, 168),
-                    1 => Color::rgba(248, 58, 168, 168),
-                    _ => Color::rgba(255, 255, 255, 128),
-                };
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(cx - bw / 2 + shift),
-                        Fixed::from_int(by),
-                        Fixed::from_int(bw),
-                        Fixed::from_int(4),
-                    ),
-                    col,
-                    Fixed::ZERO,
-                );
-            }
+            paint_undefined404_glitch_morph_airborne(p, view, sim, e, c, r, clock_ms);
         }
         if e.stagger_timer > Fixed::ZERO {
             // BSOD Stagger: crackling animated cobalt-cyan short-circuit arcs hugging the 3D chassis
@@ -5251,6 +5359,1419 @@ fn paint_lights_on_flashbang(
     }
 }
 
+/// Pure geometric pixel-art padlock emblem (ZERO text!) hovering near the hero
+/// whenever `DebtCollector` locks a weapon ring slot via an active `BillDrone`.
+const DEBT_PADLOCK_GRID: &[&[u8]] = &[
+    b"..kkkkkk..",
+    b".kghhhggk.",
+    b".kgk..kgk.",
+    b".kgk..kgk.",
+    b"kkkkkkkkkk",
+    b"krrgggggrk",
+    b"krgkkkkgrk",
+    b"krgk..kgrk",
+    b"krggkkgggk",
+    b"krrrgggrrk",
+    b".kkkkkkkk.",
+];
+
+/// DebtCollector live slot-lock chain (`sim.boss_arena.locked_ring_slot.is_some()`):
+/// flashing crimson-gold interlocking pixel chain-link tether stretching directly from
+/// the hero's body to every active `BillDrone`, plus a crisp geometric padlock icon!
+fn paint_debt_slot_lock_chain_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    if sim.boss_arena.locked_ring_slot.is_none() || !sim.player.alive {
+        return;
+    }
+    let flash = ((clock_ms / 110) & 1) == 0;
+    let hx = sim.player.x;
+    let hy = sim.player.y;
+    let hero_w = [fixed(hx), Fixed::from_int(16), fixed(hy)];
+
+    // 1. Flashing crimson-gold interlocking chain-link tether from Hero -> every active BillDrone!
+    for (ni, node) in sim.boss_arena.nodes.iter().enumerate() {
+        if !node.active
+            || node.kind != crate::sim::BossNodeKind::BillDrone
+            || !sim.tower.live_at(node.x, node.y)
+        {
+            continue;
+        }
+        let drone_w = [fixed(node.x), Fixed::from_int(16), fixed(node.y)];
+        // Faint crimson tension under-glow connecting hero & drone (near-plane safe in 3D!).
+        if let Some((a, b)) = super::camera::project_segment(cam, view, hero_w, drone_w) {
+            p.line(
+                a,
+                b,
+                if flash {
+                    Color::rgba(255, 206, 62, 108)
+                } else {
+                    Color::rgba(255, 48, 76, 118)
+                },
+                Fixed::from_int(6),
+            );
+        }
+
+        let d_world = crate::sim::dist(hx, hy, node.x, node.y);
+        let links = (d_world.to_int() / 22).clamp(4, 18);
+        let ink = Color::rgba(28, 6, 16, 244);
+        let gold_main = if flash {
+            Color::rgba(255, 232, 92, 250)
+        } else {
+            Color::rgba(248, 194, 52, 244)
+        };
+        let crim_main = if flash {
+            Color::rgba(255, 62, 86, 248)
+        } else {
+            Color::rgba(255, 96, 108, 250)
+        };
+        let hi_spec = Color::rgba(255, 252, 214, 248);
+
+        for k in 0..=links {
+            let u = Fixed::from_ratio(k, links);
+            let next_u = Fixed::from_ratio((k + 1).min(links), links);
+            let prev_u = Fixed::from_ratio((k - 1).max(0), links);
+            let sag = u * (Fixed::ONE - u) * Fixed::from_int(14);
+            let vib = Fixed::sin_deg(Fixed::from_int(((clock_ms / 5) as i32 + k * 47 + ni as i32 * 23) % 360))
+                * Fixed::from_ratio(3, 2);
+            let wpt = [
+                fixed(hx + (node.x - hx) * u),
+                Fixed::from_int(16) - sag + vib,
+                fixed(hy + (node.y - hy) * u),
+            ];
+            let Some(pt) = project(cam, view, wpt) else {
+                continue;
+            };
+            if !on_screen(view, pt) {
+                continue;
+            }
+            let dir = match (
+                project(
+                    cam,
+                    view,
+                    [
+                        fixed(hx + (node.x - hx) * prev_u),
+                        Fixed::from_int(16),
+                        fixed(hy + (node.y - hy) * prev_u),
+                    ],
+                ),
+                project(
+                    cam,
+                    view,
+                    [
+                        fixed(hx + (node.x - hx) * next_u),
+                        Fixed::from_int(16),
+                        fixed(hy + (node.y - hy) * next_u),
+                    ],
+                ),
+            ) {
+                (Some(p0), Some(p1)) => norm([p1.x - p0.x, p1.y - p0.y]),
+                _ => [Fixed::ONE, Fixed::ZERO],
+            };
+            let perp = [-dir[1], dir[0]];
+            let is_gold = ((k as usize + usize::from(flash)) & 1) == 0;
+            let link_col = if is_gold { gold_main } else { crim_main };
+
+            if (k & 1) == 0 {
+                // Wide flat interlocking forged metal oval-diamond link!
+                let lu = Fixed::from_int(7);
+                let lv = Fixed::from_int(4);
+                let corners = [
+                    Point::new(pt.x + dir[0] * lu, pt.y + dir[1] * lu),
+                    Point::new(pt.x + perp[0] * lv, pt.y + perp[1] * lv),
+                    Point::new(pt.x - dir[0] * lu, pt.y - dir[1] * lu),
+                    Point::new(pt.x - perp[0] * lv, pt.y - perp[1] * lv),
+                ];
+                for edge in 0..4 {
+                    p.line(corners[edge], corners[(edge + 1) % 4], ink, Fixed::from_int(5));
+                }
+                for edge in 0..4 {
+                    p.line(corners[edge], corners[(edge + 1) % 4], link_col, Fixed::from_int(2));
+                }
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int((pt.x.to_int() & !1) - 1),
+                        Fixed::from_int((pt.y.to_int() & !1) - 3),
+                        Fixed::from_int(2),
+                        Fixed::from_int(2),
+                    ),
+                    hi_spec,
+                    Fixed::ZERO,
+                );
+            } else {
+                // Interlocking perpendicular forged clasp bar bridging consecutive links!
+                let lu = Fixed::from_int(6);
+                let a = Point::new(pt.x - dir[0] * lu, pt.y - dir[1] * lu);
+                let b = Point::new(pt.x + dir[0] * lu, pt.y + dir[1] * lu);
+                p.line(a, b, ink, Fixed::from_int(6));
+                p.line(a, b, link_col, Fixed::from_int(3));
+                p.line(a, b, hi_spec, Fixed::ONE);
+            }
+        }
+
+        // Two golden-white lock-tension energy pulses racing from Hero -> BillDrone!
+        let base_ph = (clock_ms / 10 + ni as u64 * 27) % 100;
+        for pulse_i in 0..2u64 {
+            let u = Fixed::from_ratio(((base_ph + pulse_i * 50) % 100) as i32, 100);
+            let sag = u * (Fixed::ONE - u) * Fixed::from_int(14);
+            let wpt = [
+                fixed(hx + (node.x - hx) * u),
+                Fixed::from_int(16) - sag,
+                fixed(hy + (node.y - hy) * u),
+            ];
+            if let Some(pp) = project(cam, view, wpt)
+                && on_screen(view, pp)
+            {
+                p.disc(pp, Fixed::from_int(5), Color::rgba(255, 214, 72, 224));
+                p.disc(pp, Fixed::from_int(2), Color::rgba(255, 254, 232, 252));
+            }
+        }
+    }
+
+    // 2. Crisp geometric pixel-art padlock emblem beside the hero (pure icon, ZERO text!).
+    if !p.occluded(hero_w)
+        && let Some(hc) = project(cam, view, hero_w)
+        && on_screen(view, hc)
+    {
+        let step = 2i32;
+        let tremor_x = if ((clock_ms / 48) & 1) == 0 { 1 } else { -1 };
+        let px = ((hc.x.to_int() & !1) + 14 + tremor_x) & !1;
+        let py = ((hc.y.to_int() & !1) - 24) & !1;
+        let center_lock = Point::new(Fixed::from_int(px + 10), Fixed::from_int(py + 11));
+        p.disc(
+            center_lock,
+            Fixed::from_int(if flash { 15 } else { 13 }),
+            if flash {
+                Color::rgba(255, 212, 68, 92)
+            } else {
+                Color::rgba(255, 52, 82, 92)
+            },
+        );
+        p.soft_ring(
+            center_lock,
+            Fixed::from_int(13),
+            if flash {
+                Color::rgba(255, 236, 138, 228)
+            } else {
+                Color::rgba(255, 76, 98, 218)
+            },
+            Fixed::from_int(2),
+        );
+        for (ry, row) in DEBT_PADLOCK_GRID.iter().enumerate() {
+            let mut i = 0usize;
+            while i < row.len() {
+                let ch = row[i];
+                if ch == b'.' {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < row.len() && row[i] == ch {
+                    i += 1;
+                }
+                let col = match ch {
+                    b'k' => Color::rgba(24, 6, 14, 248),
+                    b'g' => {
+                        if flash {
+                            Color::rgb(255, 224, 78)
+                        } else {
+                            Color::rgb(236, 178, 46)
+                        }
+                    }
+                    b'h' => Color::rgb(255, 250, 204),
+                    b'r' => {
+                        if flash {
+                            Color::rgb(255, 76, 96)
+                        } else {
+                            Color::rgb(226, 42, 66)
+                        }
+                    }
+                    _ => continue,
+                };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(px + start as i32 * step),
+                        Fixed::from_int(py + ry as i32 * step),
+                        Fixed::from_int((i - start) as i32 * step),
+                        Fixed::from_int(step),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+            }
+        }
+    }
+}
+
+/// DebtCollector chain-break shatter (`chain_break_flash > 0`, `chain_break_origin`):
+/// scattering broken golden-crimson chain links + bright gold-white snap flare radiating
+/// from `chain_break_origin` + crisp counter-surge flash cracking `DebtCollector`'s armor shell!
+fn paint_debt_chain_break_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    if sim.boss_arena.chain_break_flash <= Fixed::ZERO {
+        return;
+    }
+    let (ox, oy) = sim.boss_arena.chain_break_origin;
+    if !sim.tower.live_at(ox, oy) {
+        return;
+    }
+    let t = (sim.boss_arena.chain_break_flash / crate::sim::CHAIN_BREAK_FLASH)
+        .clamp(Fixed::ZERO, Fixed::ONE);
+    let prog = Fixed::ONE - t;
+    let a = (t * Fixed::from_int(250)).to_int().clamp(24, 250) as u8;
+    let ink = Color::rgba(28, 6, 16, a);
+
+    // 1. Bright gold-white snap flare & starburst radiating from the popped BillDrone!
+    if let Some(org) = project(cam, view, [fixed(ox), Fixed::from_int(18), fixed(oy)])
+        && on_screen(view, org)
+    {
+        let burst_r = Fixed::from_int(14) + prog * Fixed::from_int(38);
+        p.soft_ring(org, burst_r, Color::rgba(255, 224, 78, a), Fixed::from_int(3));
+        p.soft_ring(
+            org,
+            (burst_r * Fixed::from_ratio(62, 100)).max(Fixed::from_int(6)),
+            Color::rgba(255, 252, 218, a),
+            Fixed::from_int(2),
+        );
+        for ray in 0..8i32 {
+            let ang = Fixed::from_int(ray * 45 + ((clock_ms / 18) % 45) as i32);
+            let len = if (ray & 1) == 0 {
+                burst_r
+            } else {
+                burst_r * Fixed::from_ratio(62, 100)
+            };
+            let tip = Point::new(
+                org.x + Fixed::cos_deg(ang) * len,
+                org.y + Fixed::sin_deg(ang) * len,
+            );
+            p.line(org, tip, Color::rgba(255, 248, 198, a), Fixed::from_int(2));
+        }
+        let flare_f = ((clock_ms / 26) as usize) % crate::materials::FX_IMPACT_FRAMES;
+        let sz = 42i32;
+        crate::materials::with_impact_fx(false, flare_f, |tex| {
+            p.blit_alpha(
+                Rect::new(
+                    Fixed::from_int((org.x.to_int() & !1) - sz / 2),
+                    Fixed::from_int((org.y.to_int() & !1) - sz / 2),
+                    Fixed::from_int(sz),
+                    Fixed::from_int(sz),
+                ),
+                tex,
+                a,
+            );
+        });
+    }
+
+    // 2. 10 scattering broken golden & crimson half-chain links tumbling outward on 3D arcs!
+    for k in 0..10i32 {
+        let ang = Fixed::from_int((k * 36 + 17) % 360);
+        let dist_w = Fixed::from_int(12) + prog * Fixed::from_int(68 + (k % 3) * 22);
+        let lift = Fixed::from_int(16 + (k % 4) * 4)
+            + prog * Fixed::from_int(42)
+            - prog * prog * Fixed::from_int(32);
+        let wpt = [
+            fixed(ox) + Fixed::cos_deg(ang) * dist_w,
+            lift.max(Fixed::from_int(4)),
+            fixed(oy) + Fixed::sin_deg(ang) * dist_w,
+        ];
+        if let Some(lp) = project(cam, view, wpt)
+            && on_screen(view, lp)
+        {
+            let rot = Fixed::from_int((k * 53 + (prog * Fixed::from_int(280)).to_int()) % 360);
+            let ux = Fixed::cos_deg(rot);
+            let uy = Fixed::sin_deg(rot);
+            let px = -uy;
+            let py = ux;
+            // Broken C-shaped chain half-link (3 vertices forming an open shattered link!).
+            let p0 = Point::new(lp.x - ux * Fixed::from_int(5) - px * Fixed::from_int(3), lp.y - uy * Fixed::from_int(5) - py * Fixed::from_int(3));
+            let p1 = Point::new(lp.x + ux * Fixed::from_int(5), lp.y + uy * Fixed::from_int(5));
+            let p2 = Point::new(lp.x - ux * Fixed::from_int(4) + px * Fixed::from_int(4), lp.y - uy * Fixed::from_int(4) + py * Fixed::from_int(4));
+            let col = if (k & 1) == 0 {
+                Color::rgba(255, 218, 68, a)
+            } else {
+                Color::rgba(255, 68, 92, a)
+            };
+            p.line(p0, p1, ink, Fixed::from_int(5));
+            p.line(p1, p2, ink, Fixed::from_int(5));
+            p.line(p0, p1, col, Fixed::from_int(2));
+            p.line(p1, p2, col, Fixed::from_int(2));
+            p.disc(p1, Fixed::from_int(2), Color::rgba(255, 252, 224, a));
+        }
+    }
+
+    // 3. Crisp counter-surge arc slamming into DebtCollector + cracking golden audit-shell shards!
+    if let Some(collector) = sim
+        .enemies
+        .iter()
+        .find(|e| e.alive && e.boss_role == crate::sim::BossRole::DebtCollector)
+        && let (Some(p0), Some(p1)) = (
+            project(cam, view, [fixed(ox), Fixed::from_int(18), fixed(oy)]),
+            project(
+                cam,
+                view,
+                [fixed(collector.x), Fixed::from_int(24), fixed(collector.y)],
+            ),
+        )
+    {
+        p.line(p0, p1, Color::rgba(255, 198, 52, a / 2), Fixed::from_int(12));
+        energy_tether(
+            p,
+            p0,
+            p1,
+            Color::rgba(255, 218, 72, a),
+            Color::rgba(255, 252, 218, a),
+            clock_ms,
+            157,
+        );
+        let u = (prog * Fixed::from_ratio(14, 10)).clamp(Fixed::ZERO, Fixed::ONE);
+        let bolt = Point::new(p0.x + (p1.x - p0.x) * u, p0.y + (p1.y - p0.y) * u);
+        p.disc(bolt, Fixed::from_int(9), Color::rgba(255, 212, 62, a));
+        p.disc(bolt, Fixed::from_int(4), Color::rgba(255, 254, 236, a));
+        // Golden audit armor shell cracking off DebtCollector's torso!
+        if prog > Fixed::from_ratio(22, 100) {
+            let crack_r = Fixed::from_int(14) + prog * Fixed::from_int(34);
+            p.soft_ring(p1, crack_r, Color::rgba(255, 224, 78, a), Fixed::from_int(3));
+            for s in 0..6i32 {
+                let ang = Fixed::from_int((s * 60 + 18) % 360);
+                let d_px = Fixed::from_int(12) + prog * Fixed::from_int(30);
+                let sx = p1.x + Fixed::cos_deg(ang) * d_px;
+                let sy = p1.y + Fixed::sin_deg(ang) * d_px - prog * Fixed::from_int(10);
+                let d = Fixed::from_int(5);
+                let di = Fixed::from_int(3);
+                p.quad(
+                    [
+                        Point::new(sx, sy - d),
+                        Point::new(sx + d, sy),
+                        Point::new(sx, sy + d),
+                        Point::new(sx - d, sy),
+                    ],
+                    ink,
+                );
+                p.quad(
+                    [
+                        Point::new(sx, sy - di),
+                        Point::new(sx + di, sy),
+                        Point::new(sx, sy + di),
+                        Point::new(sx - di, sy),
+                    ],
+                    if (s & 1) == 0 {
+                        Color::rgba(255, 224, 78, a)
+                    } else {
+                        Color::rgba(255, 76, 98, a)
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// NasdaqBehemoth full-arena Bull Green <-> Bear Red financial theater:
+/// - Bull Green: luminous rising emerald candlestick K-line bars around the Bull +
+///   inward-pulling emerald-gold FOMO vacuum streams & coin flecks converging toward it!
+/// - Bear Red: plunging blazing crash-crimson candlestick K-line bars + red danger glow!
+/// - Market-Flip Shockwave (`market_flip_flash > 0`): dramatic arena-wide pulse ring &
+///   brief high-contrast palette-flip perimeter flash!
+fn paint_nasdaq_market_theater_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    let bull = sim.boss_arena.nasdaq_bull;
+    let flip_t = if sim.boss_arena.market_flip_flash > Fixed::ZERO {
+        (sim.boss_arena.market_flip_flash / crate::sim::MARKET_FLIP_FLASH)
+            .clamp(Fixed::ZERO, Fixed::ONE)
+    } else {
+        Fixed::ZERO
+    };
+
+    if let Some(boss) = sim
+        .enemies
+        .iter()
+        .find(|e| e.alive && e.boss_role == crate::sim::BossRole::NasdaqBehemoth && sim.tower.live_at(e.x, e.y))
+    {
+        let spin = ((clock_ms / 24) % 360) as i32;
+        let bx = boss.x;
+        let by = boss.y;
+        let base_r = boss.radius;
+
+        // 1. 8 holographic 3D-projected candlestick K-line bars pulsing around NasdaqBehemoth!
+        let ink = if bull {
+            Color::rgba(8, 30, 18, 232)
+        } else {
+            Color::rgba(36, 8, 12, 236)
+        };
+        let body_col = if bull {
+            Color::rgba(62, 248, 148, 224)
+        } else {
+            Color::rgba(255, 52, 72, 228)
+        };
+        let cap_col = if bull {
+            Color::rgba(218, 255, 232, 248)
+        } else {
+            Color::rgba(255, 222, 168, 248)
+        };
+        let wick_col = if bull {
+            Color::rgba(142, 255, 192, 228)
+        } else {
+            Color::rgba(255, 118, 98, 232)
+        };
+
+        for k in 0..8i32 {
+            let ang = Fixed::from_int((k * 45 + if bull { spin / 2 } else { -spin / 2 }).rem_euclid(360));
+            let orbit_r = base_r + Fixed::from_int(38 + (k % 3) * 26);
+            let phase = ((clock_ms as i32 / 14) + k * 19) % 40;
+            let bar_h = Fixed::from_int(14 + (k % 3) * 7);
+            let y_bot = if bull {
+                Fixed::from_int(6 + phase)
+            } else {
+                Fixed::from_int(46 - phase)
+            };
+            let y_top = y_bot + bar_h;
+            let wx = fixed(bx) + Fixed::cos_deg(ang) * orbit_r;
+            let wz = fixed(by) + Fixed::sin_deg(ang) * orbit_r;
+            let wick_lo = (y_bot - Fixed::from_int(7)).max(Fixed::from_int(2));
+            let wick_hi = y_top + Fixed::from_int(8);
+            if let (Some(pb), Some(pt), Some(wl), Some(wh)) = (
+                project(cam, view, [wx, y_bot, wz]),
+                project(cam, view, [wx, y_top, wz]),
+                project(cam, view, [wx, wick_lo, wz]),
+                project(cam, view, [wx, wick_hi, wz]),
+            ) && on_screen(view, pb)
+            {
+                let cx = pb.x.to_int() & !1;
+                let top_y = pt.y.to_int().min(pb.y.to_int()) & !1;
+                let bot_y = pt.y.to_int().max(pb.y.to_int()) & !1;
+                let h_px = (bot_y - top_y).max(6) & !1;
+                let w_px = 8i32;
+                // Candlestick wick line!
+                p.line(wl, wh, ink, Fixed::from_int(4));
+                p.line(wl, wh, wick_col, Fixed::from_int(2));
+                // Dark-outlined candle body!
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx - w_px / 2 - 2),
+                        Fixed::from_int(top_y - 2),
+                        Fixed::from_int(w_px + 4),
+                        Fixed::from_int(h_px + 4),
+                    ),
+                    ink,
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx - w_px / 2),
+                        Fixed::from_int(top_y),
+                        Fixed::from_int(w_px),
+                        Fixed::from_int(h_px),
+                    ),
+                    body_col,
+                    Fixed::ZERO,
+                );
+                // Luminous leading direction glint (top edge on rising Bull, bottom edge on plunging Bear!).
+                let cap_y = if bull { top_y } else { top_y + h_px - 2 };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx - w_px / 2),
+                        Fixed::from_int(cap_y),
+                        Fixed::from_int(w_px),
+                        Fixed::from_int(2),
+                    ),
+                    cap_col,
+                    Fixed::ZERO,
+                );
+            }
+        }
+
+        // 2. Bull Green inward-pulling emerald-gold FOMO vacuum streams & coin flecks!
+        if bull {
+            for k in 0..10i32 {
+                let ph = ((clock_ms / 11 + k as u64 * 17) % 100) as i32;
+                let frac = Fixed::from_ratio(ph, 100);
+                let r_head = Fixed::from_int(290) - frac * Fixed::from_int(248);
+                let r_tail = (r_head + Fixed::from_int(52)).min(Fixed::from_int(300));
+                let ang_head = Fixed::from_int((k * 36 + spin + ph / 2) % 360);
+                let ang_tail = ang_head - Fixed::from_int(10);
+                let y_head = Fixed::from_int(18) - frac * Fixed::from_int(6);
+                let y_tail = Fixed::from_int(22);
+                let w_head = [
+                    fixed(bx) + Fixed::cos_deg(ang_head) * r_head,
+                    y_head,
+                    fixed(by) + Fixed::sin_deg(ang_head) * r_head,
+                ];
+                let w_tail = [
+                    fixed(bx) + Fixed::cos_deg(ang_tail) * r_tail,
+                    y_tail,
+                    fixed(by) + Fixed::sin_deg(ang_tail) * r_tail,
+                ];
+                if let Some((a, b)) = super::camera::project_segment(cam, view, w_tail, w_head) {
+                    let fade = (Fixed::ONE - (frac - Fixed::HALF).abs() * 2)
+                        .clamp(Fixed::from_ratio(2, 10), Fixed::ONE);
+                    let al = (fade * Fixed::from_int(228)).to_int().clamp(36, 232) as u8;
+                    let col = if (k & 1) == 0 {
+                        Color::rgba(72, 252, 152, al)
+                    } else {
+                        Color::rgba(255, 224, 78, al)
+                    };
+                    p.line(a, b, Color::rgba(10, 32, 20, al / 2), Fixed::from_int(5));
+                    p.line(a, b, col, Fixed::from_int(2));
+                    // Gleaming golden FOMO coin fleck riding the head of each inward vacuum streak!
+                    let hx = (b.x.to_int() & !1) - 2;
+                    let hy = (b.y.to_int() & !1) - 2;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(hx),
+                            Fixed::from_int(hy),
+                            Fixed::from_int(4),
+                            Fixed::from_int(4),
+                        ),
+                        Color::rgba(255, 238, 128, al),
+                        Fixed::ZERO,
+                    );
+                }
+            }
+        } else if let Some(bc) = project(cam, view, [fixed(bx), Fixed::from_int(20), fixed(by)])
+            && on_screen(view, bc)
+        {
+            // Bear Red danger aura pulse around NasdaqBehemoth!
+            let pulse = (Fixed::sin_deg(Fixed::from_int(((clock_ms / 4) % 360) as i32)) + Fixed::ONE)
+                * Fixed::HALF;
+            let br = radius_px(cam, view, [fixed(bx), Fixed::from_int(20), fixed(by)], base_r)
+                .clamp(Fixed::from_int(18), Fixed::from_int(56));
+            p.soft_ring(
+                bc,
+                br + Fixed::from_int(6) + pulse * Fixed::from_int(10),
+                Color::rgba(255, 52, 72, 198),
+                Fixed::from_int(3),
+            );
+        }
+
+        // 3. Elevated 3D expanding Market-Flip shockwave ring during `market_flip_flash > 0`!
+        if flip_t > Fixed::ZERO {
+            let prog = Fixed::ONE - flip_t;
+            let wave_r = Fixed::from_int(48) + prog * Fixed::from_int(390);
+            let a = (flip_t * Fixed::from_int(248)).to_int().clamp(24, 248) as u8;
+            let (outer_c, mid_c, core_c) = if bull {
+                (
+                    Color::rgba(52, 248, 146, a / 2),
+                    Color::rgba(255, 224, 78, a),
+                    Color::rgba(232, 255, 242, a),
+                )
+            } else {
+                (
+                    Color::rgba(255, 38, 62, a / 2),
+                    Color::rgba(255, 86, 76, a),
+                    Color::rgba(255, 238, 212, a),
+                )
+            };
+            let mut prev: Option<Point> = None;
+            let mut first: Option<Point> = None;
+            for seg in 0..20i32 {
+                let ang = Fixed::from_int((seg * 18 + spin) % 360);
+                let cur = project(
+                    cam,
+                    view,
+                    [
+                        fixed(bx) + Fixed::cos_deg(ang) * wave_r,
+                        Fixed::from_int(14) + prog * Fixed::from_int(10),
+                        fixed(by) + Fixed::sin_deg(ang) * wave_r,
+                    ],
+                );
+                if seg == 0 {
+                    first = cur;
+                }
+                if let (Some(p0), Some(p1)) = (prev, cur) {
+                    p.line(p0, p1, outer_c, Fixed::from_int(10));
+                    p.line(p0, p1, mid_c, Fixed::from_int(4));
+                    p.line(p0, p1, core_c, Fixed::from_int(2));
+                }
+                prev = cur;
+            }
+            if let (Some(p0), Some(p1)) = (prev, first) {
+                p.line(p0, p1, outer_c, Fixed::from_int(10));
+                p.line(p0, p1, mid_c, Fixed::from_int(4));
+                p.line(p0, p1, core_c, Fixed::from_int(2));
+            }
+        }
+    }
+
+    // 4. Dramatic brief viewport-edge market-polarity inversion border pulse on flip!
+    if flip_t > Fixed::ZERO {
+        let edge_a = (flip_t * Fixed::from_int(118)).to_int().clamp(10, 118) as u8;
+        let band = Fixed::from_int(10 + (flip_t * Fixed::from_int(10)).to_int());
+        let border_col = if bull {
+            Color::rgba(64, 252, 148, edge_a)
+        } else {
+            Color::rgba(255, 44, 68, edge_a)
+        };
+        p.fill(Rect::new(view.x, view.y, view.w, band), border_col, Fixed::ZERO);
+        p.fill(
+            Rect::new(view.x, view.y + view.h - band, view.w, band),
+            border_col,
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(view.x, view.y + band, band, (view.h - band * 2).max(Fixed::ZERO)),
+            border_col,
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(
+                view.x + view.w - band,
+                view.y + band,
+                band,
+                (view.h - band * 2).max(Fixed::ZERO),
+            ),
+            border_col,
+            Fixed::ZERO,
+        );
+    }
+}
+
+/// Undefined404 intense RGB chromatic glitch morph (`glitch_morph_flash > 0`, `0.45s -> 0`):
+/// vivid horizontal cyan/magenta/lime RGB-split glitch scanline bands, split VRAM silhouette
+/// echoes, and popping corrupted pixel blocks bursting across Undefined404!
+#[allow(clippy::too_many_arguments)]
+fn paint_undefined404_glitch_morph_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    e: &crate::sim::Enemy,
+    c: Point,
+    r: Fixed,
+    clock_ms: u64,
+) {
+    let tick = (e.anim * 24).to_int().wrapping_add((clock_ms / 32) as i32);
+    let cx = c.x.to_int() & !1;
+    let cy = c.y.to_int() & !1;
+    let r_px = (r.to_int() & !1).clamp(14, 58);
+
+    // 1. Baseline ambient chromatic cyan/magenta pixel-tear scanline slices.
+    for band in 0..6i32 {
+        let shift = ((((tick + band * 7) % 15) - 7) * 2) & !1;
+        let by = (cy - r_px - 10 + band * ((r_px * 2 / 5).max(6))) & !1;
+        let bw = (((r_px * (12 + (band % 3) * 3)) / 10) & !1).max(16);
+        let col = match band % 3 {
+            0 => Color::rgba(64, 244, 255, 168),
+            1 => Color::rgba(248, 58, 168, 168),
+            _ => Color::rgba(255, 255, 255, 128),
+        };
+        p.fill(
+            Rect::new(
+                Fixed::from_int(cx - bw / 2 + shift),
+                Fixed::from_int(by),
+                Fixed::from_int(bw),
+                Fixed::from_int(4),
+            ),
+            col,
+            Fixed::ZERO,
+        );
+    }
+
+    // 2. Intense RGB-split VRAM shapeshift burst while `glitch_morph_flash > 0`!
+    if sim.boss_arena.glitch_morph_flash <= Fixed::ZERO {
+        return;
+    }
+    let t = (sim.boss_arena.glitch_morph_flash / crate::sim::GLITCH_MORPH_FLASH)
+        .clamp(Fixed::ZERO, Fixed::ONE);
+    let morph_a = (t * Fixed::from_int(238)).to_int().clamp(28, 238) as u8;
+    let spread = (8 + (t * Fixed::from_int(28)).to_int()) & !1;
+    let echo_w = ((r_px * 125 / 100) & !1).clamp(18, 54);
+    let echo_h = ((r_px * 155 / 100) & !1).clamp(24, 68);
+
+    // Split RGB silhouette echoes (left Cyan, right Magenta, vertical-jittered Acid Lime)!
+    let lime_off_x = if (tick & 1) == 0 { 4 } else { -4 };
+    let lime_off_y = -((spread / 3) & !1).max(4);
+    for &(dx, dy, rgb) in &[
+        (-spread, 0i32, [54u8, 248u8, 255u8]),
+        (spread, 0i32, [255u8, 48u8, 198u8]),
+        (lime_off_x, lime_off_y, [116u8, 255u8, 68u8]),
+    ] {
+        let ex = cx + dx;
+        let ey = cy + dy;
+        let echo_fill = Color::rgba(rgb[0], rgb[1], rgb[2], (u16::from(morph_a) * 44 / 100) as u8);
+        let echo_rim = Color::rgba(rgb[0], rgb[1], rgb[2], (u16::from(morph_a) * 86 / 100) as u8);
+        // Split corrupted torso + head block silhouette sliced into 4 horizontal VRAM strips!
+        for slice in 0..4i32 {
+            let sl_jit = if ((tick + slice * 3) & 1) == 0 { 4 } else { -4 };
+            let sl_h = (echo_h / 4).max(4) & !1;
+            let sl_w = if slice == 0 {
+                (echo_w * 65 / 100) & !1
+            } else {
+                echo_w
+            };
+            let sy = ey - echo_h / 2 + slice * sl_h;
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(ex - sl_w / 2 + sl_jit),
+                    Fixed::from_int(sy),
+                    Fixed::from_int(sl_w.max(8)),
+                    Fixed::from_int(sl_h),
+                ),
+                echo_fill,
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(ex - sl_w / 2 + sl_jit),
+                    Fixed::from_int(sy),
+                    Fixed::from_int(sl_w.max(8)),
+                    Fixed::from_int(2),
+                ),
+                echo_rim,
+                Fixed::ZERO,
+            );
+        }
+    }
+
+    // 12 vivid horizontal cyan/magenta/lime RGB-split glitch scanline bands tearing across VRAM!
+    let fast_t = (clock_ms / 24) as u32;
+    let span_y = (r_px * 2 + 28).max(40);
+    for band in 0..12i32 {
+        let mut h = fast_t
+            .wrapping_mul(265_443_576)
+            .wrapping_add((band as u32).wrapping_mul(1_597_334_677));
+        h = (h ^ (h >> 15)).wrapping_mul(2_246_822_519);
+        let shift = ((((h & 31) as i32) - 16) * (2 + (t * Fixed::from_int(2)).to_int())) & !1;
+        let by = (cy - span_y / 2 + (band * span_y) / 12) & !1;
+        let bw = (r_px * 2 + (((h >> 6) & 31) as i32) * 2) & !1;
+        let bh = if ((h >> 12) & 3) == 0 { 6 } else { 4 };
+        let col = match (band as u32 + (h >> 14)) % 4 {
+            0 => Color::rgba(56, 248, 255, morph_a),
+            1 => Color::rgba(255, 48, 198, morph_a),
+            2 => Color::rgba(116, 255, 68, (u16::from(morph_a) * 90 / 100) as u8),
+            _ => Color::rgba(248, 252, 255, (u16::from(morph_a) * 85 / 100) as u8),
+        };
+        let x0 = (cx - bw / 2 + shift).clamp(view.x.to_int(), (view.x + view.w).to_int());
+        p.fill(
+            Rect::new(
+                Fixed::from_int(x0 & !1),
+                Fixed::from_int(by),
+                Fixed::from_int(bw.max(16)),
+                Fixed::from_int(bh),
+            ),
+            col,
+            Fixed::ZERO,
+        );
+    }
+
+    // 8 popping corrupted VRAM mosaic pixel blocks scattering outward!
+    let prog = Fixed::ONE - t;
+    for k in 0..8i32 {
+        let ang = Fixed::from_int((k * 45 + (tick * 7)) % 360);
+        let dist_px = Fixed::from_int(r_px / 2) + prog * Fixed::from_int(r_px + 28);
+        let bx = ((c.x + Fixed::cos_deg(ang) * dist_px).to_int() & !1) - 4;
+        let by = ((c.y + Fixed::sin_deg(ang) * dist_px).to_int() & !1) - 4;
+        let bcol = match k % 3 {
+            0 => Color::rgba(56, 248, 255, morph_a),
+            1 => Color::rgba(255, 48, 198, morph_a),
+            _ => Color::rgba(116, 255, 68, morph_a),
+        };
+        p.fill(
+            Rect::new(
+                Fixed::from_int(bx - 2),
+                Fixed::from_int(by - 2),
+                Fixed::from_int(10),
+                Fixed::from_int(10),
+            ),
+            Color::rgba(8, 4, 16, morph_a),
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(
+                Fixed::from_int(bx),
+                Fixed::from_int(by),
+                Fixed::from_int(6),
+                Fixed::from_int(6),
+            ),
+            bcol,
+            Fixed::ZERO,
+        );
+    }
+}
+
+/// Undefined404 corrupted mosaic `VoidRift` airborne rising glitch sparks & drifting squares!
+fn paint_void_rifts_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    for (ri, rift) in sim.boss_arena.void_rifts.iter().enumerate() {
+        if !rift.active || !sim.tower.live_at(rift.x, rift.y) {
+            continue;
+        }
+        let warning = rift.warn_timer > Fixed::ZERO;
+        if warning {
+            let warn_prog = (Fixed::ONE - (rift.warn_timer / crate::sim::VOID_RIFT_WARN))
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            if warn_prog < Fixed::from_ratio(35, 100) {
+                continue;
+            }
+            if let Some(rc) = project(cam, view, [fixed(rift.x), Fixed::from_int(6), fixed(rift.y)])
+                && on_screen(view, rc)
+            {
+                let tick = (clock_ms / 34) as i32 + ri as i32 * 11;
+                let a = (warn_prog * Fixed::from_int(215)).to_int().clamp(48, 215) as u8;
+                for s in 0..3i32 {
+                    let sx = ((rc.x.to_int() & !1) + (((tick + s * 9) % 21) - 10) * 2) & !1;
+                    let sy = ((rc.y.to_int() & !1) - 6 + s * 6) & !1;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx - 12),
+                            Fixed::from_int(sy),
+                            Fixed::from_int(24),
+                            Fixed::from_int(2),
+                        ),
+                        if (s & 1) == 0 {
+                            Color::rgba(56, 248, 255, a)
+                        } else {
+                            Color::rgba(255, 48, 198, a)
+                        },
+                        Fixed::ZERO,
+                    );
+                }
+            }
+            continue;
+        }
+
+        // Active void hole: 6 rising corrupted RGB pixel mosaic squares drifting out of the abyss!
+        if rift.life <= Fixed::ZERO {
+            continue;
+        }
+        let fade_out = if rift.life < Fixed::from_ratio(1, 4) {
+            (rift.life / Fixed::from_ratio(1, 4)).clamp(Fixed::ZERO, Fixed::ONE)
+        } else {
+            Fixed::ONE
+        };
+        let r_w = rift.radius.max(Fixed::from_int(20));
+        for k in 0..6i32 {
+            let phase = ((clock_ms as i32 / 22) + ri as i32 * 13 + k * 17) % 44;
+            let frac = Fixed::from_ratio(phase, 44);
+            let ang = Fixed::from_int((k * 60 + ri as i32 * 29 + phase * 3) % 360);
+            let dist_w = r_w * Fixed::from_ratio(42 + (k % 3) * 24, 100);
+            let wy = Fixed::from_int(4 + (phase * 34) / 44);
+            let wpt = [
+                fixed(rift.x) + Fixed::cos_deg(ang) * dist_w,
+                wy,
+                fixed(rift.y) + Fixed::sin_deg(ang) * dist_w,
+            ];
+            if !p.occluded(wpt)
+                && let Some(sp) = project(cam, view, wpt)
+                && on_screen(view, sp)
+            {
+                let life_fade = (Fixed::ONE - (frac - Fixed::HALF).abs() * 2)
+                    .clamp(Fixed::ZERO, Fixed::ONE)
+                    * fade_out;
+                let a = (life_fade * Fixed::from_int(238)).to_int().clamp(24, 238) as u8;
+                let sx = (sp.x.to_int() & !1) - 2;
+                let sy = (sp.y.to_int() & !1) - 2;
+                let sz = if (k & 1) == 0 { 4 } else { 2 };
+                let col = match (k + ri as i32) % 3 {
+                    0 => Color::rgba(56, 248, 255, a),
+                    1 => Color::rgba(255, 48, 198, a),
+                    _ => Color::rgba(116, 255, 68, a),
+                };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx - 2),
+                        Fixed::from_int(sy - 2),
+                        Fixed::from_int(sz + 4),
+                        Fixed::from_int(sz + 4),
+                    ),
+                    Color::rgba(6, 3, 14, a),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+            }
+        }
+    }
+}
+
+/// LegacyMonolith full-room orthogonal SQL Table-Lock Row/Column airborne beams:
+/// - Warning (`warn_timer > 0`): elevated inward-converging edge laser rails + wall emitter brackets!
+/// - Firing (`fire_flash > 0`): blinding emerald-white SQL matrix laser beams + twin data-bus
+///   pulse lines spanning the entire locked rows/columns across `sim.boss_arena_rect()`!
+fn paint_sql_grid_lock_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    let g = sim.boss_arena.sql_grid;
+    if !g.active || g.lane_count == 0 {
+        return;
+    }
+    let warning = g.warn_timer > Fixed::ZERO;
+    let fire_t = if !warning {
+        (g.fire_flash / crate::sim::SQL_GRID_FIRE_FLASH).clamp(Fixed::ZERO, Fixed::ONE)
+    } else {
+        Fixed::ZERO
+    };
+    if !warning && fire_t <= Fixed::ZERO {
+        return;
+    }
+    let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
+    let count = usize::from(g.lane_count).min(3);
+    let prog = sim.sql_grid_progress();
+    let hw = g.half_width.max(Fixed::from_int(8));
+
+    let lane_pt = |lane: Fixed, frac: Fixed, cross_off: Fixed, y_h: Fixed| -> [Fixed; 3] {
+        if g.horizontal {
+            [fixed(rx0 + rw * frac), y_h, fixed(lane + cross_off)]
+        } else {
+            [fixed(lane + cross_off), y_h, fixed(ry0 + rh * frac)]
+        }
+    };
+
+    for (k, &lane) in g.lanes.iter().enumerate().take(count) {
+        if warning {
+            let urgent = prog > Fixed::from_ratio(72, 100);
+            let rail_off = hw * (Fixed::ONE - prog).max(Fixed::from_ratio(4, 100));
+            let rail_outer = if urgent {
+                Color::rgba(255, 168, 48, 168)
+            } else {
+                Color::rgba(56, 246, 158, 156)
+            };
+            let rail_core = if urgent {
+                Color::rgba(255, 248, 188, 242)
+            } else {
+                Color::rgba(224, 255, 242, 236)
+            };
+            // Twin elevated inward-converging edge laser rails!
+            for side in [-Fixed::ONE, Fixed::ONE] {
+                for seg in 0..8i32 {
+                    let f0 = Fixed::from_ratio(seg, 8);
+                    let f1 = Fixed::from_ratio(seg + 1, 8);
+                    let w0 = lane_pt(lane, f0, rail_off * side, Fixed::from_int(10));
+                    let w1 = lane_pt(lane, f1, rail_off * side, Fixed::from_int(10));
+                    if let Some((a, b)) = super::camera::project_segment(cam, view, w0, w1) {
+                        p.line(a, b, rail_outer, Fixed::from_int(4));
+                        p.line(a, b, rail_core, Fixed::ONE);
+                    }
+                }
+            }
+            // Wall-mounted pulsing SQL emitter brackets at both ends of each locked lane!
+            for &end_f in &[Fixed::from_ratio(2, 100), Fixed::from_ratio(98, 100)] {
+                let ew = lane_pt(lane, end_f, Fixed::ZERO, Fixed::from_int(14));
+                if let Some(ep) = project(cam, view, ew)
+                    && on_screen(view, ep)
+                {
+                    let ex = ep.x.to_int() & !1;
+                    let ey = ep.y.to_int() & !1;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(ex - 8),
+                            Fixed::from_int(ey - 8),
+                            Fixed::from_int(16),
+                            Fixed::from_int(16),
+                        ),
+                        Color::rgba(10, 28, 20, 236),
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(ex - 6),
+                            Fixed::from_int(ey - 6),
+                            Fixed::from_int(12),
+                            Fixed::from_int(12),
+                        ),
+                        if urgent {
+                            Color::rgba(255, 204, 68, 244)
+                        } else {
+                            Color::rgba(68, 248, 162, 238)
+                        },
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(ex - 2),
+                            Fixed::from_int(ey - 2),
+                            Fixed::from_int(4),
+                            Fixed::from_int(4),
+                        ),
+                        Color::rgba(244, 255, 248, 252),
+                        Fixed::ZERO,
+                    );
+                }
+            }
+        } else {
+            // FIRING: Blinding emerald-white high-energy SQL matrix laser beam across the room!
+            let a = (fire_t * Fixed::from_int(252)).to_int().clamp(28, 252) as u8;
+            let w_outer = (Fixed::from_int(24) * fire_t).clamp(Fixed::from_int(8), Fixed::from_int(24));
+            let w_mid = (Fixed::from_int(14) * fire_t).clamp(Fixed::from_int(4), Fixed::from_int(14));
+            let w_core = (Fixed::from_int(6) * fire_t).clamp(Fixed::from_int(2), Fixed::from_int(6));
+            for seg in 0..8i32 {
+                let f0 = Fixed::from_ratio(seg, 8);
+                let f1 = Fixed::from_ratio(seg + 1, 8);
+                let w0 = lane_pt(lane, f0, Fixed::ZERO, Fixed::from_int(14));
+                let w1 = lane_pt(lane, f1, Fixed::ZERO, Fixed::from_int(14));
+                if let Some((pa, pb)) = super::camera::project_segment(cam, view, w0, w1) {
+                    p.line(pa, pb, Color::rgba(32, 234, 142, a / 2), w_outer);
+                    p.line(pa, pb, Color::rgba(68, 254, 168, a), w_mid);
+                    p.line(pa, pb, Color::rgba(242, 255, 248, a), w_core);
+                }
+                // Flanking twin SQL data-bus pulse lines!
+                for side in [-Fixed::ONE, Fixed::ONE] {
+                    let b0 = lane_pt(lane, f0, Fixed::from_int(14) * side, Fixed::from_int(12));
+                    let b1 = lane_pt(lane, f1, Fixed::from_int(14) * side, Fixed::from_int(12));
+                    if let Some((ba, bb)) = super::camera::project_segment(cam, view, b0, b1) {
+                        p.line(ba, bb, Color::rgba(118, 255, 192, a), Fixed::from_int(2));
+                    }
+                }
+            }
+            // High-speed streaming data-bus packets racing along each blasting SQL row/column!
+            let base_ph = (clock_ms / 8 + k as u64 * 23) % 100;
+            for pkt in 0..5u64 {
+                let f = Fixed::from_ratio(((base_ph + pkt * 20) % 96 + 2) as i32, 100);
+                let frac = if (k & 1) == 0 { f } else { Fixed::ONE - f };
+                let pw = lane_pt(lane, frac, Fixed::ZERO, Fixed::from_int(16));
+                if let Some(pp) = project(cam, view, pw)
+                    && on_screen(view, pp)
+                {
+                    let px = (pp.x.to_int() & !1) - 4;
+                    let py = (pp.y.to_int() & !1) - 4;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px),
+                            Fixed::from_int(py),
+                            Fixed::from_int(8),
+                            Fixed::from_int(8),
+                        ),
+                        Color::rgba(244, 255, 248, a),
+                        Fixed::ZERO,
+                    );
+                }
+            }
+            // Emerald emitter blast flares at both wall terminals!
+            let flare_f = ((clock_ms / 26) as usize) % crate::materials::FX_IMPACT_FRAMES;
+            let sz = 36i32;
+            for &end_f in &[Fixed::from_ratio(2, 100), Fixed::from_ratio(98, 100)] {
+                let ew = lane_pt(lane, end_f, Fixed::ZERO, Fixed::from_int(14));
+                if let Some(ep) = project(cam, view, ew)
+                    && on_screen(view, ep)
+                {
+                    crate::materials::with_impact_fx(true, flare_f, |tex| {
+                        p.blit_alpha(
+                            Rect::new(
+                                Fixed::from_int((ep.x.to_int() & !1) - sz / 2),
+                                Fixed::from_int((ep.y.to_int() & !1) - sz / 2),
+                                Fixed::from_int(sz),
+                                Fixed::from_int(sz),
+                            ),
+                            tex,
+                            a,
+                        );
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// LegacyMonolith linked emerald hexagonal `DbShard` energy shield wall polygon +
+/// `shard_break_flash` shattering emerald glass/crystal fragments & backlash arc!
+fn paint_monolith_shard_shield_wall_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    let monolith = sim.enemies.iter().find(|e| {
+        e.alive
+            && e.boss_role == crate::sim::BossRole::LegacyMonolith
+            && sim.tower.live_at(e.x, e.y)
+    });
+
+    // 1. Collect active DbShard pylons into a fixed stack array (zero heap) and sort around LegacyMonolith!
+    let mut shards = [(Fixed::ZERO, Fixed::ZERO, Fixed::ZERO); 6];
+    let mut shard_n = 0usize;
+    let (ref_x, ref_y) = monolith.map_or_else(
+        || {
+            let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
+            (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF)
+        },
+        |m| (m.x, m.y),
+    );
+    for node in &sim.boss_arena.nodes {
+        if node.active
+            && node.kind == crate::sim::BossNodeKind::DbShard
+            && sim.tower.live_at(node.x, node.y)
+            && shard_n < shards.len()
+        {
+            let ang = Fixed::atan2(node.y - ref_y, node.x - ref_x);
+            shards[shard_n] = (node.x, node.y, ang);
+            shard_n += 1;
+        }
+    }
+    // Insertion sort by polar angle so the emerald shield polygon never crosses itself.
+    for i in 1..shard_n {
+        let key = shards[i];
+        let mut j = i;
+        while j > 0 && shards[j - 1].2 > key.2 {
+            shards[j] = shards[j - 1];
+            j -= 1;
+        }
+        shards[j] = key;
+    }
+
+    // 2. Emerald hexagonal energy shield wall links connecting active DbShard pylons into a polygon!
+    if shard_n >= 2 {
+        let edge_count = if shard_n == 2 { 1 } else { shard_n };
+        let pulse = (Fixed::sin_deg(Fixed::from_int(((clock_ms / 8) % 360) as i32)) + Fixed::ONE)
+            * Fixed::HALF;
+        let wall_a = (36 + (pulse * Fixed::from_int(26)).to_int()).clamp(30, 68) as u8;
+        let hex_a = (138 + (pulse * Fixed::from_int(76)).to_int()).clamp(120, 224) as u8;
+
+        for e_idx in 0..edge_count {
+            let (ax, ay, _) = shards[e_idx];
+            let (bx, by, _) = shards[(e_idx + 1) % shard_n];
+
+            // Translucent vertical emerald energy wall curtain (`y = 8..38u`) between pylons!
+            if let (Some(a_lo), Some(b_lo), Some(b_hi), Some(a_hi)) = (
+                project(cam, view, [fixed(ax), Fixed::from_int(8), fixed(ay)]),
+                project(cam, view, [fixed(bx), Fixed::from_int(8), fixed(by)]),
+                project(cam, view, [fixed(bx), Fixed::from_int(38), fixed(by)]),
+                project(cam, view, [fixed(ax), Fixed::from_int(38), fixed(ay)]),
+            ) {
+                p.quad([a_lo, b_lo, b_hi, a_hi], Color::rgba(42, 232, 148, wall_a));
+            }
+
+            // Glowing emerald top (`y=38`) & bottom (`y=8`) firewall beams + mid hex spine (`y=23`)!
+            for &(wy, outer_w, core_w, alpha_mul) in &[
+                (38i32, 8i32, 2i32, 100u16),
+                (23i32, 4i32, 1i32, 72u16),
+                (8i32, 6i32, 2i32, 85u16),
+            ] {
+                let wa = [fixed(ax), Fixed::from_int(wy), fixed(ay)];
+                let wb = [fixed(bx), Fixed::from_int(wy), fixed(by)];
+                if let Some((pa, pb)) = super::camera::project_segment(cam, view, wa, wb) {
+                    p.line(
+                        pa,
+                        pb,
+                        Color::rgba(42, 238, 152, ((u16::from(hex_a) * alpha_mul) / 140) as u8),
+                        Fixed::from_int(outer_w),
+                    );
+                    p.line(
+                        pa,
+                        pb,
+                        Color::rgba(222, 255, 240, ((u16::from(hex_a) * alpha_mul) / 100) as u8),
+                        Fixed::from_int(core_w),
+                    );
+                }
+            }
+
+            // Crisp hexagonal shield-panel cell struts along the wall span (`4` cells per edge)!
+            for cell in 1..=3i32 {
+                let u = Fixed::from_ratio(cell, 4);
+                let u_l = Fixed::from_ratio(cell * 2 - 1, 8);
+                let u_r = Fixed::from_ratio(cell * 2 + 1, 8);
+                let mx = ax + (bx - ax) * u;
+                let mz = ay + (by - ay) * u;
+                let lx = ax + (bx - ax) * u_l;
+                let lz = ay + (by - ay) * u_l;
+                let rx = ax + (bx - ax) * u_r;
+                let rz = ay + (by - ay) * u_r;
+                if let (Some(top_m), Some(mid_l), Some(mid_r), Some(bot_m)) = (
+                    project(cam, view, [fixed(mx), Fixed::from_int(36), fixed(mz)]),
+                    project(cam, view, [fixed(lx), Fixed::from_int(23), fixed(lz)]),
+                    project(cam, view, [fixed(rx), Fixed::from_int(23), fixed(rz)]),
+                    project(cam, view, [fixed(mx), Fixed::from_int(10), fixed(mz)]),
+                ) {
+                    let hc = Color::rgba(92, 252, 178, hex_a);
+                    p.line(top_m, mid_l, hc, Fixed::from_int(2));
+                    p.line(top_m, mid_r, hc, Fixed::from_int(2));
+                    p.line(bot_m, mid_l, hc, Fixed::from_int(2));
+                    p.line(bot_m, mid_r, hc, Fixed::from_int(2));
+                }
+            }
+
+            // Racing emerald firewall packet travelling around the polygon perimeter!
+            let ph = ((clock_ms / 13 + e_idx as u64 * 33) % 100) as i32;
+            let u = Fixed::from_ratio(ph, 100);
+            let pkt_w = [
+                fixed(ax + (bx - ax) * u),
+                Fixed::from_int(23),
+                fixed(ay + (by - ay) * u),
+            ];
+            if let Some(pp) = project(cam, view, pkt_w)
+                && on_screen(view, pp)
+            {
+                p.disc(pp, Fixed::from_int(5), Color::rgba(72, 254, 168, 224));
+                p.disc(pp, Fixed::from_int(2), Color::rgba(244, 255, 248, 252));
+            }
+        }
+    }
+
+    // 3. Protective emerald hexagonal mainframe shield ring hugging LegacyMonolith while shards stand!
+    if shard_n > 0
+        && let Some(m) = monolith
+        && m.stagger_timer <= Fixed::ZERO
+    {
+        let spin_deg = ((clock_ms / 22) % 360) as i32;
+        let hex_r = m.radius + Fixed::from_int(18);
+        let ring_a = (96 + (shard_n as i32) * 38).clamp(110, 226) as u8;
+        let mut prev: Option<Point> = None;
+        let mut first: Option<Point> = None;
+        for v in 0..6i32 {
+            let a = Fixed::from_int((v * 60 + spin_deg) % 360);
+            let cur = project(
+                cam,
+                view,
+                [
+                    fixed(m.x) + Fixed::cos_deg(a) * hex_r,
+                    Fixed::from_int(24),
+                    fixed(m.y) + Fixed::sin_deg(a) * hex_r,
+                ],
+            );
+            if v == 0 {
+                first = cur;
+            }
+            if let (Some(p0), Some(p1)) = (prev, cur) {
+                p.line(p0, p1, Color::rgba(42, 236, 148, ring_a / 2), Fixed::from_int(6));
+                p.line(p0, p1, Color::rgba(148, 255, 206, ring_a), Fixed::from_int(2));
+            }
+            prev = cur;
+        }
+        if let (Some(p0), Some(p1)) = (prev, first) {
+            p.line(p0, p1, Color::rgba(42, 236, 148, ring_a / 2), Fixed::from_int(6));
+            p.line(p0, p1, Color::rgba(148, 255, 206, ring_a), Fixed::from_int(2));
+        }
+    }
+
+    // 4. Shard-Break Shatter (`shard_break_flash > 0`, `shard_break_origin`):
+    //    shattering emerald glass/crystal fragments + shockwave arc snapping into LegacyMonolith!
+    if sim.boss_arena.shard_break_flash <= Fixed::ZERO {
+        return;
+    }
+    let (ox, oy) = sim.boss_arena.shard_break_origin;
+    if !sim.tower.live_at(ox, oy) {
+        return;
+    }
+    let t = (sim.boss_arena.shard_break_flash / crate::sim::SHARD_BREAK_FLASH)
+        .clamp(Fixed::ZERO, Fixed::ONE);
+    let prog = Fixed::ONE - t;
+    let a = (t * Fixed::from_int(250)).to_int().clamp(24, 250) as u8;
+    let ink = Color::rgba(8, 28, 18, a);
+
+    // 12 shattering emerald glass/crystal fragments bursting from the destroyed DbShard!
+    for k in 0..12i32 {
+        let ang = Fixed::from_int((k * 30 + 13) % 360);
+        let dist_w = Fixed::from_int(12) + prog * Fixed::from_int(76 + (k % 3) * 24);
+        let lift = Fixed::from_int(22 + (k % 4) * 5)
+            + prog * Fixed::from_int(44)
+            - prog * prog * Fixed::from_int(36);
+        let wpt = [
+            fixed(ox) + Fixed::cos_deg(ang) * dist_w,
+            lift.max(Fixed::from_int(4)),
+            fixed(oy) + Fixed::sin_deg(ang) * dist_w,
+        ];
+        if !p.occluded(wpt)
+            && let Some(sp) = project(cam, view, wpt)
+            && on_screen(view, sp)
+        {
+            let d = Fixed::from_int(if (k & 1) == 0 { 7 } else { 5 });
+            let di = d - Fixed::from_int(2);
+            p.quad(
+                [
+                    Point::new(sp.x, sp.y - d),
+                    Point::new(sp.x + d * Fixed::from_ratio(7, 10), sp.y),
+                    Point::new(sp.x, sp.y + d),
+                    Point::new(sp.x - d * Fixed::from_ratio(7, 10), sp.y),
+                ],
+                ink,
+            );
+            p.quad(
+                [
+                    Point::new(sp.x, sp.y - di),
+                    Point::new(sp.x + di * Fixed::from_ratio(7, 10), sp.y),
+                    Point::new(sp.x, sp.y + di),
+                    Point::new(sp.x - di * Fixed::from_ratio(7, 10), sp.y),
+                ],
+                match k % 3 {
+                    0 => Color::rgba(228, 255, 244, a),
+                    1 => Color::rgba(64, 252, 162, a),
+                    _ => Color::rgba(32, 198, 122, a),
+                },
+            );
+        }
+    }
+
+    if let Some(org) = project(cam, view, [fixed(ox), Fixed::from_int(24), fixed(oy)])
+        && on_screen(view, org)
+    {
+        let flare_f = ((clock_ms / 24) as usize) % crate::materials::FX_IMPACT_FRAMES;
+        let sz = 44i32;
+        crate::materials::with_impact_fx(true, flare_f, |tex| {
+            p.blit_alpha(
+                Rect::new(
+                    Fixed::from_int((org.x.to_int() & !1) - sz / 2),
+                    Fixed::from_int((org.y.to_int() & !1) - sz / 2),
+                    Fixed::from_int(sz),
+                    Fixed::from_int(sz),
+                ),
+                tex,
+                a,
+            );
+        });
+    }
+
+    // Emerald shockwave arc snapping from `shard_break_origin` straight into LegacyMonolith!
+    if let Some(m) = monolith
+        && let (Some(p0), Some(p1)) = (
+            project(cam, view, [fixed(ox), Fixed::from_int(24), fixed(oy)]),
+            project(cam, view, [fixed(m.x), Fixed::from_int(28), fixed(m.y)]),
+        )
+    {
+        p.line(p0, p1, Color::rgba(36, 232, 146, a / 2), Fixed::from_int(14));
+        energy_tether(
+            p,
+            p0,
+            p1,
+            Color::rgba(72, 254, 168, a),
+            Color::rgba(236, 255, 246, a),
+            clock_ms,
+            193,
+        );
+        let u = (prog * Fixed::from_ratio(14, 10)).clamp(Fixed::ZERO, Fixed::ONE);
+        let orb = Point::new(p0.x + (p1.x - p0.x) * u, p0.y + (p1.y - p0.y) * u);
+        p.disc(orb, Fixed::from_int(10), Color::rgba(76, 255, 174, a));
+        p.disc(orb, Fixed::from_int(5), Color::rgba(244, 255, 250, a));
+        if prog > Fixed::from_ratio(24, 100) {
+            let crack_r = Fixed::from_int(16) + prog * Fixed::from_int(42);
+            p.soft_ring(p1, crack_r, Color::rgba(72, 254, 168, a), Fixed::from_int(3));
+            p.soft_ring(
+                p1,
+                (crack_r * Fixed::from_ratio(65, 100)).max(Fixed::from_int(8)),
+                Color::rgba(236, 255, 246, a),
+                Fixed::from_int(2),
+            );
+        }
+    }
+}
+
 /// Physical zero-text Mechanic-Shell Armor Halo: orbiting crystalline/hexagonal armor shield
 /// pips (`1..=stacks.min(5)`) around any Boss fortified by live counterplay nodes
 /// (MilkFrogKing totems -> Gold, ScopeCreep notes -> Amber, Brood eggs -> Violet, etc.).
@@ -6928,7 +8449,7 @@ fn pixel_proj_sprite(style: ProjStyle, from_player: bool) -> Option<usize> {
 
 fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
     if style == ProjStyle::InterestChain {
-        return Color::rgb(255, 66, 144);
+        return Color::rgb(255, 208, 62);
     }
     if style == ProjStyle::Basketball {
         return Color::rgb(246, 126, 32);
@@ -7062,6 +8583,7 @@ fn projectiles(
                 | ProjStyle::OomSupernova
                 | ProjStyle::Cleaver
                 | ProjStyle::Sword
+                | ProjStyle::InterestChain
         );
         if !lod_exempt && (r < Fixed::from_int(4) || full >= 96) {
             let sz = ((r.to_int() * 2) & !1).clamp(6, 12);
@@ -7261,56 +8783,84 @@ fn projectiles(
         let perp = [-dir[1], dir[0]];
         match proj.style {
             ProjStyle::InterestChain => {
-                // Dark-outlined beveled linked chain diamonds + glowing audit core.
-                let size = r.clamp(Fixed::from_int(5), Fixed::from_int(18));
+                // Bold unmistakable interlocking golden-crimson chain links + gleaming audit core!
+                let size = (r * Fixed::from_ratio(125, 100)).clamp(Fixed::from_int(8), Fixed::from_int(22));
                 let point = |u: i32, v: i32| {
                     Point::new(
                         center.x + (dir[0] * u + perp[0] * v) * size / 10,
                         center.y + (dir[1] * u + perp[1] * v) * size / 10,
                     )
                 };
-                let width = (size / 4).max(Fixed::from_int(2));
-                let ink = Color::rgba(22, 8, 32, 238);
-                for (x, c) in [(-14, Color::rgb(214, 108, 255)), (0, color)] {
+                let width = (size / 3).max(Fixed::from_int(3));
+                let ink = Color::rgba(26, 6, 16, 246);
+                let gold = Color::rgb(255, 214, 62);
+                let crimson = Color::rgb(255, 58, 84);
+                let glint = Color::rgb(255, 252, 206);
+
+                // Warm crimson-gold halo so debt chains pop sharply against dark floors!
+                p.disc(
+                    center,
+                    size * Fixed::from_ratio(135, 100),
+                    Color::rgba(255, 86, 72, 62),
+                );
+
+                // 3 interlocking heavy forged links: trailing crimson -> central gold -> leading crimson-gold!
+                for &(x, main_c, hi_c) in &[
+                    (-15i32, crimson, Color::rgb(255, 186, 192)),
+                    (0i32, gold, glint),
+                    (12i32, crimson, gold),
+                ] {
                     let corners = [
-                        point(x + 10, 0),
-                        point(x, 8),
-                        point(x - 10, 0),
-                        point(x, -8),
+                        point(x + 9, 0),
+                        point(x + 3, 7),
+                        point(x - 3, 7),
+                        point(x - 9, 0),
+                        point(x - 3, -7),
+                        point(x + 3, -7),
                     ];
-                    for edge in 0..4 {
+                    for edge in 0..6 {
                         p.line(
                             corners[edge],
-                            corners[(edge + 1) % 4],
+                            corners[(edge + 1) % 6],
                             ink,
                             width + Fixed::from_int(4),
                         );
                     }
-                    for edge in 0..4 {
-                        p.line(corners[edge], corners[(edge + 1) % 4], c, width);
+                    for edge in 0..6 {
+                        p.line(corners[edge], corners[(edge + 1) % 6], main_c, width);
                     }
+                    // Crisp upper metallic bevel specular highlight!
+                    p.line(corners[0], corners[1], hi_c, Fixed::ONE);
+                    p.line(corners[1], corners[2], hi_c, Fixed::ONE);
                 }
-                let cx = (center.x.to_int() & !1) - 2;
-                let cy = (center.y.to_int() & !1) - 2;
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(cx - 2),
-                        Fixed::from_int(cy - 2),
-                        Fixed::from_int(8),
-                        Fixed::from_int(8),
-                    ),
+
+                // Heavy interlocking clasp bar locking the links together along the travel axis!
+                let clasp_a = point(-8, 0);
+                let clasp_b = point(8, 0);
+                p.line(clasp_a, clasp_b, ink, Fixed::from_int(6));
+                p.line(clasp_a, clasp_b, gold, Fixed::from_int(3));
+                p.line(clasp_a, clasp_b, glint, Fixed::ONE);
+
+                // Gleaming central white-gold audit lock diamond!
+                let d_out = Fixed::from_int(5);
+                let d_in = Fixed::from_int(3);
+                p.quad(
+                    [
+                        Point::new(center.x, center.y - d_out),
+                        Point::new(center.x + d_out, center.y),
+                        Point::new(center.x, center.y + d_out),
+                        Point::new(center.x - d_out, center.y),
+                    ],
                     ink,
-                    Fixed::ZERO,
                 );
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(cx),
-                        Fixed::from_int(cy),
-                        Fixed::from_int(4),
-                        Fixed::from_int(4),
-                    ),
-                    Color::rgb(255, 246, 206),
-                    Fixed::ZERO,
+                p.quad(
+                    [
+                        Point::new(center.x, center.y - d_in),
+                        Point::new(center.x + d_in, center.y),
+                        Point::new(center.x, center.y + d_in),
+                        Point::new(center.x - d_in, center.y),
+                    ],
+                    glint,
                 );
             }
             ProjStyle::OomSupernova => {

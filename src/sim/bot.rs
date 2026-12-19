@@ -224,6 +224,47 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
             }
         }
     }
+    if !sought_safe_zone && sim.boss_arena.sql_grid.active && sim.boss_arena.sql_grid.warn_timer > Fixed::ZERO {
+        let g = sim.boss_arena.sql_grid;
+        let coord = if g.horizontal { py } else { px };
+        let avoid = g.half_width + sim.player.radius + Fixed::from_int(28);
+        for &lane in &g.lanes[..usize::from(g.lane_count).min(3)] {
+            let diff = coord - lane;
+            let ad = diff.abs();
+            if ad < avoid {
+                let sign = if diff >= Fixed::ZERO {
+                    Fixed64::ONE
+                } else {
+                    -Fixed64::ONE
+                };
+                let w = (Fixed64::from_fixed(avoid) - Fixed64::from_fixed(ad))
+                    / Fixed64::from_fixed(avoid);
+                let push = Fixed64::from_int(62) * w;
+                if g.horizontal {
+                    ay += sign * push;
+                } else {
+                    ax += sign * push;
+                }
+            }
+        }
+    }
+    if !sought_safe_zone {
+        for r in &sim.boss_arena.void_rifts {
+            if !r.active {
+                continue;
+            }
+            let avoid = r.radius + sim.player.radius + Fixed::from_int(26);
+            let d = dist(px, py, r.x, r.y).max(Fixed::ONE);
+            if d < avoid {
+                let d64 = Fixed64::from_fixed(d);
+                let a64 = Fixed64::from_fixed(avoid);
+                let w = (a64 - d64) / a64;
+                let push = Fixed64::from_int(56) * w;
+                ax += (px64 - Fixed64::from_fixed(r.x)) / d64 * push;
+                ay += (py64 - Fixed64::from_fixed(r.y)) / d64 * push;
+            }
+        }
+    }
     if !sought_safe_zone
         && sim.boss_arena.pie.active
         && sim.boss_arena.pie.active_wedge != 0

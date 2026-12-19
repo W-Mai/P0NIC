@@ -1060,12 +1060,13 @@ fn burnout_heat_and_coolzones_and_all_special_boss_cards_match_mechanics() {
     assert!(nq.boss_arena.locked_ring_slot.is_none());
     assert!(nq.enemies[0].posture > Fixed::ZERO);
 
-    // 4. LegacyMonolith Shard hint outranks Cover even while sweeping laser!
+    // 4. LegacyMonolith fires orthogonal SqlGridLock (zero rotating BossLaser) and keeps Shard hint!
     let mut lm = Sim::new(cfg(WeaponId::Missile));
     lm.spawn_legacy_monolith(f(800), f(500));
     lm.enemies[0].phase = 1;
     lm.on_boss_phase_enter(0, 1);
-    assert!(lm.boss_arena.laser.active);
+    assert!(!lm.boss_arena.laser.active);
+    assert!(lm.boss_arena.sql_grid.active);
     assert_eq!(lm.counter_hint(), Some(CounterHint::Shard));
 
     // 5. ScopeCreep P2+ respawns a fresh Golden P0 Urgent note after cooldown!
@@ -2994,6 +2995,613 @@ fn batch_3_bosses_have_zero_generic_spell_cards() {
             assert_eq!(
                 card.mv, exp_mv,
                 "{boss:?} phase {phase} must use signature Batch 3 move {exp_mv:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn debt_collector_lock_chain_armor_shell_debt_audit_and_chain_break_flash() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
+    s.weapons.clear();
+    s.grant_weapon(WeaponId::Missile, 2);
+    s.player.x = f(500);
+    s.player.y = f(500);
+    s.player.invuln = f(10);
+    let uid = s.spawn_debt_collector();
+    let bi = s.enemies.iter().position(|e| e.uid == uid).unwrap();
+
+    // 1. Unlocked DebtCollector has base armor 10 and 0 golden shell stacks.
+    assert_eq!(s.effective_enemy_armor(bi), f(10));
+    assert_eq!(s.boss_mechanic_shell_stacks(bi), 0);
+
+    // 2. DebtAudit spawns BillDrone if missing, sweeps golden InterestChains, and drops AuditStamp gavel(s),
+    //    scaling cleanly with `collectors_defeated`!
+    s.hazards.clear();
+    s.projectiles.clear();
+    s.spell_cd[bi] = Fixed::ZERO;
+    s.boss_spell(bi);
+    assert!(
+        s.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::BillDrone),
+        "DebtAudit must ensure a live BillDrone counterplay target exists"
+    );
+    let chains_first = s
+        .projectiles
+        .iter()
+        .filter(|p| !p.from_player && p.style == ProjStyle::InterestChain)
+        .count();
+    assert_eq!(chains_first, 3, "P1 DebtAudit (0 prior defeats) sweeps 3 InterestChains");
+    assert_eq!(s.hazards.len(), 1);
+    assert_eq!(s.hazards[0].sky, Some(SkyKind::AuditStamp));
+
+    // With 1 prior collector defeat: wider sweep + thematic repeat AuditStamp gavel & InterestChain pincer!
+    s.debt.collectors_defeated = 1;
+    s.hazards.clear();
+    s.projectiles.clear();
+    s.spell_cd[bi] = Fixed::ZERO;
+    s.boss_spell(bi);
+    let chains_repeat = s
+        .projectiles
+        .iter()
+        .filter(|p| !p.from_player && p.style == ProjStyle::InterestChain)
+        .count();
+    assert!(
+        chains_repeat > chains_first,
+        "repeat DebtCollector must scale InterestChain sweep width ({chains_first} -> {chains_repeat})"
+    );
+    assert!(
+        s.hazards.len() >= 2 && s.hazards.iter().all(|h| h.sky == Some(SkyKind::AuditStamp)),
+        "repeat DebtCollector extra move must stay strictly thematic (AuditStamp gavels)"
+    );
+
+    // 3. Locking a player ring slot grants +6 golden audit-shell armor (10 -> 16) and 2 shell stacks!
+    s.interest_chain_hit();
+    assert!(s.boss_arena.locked_ring_slot.is_some());
+    assert_eq!(
+        s.effective_enemy_armor(bi),
+        f(16),
+        "locked slot must grant DebtCollector +6 golden shell armor (10 -> 16)"
+    );
+    assert_eq!(
+        s.boss_mechanic_shell_stacks(bi),
+        2,
+        "locked slot must register 2 golden audit shell stacks"
+    );
+
+    // 4. Popping BillDrone snaps lock, shatters shell back to armor 10 / 0 stacks, and sets chain_break_flash!
+    let drone = s
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::BillDrone)
+        .copied()
+        .expect("live BillDrone");
+    assert!(s.hit_boss_node(drone.x, drone.y, f(30), f(200)));
+    assert_eq!(s.boss_arena.locked_ring_slot, None);
+    assert_eq!(s.effective_enemy_armor(bi), f(10));
+    assert_eq!(s.boss_mechanic_shell_stacks(bi), 0);
+    assert_eq!(s.boss_arena.chain_break_flash, CHAIN_BREAK_FLASH);
+    assert_eq!(s.boss_arena.chain_break_origin, (drone.x, drone.y));
+}
+
+#[test]
+fn nasdaq_behemoth_bull_vacuum_bear_crash_flip_flash_and_staircase_candlesticks() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
+    s.weapons.clear();
+    let uid = s.spawn_nasdaq_behemoth(f(800), f(500));
+    let bi = s.enemies.iter().position(|e| e.uid == uid).unwrap();
+    s.boss_arena.board.active = false;
+    s.player.x = f(580);
+    s.player.y = f(500);
+    s.player.invuln = f(10);
+    assert!(s.boss_arena.nasdaq_bull);
+
+    // 1. Bull Green FOMO vacuum pulls player AND loose Material coins visibly toward the Bell Bull!
+    s.spawn_pickup(PickupKind::Material, f(600), f(500), 5);
+    let d_player_0 = dist(s.player.x, s.player.y, f(800), f(500));
+    let d_coin_0 = dist(s.pickups[0].x, s.pickups[0].y, f(800), f(500));
+    for _ in 0..30 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    let d_player_1 = dist(s.player.x, s.player.y, f(800), f(500));
+    let d_coin_1 = dist(s.pickups[0].x, s.pickups[0].y, f(800), f(500));
+    assert!(
+        d_player_1 < d_player_0 - f(18),
+        "Bull Green FOMO vacuum must pull player noticeably toward Bell Bull: {d_player_0} -> {d_player_1}"
+    );
+    assert!(
+        d_coin_1 < d_coin_0 - f(28),
+        "Bull Green FOMO vacuum must pull loose coins toward Bell Bull: {d_coin_0} -> {d_coin_1}"
+    );
+    // Dash bypasses Bull vacuum pull cleanly:
+    s.dash.timer = Fixed::from_ratio(1, 5);
+    let px_pre_dash = s.player.x;
+    s.update_boss_arena(FIXED_DT);
+    assert_eq!(s.player.x, px_pre_dash, "Bull pull must respect Dash");
+    s.dash.timer = Fixed::ZERO;
+
+    // 2. Flipping Bull -> Bear on the 6s cycle sets market_flip_flash (0.45s), blasts outward crash
+    //    impulse on close players (< 260u), emits Explosion, and drops 3 descending staircase candlesticks!
+    s.player.x = f(650);
+    s.player.y = f(500);
+    s.hazards.clear();
+    let _ = s.drain_events();
+    s.boss_arena.step_tick_cd = Fixed::from_ratio(59, 10);
+    s.update_boss_arena(Fixed::from_ratio(2, 10));
+    assert!(!s.boss_arena.nasdaq_bull, "6s cycle must flip Bull -> Bear");
+    assert_eq!(s.boss_arena.market_flip_flash, MARKET_FLIP_FLASH);
+    assert!(
+        s.player.x < f(600),
+        "Bear flip outward crash impulse must push close player away, got x={}",
+        s.player.x
+    );
+    assert!(
+        s.drain_events()
+            .any(|ev| matches!(ev, SimEvent::Explosion { .. })),
+        "Bear flip must emit Explosion event"
+    );
+    let bear_slams: Vec<&Hazard> = s
+        .hazards
+        .iter()
+        .filter(|h| h.kind == HazardKind::Slam && h.sky == Some(SkyKind::AuditStamp))
+        .collect();
+    assert_eq!(
+        bear_slams.len(),
+        3,
+        "Bull->Bear flip must drop 3 descending Bear Candlestick pillars"
+    );
+    for w in bear_slams.windows(2) {
+        assert!(
+            w[0].x < w[1].x && w[0].y < w[1].y,
+            "Bear Candlestick pillars must form a descending staircase chart: {:?} -> {:?}",
+            (w[0].x, w[0].y),
+            (w[1].x, w[1].y)
+        );
+    }
+
+    // 3. MoveKind::MarketFlip flips Bear -> Bull with market_flip_flash + Bull Star fan!
+    s.boss_arena.market_flip_flash = Fixed::ZERO;
+    s.projectiles.clear();
+    s.spell_cd[bi] = Fixed::ZERO;
+    s.boss_spell(bi);
+    assert!(s.boss_arena.nasdaq_bull, "MarketFlip must flip Bear -> Bull");
+    assert_eq!(s.boss_arena.market_flip_flash, MARKET_FLIP_FLASH);
+    assert!(
+        s.projectiles
+            .iter()
+            .filter(|p| !p.from_player && p.style == ProjStyle::Star)
+            .count()
+            >= 5
+    );
+
+    // 4. P3 MoveKind::BearCrash forces Bear Red, sets market_flip_flash, blasts player away,
+    //    and drops 4 descending staircase K-line candlestick pillars!
+    s.enemies[bi].phase = 2;
+    s.player.x = f(680);
+    s.player.y = f(500);
+    s.hazards.clear();
+    s.boss_arena.market_flip_flash = Fixed::ZERO;
+    s.spell_cd[bi] = Fixed::ZERO;
+    s.boss_spell(bi);
+    assert!(!s.boss_arena.nasdaq_bull, "BearCrash must force Bear Red");
+    assert_eq!(s.boss_arena.market_flip_flash, MARKET_FLIP_FLASH);
+    assert!(s.player.x < f(630), "BearCrash must push close player outward");
+    let p3_slams: Vec<&Hazard> = s
+        .hazards
+        .iter()
+        .filter(|h| h.kind == HazardKind::Slam && h.sky == Some(SkyKind::AuditStamp))
+        .collect();
+    assert_eq!(
+        p3_slams.len(),
+        4,
+        "P3 BearCrash must drop 4 descending staircase candlestick pillars"
+    );
+    for w in p3_slams.windows(2) {
+        assert!(w[0].x < w[1].x && w[0].y < w[1].y);
+    }
+}
+
+#[test]
+fn undefined_404_glitch_morph_flash_and_void_rift_warning_active_sanctuary() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
+    s.weapons.clear();
+    s.player.shield = Fixed::ZERO;
+    s.player.invuln = Fixed::ZERO;
+    s.stats.values[crate::data::Stat::Dodge as usize] = 0;
+
+    let uid = s.spawn_undefined_404(f(800), f(500));
+    let bi = s.enemies.iter().position(|e| e.uid == uid).unwrap();
+    let initial_kind = s.enemies[bi].kind;
+
+    // 1. P1 MoveKind::GlitchMorph shifts silhouette, sets glitch_morph_flash (0.45s),
+    //    and fires wall-rebounding BSOD glitch shards with zero generic floor clutter!
+    s.hazards.clear();
+    s.projectiles.clear();
+    s.spell_cd[bi] = Fixed::ZERO;
+    s.boss_spell(bi);
+    assert_ne!(
+        s.enemies[bi].kind, initial_kind,
+        "GlitchMorph must morph Undefined404 silhouette"
+    );
+    assert_eq!(s.boss_arena.glitch_morph_flash, GLITCH_MORPH_FLASH);
+    assert!(s.hazards.is_empty(), "GlitchMorph must emit zero generic CodeRain/CrossSlash clutter");
+    assert!(
+        s.projectiles
+            .iter()
+            .filter(|p| !p.from_player && p.style == ProjStyle::Bsod && p.bounce_left == 1)
+            .count()
+            >= 6
+    );
+
+    // 2. P3 MoveKind::VoidCorrupt tears open 4 corrupted mosaic VoidRift floor patches
+    //    (radius 68u, warn 0.90s, life 3.20s) + always spawns a live emerald ApprovalZone dome!
+    s.enemies[bi].phase = 2;
+    s.boss_arena.nodes = [BossNode::default(); MAX_BOSS_NODES];
+    s.boss_arena.void_rifts = [VoidRift::default(); MAX_VOID_RIFTS];
+    s.spell_cd[bi] = Fixed::ZERO;
+    s.boss_spell(bi);
+    let active_rifts: Vec<VoidRift> = s
+        .boss_arena
+        .void_rifts
+        .iter()
+        .copied()
+        .filter(|r| r.active)
+        .collect();
+    assert_eq!(active_rifts.len(), 4, "P3 VoidCorrupt must tear open 4 VoidRifts");
+    assert!(active_rifts.iter().all(|r| r.radius == VOID_RIFT_RADIUS
+        && r.warn_timer == VOID_RIFT_WARN
+        && r.life == VOID_RIFT_LIFE));
+    assert!(
+        s.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::ApprovalZone),
+        "VoidCorrupt must always accompany VoidRifts with a live emerald ApprovalZone sanctuary dome"
+    );
+
+    // 3. Standing directly inside a warning VoidRift deals ZERO damage until 0.90s warning finishes!
+    let target = active_rifts[0];
+    s.player.x = target.x;
+    s.player.y = target.y;
+    let hp0 = s.player.hp;
+    for _ in 0..40 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert!(s.boss_arena.void_rifts[0].warn_timer > Fixed::ZERO);
+    assert_eq!(
+        s.player.hp, hp0,
+        "VoidRift warning telegraph must deal zero damage before opening"
+    );
+
+    // 4. Advance past 0.90s warning -> active VoidRift damages unshielded/non-dashing player!
+    for _ in 0..20 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert_eq!(s.boss_arena.void_rifts[0].warn_timer, Fixed::ZERO);
+    assert!(s.player_in_void_rift());
+    assert!(
+        s.player.hp < hp0,
+        "stepping inside an active VoidRift must damage unshielded non-dashing player"
+    );
+
+    // 5. ApprovalZone sanctuary dome completely blocks VoidRift damage & pulses approval_block_flash!
+    s.player.invuln = Fixed::ZERO;
+    s.boss_arena.void_rift_tick_cd = Fixed::ZERO;
+    s.boss_arena.approval_block_flash = Fixed::ZERO;
+    s.boss_arena.nodes[0] = BossNode {
+        active: true,
+        kind: BossNodeKind::ApprovalZone,
+        x: target.x,
+        y: target.y,
+        radius: f(72),
+        hp: Fixed::ONE,
+        max_hp: Fixed::ONE,
+        timer: f(5),
+        aux: Fixed::ZERO,
+    };
+    let hp_shielded = s.player.hp;
+    s.update_boss_arena(FIXED_DT);
+    assert_eq!(
+        s.player.hp, hp_shielded,
+        "ApprovalZone sanctuary dome must block VoidRift floor damage"
+    );
+    assert!(s.boss_arena.approval_block_flash > Fixed::ZERO);
+
+    // 6. Dashing also bypasses active VoidRift damage cleanly!
+    s.boss_arena.nodes[0].active = false;
+    s.boss_arena.void_rift_tick_cd = Fixed::ZERO;
+    s.dash.timer = Fixed::from_ratio(1, 5);
+    s.update_boss_arena(FIXED_DT);
+    assert_eq!(s.player.hp, hp_shielded, "Dash i-frames must bypass VoidRift floor damage");
+    s.dash.timer = Fixed::ZERO;
+
+    // 7. After 3.20s active life elapses, VoidRifts expire cleanly.
+    s.update_boss_arena(Fixed::from_int(4));
+    assert!(s.boss_arena.void_rifts.iter().all(|r| !r.active));
+}
+
+#[test]
+fn legacy_monolith_zero_rotating_laser_sql_grid_lock_and_db_shard_armor_wall() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
+    s.weapons.clear();
+    s.player.shield = Fixed::ZERO;
+    s.player.invuln = Fixed::ZERO;
+    s.stats.values[crate::data::Stat::Dodge as usize] = 0;
+
+    let uid = s.spawn_legacy_monolith(f(800), f(500));
+    let bi = s.enemies.iter().position(|e| e.uid == uid).unwrap();
+    s.boss_arena.gimmick_timer = f(30);
+
+    // 1. Linked DB Shard Shield Wall: base armor 18 + 5 per live DbShard = 33 (3 stacks)!
+    assert_eq!(s.boss_mechanic_shell_stacks(bi), 3);
+    assert_eq!(
+        s.effective_enemy_armor(bi),
+        f(18 + 15),
+        "3 live DbShards must grant LegacyMonolith +15 mainframe armor (18 -> 33)"
+    );
+
+    // 2. P1 SqlGridLock activates 2 orthogonal lanes (zero BossLaser!) with generous safe corridors.
+    s.spell_cd[bi] = Fixed::ZERO;
+    s.boss_spell(bi);
+    assert!(
+        !s.boss_arena.laser.active,
+        "LegacyMonolith must NEVER spawn a rotating BossLaser"
+    );
+    let g1 = s.boss_arena.sql_grid;
+    assert!(g1.active);
+    assert_eq!(g1.lane_count, 2, "P1 SqlGridLock must lock 2 lanes");
+    assert_eq!(g1.half_width, SQL_GRID_HALF_WIDTH);
+    assert_eq!(g1.warn_timer, SQL_GRID_WARN);
+    assert_eq!(g1.warn_total, SQL_GRID_WARN);
+    assert!(
+        (g1.lanes[1] - g1.lanes[0]).abs() >= f(160),
+        "SQL lanes must leave generous safe corridors between them"
+    );
+
+    // Position player right inside locked lane 0 -> fires after 1.05s warn, damages player, sets fire_flash 0.40s!
+    if g1.horizontal {
+        s.player.x = f(500);
+        s.player.y = g1.lanes[0];
+    } else {
+        s.player.x = g1.lanes[0];
+        s.player.y = f(500);
+    }
+    assert!(s.point_in_sql_grid_lane(s.player.x, s.player.y, s.player.radius));
+    let hp0 = s.player.hp;
+    let _ = s.drain_events();
+    for _ in 0..69 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert_eq!(s.boss_arena.sql_grid.warn_timer, Fixed::ZERO);
+    assert!(
+        s.boss_arena.sql_grid.fire_flash > Fixed::ZERO,
+        "firing SqlGridLock must activate fire_flash"
+    );
+    assert!(s.player.hp < hp0, "locked SQL beam lane must damage unshielded player");
+    assert!(
+        s.drain_events()
+            .any(|ev| matches!(ev, SimEvent::BossAccent { .. })),
+        "firing SqlGridLock must emit BossAccent"
+    );
+
+    // Wait out fire_flash -> deactivates cleanly.
+    for _ in 0..30 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert!(!s.boss_arena.sql_grid.active);
+
+    // 3. P2 SqlGridLock escalates to 3 lanes in the perpendicular orientation, sparing safe corridors!
+    s.enemies[bi].phase = 1;
+    s.on_boss_phase_enter(bi, 1);
+    assert!(!s.boss_arena.laser.active, "P2 phase entry must never start BossLaser");
+    let g2 = s.boss_arena.sql_grid;
+    assert!(g2.active && g2.lane_count == 3);
+    assert_ne!(
+        g2.horizontal, g1.horizontal,
+        "subsequent SqlGridLock casts must alternate horizontal <-> vertical"
+    );
+    // Place player squarely in the safe corridor halfway between lane 0 and lane 1:
+    let safe_mid = (g2.lanes[0] + g2.lanes[1]) * Fixed::HALF;
+    if g2.horizontal {
+        s.player.x = f(500);
+        s.player.y = safe_mid;
+    } else {
+        s.player.x = safe_mid;
+        s.player.y = f(500);
+    }
+    assert!(!s.point_in_sql_grid_lane(s.player.x, s.player.y, s.player.radius));
+    s.player.invuln = Fixed::ZERO;
+    let hp_safe = s.player.hp;
+    for _ in 0..70 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert_eq!(s.boss_arena.sql_grid.warn_timer, Fixed::ZERO);
+    assert!(s.boss_arena.sql_grid.fire_flash > Fixed::ZERO);
+    assert_eq!(
+        s.player.hp, hp_safe,
+        "standing in the safe corridor between SQL lanes must take ZERO damage"
+    );
+
+    // Also confirm ApprovalZone blocks a locked SQL lane cleanly:
+    for _ in 0..30 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    s.enemies[bi].phase = 2;
+    s.spell_cd[bi] = Fixed::ZERO;
+    s.boss_spell(bi);
+    let g3_beat1 = s.boss_arena.sql_grid;
+    assert!(g3_beat1.active && g3_beat1.lane_count == 3);
+    if g3_beat1.horizontal {
+        s.player.x = f(500);
+        s.player.y = g3_beat1.lanes[0];
+    } else {
+        s.player.x = g3_beat1.lanes[0];
+        s.player.y = f(500);
+    }
+    s.spawn_boss_node(BossNode {
+        active: true,
+        kind: BossNodeKind::ApprovalZone,
+        x: s.player.x,
+        y: s.player.y,
+        radius: f(72),
+        hp: Fixed::ONE,
+        max_hp: Fixed::ONE,
+        timer: f(5),
+        aux: Fixed::ZERO,
+    });
+    s.boss_arena.approval_block_flash = Fixed::ZERO;
+    for _ in 0..70 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    assert_eq!(s.player.hp, hp_safe, "ApprovalZone must shield against SQL Table-Lock beams");
+    assert!(s.boss_arena.approval_block_flash > Fixed::ZERO);
+
+    // 4. P3 alternating H + V cross-lock: once Beat 1's fire_flash ends, Beat 2 fires perpendicular!
+    for _ in 0..30 {
+        s.update_boss_arena(FIXED_DT);
+    }
+    let g3_beat2 = s.boss_arena.sql_grid;
+    assert!(
+        g3_beat2.active && g3_beat2.horizontal != g3_beat1.horizontal && g3_beat2.lane_count == 3,
+        "P3 SqlGridLock must chain into an alternating perpendicular H<->V cross-lock!"
+    );
+
+    // 5. Shattering DB Shards flashes shard_break_flash + origin, drops +5 armor each, and 3/3 staggers 4s!
+    let shards: Vec<(Fixed, Fixed)> = s
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::DbShard)
+        .map(|n| (n.x, n.y))
+        .collect();
+    assert_eq!(shards.len(), 3);
+    assert!(s.hit_boss_node(shards[0].0, shards[0].1, f(30), f(300)));
+    assert_eq!(s.boss_arena.shard_break_flash, SHARD_BREAK_FLASH);
+    assert_eq!(s.boss_arena.shard_break_origin, shards[0]);
+    assert_eq!(s.effective_enemy_armor(bi), f(18 + 10));
+    assert_eq!(s.boss_mechanic_shell_stacks(bi), 2);
+    assert!(s.hit_boss_node(shards[1].0, shards[1].1, f(30), f(300)));
+    assert!(s.hit_boss_node(shards[2].0, shards[2].1, f(30), f(300)));
+    assert_eq!(s.effective_enemy_armor(bi), f(18));
+    assert_eq!(s.boss_mechanic_shell_stacks(bi), 0);
+    assert_eq!(s.enemies[bi].stagger_timer, f(4));
+    assert!(
+        !s.boss_arena.sql_grid.active && !s.boss_arena.laser.active,
+        "4s BSOD Stagger on LegacyMonolith must interrupt SqlGridLock and keep laser inactive"
+    );
+}
+
+#[test]
+fn batch_4_special_bosses_and_all_16_bosses_have_signature_spell_cards() {
+    use crate::data::MoveKind;
+    // 1. All 4 Batch 4 special/hidden bosses use exclusively their new signature MoveKinds.
+    let special_expected: [(BossRole, EnemyId, [MoveKind; 3]); 4] = [
+        (
+            BossRole::DebtCollector,
+            EnemyId::Tyrant,
+            [
+                MoveKind::DebtAudit,
+                MoveKind::DebtAudit,
+                MoveKind::DebtAudit,
+            ],
+        ),
+        (
+            BossRole::NasdaqBehemoth,
+            EnemyId::Tyrant,
+            [
+                MoveKind::MarketFlip,
+                MoveKind::MarketFlip,
+                MoveKind::BearCrash,
+            ],
+        ),
+        (
+            BossRole::LegacyMonolith,
+            EnemyId::Golem,
+            [
+                MoveKind::SqlGridLock,
+                MoveKind::SqlGridLock,
+                MoveKind::SqlGridLock,
+            ],
+        ),
+        (
+            BossRole::Undefined404,
+            EnemyId::ProdOutage,
+            [
+                MoveKind::GlitchMorph,
+                MoveKind::GlitchMorph,
+                MoveKind::VoidCorrupt,
+            ],
+        ),
+    ];
+    for (role, hull, moves) in special_expected {
+        for (phase, exp_mv) in moves.into_iter().enumerate() {
+            let card = encounter_card(role, hull, phase as u8)
+                .unwrap_or_else(|| panic!("{role:?} phase {phase} missing card"));
+            assert!(
+                !matches!(
+                    card.mv,
+                    MoveKind::SkyFall(_)
+                        | MoveKind::MultiRing
+                        | MoveKind::ExpandRings
+                        | MoveKind::LaserSweep(_)
+                        | MoveKind::SweepLine(_)
+                        | MoveKind::BoxTrap(_)
+                        | MoveKind::CodeRain
+                        | MoveKind::CrossSlash(_)
+                        | MoveKind::MergeConflict
+                ),
+                "{role:?} phase {phase} must not use generic move {:?}",
+                card.mv
+            );
+            assert_eq!(
+                card.mv, exp_mv,
+                "{role:?} phase {phase} must use Batch 4 signature move {exp_mv:?}"
+            );
+        }
+    }
+
+    // 2. Across ALL 12 standard bosses too, ZERO generic SkyFall/MultiRing/ExpandRings/LaserSweep/SweepLine/BoxTrap/CodeRain cards remain!
+    for boss in [
+        EnemyId::TheDeadline,
+        EnemyId::Butcher,
+        EnemyId::KunIdol,
+        EnemyId::ScopeCreep,
+        EnemyId::MilkFrogKing,
+        EnemyId::Brood,
+        EnemyId::TheBurnout,
+        EnemyId::PieChartOverlord,
+        EnemyId::MergeHell,
+        EnemyId::Golem,
+        EnemyId::ProdOutage,
+        EnemyId::Tyrant,
+    ] {
+        for phase in 0..3u8 {
+            let card = encounter_card(BossRole::Standard, boss, phase)
+                .unwrap_or_else(|| panic!("{boss:?} phase {phase} missing card"));
+            assert!(
+                !matches!(
+                    card.mv,
+                    MoveKind::SkyFall(_)
+                        | MoveKind::MultiRing
+                        | MoveKind::ExpandRings
+                        | MoveKind::LaserSweep(_)
+                        | MoveKind::SweepLine(_)
+                        | MoveKind::BoxTrap(_)
+                        | MoveKind::CodeRain
+                ),
+                "{boss:?} phase {phase} must have zero generic filler cards, found {:?}",
+                card.mv
             );
         }
     }
