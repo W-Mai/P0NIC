@@ -881,6 +881,118 @@ fn main() {
                 });
             }
         }
+        "boss_milkfrog_king_3d" | "boss_kun_3d" | "boss_lineup_3d" => {
+            use p0nic::data::EnemyId;
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            let is_lineup = scene == "boss_lineup_3d";
+            let is_kun = scene == "boss_kun_3d";
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enter_tower_floor(2, 0);
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(if is_lineup { 130 } else { 95 });
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.weapons.clear();
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.projectiles.clear();
+                g.sim.boss_arena.clear_arena();
+            });
+            game.toggle_camera();
+            for _ in 0..75 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                    g.sim.player.hp = g.sim.player.max_hp;
+                    g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                });
+            }
+            game.update(|g| {
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(if is_lineup { 130 } else { 95 });
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.projectiles.clear();
+                let specs: &[(EnemyId, i32, i32, Fixed)] = if is_lineup {
+                    &[
+                        (EnemyId::MilkFrogKing, -155, -25, Fixed::PI * Fixed::HALF),
+                        (EnemyId::KunIdol, -52, -25, Fixed::PI * Fixed::HALF),
+                        (EnemyId::Tyrant, 55, -25, Fixed::PI * Fixed::HALF),
+                        (EnemyId::Butcher, 160, -25, Fixed::PI * Fixed::HALF),
+                    ]
+                } else if is_kun {
+                    &[
+                        (EnemyId::KunIdol, -70, -20, Fixed::PI * Fixed::HALF),
+                        (
+                            EnemyId::KunIdol,
+                            70,
+                            -20,
+                            Fixed::PI * Fixed::HALF + Fixed::from_ratio(5, 10),
+                        ),
+                    ]
+                } else {
+                    &[
+                        (EnemyId::MilkFrogKing, -75, -20, Fixed::PI * Fixed::HALF),
+                        (
+                            EnemyId::MilkFrogKing,
+                            75,
+                            -20,
+                            Fixed::PI * Fixed::HALF - Fixed::from_ratio(6, 10),
+                        ),
+                    ]
+                };
+                for (i, &(kind, dx, dy, face)) in specs.iter().enumerate() {
+                    let uid = 9700 + i as u32;
+                    g.sim.enemies.push(sim::Enemy {
+                        uid,
+                        kind,
+                        x: cx + Fixed::from_int(dx),
+                        y: cy + Fixed::from_int(dy),
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        hp: kind.def().hp,
+                        max_hp: kind.def().hp,
+                        radius: kind.def().radius,
+                        facing: face,
+                        elite: false,
+                        state: sim::AiState::Idle,
+                        state_time: Fixed::ZERO,
+                        attack_cd: Fixed::from_int(99),
+                        hit_flash: Fixed::ZERO,
+                        burn: Fixed::ZERO,
+                        burn_dps: Fixed::ZERO,
+                        chill: Fixed::ZERO,
+                        anim: Fixed::ZERO,
+                        phase: 0,
+                        dash_x: Fixed::ZERO,
+                        dash_y: Fixed::ZERO,
+                        alive: true,
+                        boss_role: sim::BossRole::Standard,
+                        posture: Fixed::ZERO,
+                        stagger_timer: Fixed::ZERO,
+                        stagger_count: 0,
+                        dps_window: Fixed::ZERO,
+                        phase_invuln: Fixed::ZERO,
+                        charge_combo: 0,
+                        charge_total: 0,
+                        prop_ambush: false,
+                    });
+                    if i == 0 {
+                        g.sim.boss_uid = Some(uid);
+                    }
+                }
+            });
+            for _ in 0..3 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "cam_boss_framing" | "cam_boss_offscreen" => {
             game.set_mode(sim::RunMode::Classic);
             enter_arena(&game);

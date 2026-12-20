@@ -37,7 +37,8 @@ mod special_bosses;
 
 /// One voxel model plus the two palette banks the sampled renderer uses.
 pub struct VoxelModel {
-    /// Compile-time stack. Extent <= 64x64 per layer, <= 32 layers, palette <= 64 entries, all alpha 255.
+    /// Compile-time/lazy stack. Extent <= 64x64 per layer, <= 32 layers for regular
+    /// actors (<= 64 layers for towering bosses), palette <= 64 entries, all alpha 255.
     pub stack: &'static PreparedSpriteStack<'static>,
     /// Lit palette, packed RGBA (u32::from_le_bytes([r, g, b, 255])).
     pub light: &'static [u32],
@@ -242,7 +243,14 @@ mod tests {
         for kind in all_kinds() {
             let m = model(kind);
             let [w, d, h] = m.stack.extent();
-            assert!(w <= 64 && d <= 64 && h <= 32, "{kind:?} extent {w}x{d}x{h}");
+            let max_h = match kind {
+                ModelKind::Enemy(id) if id.def().boss => 64,
+                _ => 32,
+            };
+            assert!(
+                w <= 64 && d <= 64 && h <= max_h,
+                "{kind:?} extent {w}x{d}x{h} (max_h={max_h})"
+            );
             assert_eq!(m.layers, h, "{kind:?} layer count");
             assert!(m.stack.spacing_q8() > 0, "{kind:?} spacing");
             let pivot = m.stack.pivot_q8();
@@ -385,7 +393,7 @@ mod tests {
                         layer_spacing: Fixed::from_ratio(m.stack.spacing_q8(), 256),
                         depth_radius: Fixed::ZERO,
                     };
-                    let mut stack = ProjectedStack::<32>::new(
+                    let mut stack = ProjectedStack::<64>::new(
                         m.stack,
                         transform,
                         &projection,

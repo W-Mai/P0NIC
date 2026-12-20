@@ -181,6 +181,57 @@ pub(super) const fn slots(p: Palette) -> [[u8; 4]; SLOTS] {
     ])
 }
 
+/// Studio palette matching the beloved MilkFrog / Nailong wall murals:
+/// sunny butter-yellow body, smooth pale cream oval belly, mint-green eye rims,
+/// dark olive-brown hands & webbed feet (`STEEL_LO`), deep maroon laughing
+/// mouth (`INK`), coral-pink tongue (`EMBER`), and warm royal gold crown.
+pub(super) const fn milk_frog_palette() -> [[u8; 4]; SLOTS] {
+    expand_slots([
+        rgba([246, 208, 56]),  // BODY: warm butter-yellow pear skin
+        rgba([255, 234, 114]), // BODY_HI: sunlit yellow top glow
+        rgba([206, 166, 36]),  // BODY_LO: soft warm golden-ochre crown base & shade
+        rgba([238, 222, 192]), // TRIM: pale cream oval belly (matches mural #ede2cf)
+        rgba([250, 240, 218]), // TRIM_HI: sunlit cream belly highlight
+        rgba([86, 204, 100]),  // ACCENT: bright mint-green eye rim (matches mural #4ade80)
+        rgba([136, 234, 146]), // ACCENT_HI: mint rim highlight
+        rgba([254, 252, 248]), // EYE: gleaming white sclera & upper laughing teeth
+        rgba([20, 16, 24]),    // PUPIL: glossy jet-black frog pupils
+        rgba([46, 12, 22]),    // INK: deep maroon laughing mouth cavity (matches mural #290710)
+        rgba([116, 106, 86]),  // STEEL: warm olive-grey highlight on hands & feet (#6b655a)
+        rgba([78, 68, 52]),    // STEEL_LO: dark olive-brown hands & webbed feet (#575248)
+        rgba([246, 236, 206]), // BONE: light warm neutral
+        rgba([92, 246, 148]),  // GLOW: radiant emerald crown centerpiece jewel
+        rgba([238, 108, 134]), // EMBER: bright coral-pink tongue (matches mural #f47292)
+        rgba([255, 208, 48]),  // GOLD: gleaming royal crown gold
+    ])
+}
+
+/// Studio palette for the tall humanoid `KunIdol` (两年半练习生 / 蔡徐坤):
+/// obsidian-black stage sweater (`BODY`), tailored cool light-grey trousers (`TRIM`),
+/// vibrant NBA orange basketball (`ACCENT`), luminous silver-grey middle-parted
+/// curtain hair (`STEEL` / `STEEL_LO`), fair peach idol skin (`BONE`), crisp pure-white
+/// Y-suspenders & sneakers (`EYE`), jet-black hair parting & basketball seams (`PUPIL`).
+pub(super) const fn kun_idol_palette() -> [[u8; 4]; SLOTS] {
+    expand_slots([
+        rgba([34, 36, 46]),    // BODY: sleek obsidian-black stage knit sweater
+        rgba([62, 66, 82]),    // BODY_HI: black knit shoulder highlight
+        rgba([18, 20, 28]),    // BODY_LO: deep black fold shadow
+        rgba([144, 148, 160]), // TRIM: tailored light-grey stage trousers
+        rgba([182, 186, 198]), // TRIM_HI: trouser highlight
+        rgba([246, 132, 34]),  // ACCENT: vibrant orange basketball
+        rgba([255, 180, 82]),  // ACCENT_HI: basketball highlight
+        rgba([254, 252, 248]), // EYE: pure white Y-suspenders, stage sneakers & sclera
+        rgba([18, 16, 26]),    // PUPIL: crisp dark hair parting, eyes, brows & ball seams
+        rgba([38, 28, 36]),    // INK: dark brow/mouth accent & hair crevice
+        rgba([214, 220, 234]), // STEEL: bright silver-grey middle-parted curtain hair
+        rgba([126, 132, 148]), // STEEL_LO: silver-grey hair midtone shadow
+        rgba([254, 222, 196]), // BONE: bright fair warm peach idol skin tone
+        rgba([234, 244, 255]), // GLOW: bright silver hair sheen & chest chain pendant
+        rgba([232, 128, 128]), // EMBER: subtle natural idol lip / warm cheek tint
+        rgba([244, 202, 78]),  // GOLD: brass Y-suspender back clasp & belt buckle
+    ])
+}
+
 /// Self-lit slots keep their colour in the shaded bank so eyes, gems and embers
 /// stay vibrant on the dark half of a model.
 const fn self_lit(slot: usize) -> bool {

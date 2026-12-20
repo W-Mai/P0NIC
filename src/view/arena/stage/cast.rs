@@ -260,9 +260,9 @@ fn draw_batch(actors: &[Actor], cam: Camera, pixels: [u16; 2], tile: &mut SceneC
         {
             continue;
         }
-        // Up to 32 source layers, including variants scaled to 1.875x.
+        // Up to 64 source layers for towering bosses, including variants scaled to 1.875x.
         let Some(mut stack) =
-            ProjectedStack::<64>::new(actor.stack, transform, &projection, Fixed::ONE, |_, _| {
+            ProjectedStack::<128>::new(actor.stack, transform, &projection, Fixed::ONE, |_, _| {
                 Some(Fixed::ZERO)
             })
         else {
@@ -310,7 +310,7 @@ mod tests {
         }
         reset(tile);
         let mut reference =
-            ProjectedStack::<64>::new(actor.stack, t, p, Fixed::ONE, |_, _| Some(Fixed::ZERO))
+            ProjectedStack::<128>::new(actor.stack, t, p, Fixed::ONE, |_, _| Some(Fixed::ZERO))
                 .unwrap();
         reference.prepare_regions(p);
         reference

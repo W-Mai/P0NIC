@@ -8,75 +8,89 @@
 
 use super::palette::{
     ACCENT, BODY, BODY_HI, BODY_LO, EMBER, EYE, GLOW, GOLD, INK, PUPIL, STEEL, STEEL_LO, TRIM,
-    slots,
+    milk_frog_palette, slots,
 };
 use super::sculpt::{
-    CX, CY, Scratch, bands, blank, blob, cone, limb, paint_front, paint_top, put, voxel_model,
+    CX, CY, Scratch, bands, blank, blob, cone, front_of, limb, paint_front, paint_top, put,
+    voxel_model,
 };
 use crate::data::Palette;
 
-/// Milk Frog (奶蛙 / 哈基蛙): smooth chubby pear-shaped golden-yellow body with
-/// ZERO horns and ZERO tail — a wide rounded cream-beige belly tapering smoothly
-/// into a neckless dome head, huge wide-set bulging mint-green-rimmed eyes with
-/// crisp white sclera and glossy pupils, a cheeky open grin with a pink tongue
-/// peeking out, stubby yellow arms resting dark olive-brown hands on its belly,
-/// and flat dark olive-brown webbed frog feet.
+/// Milk Frog (奶蛙 / 奶龙): tall upright chubby pear-shaped butter-yellow body
+/// matching the office wall murals — smooth yellow skin (no stripes, no horns,
+/// no tail), wide pale cream oval belly tapering cleanly into a rounded dome
+/// head, front-facing mint-green-rimmed bulging eyes, cheeky maroon open grin
+/// with white upper teeth and pink tongue, chubby yellow arms with dark olive-
+/// brown hands resting on its belly, and flat dark olive-brown webbed feet.
 const fn milk_frog() -> Scratch {
     let mut g = blank();
-    // Smooth pear/potato silhouette: wide lower belly tapering organically into
-    // a rounded neckless dome head (no horns, no dinosaur tail!).
-    blob(&mut g, [CX, CY + 1, 13], [16, 15, 11], 2, BODY);
-    blob(&mut g, [CX, CY, 24], [13, 12, 10], 2, BODY);
-    blob(&mut g, [CX, CY - 1, 33], [10, 10, 7], 2, BODY);
-    // Soft rounded lower rump (replaces the old erroneous dragon tail).
-    blob(&mut g, [CX, CY + 10, 11], [11, 8, 8], 2, BODY_LO);
-    // Warm top shading bands for smooth 3D pear volume.
-    bands(&mut g, BODY, BODY_HI, BODY_LO, 20, 2);
-    // Short stubby yellow legs ending in flat dark olive-brown webbed frog feet.
-    blob(&mut g, [CX - 7, CY, 4], [5, 5, 4], 2, BODY);
-    blob(&mut g, [CX + 7, CY, 4], [5, 5, 4], 2, BODY);
-    blob(&mut g, [CX - 7, CY - 7, 2], [5, 6, 2], 2, STEEL_LO);
-    blob(&mut g, [CX + 7, CY - 7, 2], [5, 6, 2], 2, STEEL_LO);
-    paint_front(&mut g, 20, 26, 0, 1, 1, INK);
-    paint_front(&mut g, 29, 35, 0, 1, 1, INK);
-    // Large smooth pale cream-beige oval belly (clean — no chest sigil!).
-    paint_front(&mut g, 19, 36, 5, 13, 1, TRIM);
-    paint_front(&mut g, 21, 34, 13, 19, 1, TRIM);
-    paint_front(&mut g, 23, 32, 19, 21, 1, TRIM);
-    // Stubby chubby yellow arms sweeping down to clutch dark olive-brown hands
-    // together on the pale cream belly.
+    // Flat dark olive-brown webbed feet & separated chubby butter-yellow legs (z = 0..7).
+    blob(&mut g, [CX - 7, CY - 5, 2], [6, 8, 2], 2, STEEL_LO);
+    blob(&mut g, [CX + 7, CY - 5, 2], [6, 8, 2], 2, STEEL_LO);
+    limb(&mut g, [CX - 7, CY - 1, 3], [CX - 7, CY, 12], 5, BODY);
+    limb(&mut g, [CX + 7, CY - 1, 3], [CX + 7, CY, 12], 5, BODY);
+    // Tall upright chubby pear silhouette (z = 5..30, ~22w × 20d × 31h — H/W = 1.41!).
+    blob(&mut g, [CX, CY + 1, 22], [20, 18, 14], 2, BODY);
+    blob(&mut g, [CX, CY, 36], [17, 15, 13], 2, BODY);
+    blob(&mut g, [CX, CY - 1, 49], [13, 12, 11], 2, BODY);
+    // Soft rounded pear lower rump behind (no tail, no horizontal bands!).
+    blob(&mut g, [CX, CY + 9, 20], [13, 10, 10], 2, BODY);
+    // Smooth pale cream oval belly curved cleanly across lower front (z = 7..18).
+    paint_front(&mut g, 23, 32, 7, 8, 0, TRIM);
+    paint_front(&mut g, 21, 34, 9, 14, 0, TRIM);
+    paint_front(&mut g, 22, 33, 15, 17, 0, TRIM);
+    paint_front(&mut g, 24, 31, 18, 18, 0, TRIM);
+    // Chubby yellow arms sweeping neatly forward to rest dark olive-brown hands on belly.
     limb(
         &mut g,
-        [CX - 14, CY - 2, 23],
-        [CX - 6, CY - 15, 14],
+        [CX - 17, CY - 1, 36],
+        [CX - 21, CY - 6, 27],
         4,
         BODY,
     );
     limb(
         &mut g,
-        [CX + 14, CY - 2, 23],
-        [CX + 6, CY - 15, 14],
+        [CX - 21, CY - 6, 27],
+        [CX - 9, CY - 17, 23],
         4,
         BODY,
     );
-    blob(&mut g, [CX - 6, CY - 16, 13], [4, 3, 3], 2, STEEL_LO);
-    blob(&mut g, [CX + 6, CY - 16, 13], [4, 3, 3], 2, STEEL_LO);
-    put(&mut g, 24, 11, 13, INK);
-    put(&mut g, 31, 11, 13, INK);
-    // Iconic wide-set bulging round eyes with MINT-GREEN rims, white sclera,
-    // big jet-black pupils, and crisp specular dots!
-    blob(&mut g, [CX - 7, CY - 9, 33], [4, 3, 4], 2, ACCENT);
-    blob(&mut g, [CX + 7, CY - 9, 33], [4, 3, 4], 2, ACCENT);
-    paint_front(&mut g, 20, 23, 16, 18, 2, EYE);
-    paint_front(&mut g, 32, 35, 16, 18, 2, EYE);
-    paint_front(&mut g, 21, 22, 16, 17, 3, PUPIL);
-    paint_front(&mut g, 33, 34, 16, 17, 3, PUPIL);
-    put(&mut g, 20, 17, 18, EYE);
-    put(&mut g, 32, 17, 18, EYE);
-    // Cheeky open frog smile with cute coral-pink tongue sticking out!
-    paint_front(&mut g, 24, 31, 12, 14, 2, INK);
-    paint_front(&mut g, 25, 30, 14, 14, 3, EYE);
-    paint_front(&mut g, 26, 29, 12, 13, 3, EMBER);
+    limb(
+        &mut g,
+        [CX + 17, CY - 1, 36],
+        [CX + 21, CY - 6, 27],
+        4,
+        BODY,
+    );
+    limb(
+        &mut g,
+        [CX + 21, CY - 6, 27],
+        [CX + 9, CY - 17, 23],
+        4,
+        BODY,
+    );
+    blob(&mut g, [CX - 7, CY - 19, 22], [4, 4, 3], 2, STEEL_LO);
+    blob(&mut g, [CX + 7, CY - 19, 22], [4, 4, 3], 2, STEEL_LO);
+    // Cheeky open maroon laughing mouth with crisp white upper teeth & pink tongue (z = 19..22).
+    paint_front(&mut g, 25, 30, 19, 22, 1, INK);
+    paint_front(&mut g, 25, 30, 22, 22, 1, EYE);
+    paint_front(&mut g, 26, 29, 19, 20, 1, EMBER);
+    // Iconic front-facing bulging mint-green-rimmed frog eyes + glossy pupils (z = 23..28).
+    blob(&mut g, [CX - 7, CY - 11, 51], [5, 4, 5], 2, ACCENT);
+    blob(&mut g, [CX + 7, CY - 11, 51], [5, 4, 5], 2, ACCENT);
+    blob(&mut g, [CX - 7, CY - 14, 51], [3, 2, 3], 2, EYE);
+    blob(&mut g, [CX + 7, CY - 14, 51], [3, 2, 3], 2, EYE);
+    blob(&mut g, [CX - 6, CY - 15, 50], [2, 2, 2], 2, PUPIL);
+    blob(&mut g, [CX + 6, CY - 15, 50], [2, 2, 2], 2, PUPIL);
+    // Surface-anchored specular white catchlights (guaranteed never floating in air).
+    let ly = front_of(&g, 24, 26);
+    if ly >= 0 {
+        put(&mut g, 24, ly, 26, EYE);
+    }
+    let ry = front_of(&g, 31, 26);
+    if ry >= 0 {
+        put(&mut g, 31, ry, 26, EYE);
+    }
     g
 }
 
@@ -284,16 +298,7 @@ voxel_model!(
         [240, 130, 130]
     ))
 );
-voxel_model!(
-    MILK_FROG,
-    milk_frog(),
-    256,
-    slots(Palette::new(
-        [246, 206, 56],
-        [238, 220, 186],
-        [108, 198, 102]
-    ))
-);
+voxel_model!(MILK_FROG, milk_frog(), 256, milk_frog_palette());
 voxel_model!(
     CAPYBARA,
     capybara(),

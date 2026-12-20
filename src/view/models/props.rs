@@ -1619,7 +1619,15 @@ mod tests {
                 );
             }
             let [w, d, h] = prop.model.stack.extent();
-            assert!(w <= 64 && d <= 64 && h <= 32, "{kind:?} extent {w}x{d}x{h}");
+            let max_h = match kind {
+                EntryKind::Enemy(id) if id.def().boss => 64,
+                EntryKind::SpecialBoss(_) => 64,
+                _ => 32,
+            };
+            assert!(
+                w <= 64 && d <= 64 && h <= max_h,
+                "{kind:?} extent {w}x{d}x{h} (max_h={max_h})"
+            );
             assert!(h > 0, "{kind:?} has no voxels");
         }
     }

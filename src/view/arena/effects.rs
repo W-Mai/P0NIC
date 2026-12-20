@@ -2521,8 +2521,8 @@ fn boss_arena_airborne_fx(
                     let resonating = laughing
                         || sim.frog_inhale_active()
                         || sim.boss_mechanic_shell_stacks(owner_idx) > 0;
-                    if let Some(bc) =
-                        project(cam, view, [fixed(boss.x), fixed(26.0), fixed(boss.y)])
+                    let boss_mid_y = models::enemy_height(boss) * Fixed::from_ratio(55, 100);
+                    if let Some(bc) = project(cam, view, [fixed(boss.x), boss_mid_y, fixed(boss.y)])
                     {
                         energy_tether(
                             p,
@@ -3605,9 +3605,9 @@ fn boss_arena_airborne_fx(
             );
         }
         // Explosive golden dunk impact starburst right on KunIdol's head as the ball slams in!
+        let kun_head_y = models::enemy_height(kun) * Fixed::from_ratio(86, 100);
         if prog > Fixed::from_ratio(62, 100)
-            && let Some(head) =
-                project(cam, view, [fixed(kun.x), Fixed::from_int(36), fixed(kun.y)])
+            && let Some(head) = project(cam, view, [fixed(kun.x), kun_head_y, fixed(kun.y)])
         {
             let burst_r = Fixed::from_int(14) + prog * Fixed::from_int(26);
             p.soft_ring(
@@ -3870,7 +3870,12 @@ fn boss_arena_airborne_fx(
                 );
             });
             // Unmistakable golden dizzy-star halo orbiting above the staggered Boss's crown!
-            if let Some(crown) = project(cam, view, [fixed(e.x), fixed(46.0), fixed(e.y)]) {
+            let boss_top = models::enemy_height(e);
+            if let Some(crown) = project(
+                cam,
+                view,
+                [fixed(e.x), boss_top + Fixed::from_int(6), fixed(e.y)],
+            ) {
                 let orbit_r = (r * Fixed::from_ratio(62, 100))
                     .clamp(Fixed::from_int(14), Fixed::from_int(32));
                 let orbit_ry = (orbit_r * Fixed::from_ratio(42, 100)).max(Fixed::from_int(6));
@@ -3919,13 +3924,29 @@ fn boss_arena_airborne_fx(
                 }
             }
         } else if third_person
-            && let Some(ant) = project(cam, view, [fixed(e.x), fixed(70.0), fixed(e.y)])
+            && let Some(ant) = project(
+                cam,
+                view,
+                [
+                    fixed(e.x),
+                    models::enemy_height(e) + Fixed::from_int(14),
+                    fixed(e.y),
+                ],
+            )
         {
             // 3D On-Site weakpoint antenna target reticle (3x BSOD stagger buildup!):
             // vertical energy stalk + breathing cyan diamond lock-on + 4 crosshair ticks.
             let pulse =
                 Fixed::sin_deg(Fixed::from_int(((clock_ms / 4) % 360) as i32)) * Fixed::from_int(2);
-            if let Some(crown) = project(cam, view, [fixed(e.x), fixed(46.0), fixed(e.y)]) {
+            if let Some(crown) = project(
+                cam,
+                view,
+                [
+                    fixed(e.x),
+                    (models::enemy_height(e) - Fixed::from_int(2)).max(Fixed::ZERO),
+                    fixed(e.y),
+                ],
+            ) {
                 p.line(
                     crown,
                     ant,
@@ -4165,11 +4186,9 @@ fn paint_frog_inhale_vortex_airborne(
     }
 
     // Pulsing golden cheek-pressure glow right around MilkFrogKing's inflating mouth!
-    if let Some(mouth) = project(
-        cam,
-        view,
-        [fixed(frog.x), Fixed::from_int(24), fixed(frog.y)],
-    ) && on_screen(view, mouth)
+    let mouth_y = models::enemy_height(frog) * Fixed::from_ratio(62, 100);
+    if let Some(mouth) = project(cam, view, [fixed(frog.x), mouth_y, fixed(frog.y)])
+        && on_screen(view, mouth)
     {
         let halo_r = Fixed::from_int(14) + prog * Fixed::from_int(18);
         let a = (95 + (prog * Fixed::from_int(145)).to_int()).clamp(80, 244) as u8;

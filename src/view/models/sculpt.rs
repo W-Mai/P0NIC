@@ -25,15 +25,28 @@ use super::palette::{
 pub(super) const EMPTY: u8 = 0xff;
 /// How far a painted face reaches into the surface behind it.
 const FACE_DEPTH: i32 = 3;
-/// Scratch extent. Trimmed models can never exceed the 64x64x32 stage limit.
+/// Scratch extent. Trimmed regular models stay within 64x64x32.
 pub(super) const W: usize = 56;
 pub(super) const D: usize = 56;
 pub(super) const H: usize = 32;
 pub(super) type Scratch = [[[u8; W]; D]; H];
 
+/// Tall boss scratch height (`60 <= 64`) so bosses sculpt at full towering 3D
+/// stature without horizontal pancake squashing.
+pub(super) const BH: usize = 60;
+pub(super) type BossScratch = [[[u8; W]; D]; BH];
+
 /// Grid centre on the X and Y axes, in half-cells.
 pub(super) const CX: i32 = W as i32;
 pub(super) const CY: i32 = D as i32;
+
+/// Heap-allocated blank tall boss grid (avoids placing 184 KiB on the WASM stack).
+pub(super) fn boss_blank() -> Box<BossScratch> {
+    vec![[[EMPTY; W]; D]; BH]
+        .into_boxed_slice()
+        .try_into()
+        .expect("boss scratch height")
+}
 
 const fn min(a: i32, b: i32) -> i32 {
     if a < b { a } else { b }
@@ -62,8 +75,8 @@ pub(super) const fn blank() -> Scratch {
     [[[EMPTY; W]; D]; H]
 }
 
-const fn inside(x: i32, y: i32, z: i32) -> bool {
-    x >= 0 && y >= 0 && z >= 0 && (x as usize) < W && (y as usize) < D && (z as usize) < H
+const fn inside<const GH: usize>(x: i32, y: i32, z: i32) -> bool {
+    x >= 0 && y >= 0 && z >= 0 && (x as usize) < W && (y as usize) < D && (z as usize) < GH
 }
 
 pub(super) const fn get<const GW: usize, const GD: usize, const GH: usize>(
@@ -80,15 +93,26 @@ pub(super) const fn get<const GW: usize, const GD: usize, const GH: usize>(
 }
 
 /// Writes a cell, replacing whatever was there.
-pub(super) const fn put(g: &mut Scratch, x: i32, y: i32, z: i32, col: u8) {
-    if inside(x, y, z) {
+pub(super) const fn put<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
+    x: i32,
+    y: i32,
+    z: i32,
+    col: u8,
+) {
+    if inside::<GH>(x, y, z) {
         g[z as usize][y as usize][x as usize] = col;
     }
 }
 
 /// Inclusive cell box.
 #[inline(never)]
-pub(super) const fn block(g: &mut Scratch, lo: [i32; 3], hi: [i32; 3], col: u8) {
+pub(super) const fn block<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
+    lo: [i32; 3],
+    hi: [i32; 3],
+    col: u8,
+) {
     let mut z = lo[2];
     while z <= hi[2] {
         let mut y = lo[1];
@@ -106,7 +130,7 @@ pub(super) const fn block(g: &mut Scratch, lo: [i32; 3], hi: [i32; 3], col: u8) 
 
 /// Clears an inclusive cell box.
 #[inline(never)]
-pub(super) const fn carve(g: &mut Scratch, lo: [i32; 3], hi: [i32; 3]) {
+pub(super) const fn carve<const GH: usize>(g: &mut [[[u8; W]; D]; GH], lo: [i32; 3], hi: [i32; 3]) {
     block(g, lo, hi, EMPTY);
 }
 
@@ -132,8 +156,8 @@ const fn fits(dx: i32, rx: i32, dy: i32, ry: i32, dz: i32, rz: i32, power: i32) 
 // range and colour.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(super) const fn blob_z(
-    g: &mut Scratch,
+pub(super) const fn blob_z<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
     c: [i32; 3],
     r: [i32; 3],
     power: i32,
@@ -143,7 +167,7 @@ pub(super) const fn blob_z(
     col: u8,
 ) {
     let mut z = max(z0, 0);
-    while z <= min(z1, H as i32 - 1) {
+    while z <= min(z1, GH as i32 - 1) {
         let dz = 2 * z + 1 - c[2];
         let k = 100 + taper * (c[2] - (2 * z + 1)) / r[2];
         let rx = r[0] * k / 100;
@@ -169,15 +193,21 @@ pub(super) const fn blob_z(
 
 /// Ellipsoid (`power == 2`) or rounded box (`power == 4`).
 #[inline(never)]
-pub(super) const fn blob(g: &mut Scratch, c: [i32; 3], r: [i32; 3], power: i32, col: u8) {
-    blob_z(g, c, r, power, 0, 0, H as i32 - 1, col);
+pub(super) const fn blob<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
+    c: [i32; 3],
+    r: [i32; 3],
+    power: i32,
+    col: u8,
+) {
+    blob_z(g, c, r, power, 0, 0, GH as i32 - 1, col);
 }
 
 /// Vertical elliptical annulus from layer `z0` to `z1`. Radii are `[x, y]`
 /// half-cells; a non-positive inner radius fills the whole ellipse.
 #[inline(never)]
-pub(super) const fn ring(
-    g: &mut Scratch,
+pub(super) const fn ring<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
     c: [i32; 2],
     r_in: [i32; 2],
     r_out: [i32; 2],
@@ -186,7 +216,7 @@ pub(super) const fn ring(
     col: u8,
 ) {
     let mut z = max(z0, 0);
-    while z <= min(z1, H as i32 - 1) {
+    while z <= min(z1, GH as i32 - 1) {
         let mut y = max(cell(c[1] - r_out[1]), 0);
         while y <= min(cell(c[1] + r_out[1]), D as i32 - 1) {
             let dy = 2 * y + 1 - c[1];
@@ -218,8 +248,8 @@ pub(super) const fn ring(
 /// Cylinder along `axis` (0 = x, 1 = y, 2 = z) spanning cells `lo..=hi`.
 /// `c` holds the centre on the two remaining axes in ascending order.
 #[inline(never)]
-pub(super) const fn cyl(
-    g: &mut Scratch,
+pub(super) const fn cyl<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
     axis: usize,
     c: [i32; 2],
     r: i32,
@@ -228,7 +258,7 @@ pub(super) const fn cyl(
     col: u8,
 ) {
     let mut z = 0;
-    while z < H as i32 {
+    while z < GH as i32 {
         let mut y = 0;
         while y < D as i32 {
             let mut x = 0;
@@ -258,8 +288,8 @@ pub(super) const fn cyl(
 
 /// Vertical cone frustum: radii `r0` at layer `z0` growing to `r1` at `z1`.
 #[inline(never)]
-pub(super) const fn cone(
-    g: &mut Scratch,
+pub(super) const fn cone<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
     c: [i32; 2],
     r0: [i32; 2],
     r1: [i32; 2],
@@ -269,7 +299,7 @@ pub(super) const fn cone(
 ) {
     let span = max(z1 - z0, 1);
     let mut z = max(z0, 0);
-    while z <= min(z1, H as i32 - 1) {
+    while z <= min(z1, GH as i32 - 1) {
         let t = z - z0;
         let r = [
             r0[0] + (r1[0] - r0[0]) * t / span,
@@ -284,12 +314,18 @@ pub(super) const fn cone(
 
 /// Capsule from `a` to `b` with radius `r`, all in half-cells.
 #[inline(never)]
-pub(super) const fn limb(g: &mut Scratch, a: [i32; 3], b: [i32; 3], r: i32, col: u8) {
+pub(super) const fn limb<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
+    a: [i32; 3],
+    b: [i32; 3],
+    r: i32,
+    col: u8,
+) {
     let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let den =
         ab[0] as i64 * ab[0] as i64 + ab[1] as i64 * ab[1] as i64 + ab[2] as i64 * ab[2] as i64;
     let mut z = max(cell(min(a[2], b[2]) - r), 0);
-    while z <= min(cell(max(a[2], b[2]) + r), H as i32 - 1) {
+    while z <= min(cell(max(a[2], b[2]) + r), GH as i32 - 1) {
         let mut y = max(cell(min(a[1], b[1]) - r), 0);
         while y <= min(cell(max(a[1], b[1]) + r), D as i32 - 1) {
             let mut x = max(cell(min(a[0], b[0]) - r), 0);
@@ -326,9 +362,16 @@ pub(super) const fn limb(g: &mut Scratch, a: [i32; 3], b: [i32; 3], r: i32, col:
 /// Recolours `from` cells by height: layers at or above `hi` become `to_hi`,
 /// layers at or below `lo` become `to_lo`. Reads as a soft top light.
 #[inline(never)]
-pub(super) const fn bands(g: &mut Scratch, from: u8, to_hi: u8, to_lo: u8, hi: i32, lo: i32) {
+pub(super) const fn bands<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
+    from: u8,
+    to_hi: u8,
+    to_lo: u8,
+    hi: i32,
+    lo: i32,
+) {
     let mut z = 0;
-    while z < H as i32 {
+    while z < GH as i32 {
         let to = if z >= hi {
             to_hi
         } else if z <= lo {
@@ -354,11 +397,11 @@ pub(super) const fn bands(g: &mut Scratch, from: u8, to_hi: u8, to_lo: u8, hi: i
 }
 
 /// Highest occupied layer of an `(x, y)` column, or `-1`.
-pub(super) const fn top_of(g: &Scratch, x: i32, y: i32) -> i32 {
+pub(super) const fn top_of<const GH: usize>(g: &[[[u8; W]; D]; GH], x: i32, y: i32) -> i32 {
     if x < 0 || y < 0 || (x as usize) >= W || (y as usize) >= D {
         return -1;
     }
-    let mut z = H as i32 - 1;
+    let mut z = GH as i32 - 1;
     while z >= 0 {
         if g[z as usize][y as usize][x as usize] != EMPTY {
             return z;
@@ -369,8 +412,8 @@ pub(super) const fn top_of(g: &Scratch, x: i32, y: i32) -> i32 {
 }
 
 /// Frontmost occupied cell of an `(x, z)` column, or `-1`.
-pub(super) const fn front_of(g: &Scratch, x: i32, z: i32) -> i32 {
-    if x < 0 || z < 0 || (x as usize) >= W || (z as usize) >= H {
+pub(super) const fn front_of<const GH: usize>(g: &[[[u8; W]; D]; GH], x: i32, z: i32) -> i32 {
+    if x < 0 || z < 0 || (x as usize) >= W || (z as usize) >= GH {
         return -1;
     }
     let mut y = 0;
@@ -384,8 +427,8 @@ pub(super) const fn front_of(g: &Scratch, x: i32, z: i32) -> i32 {
 }
 
 /// Backmost occupied cell of an `(x, z)` column, or `-1`.
-pub(super) const fn back_of(g: &Scratch, x: i32, z: i32) -> i32 {
-    if x < 0 || z < 0 || (x as usize) >= W || (z as usize) >= H {
+pub(super) const fn back_of<const GH: usize>(g: &[[[u8; W]; D]; GH], x: i32, z: i32) -> i32 {
+    if x < 0 || z < 0 || (x as usize) >= W || (z as usize) >= GH {
         return -1;
     }
     let mut y = D as i32 - 1;
@@ -403,8 +446,8 @@ pub(super) const fn back_of(g: &Scratch, x: i32, z: i32) -> i32 {
 /// receding wall, where one layer's face would otherwise leave a gap of body
 /// colour before the next layer's.
 #[inline(never)]
-pub(super) const fn paint_front(
-    g: &mut Scratch,
+pub(super) const fn paint_front<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
     x0: i32,
     x1: i32,
     z0: i32,
@@ -435,7 +478,14 @@ pub(super) const fn paint_front(
 /// the result to [`paint_at`] so every part of one face shares a plane: a brow
 /// painted on its own plane would sit behind the eye and leave the eye's top
 /// face showing.
-pub(super) const fn face_plane(g: &Scratch, x0: i32, x1: i32, z0: i32, z1: i32, bulge: i32) -> i32 {
+pub(super) const fn face_plane<const GH: usize>(
+    g: &[[[u8; W]; D]; GH],
+    x0: i32,
+    x1: i32,
+    z0: i32,
+    z1: i32,
+    bulge: i32,
+) -> i32 {
     let mut nearest = D as i32;
     let mut z = z0;
     while z <= z1 {
@@ -459,8 +509,8 @@ pub(super) const fn face_plane(g: &Scratch, x0: i32, x1: i32, z0: i32, z1: i32, 
 /// Paints a flat plate at `plane` across the rectangle, filling back into the
 /// wall so a receding surface leaves no gap behind the plate.
 #[inline(never)]
-pub(super) const fn paint_at(
-    g: &mut Scratch,
+pub(super) const fn paint_at<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
     x0: i32,
     x1: i32,
     z0: i32,
@@ -491,8 +541,8 @@ pub(super) const fn paint_at(
 
 /// [`paint_at`] on a plane of its own, for details that do not share a face.
 #[inline(never)]
-pub(super) const fn paint_plate(
-    g: &mut Scratch,
+pub(super) const fn paint_plate<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
     x0: i32,
     x1: i32,
     z0: i32,
@@ -509,7 +559,14 @@ pub(super) const fn paint_plate(
 /// above and outside the pupil is what makes an eye read at gameplay scale.
 /// Returns the shared face plane for [`brow`].
 #[inline(never)]
-pub(super) const fn eyes(g: &mut Scratch, z: i32, dx: i32, w: i32, h: i32, bulge: i32) -> i32 {
+pub(super) const fn eyes<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
+    z: i32,
+    dx: i32,
+    w: i32,
+    h: i32,
+    bulge: i32,
+) -> i32 {
     let mid = W as i32 / 2;
     let plane = face_plane(g, mid - dx - w, mid + dx + w - 1, z, z + h - 1, bulge);
     let pw = if w > 2 { 2 } else { 1 };
@@ -529,7 +586,14 @@ pub(super) const fn eyes(g: &mut Scratch, z: i32, dx: i32, w: i32, h: i32, bulge
 /// top of the eye. `plane` comes from [`eyes`], so the brow covers the eye's
 /// top face instead of sitting behind it.
 #[inline(never)]
-pub(super) const fn brow(g: &mut Scratch, z: i32, dx: i32, w: i32, col: u8, plane: i32) {
+pub(super) const fn brow<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
+    z: i32,
+    dx: i32,
+    w: i32,
+    col: u8,
+    plane: i32,
+) {
     let mid = W as i32 / 2;
     let mut side = -1;
     while side <= 1 {
@@ -544,8 +608,8 @@ pub(super) const fn brow(g: &mut Scratch, z: i32, dx: i32, w: i32, col: u8, plan
 /// Paints the back of every `(x, z)` column in the rectangle: `bulge` cells
 /// behind the surface and `FACE_DEPTH` cells into it.
 #[inline(never)]
-pub(super) const fn paint_back(
-    g: &mut Scratch,
+pub(super) const fn paint_back<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
     x0: i32,
     x1: i32,
     z0: i32,
@@ -574,8 +638,8 @@ pub(super) const fn paint_back(
 /// Paints the topmost `depth + 1` occupied cells of every `(x, y)` column in
 /// the rectangle.
 #[inline(never)]
-pub(super) const fn paint_top(
-    g: &mut Scratch,
+pub(super) const fn paint_top<const GH: usize>(
+    g: &mut [[[u8; W]; D]; GH],
     x0: i32,
     x1: i32,
     y0: i32,
@@ -707,12 +771,49 @@ fn roof_in_place<const GW: usize, const GD: usize, const GH: usize>(g: &mut [[[u
     }
 }
 
-/// Nearest-neighbour resample of the trimmed region `b` into an `OW` x `OD` x
-/// `OH` grid, centred like the source. The bosses are sculpted at the size that
-/// reads well and then widened here: at one world unit per cell the stage's
-/// 32-layer cap forbids a uniform upscale, and a boss has to stay wider than it
-/// is tall to read from the arena's camera.
+/// Heap-allocated nearest-neighbour resample of trimmed region `b` into an
+/// `OW × OD × OH` grid, centred like the source. Allocates directly on the heap
+/// so tall boss grids (`OH` up to `60`) never pressure the WASM call stack.
 #[inline(never)]
+pub(super) fn resample_boxed<
+    const SW: usize,
+    const SD: usize,
+    const SH: usize,
+    const OW: usize,
+    const OD: usize,
+    const OH: usize,
+>(
+    g: &[[[u8; SW]; SD]; SH],
+    b: [i32; 6],
+) -> Box<[[[u8; OW]; OD]; OH]> {
+    let (sw, sd, sh) = (b[3] - b[0] + 1, b[4] - b[1] + 1, b[5] - b[2] + 1);
+    let mut out: Box<[[[u8; OW]; OD]; OH]> = vec![[[EMPTY; OW]; OD]; OH]
+        .into_boxed_slice()
+        .try_into()
+        .expect("resampled grid height");
+    let mut z = 0;
+    while z < OH as i32 {
+        let sz = b[2] + z * sh / OH as i32;
+        let mut y = 0;
+        while y < OD as i32 {
+            let sy = b[1] + y * sd / OD as i32;
+            let mut x = 0;
+            while x < OW as i32 {
+                let sx = b[0] + x * sw / OW as i32;
+                out[z as usize][y as usize][x as usize] = g[sz as usize][sy as usize][sx as usize];
+                x += 1;
+            }
+            y += 1;
+        }
+        z += 1;
+    }
+    out
+}
+
+/// Nearest-neighbour resample of the trimmed region `b` into an `OW` x `OD` x
+/// `OH` grid, centred like the source.
+#[inline(never)]
+#[allow(dead_code)]
 pub(super) const fn resample<
     const SW: usize,
     const SD: usize,
@@ -805,6 +906,8 @@ pub(super) const fn footprint_radius<const GW: usize, const GD: usize, const GH:
     g: &[[[u8; GW]; GD]; GH],
     spacing_q8: i32,
 ) -> Fixed {
+    let cx = GW as i32;
+    let cy = GD as i32;
     let mut best = 0i64;
     let mut z = 0;
     while z < GH as i32 {
@@ -813,8 +916,8 @@ pub(super) const fn footprint_radius<const GW: usize, const GD: usize, const GH:
             let mut x = 0;
             while x < GW as i32 {
                 if g[z as usize][y as usize][x as usize] != EMPTY {
-                    let dx = (2 * x + 1 - CX) as i64;
-                    let dy = (2 * y + 1 - CY) as i64;
+                    let dx = (2 * x + 1 - cx) as i64;
+                    let dy = (2 * y + 1 - cy) as i64;
                     let d2 = dx * dx + dy * dy;
                     if d2 > best {
                         best = d2;
@@ -838,8 +941,27 @@ pub(super) fn bake_runtime<const GW: usize, const GD: usize, const GH: usize>(
     spacing: i32,
     palette: [[u8; 4]; SLOTS],
 ) -> super::VoxelModel {
-    roof_in_place(&mut grid);
-    let b = window(&grid);
+    bake_runtime_ref(&mut grid, spacing, palette)
+}
+
+/// Heap-backed variant of [`bake_runtime`] for tall boss grids.
+#[inline(never)]
+pub(super) fn bake_runtime_boxed<const GW: usize, const GD: usize, const GH: usize>(
+    mut grid: Box<[[[u8; GW]; GD]; GH]>,
+    spacing: i32,
+    palette: [[u8; 4]; SLOTS],
+) -> super::VoxelModel {
+    bake_runtime_ref(&mut grid, spacing, palette)
+}
+
+#[inline(never)]
+fn bake_runtime_ref<const GW: usize, const GD: usize, const GH: usize>(
+    grid: &mut [[[u8; GW]; GD]; GH],
+    spacing: i32,
+    palette: [[u8; 4]; SLOTS],
+) -> super::VoxelModel {
+    roof_in_place(grid);
+    let b = window(grid);
     let mw = (b[3] - b[0] + 1) as usize;
     let md = (b[4] - b[1] + 1) as usize;
     let mh = (b[5] - b[2] + 1) as usize;
@@ -889,7 +1011,7 @@ pub(super) fn bake_runtime<const GW: usize, const GD: usize, const GH: usize>(
         )
         .expect("runtime voxel model"),
     ));
-    let radius = footprint_radius(&grid, spacing);
+    let radius = footprint_radius(grid, spacing);
     super::VoxelModel {
         stack,
         light,
@@ -919,3 +1041,15 @@ macro_rules! voxel_model {
     };
 }
 pub(super) use voxel_model;
+
+/// Declares one lazily baked tall boss model built in a heap-boxed grid.
+macro_rules! voxel_model_boxed {
+    ($name:ident, $grid:expr, $spacing:literal, $palette:expr $(,)?) => {
+        pub(super) static $name: std::sync::LazyLock<super::VoxelModel> =
+            std::sync::LazyLock::new(|| {
+                let grid = $grid;
+                crate::view::models::sculpt::bake_runtime_boxed(grid, $spacing, $palette)
+            });
+    };
+}
+pub(super) use voxel_model_boxed;

@@ -15,8 +15,8 @@ use super::palette::{
     TRIM, TRIM_HI, slots,
 };
 use super::sculpt::{
-    CX, CY, Scratch, blank, blob, block, carve, cone, cyl, limb, paint_front, paint_top, put, ring,
-    voxel_model,
+    CX, CY, Scratch, blank, blob, block, carve, cone, cyl, limb, paint_front, paint_top, put,
+    resample_boxed, ring, voxel_model_boxed, window,
 };
 use crate::data::Palette;
 use crate::sim::BossRole;
@@ -313,27 +313,52 @@ const fn legacy_monolith() -> Scratch {
     g
 }
 
-voxel_model!(
+type DebtCollectorGrid = [[[u8; 46]; 32]; 54];
+type NasdaqBehemothGrid = [[[u8; 52]; 42]; 50];
+type Undefined404Grid = [[[u8; 46]; 46]; 54];
+type LegacyMonolithGrid = [[[u8; 44]; 40]; 58];
+
+fn debt_collector_tall() -> Box<DebtCollectorGrid> {
+    let src = debt_collector();
+    resample_boxed::<56, 56, 32, 46, 32, 54>(&src, window(&src))
+}
+
+fn nasdaq_behemoth_tall() -> Box<NasdaqBehemothGrid> {
+    let src = nasdaq_behemoth();
+    resample_boxed::<56, 56, 32, 52, 42, 50>(&src, window(&src))
+}
+
+fn undefined_404_tall() -> Box<Undefined404Grid> {
+    let src = undefined_404();
+    resample_boxed::<56, 56, 32, 46, 46, 54>(&src, window(&src))
+}
+
+fn legacy_monolith_tall() -> Box<LegacyMonolithGrid> {
+    let src = legacy_monolith();
+    resample_boxed::<56, 56, 32, 44, 40, 58>(&src, window(&src))
+}
+
+voxel_model_boxed!(
     DEBT_COLLECTOR,
-    debt_collector(),
+    debt_collector_tall(),
     256,
     slots(Palette::new([40, 26, 52], [186, 36, 58], [255, 58, 72]))
 );
-voxel_model!(
+voxel_model_boxed!(
     NASDAQ_BEHEMOTH,
-    nasdaq_behemoth(),
+    nasdaq_behemoth_tall(),
     256,
     slots(Palette::new([48, 38, 32], [224, 174, 52], [44, 232, 148]))
 );
-voxel_model!(
+voxel_model_boxed!(
     UNDEFINED_404,
-    undefined_404(),
+    undefined_404_tall(),
     256,
     slots(Palette::new([58, 22, 108], [216, 48, 238], [58, 244, 255]))
 );
-voxel_model!(
+voxel_model_boxed!(
     LEGACY_MONOLITH,
-    legacy_monolith(),
+    legacy_monolith_tall(),
     256,
     slots(Palette::new([22, 34, 30], [188, 128, 56], [48, 244, 152]))
 );
@@ -382,7 +407,7 @@ mod tests {
                 assert!(!std::ptr::eq(*a, *b), "two special bosses share a static");
             }
             let [w, d, h] = a.stack.extent();
-            assert!(w <= 64 && d <= 64 && h <= 32, "extent {w}x{d}x{h}");
+            assert!(w <= 64 && d <= 64 && h <= 64, "extent {w}x{d}x{h}");
             assert_eq!(a.layers, h);
             assert!(a.stack.spacing_q8() > 0);
             let pivot = a.stack.pivot_q8();

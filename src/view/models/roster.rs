@@ -5,17 +5,18 @@
 //! the same game. The briefs live in `crate::data::roster`; the palettes are
 //! spelled out here because a brief names materials, not three colours.
 //!
-//! Bosses are sculpted on the shared scratch grid and resampled wider, the same
-//! way the four arena bosses are: the stage caps a model at 32 layers, and a
-//! boss has to stay wider than it is tall to fill its collision circle.
+//! Bosses are either hand-sculpted directly on a tall `BossScratch` (`56×56×60`)
+//! or resampled to towering upright proportions (`52..56` layers tall) so every
+//! boss stands tall and imposing in both 3D Third-Person and Top-Down views.
 
 use super::palette::{
     ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, EYE, GLOW, GOLD, INK, PUPIL, STEEL,
-    STEEL_LO, TRIM, TRIM_HI, slots,
+    STEEL_LO, TRIM, TRIM_HI, kun_idol_palette, milk_frog_palette, slots,
 };
 use super::sculpt::{
-    CX, CY, Scratch, bands, blank, blob, block, carve, cone, cyl, eyes, limb, paint_front, put,
-    resample, ring, voxel_model, window,
+    BossScratch, CX, CY, Scratch, bands, blank, blob, block, boss_blank, carve, cone, cyl, eyes,
+    face_plane, front_of, limb, paint_at, paint_back, paint_front, paint_top, put, resample_boxed,
+    ring, voxel_model, voxel_model_boxed, window,
 };
 use crate::data::Palette;
 
@@ -932,22 +933,18 @@ const fn legacy() -> Scratch {
 
 // ---------------------------------------------------------------- bosses ---
 
-/// Resampled boss grid: 64x30x30 cells at one world unit per cell.
-type DeadlineBossGrid = [[[u8; 64]; 30]; 30];
-/// Resampled boss grid: 64x32x31 cells at one world unit per cell.
-type ScopeCreepGrid = [[[u8; 64]; 32]; 31];
-/// Resampled boss grid: 64x30x30 cells at one world unit per cell.
-type BurnoutBossGrid = [[[u8; 64]; 30]; 30];
-/// Resampled boss grid: 64x34x30 cells at one world unit per cell.
-type MergeHellGrid = [[[u8; 64]; 34]; 30];
-/// Resampled boss grid: 64x30x31 cells at one world unit per cell.
-type ProdOutageGrid = [[[u8; 64]; 30]; 31];
-/// Resampled boss grid: 56x42x31 cells at one world unit per cell (balanced shoulders + hair).
-type KunIdolGrid = [[[u8; 56]; 42]; 31];
-/// Resampled boss grid: 56x52x31 cells at one world unit per cell (true round chubby pear!).
-type MilkFrogKingGrid = [[[u8; 56]; 52]; 31];
-/// Resampled boss grid: 58x40x31 cells at one world unit per cell (wide Gantt wings + pie core).
-type PieOverlordGrid = [[[u8; 58]; 40]; 31];
+/// Resampled boss grid: 52x32x54 cells at one world unit per cell (towering clock titan).
+type DeadlineBossGrid = [[[u8; 52]; 32]; 54];
+/// Resampled boss grid: 54x34x52 cells at one world unit per cell (tall hydra necks).
+type ScopeCreepGrid = [[[u8; 54]; 34]; 52];
+/// Resampled boss grid: 54x34x54 cells at one world unit per cell (hulking molten giant).
+type BurnoutBossGrid = [[[u8; 54]; 34]; 54];
+/// Resampled boss grid: 54x36x52 cells at one world unit per cell (rearing conflict cobra).
+type MergeHellGrid = [[[u8; 54]; 36]; 52];
+/// Resampled boss grid: 54x34x56 cells at one world unit per cell (towering siren giant).
+type ProdOutageGrid = [[[u8; 54]; 34]; 56];
+/// Resampled boss grid: 54x36x54 cells at one world unit per cell (true circular pie core).
+type PieOverlordGrid = [[[u8; 54]; 36]; 54];
 
 /// The Deadline: a clock-face titan, calendar pages for wings and a scythe for
 /// each hand.
@@ -1011,10 +1008,10 @@ const fn deadline_boss_sculpt() -> Scratch {
     g
 }
 
-/// Resampled to 64x30x30 cells at one world unit per cell.
-const fn deadline_boss() -> DeadlineBossGrid {
+/// Resampled to 52x32x54 cells for tall clock-titan stature.
+fn deadline_boss() -> Box<DeadlineBossGrid> {
     let src = deadline_boss_sculpt();
-    resample::<56, 56, 32, 64, 30, 30>(&src, window(&src))
+    resample_boxed::<56, 56, 32, 52, 32, 54>(&src, window(&src))
 }
 
 /// Scope Creep: a trunk of a body with necks fanning out of it, every one
@@ -1062,10 +1059,10 @@ const fn scope_creep_sculpt() -> Scratch {
     g
 }
 
-/// Resampled to 64x32x31 cells at one world unit per cell.
-const fn scope_creep() -> ScopeCreepGrid {
+/// Resampled to 54x34x52 cells for tall rearing hydra stature.
+fn scope_creep() -> Box<ScopeCreepGrid> {
     let src = scope_creep_sculpt();
-    resample::<56, 56, 32, 64, 32, 31>(&src, window(&src))
+    resample_boxed::<56, 56, 32, 54, 34, 52>(&src, window(&src))
 }
 
 /// The Burnout: a hulking slab of ash with an ember core in its chest, a head
@@ -1099,10 +1096,10 @@ const fn burnout_boss_sculpt() -> Scratch {
     g
 }
 
-/// Resampled to 64x30x30 cells at one world unit per cell.
-const fn burnout_boss() -> BurnoutBossGrid {
+/// Resampled to 54x34x54 cells for towering molten-ash colossus stature.
+fn burnout_boss() -> Box<BurnoutBossGrid> {
     let src = burnout_boss_sculpt();
-    resample::<56, 56, 32, 64, 30, 30>(&src, window(&src))
+    resample_boxed::<56, 56, 32, 54, 34, 54>(&src, window(&src))
 }
 
 /// Merge Hell: a serpent knotted out of its own branches, conflict markers
@@ -1163,10 +1160,10 @@ const fn merge_hell_sculpt() -> Scratch {
     g
 }
 
-/// Resampled to 64x34x30 cells at one world unit per cell.
-const fn merge_hell() -> MergeHellGrid {
+/// Resampled to 54x36x52 cells for tall rearing serpent stature.
+fn merge_hell() -> Box<MergeHellGrid> {
     let src = merge_hell_sculpt();
-    resample::<56, 56, 32, 64, 34, 30>(&src, window(&src))
+    resample_boxed::<56, 56, 32, 54, 36, 52>(&src, window(&src))
 }
 
 /// Prod Outage: a giant with a siren for a head, a board of red status lights
@@ -1210,169 +1207,265 @@ const fn prod_outage_sculpt() -> Scratch {
     g
 }
 
-/// Resampled to 64x30x31 cells at one world unit per cell.
-const fn prod_outage() -> ProdOutageGrid {
+/// Resampled to 54x34x56 cells for towering siren-giant stature.
+fn prod_outage() -> Box<ProdOutageGrid> {
     let src = prod_outage_sculpt();
-    resample::<56, 56, 32, 64, 30, 31>(&src, window(&src))
+    resample_boxed::<56, 56, 32, 54, 34, 56>(&src, window(&src))
 }
 
-/// Trainee 2.5 (两年半练习生): iconic middle-parted silver-grey curtain hair,
-/// rosy-cheeked golden idol head, obsidian black top with crisp white
-/// Y-suspenders, wide-stance grey trousers, and a glowing ribbed orange
-/// basketball tucked boldly at the hip.
-const fn kun_idol_sculpt() -> Scratch {
-    let mut g = blank();
-    // Wide power-stance grey trousers & crisp stage sneakers.
-    limb(&mut g, [CX - 10, CY, 16], [CX - 18, CY - 2, 3], 6, TRIM);
-    limb(&mut g, [CX + 10, CY, 16], [CX + 18, CY - 2, 3], 6, TRIM);
-    blob(&mut g, [CX - 19, CY - 6, 3], [6, 8, 3], 2, EYE);
-    blob(&mut g, [CX + 19, CY - 6, 3], [6, 8, 3], 2, EYE);
-    block(&mut g, [14, 22, 1], [23, 25, 2], INK);
-    block(&mut g, [33, 22, 1], [42, 25, 2], INK);
-    // Pelvis / waistband in grey trousers with dark belt line.
-    blob(&mut g, [CX, CY, 17], [18, 13, 6], 2, TRIM);
-    // Sleek obsidian black stage sweater torso & broad dancer shoulders.
-    blob(&mut g, [CX, CY, 30], [20, 14, 13], 2, BODY);
-    bands(&mut g, BODY, BODY_HI, BODY_LO, 20, 4);
-    // Left arm striking dynamic shoulder-check pose; right arm cradling basketball.
-    limb(&mut g, [CX - 20, CY, 36], [CX - 30, CY - 6, 24], 5, BODY);
-    blob(&mut g, [CX - 31, CY - 8, 22], [5, 5, 4], 2, GOLD);
-    limb(&mut g, [CX + 20, CY, 36], [CX + 26, CY - 8, 26], 5, BODY);
-    // Crisp white Y-suspenders on BOTH front chest straps and iconic back Y-clasp!
-    paint_front(&mut g, 20, 22, 10, 21, 2, EYE);
-    paint_front(&mut g, 33, 35, 10, 21, 2, EYE);
-    paint_front(&mut g, 23, 32, 17, 18, 2, STEEL);
-    paint_front(&mut g, 27, 28, 14, 16, 2, GOLD);
-    // Back Y-suspenders so rotation & rear views show the classic silhouette too.
-    block(&mut g, [22, 33, 15], [24, 36, 21], EYE);
-    block(&mut g, [31, 33, 15], [33, 36, 21], EYE);
-    block(&mut g, [26, 34, 10], [29, 36, 16], EYE);
-    block(&mut g, [26, 35, 15], [29, 36, 16], GOLD);
-    // Cute round sunny-gold chick idol head.
-    blob(&mut g, [CX, CY - 2, 48], [15, 14, 11], 2, GOLD);
-    // Big wide glossy white eyes, pupils, rosy red blushes, and orange beak grin.
-    paint_front(&mut g, 22, 26, 22, 25, 2, EYE);
-    paint_front(&mut g, 29, 33, 22, 25, 2, EYE);
-    paint_front(&mut g, 24, 25, 23, 24, 3, PUPIL);
-    paint_front(&mut g, 30, 31, 23, 24, 3, PUPIL);
-    put(&mut g, 23, 20, 25, EYE);
-    put(&mut g, 30, 20, 25, EYE);
-    paint_front(&mut g, 20, 22, 20, 21, 2, EMBER);
-    paint_front(&mut g, 33, 35, 20, 21, 2, EMBER);
-    paint_front(&mut g, 26, 29, 20, 21, 2, ACCENT);
-    paint_front(&mut g, 27, 28, 19, 19, 2, INK);
-    // Iconic middle-parted silver-grey curtain hair cascading left & right with sharp bangs!
-    blob(&mut g, [CX - 11, CY - 1, 56], [10, 14, 6], 2, STEEL);
-    blob(&mut g, [CX + 11, CY - 1, 56], [10, 14, 6], 2, STEEL);
-    blob(&mut g, [CX, CY + 5, 57], [15, 10, 5], 2, TRIM_HI);
-    // Side curtain hair locks framing the cheeks.
+/// Trainee 2.5 (两年半练习生 / 蔡徐坤): tall, slender stage idol hand-sculpted
+/// directly on a 56×56×60 boss grid — voluminous fluffy silver-grey middle-parted
+/// curtain hair (`中分`) with razor-sharp dark parting & curved side bangs,
+/// fair peach humanoid idol face, sleek obsidian-black stage sweater with crisp
+/// pure-white front & back Y-suspenders, silver V-collar chain, long tailored
+/// light-grey trousers, crisp white sneakers, dynamic `铁山靠` dancer stance,
+/// and a clean spherical orange ribbed basketball tucked at the right hip.
+fn kun_idol() -> Box<BossScratch> {
+    let mut g = boss_blank();
+    // 1. Crisp pure-white stage sneakers with jet-black soles (z = 0..4), wide dancer stance.
+    blob(&mut g, [CX - 16, CY - 5, 4], [8, 12, 4], 4, EYE);
+    blob(&mut g, [CX + 16, CY - 5, 4], [8, 12, 4], 4, EYE);
+    block(&mut g, [16, 19, 0], [23, 30, 0], PUPIL);
+    block(&mut g, [32, 19, 0], [39, 30, 0], PUPIL);
+    // 2. Long, slender tailored light-grey stage trousers (z = 4..23, 19 full layers of legs!).
+    limb(&mut g, [CX - 16, CY - 1, 7], [CX - 9, CY, 42], 6, TRIM);
+    limb(&mut g, [CX + 16, CY - 1, 7], [CX + 9, CY, 42], 6, TRIM);
+    blob(&mut g, [CX, CY, 43], [16, 11, 5], 4, TRIM);
+    // Crisp dark waist belt & brass buckle (z = 23..24).
+    ring(&mut g, [CX, CY], [0, 0], [16, 11], 23, 24, PUPIL);
+    paint_front(&mut g, 26, 29, 23, 24, 1, GOLD);
+    // 3. Sleek obsidian-black stage knit sweater torso (z = 24..39, athletic V-taper).
+    cone(&mut g, [CX, CY], [16, 10], [21, 11], 24, 38, BODY);
+    blob(&mut g, [CX, CY, 74], [22, 11, 5], 2, BODY);
+    // Crisp pure-white front suspender straps (2 cells wide, shoulder to waistband!).
+    paint_front(&mut g, 21, 22, 24, 38, 1, EYE);
+    paint_front(&mut g, 33, 34, 24, 38, 1, EYE);
+    // Brass trouser clips where white suspenders meet the belt.
+    paint_front(&mut g, 21, 22, 24, 25, 1, GOLD);
+    paint_front(&mut g, 33, 34, 24, 25, 1, GOLD);
+    // Silver stage collar V-chain & luminous pendant centered on black knit chest.
+    paint_front(&mut g, 24, 25, 36, 37, 1, STEEL);
+    paint_front(&mut g, 30, 31, 36, 37, 1, STEEL);
+    paint_front(&mut g, 25, 26, 34, 35, 1, STEEL);
+    paint_front(&mut g, 29, 30, 34, 35, 1, STEEL);
+    paint_front(&mut g, 27, 28, 32, 34, 1, GLOW);
+    // Crisp white shoulder-top strap caps so Top-Down view reads the twin white straps too!
+    paint_top(&mut g, 21, 22, 25, 30, 0, EYE);
+    paint_top(&mut g, 33, 34, 25, 30, 0, EYE);
+    // Iconic pure-white BACK Y-suspenders meeting at a golden spine clasp!
+    paint_back(&mut g, 21, 22, 35, 38, 1, EYE);
+    paint_back(&mut g, 33, 34, 35, 38, 1, EYE);
+    paint_back(&mut g, 23, 24, 33, 35, 1, EYE);
+    paint_back(&mut g, 31, 32, 33, 35, 1, EYE);
+    paint_back(&mut g, 25, 26, 31, 33, 1, EYE);
+    paint_back(&mut g, 29, 30, 31, 33, 1, EYE);
+    paint_back(&mut g, 27, 28, 24, 31, 1, EYE);
+    paint_back(&mut g, 26, 29, 30, 31, 1, GOLD);
+    // 4. Dynamic `铁山靠` dancer left arm + right arm cradling the spherical basketball.
+    limb(&mut g, [CX - 21, CY, 72], [CX - 35, CY - 4, 58], 5, BODY);
     limb(
         &mut g,
-        [CX - 16, CY - 6, 54],
-        [CX - 19, CY - 10, 42],
+        [CX - 35, CY - 4, 58],
+        [CX - 29, CY - 14, 50],
+        4,
+        BODY,
+    );
+    blob(&mut g, [CX - 28, CY - 16, 49], [4, 4, 4], 2, BONE);
+    limb(&mut g, [CX + 21, CY, 72], [CX + 33, CY - 4, 62], 5, BODY);
+    limb(
+        &mut g,
+        [CX + 33, CY - 4, 62],
+        [CX + 39, CY - 12, 52],
+        4,
+        BODY,
+    );
+    // Fair peach right hand palming the top of the basketball cleanly.
+    blob(&mut g, [CX + 41, CY - 12, 56], [5, 5, 3], 2, BONE);
+    // Clean, perfectly spherical vibrant orange basketball (14×14×14) with crisp black seams!
+    let (bx, by, bz) = (CX + 41, CY - 12, 43);
+    blob(&mut g, [bx, by, bz], [13, 13, 13], 2, ACCENT);
+    blob(&mut g, [bx - 4, by - 5, bz + 5], [5, 5, 4], 2, ACCENT_HI);
+    // Surface-conforming jet-black equatorial & meridian basketball seam lines.
+    let mut z = 15i32;
+    while z <= 28 {
+        let mut y = 15i32;
+        while y <= 29 {
+            let mut x = 42i32;
+            while x <= 55 {
+                let c = g[z as usize][y as usize][x as usize];
+                if c == ACCENT || c == ACCENT_HI {
+                    let dx = (2 * x + 1 - bx).abs();
+                    let dy = (2 * y + 1 - by).abs();
+                    let dz = (2 * z + 1 - bz).abs();
+                    let r2 = dx * dx + dy * dy + dz * dz;
+                    // Thin 1-cell seams on the outer shell so the orange sphere stays bright!
+                    if r2 >= 10 * 10 && (dz <= 1 || dx <= 1) {
+                        g[z as usize][y as usize][x as usize] = PUPIL;
+                    }
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        z += 1;
+    }
+    // 5. Slender neck & handsome fair-peach humanoid idol head (z = 38..52).
+    //    Set slightly proud in front of the bangs so `under_brim` never shadows the peach face!
+    cyl(&mut g, 2, [CX, CY - 1], 6, 38, 41, BONE);
+    blob(&mut g, [CX, CY - 3, 93], [13, 12, 12], 2, BONE);
+    // Subtle peach ears framing the jawline.
+    blob(&mut g, [CX - 13, CY - 1, 91], [3, 3, 4], 2, BONE);
+    blob(&mut g, [CX + 13, CY - 1, 91], [3, 3, 4], 2, BONE);
+    // Clean, expressive idol facial features on a shared front plane (bright & unobstructed!).
+    let fp = face_plane(&g, 22, 33, 42, 48, 0);
+    // Crisp dark angled idol eyebrows (z = 48).
+    paint_at(&mut g, 22, 25, 48, 48, fp, PUPIL);
+    paint_at(&mut g, 30, 33, 48, 48, fp, PUPIL);
+    // Expressive eyes with crisp white sclera & dark irises (z = 45..46).
+    paint_at(&mut g, 22, 25, 45, 46, fp, EYE);
+    paint_at(&mut g, 30, 33, 45, 46, fp, EYE);
+    paint_at(&mut g, 24, 25, 45, 46, fp, PUPIL);
+    paint_at(&mut g, 30, 31, 45, 46, fp, PUPIL);
+    // Cool confident idol smirk (z = 42).
+    paint_at(&mut g, 26, 29, 42, 42, fp, EMBER);
+    // 6. Signature sleek voluminous silver-grey MIDDLE-PARTED CURTAIN HAIR (`中分`, z = 44..57)!
+    // Back & nape silver-grey volume.
+    blob(&mut g, [CX, CY + 5, 98], [15, 11, 13], 2, STEEL);
+    blob(&mut g, [CX, CY + 9, 89], [13, 7, 7], 2, STEEL_LO);
+    // Twin sleek arched middle-parted crown waves (smooth idol curtain silhouette, never pom-poms!).
+    blob(&mut g, [CX - 8, CY + 1, 106], [11, 13, 8], 2, STEEL);
+    blob(&mut g, [CX + 8, CY + 1, 106], [11, 13, 8], 2, STEEL);
+    // Bright silver sheen highlights sweeping along both hair crests.
+    blob(&mut g, [CX - 8, CY, 111], [6, 8, 2], 2, GLOW);
+    blob(&mut g, [CX + 8, CY, 111], [6, 8, 2], 2, GLOW);
+    // Swooping `八字` curtain bangs curving cleanly along the temples (clear of forehead/eyes!).
+    limb(
+        &mut g,
+        [CX - 12, CY - 7, 104],
+        [CX - 17, CY - 6, 88],
         4,
         STEEL,
     );
     limb(
         &mut g,
-        [CX + 16, CY - 6, 54],
-        [CX + 19, CY - 10, 42],
+        [CX + 12, CY - 7, 104],
+        [CX + 17, CY - 6, 88],
         4,
         STEEL,
     );
-    // Crisp dark center parting cleft right on top & brow.
-    carve(&mut g, [27, 18, 25], [28, 26, 31]);
-    paint_front(&mut g, 26, 26, 26, 28, 1, INK);
-    paint_front(&mut g, 29, 29, 26, 28, 1, INK);
-    // Large vibrant orange ribbed basketball tucked boldly on the right hip!
-    blob(&mut g, [CX + 32, CY - 10, 24], [11, 11, 11], 2, ACCENT);
-    blob(&mut g, [CX + 30, CY - 14, 28], [4, 4, 4], 2, ACCENT_HI);
-    // Crisp black basketball seam lines crossing the ball.
-    block(&mut g, [38, 17, 12], [50, 27, 12], INK);
-    block(&mut g, [44, 17, 7], [44, 27, 17], INK);
+    // Crisp V-shaped center parting (`中分`) exposing the clean bright forehead & top parting crease!
+    carve(&mut g, [27, 15, 49], [28, 21, 55]);
+    carve(&mut g, [27, 16, 56], [28, 23, 59]);
+    // Crisp dark center-parting line along top crown so Top-Down view reads `中分` immediately!
+    paint_top(&mut g, 27, 28, 22, 33, 1, PUPIL);
+    // Keep forehead skin bright & cleanly exposed under the V-parting.
+    block(&mut g, [26, 20, 49], [29, 22, 50], BONE);
     g
 }
 
-/// Resampled to 56x42x31 cells so the parted silver hair, suspenders and basketball keep natural volume.
-const fn kun_idol() -> KunIdolGrid {
-    let src = kun_idol_sculpt();
-    resample::<56, 56, 32, 56, 42, 31>(&src, window(&src))
-}
-
-/// Grand MilkFrog (终极奶蛙王): colossal butter-yellow pear-shaped MilkFrog
-/// clutching its giant cream belly mid-belly-laugh, crowned with a tilted
-/// golden royal crown, bulging mint-green-rimmed eyes, wide grinning mouth
-/// with pink tongue, dark olive-brown hands & webbed Kung-Fu feet, and a
-/// royal red capelet fluttering behind.
-const fn milk_frog_king_sculpt() -> Scratch {
-    let mut g = blank();
-    // Colossal chubby pear silhouette (ZERO horns, ZERO tail!).
-    blob(&mut g, [CX, CY + 1, 16], [22, 19, 13], 2, BODY);
-    blob(&mut g, [CX, CY, 30], [18, 16, 12], 2, BODY);
-    blob(&mut g, [CX, CY - 1, 42], [14, 13, 9], 2, BODY);
-    // Soft rounded lower rump (clean pure pear butt, ZERO cape slab or tail!).
-    blob(&mut g, [CX, CY + 12, 14], [14, 9, 9], 2, BODY_LO);
-    bands(&mut g, BODY, BODY_HI, BODY_LO, 22, 3);
-    // Wide Kung-Fu stance legs & flat dark olive-brown webbed frog feet.
-    blob(&mut g, [CX - 12, CY, 5], [7, 6, 5], 2, BODY);
-    blob(&mut g, [CX + 12, CY, 5], [7, 6, 5], 2, BODY);
-    blob(&mut g, [CX - 14, CY - 8, 2], [7, 8, 2], 2, STEEL_LO);
-    blob(&mut g, [CX + 14, CY - 8, 2], [7, 8, 2], 2, STEEL_LO);
-    paint_front(&mut g, 16, 24, 0, 1, 1, INK);
-    paint_front(&mut g, 31, 39, 0, 1, 1, INK);
-    // Giant smooth pale cream-beige oval belly.
-    paint_front(&mut g, 17, 38, 6, 15, 1, TRIM);
-    paint_front(&mut g, 19, 36, 15, 21, 1, TRIM);
-    paint_front(&mut g, 22, 33, 21, 23, 1, TRIM);
-    // Chubby yellow arms sweeping across to clutch its laughing belly with olive-brown hands!
+/// Grand MilkFrog (终极奶蛙王 / 奶龙王): tall, upright chubby pear-shaped
+/// butter-yellow MilkFrog hand-sculpted directly on a 56×56×60 boss grid to
+/// match the office wall murals — smooth yellow skin (ZERO zebra stripes, ZERO
+/// horns/tail), giant clean pale-cream oval belly, chubby flared arms clutching
+/// its belly with dark olive-brown hands, wide-set stubby yellow legs & flat
+/// olive-brown webbed feet, front-facing bulging mint-green-rimmed frog eyes,
+/// huge dark-maroon laughing mouth with gleaming white upper teeth & coral-pink
+/// tongue, and a neat compact royal golden crown perched on its smooth dome head.
+fn milk_frog_king() -> Box<BossScratch> {
+    let mut g = boss_blank();
+    // 1. Flat dark olive-brown webbed frog feet & separated chubby yellow legs (z = 0..11).
+    blob(&mut g, [CX - 14, CY - 8, 3], [10, 12, 3], 2, STEEL_LO);
+    blob(&mut g, [CX + 14, CY - 8, 3], [10, 12, 3], 2, STEEL_LO);
+    // Subtle toe notches on front edge of webbed feet.
+    carve(&mut g, [19, 17, 0], [19, 18, 1]);
+    carve(&mut g, [36, 17, 0], [36, 18, 1]);
+    limb(&mut g, [CX - 14, CY - 1, 5], [CX - 14, CY + 1, 20], 8, BODY);
+    limb(&mut g, [CX + 14, CY - 1, 5], [CX + 14, CY + 1, 20], 8, BODY);
+    // 2. Smooth tall upright chubby pear silhouette (z = 8..51, ZERO horizontal bands!).
+    //    Widest & roundest at the chubby lower belly, tapering smoothly into a dome head.
+    blob(&mut g, [CX, CY + 1, 28], [32, 28, 17], 2, BODY);
+    blob(&mut g, [CX, CY + 2, 39], [37, 33, 23], 2, BODY);
+    blob(&mut g, [CX, CY + 1, 64], [31, 28, 22], 2, BODY);
+    blob(&mut g, [CX, CY - 1, 86], [24, 22, 18], 2, BODY);
+    // Soft rounded pear lower rump behind (pure smooth pear butt, zero tail!).
+    blob(&mut g, [CX, CY + 15, 32], [25, 16, 16], 2, BODY);
+    // 3. Giant smooth pale-cream oval belly curved seamlessly onto lower front (z = 11..32).
+    paint_front(&mut g, 20, 35, 11, 13, 0, TRIM);
+    paint_front(&mut g, 16, 39, 14, 17, 0, TRIM);
+    paint_front(&mut g, 14, 41, 18, 25, 0, TRIM);
+    paint_front(&mut g, 16, 39, 26, 29, 0, TRIM);
+    paint_front(&mut g, 19, 36, 30, 32, 0, TRIM);
+    // 4. Chubby yellow arms flaring playfully out & sweeping forward to clutch its
+    //    laughing belly with dark olive-brown paws (exact mural pose!).
     limb(
         &mut g,
-        [CX - 20, CY - 2, 28],
-        [CX - 8, CY - 18, 17],
-        5,
+        [CX - 32, CY - 1, 64],
+        [CX - 49, CY - 10, 48],
+        7,
         BODY,
     );
     limb(
         &mut g,
-        [CX + 20, CY - 2, 28],
-        [CX + 8, CY - 18, 17],
-        5,
+        [CX - 49, CY - 10, 48],
+        [CX - 18, CY - 32, 38],
+        7,
         BODY,
     );
-    blob(&mut g, [CX - 7, CY - 20, 16], [5, 4, 4], 2, STEEL_LO);
-    blob(&mut g, [CX + 7, CY - 20, 16], [5, 4, 4], 2, STEEL_LO);
-    put(&mut g, 23, 16, 8, INK);
-    put(&mut g, 32, 16, 8, INK);
-    // Giant wide-set bulging mint-green-rimmed frog eyes + glossy pupils (placed high on
-    // the dome slope so both isometric top-down and 3D views read MilkFrog immediately!).
-    blob(&mut g, [CX - 11, CY - 13, 44], [6, 5, 5], 2, ACCENT);
-    blob(&mut g, [CX + 11, CY - 13, 44], [6, 5, 5], 2, ACCENT);
-    blob(&mut g, [CX - 11, CY - 16, 44], [4, 3, 4], 2, EYE);
-    blob(&mut g, [CX + 11, CY - 16, 44], [4, 3, 4], 2, EYE);
-    blob(&mut g, [CX - 11, CY - 18, 44], [2, 2, 2], 2, PUPIL);
-    blob(&mut g, [CX + 11, CY - 18, 44], [2, 2, 2], 2, PUPIL);
-    put(&mut g, 21, 18, 23, EYE);
-    put(&mut g, 34, 18, 23, EYE);
-    // Huge roaring belly-laugh mouth with gleaming teeth and bright coral-pink tongue!
-    paint_front(&mut g, 22, 33, 15, 19, 2, INK);
-    paint_front(&mut g, 23, 32, 19, 19, 3, EYE);
-    paint_front(&mut g, 25, 30, 15, 17, 3, EMBER);
-    // Bold Royal Golden Crown perched atop the dome head with 5 spires & glowing emerald jewel!
-    ring(&mut g, [CX, CY], [7, 7], [13, 13], 25, 28, GOLD);
-    block(&mut g, [21, 22, 29], [23, 24, 31], GOLD);
-    block(&mut g, [27, 21, 29], [28, 23, 31], GOLD);
-    block(&mut g, [32, 22, 29], [34, 24, 31], GOLD);
-    block(&mut g, [23, 32, 29], [25, 34, 30], GOLD);
-    block(&mut g, [30, 32, 29], [32, 34, 30], GOLD);
-    paint_front(&mut g, 27, 28, 26, 27, 2, GLOW);
-    paint_front(&mut g, 27, 27, 27, 27, 3, EYE);
+    limb(
+        &mut g,
+        [CX + 32, CY - 1, 64],
+        [CX + 49, CY - 10, 48],
+        7,
+        BODY,
+    );
+    limb(
+        &mut g,
+        [CX + 49, CY - 10, 48],
+        [CX + 18, CY - 32, 38],
+        7,
+        BODY,
+    );
+    // Cute rounded dark olive-brown hands resting right on the cream belly.
+    blob(&mut g, [CX - 13, CY - 35, 37], [7, 6, 6], 2, STEEL_LO);
+    blob(&mut g, [CX + 13, CY - 35, 37], [7, 6, 6], 2, STEEL_LO);
+    // 5. Expressive roaring belly-laugh mouth on the upper front pear slope (z = 33..40).
+    paint_front(&mut g, 22, 33, 33, 33, 1, INK);
+    paint_front(&mut g, 20, 35, 34, 39, 1, INK);
+    paint_front(&mut g, 21, 34, 39, 40, 1, EYE);
+    paint_front(&mut g, 24, 31, 34, 36, 1, EMBER);
+    // 6. Big iconic front-facing bulging mint-green-rimmed frog eyes + glossy pupils (z = 41..48).
+    //    Set cleanly forward on the dome slope so BOTH 3D Front and Top-Down read MilkFrog immediately!
+    blob(&mut g, [CX - 13, CY - 20, 89], [8, 6, 7], 2, ACCENT);
+    blob(&mut g, [CX + 13, CY - 20, 89], [8, 6, 7], 2, ACCENT);
+    blob(&mut g, [CX - 13, CY - 24, 89], [5, 3, 5], 2, EYE);
+    blob(&mut g, [CX + 13, CY - 24, 89], [5, 3, 5], 2, EYE);
+    blob(&mut g, [CX - 12, CY - 26, 88], [3, 2, 3], 2, PUPIL);
+    blob(&mut g, [CX + 12, CY - 26, 88], [3, 2, 3], 2, PUPIL);
+    // Surface-anchored specular white glints (never floating in empty space).
+    let ly = front_of(&g, 21, 45);
+    if ly >= 0 {
+        put(&mut g, 21, ly, 45, EYE);
+    }
+    let ry = front_of(&g, 34, 45);
+    if ry >= 0 {
+        put(&mut g, 34, ry, 45, EYE);
+    }
+    // 7. Crisp classic royal golden crown perched neatly on the dome apex (z = 50..57).
+    //    Solid band + clean triangular peaks + glowing emerald centerpiece jewel!
+    ring(&mut g, [CX, CY - 1], [0, 0], [13, 12], 50, 51, BODY_LO);
+    ring(&mut g, [CX, CY - 1], [6, 6], [14, 13], 52, 54, GOLD);
+    // Classic 5-point royal crown crenellations (tapered points, solidly connected!).
+    block(&mut g, [21, 22, 55], [23, 24, 56], GOLD);
+    put(&mut g, 22, 23, 57, GOLD);
+    block(&mut g, [26, 20, 55], [29, 22, 56], GOLD);
+    block(&mut g, [27, 21, 57], [28, 22, 58], GOLD);
+    block(&mut g, [32, 22, 55], [34, 24, 56], GOLD);
+    put(&mut g, 33, 23, 57, GOLD);
+    block(&mut g, [22, 30, 55], [24, 32, 56], GOLD);
+    block(&mut g, [31, 30, 55], [33, 32, 56], GOLD);
+    // Glowing emerald centerpiece jewel set right on the front crown band.
+    paint_front(&mut g, 27, 28, 52, 54, 1, GLOW);
     g
-}
-
-/// Resampled to 56x52x31 cells so the MilkFrog King preserves its round chubby pear silhouette!
-const fn milk_frog_king() -> MilkFrogKingGrid {
-    let src = milk_frog_king_sculpt();
-    resample::<56, 56, 32, 56, 52, 31>(&src, window(&src))
 }
 
 /// PPT Overlord (画饼总监): hovering executive mech built around a colossal
@@ -1441,10 +1534,10 @@ const fn pie_overlord_sculpt() -> Scratch {
     g
 }
 
-/// Resampled to 58x40x31 cells so the Pie-Chart core & Gantt wings keep crisp proportions!
-const fn pie_overlord() -> PieOverlordGrid {
+/// Resampled to 54x36x54 cells so the Pie-Chart core reads as a true circle and towers over the arena!
+fn pie_overlord() -> Box<PieOverlordGrid> {
     let src = pie_overlord_sculpt();
-    resample::<56, 56, 32, 58, 40, 31>(&src, window(&src))
+    resample_boxed::<56, 56, 32, 54, 36, 54>(&src, window(&src))
 }
 
 // ------------------------------------------------------------- the bakes ---
@@ -1687,65 +1780,43 @@ voxel_model!(
     slots(Palette::new([70, 74, 84], [50, 54, 62], [120, 250, 200]))
 );
 
-voxel_model!(
+voxel_model_boxed!(
     DEADLINE_BOSS,
     deadline_boss(),
     256,
     slots(Palette::new([60, 64, 76], [200, 60, 60], [250, 200, 70])),
-    DeadlineBossGrid,
 );
-voxel_model!(
+voxel_model_boxed!(
     SCOPE_CREEP,
     scope_creep(),
     256,
     slots(Palette::new([90, 110, 90], [200, 190, 120], [250, 220, 90])),
-    ScopeCreepGrid,
 );
-voxel_model!(
+voxel_model_boxed!(
     BURNOUT_BOSS,
     burnout_boss(),
     256,
     slots(Palette::new([120, 116, 112], [80, 76, 74], [255, 120, 40])),
-    BurnoutBossGrid,
 );
-voxel_model!(
+voxel_model_boxed!(
     MERGE_HELL,
     merge_hell(),
     256,
     slots(Palette::new([90, 130, 90], [60, 90, 60], [250, 220, 90])),
-    MergeHellGrid,
 );
-voxel_model!(
+voxel_model_boxed!(
     PROD_OUTAGE,
     prod_outage(),
     256,
     slots(Palette::new([80, 84, 96], [50, 54, 64], [250, 60, 50])),
-    ProdOutageGrid,
 );
-voxel_model!(
-    KUN_IDOL,
-    kun_idol(),
-    256,
-    slots(Palette::new([46, 48, 60], [156, 152, 148], [246, 134, 40])),
-    KunIdolGrid,
-);
-voxel_model!(
-    MILK_FROG_KING,
-    milk_frog_king(),
-    256,
-    slots(Palette::new(
-        [246, 206, 56],
-        [238, 220, 186],
-        [108, 198, 102]
-    )),
-    MilkFrogKingGrid,
-);
-voxel_model!(
+voxel_model_boxed!(KUN_IDOL, kun_idol(), 256, kun_idol_palette());
+voxel_model_boxed!(MILK_FROG_KING, milk_frog_king(), 256, milk_frog_palette());
+voxel_model_boxed!(
     PIE_OVERLORD,
     pie_overlord(),
     256,
     slots(Palette::new([52, 60, 92], [236, 78, 134], [52, 222, 232])),
-    PieOverlordGrid,
 );
 
 /// The model for a roster id from `crate::data::roster`, or `None` for an id
@@ -1829,9 +1900,10 @@ mod tests {
         for id in roster_ids() {
             let m = roster_model(id).unwrap();
             let [w, d, h] = m.stack.extent();
+            let max_h = if id >= 300 { 64 } else { 32 };
             assert!(
-                w <= 64 && d <= 64 && h <= 32,
-                "roster {id} extent {w}x{d}x{h}"
+                w <= 64 && d <= 64 && h <= max_h,
+                "roster {id} extent {w}x{d}x{h} (max_h={max_h})"
             );
             assert_eq!(m.layers, h, "roster {id} layer count");
             assert!(m.stack.spacing_q8() > 0, "roster {id} spacing");

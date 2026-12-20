@@ -11,18 +11,19 @@ use super::palette::{
 };
 use super::sculpt::{
     CX, CY, H, Scratch, bands, blank, blob, blob_z, block, brow, carve, cell, cone, cyl, eyes,
-    front_of, limb, paint_front, paint_top, put, resample, ring, voxel_model, window,
+    front_of, limb, paint_front, paint_top, put, resample_boxed, ring, voxel_model,
+    voxel_model_boxed, window,
 };
 use crate::data::{EnemyId, EnemyLook};
 
-/// Resampled boss grid: 64x30x26 cells at one world unit per cell.
-type ButcherGrid = [[[u8; 64]; 30]; 26];
-/// Resampled boss grid: 64x34x22 cells at one world unit per cell.
-type BroodGrid = [[[u8; 64]; 34]; 22];
-/// Resampled boss grid: 64x28x28 cells at one world unit per cell.
-type GolemGrid = [[[u8; 64]; 28]; 28];
-/// Resampled boss grid: 64x30x26 cells at one world unit per cell.
-type TyrantGrid = [[[u8; 64]; 30]; 26];
+/// Resampled boss grid: 52x34x50 cells at one world unit per cell (towering butcher).
+type ButcherGrid = [[[u8; 52]; 34]; 50];
+/// Resampled boss grid: 56x40x38 cells at one world unit per cell (menacing broodmother).
+type BroodGrid = [[[u8; 56]; 40]; 38];
+/// Resampled boss grid: 54x34x54 cells at one world unit per cell (towering stone colossus).
+type GolemGrid = [[[u8; 54]; 34]; 54];
+/// Resampled boss grid: 60x38x56 cells at one world unit per cell (towering crowned tyrant).
+type TyrantGrid = [[[u8; 60]; 38]; 56];
 
 /// Compile-time `EnemyId` to `EnemyLook`. The data table is a `static`, which a
 /// const context cannot read, so the mapping is repeated here and
@@ -757,55 +758,41 @@ voxel_model!(
     256,
     slots(look(EnemyId::HeavyChaser).palette())
 );
-/// Resampled to 64x30x26 cells at one world unit per cell.
-const fn butcher() -> ButcherGrid {
+/// Resampled to 52x34x50 cells for towering butcher stature.
+fn butcher() -> Box<ButcherGrid> {
     let src = butcher_sculpt();
-    resample::<56, 56, 32, 64, 30, 26>(&src, window(&src))
+    resample_boxed::<56, 56, 32, 52, 34, 50>(&src, window(&src))
 }
 
-voxel_model!(
+voxel_model_boxed!(
     BUTCHER,
     butcher(),
     256,
     slots(look(EnemyId::Butcher).palette()),
-    ButcherGrid,
 );
-/// Resampled to 64x34x22 cells at one world unit per cell.
-const fn brood() -> BroodGrid {
+/// Resampled to 56x40x38 cells for imposing spider-broodmother stature.
+fn brood() -> Box<BroodGrid> {
     let src = brood_sculpt();
-    resample::<56, 56, 32, 64, 34, 22>(&src, window(&src))
+    resample_boxed::<56, 56, 32, 56, 40, 38>(&src, window(&src))
 }
 
-voxel_model!(
-    BROOD,
-    brood(),
-    256,
-    slots(look(EnemyId::Brood).palette()),
-    BroodGrid,
-);
-/// Resampled to 64x28x28 cells at one world unit per cell.
-const fn golem() -> GolemGrid {
+voxel_model_boxed!(BROOD, brood(), 256, slots(look(EnemyId::Brood).palette()),);
+/// Resampled to 54x34x54 cells for towering stone colossus stature.
+fn golem() -> Box<GolemGrid> {
     let src = golem_sculpt();
-    resample::<56, 56, 32, 64, 28, 28>(&src, window(&src))
+    resample_boxed::<56, 56, 32, 54, 34, 54>(&src, window(&src))
 }
 
-voxel_model!(
-    GOLEM,
-    golem(),
-    256,
-    slots(look(EnemyId::Golem).palette()),
-    GolemGrid,
-);
-/// Resampled to 64x30x26 cells at one world unit per cell.
-const fn tyrant() -> TyrantGrid {
+voxel_model_boxed!(GOLEM, golem(), 256, slots(look(EnemyId::Golem).palette()),);
+/// Resampled to 60x38x56 cells for towering crowned final-boss stature.
+fn tyrant() -> Box<TyrantGrid> {
     let src = tyrant_sculpt();
-    resample::<56, 56, 32, 64, 30, 26>(&src, window(&src))
+    resample_boxed::<56, 56, 32, 60, 38, 56>(&src, window(&src))
 }
 
-voxel_model!(
+voxel_model_boxed!(
     TYRANT,
     tyrant(),
     256,
     slots(look(EnemyId::Tyrant).palette()),
-    TyrantGrid,
 );
