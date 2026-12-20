@@ -31,6 +31,7 @@ mod mutations;
 mod palette;
 mod player;
 mod props;
+pub mod rigs;
 mod roster;
 mod sculpt;
 mod special_bosses;
@@ -98,6 +99,8 @@ pub use furniture::{
     server_rack_online_model, tower_wall_model,
 };
 pub use mutations::{accessory_model, aura_model, shadow_model, sparkle_model};
+pub use player::hero_stride_model;
+pub use rigs::{RigModelId, rig_model};
 pub use roster::roster_model;
 pub use special_bosses::{special_boss_model, special_boss_slot};
 

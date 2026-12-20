@@ -254,6 +254,41 @@ fn card_name_of(cine: Cine, role: BossRole, lang: Lang) -> &'static str {
     }
 }
 
+/// Estimated glyph advance units (`1` per ASCII char, `2` per CJK/wide char)
+/// used to pick a single-line title token from `theme::TEXT_*` without wrapping
+/// or clipping long boss / transformation names.
+fn display_units(text: &str) -> i32 {
+    text.chars()
+        .map(|c| if c.is_ascii() { 1 } else { 2 })
+        .sum::<i32>()
+}
+
+/// Pick the largest `theme::TEXT_*` scale that keeps `title` on a single crisp
+/// line inside `inner_px` (with graceful wrap fallback because `height` is auto).
+fn cine_title_font_size(viewport_w: Fixed, inner_px: i32, title: &str) -> u16 {
+    let units = display_units(title).max(1);
+    let compact = crate::ui::widgets::is_compact(viewport_w);
+    // Conservative half-em advance (~0.62 * font_size per ASCII unit).
+    let fits = |sz: u16| units * i32::from(sz) * 62 / 100 <= inner_px;
+    if !compact && fits(theme::TEXT_DISPLAY) {
+        theme::TEXT_DISPLAY
+    } else if fits(theme::TEXT_HEADLINE) {
+        theme::TEXT_HEADLINE
+    } else if fits(theme::TEXT_TITLE) {
+        theme::TEXT_TITLE
+    } else {
+        theme::TEXT_BODY
+    }
+}
+
+fn boss_intro_plate_width(viewport_w: Fixed) -> i32 {
+    (viewport_w.to_int() - 24).clamp(240, 660)
+}
+
+fn transform_plate_width(viewport_w: Fixed) -> i32 {
+    (viewport_w.to_int() - 24).clamp(240, 580)
+}
+
 fn clear_reward(reward: Option<AuditReward>) -> String {
     match reward {
         Some(AuditReward::Item(id)) => format!("T4  ·  {}", i18n::phrase(id.def().name).get()),
@@ -433,8 +468,8 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 Column (
-                    max_width: @width { Dimension::px((width.to_int() - 24).clamp(180, 560)) },
-                    padding: @width { Padding::hv_px(pick(width, 12, 20), 10) },
+                    width: @width { Dimension::px(transform_plate_width(width)) },
+                    padding: @width { Padding::hv_px(pick(width, 12, 24), 10) },
                     align: AlignItems::Center,
                     row_gap: 4,
                     column_gap: 4
@@ -452,11 +487,19 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         text: ${ i18n::XFORM_BADGE }
                     )
                     Text (
-                        font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_DISPLAY) },
-                        height: @width {
-                            Dimension::px(
-                                pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY)),
-                            )
+                        width: Dimension::FULL,
+                        paragraph: ParagraphStyle::new().with_align(TextAlign::Center),
+                        font_size: ${
+                            let w = Fixed::from_int(crate::ui::safe_area::current().content_width());
+                            let pad = pick(w, 24, 48);
+                            let inner = (transform_plate_width(w) - pad).max(160);
+                            let title = match game.cine() {
+                                Cine::Transform { tag } => {
+                                    transform_name_desc(tag).0.pick(locale_of(game.lang()))
+                                }
+                                _ => i18n::XFORM_CAT_NAME.pick(locale_of(game.lang())),
+                            };
+                            cine_title_font_size(w, inner, title)
                         },
                         text_color: ColorToken::OnSurface,
                         text: ${
@@ -558,8 +601,8 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 Column (
-                    width: @width { pick(width, Dimension::px(280), Dimension::px(380)) },
-                    padding: (Dimension::px(16), Dimension::px(6)),
+                    max_width: @width { Dimension::px((width.to_int() - 24).clamp(240, 640)) },
+                    padding: @width { Padding::hv_px(pick(width, 14, 22), 6) },
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
@@ -572,14 +615,9 @@ fn cine_labels(game: model!(Game)) -> Entity {
                     Text (
                         style: LABEL,
                         font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                        height: @width {
-                            Dimension::px(
-                                pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE)),
-                            )
-                        },
                         text_color: ColorToken::Error,
                         text: ${ warn_text(game.cine(), role_of(&game), game.lang()) },
-                        capacity: 48
+                        capacity: 64
                     )
                 }
             }
@@ -599,7 +637,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 Column (
-                    max_width: @width { Dimension::px((width.to_int() - 24).clamp(200, 620)) },
+                    width: @width { Dimension::px(boss_intro_plate_width(width)) },
                     padding: @width { Padding::hv_px(pick(width, 16, 28), pick(width, 10, 14)) },
                     align: AlignItems::Center,
                     row_gap: 6,
@@ -627,15 +665,16 @@ fn cine_labels(game: model!(Game)) -> Entity {
                     Text (
                         width: Dimension::FULL,
                         paragraph: ParagraphStyle::new().with_align(TextAlign::Center),
-                        font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_DISPLAY) },
-                        height: @width {
-                            Dimension::px(
-                                pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY)),
-                            )
+                        font_size: ${
+                            let w = Fixed::from_int(crate::ui::safe_area::current().content_width());
+                            let pad = pick(w, 32, 56);
+                            let inner = (boss_intro_plate_width(w) - pad).max(160);
+                            let title = name_of(game.cine(), role_of(&game), game.lang());
+                            cine_title_font_size(w, inner, title)
                         },
                         text_color: theme::COIN,
                         text: ${ name_of(game.cine(), role_of(&game), game.lang()) },
-                        capacity: 48
+                        capacity: 64
                     )
                     View (
                         width: @width { Dimension::px(pick(width, 72, 140)) },
@@ -688,8 +727,8 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 Column (
-                    width: @width { pick(width, Dimension::px(240), Dimension::px(300)) },
-                    padding: (Dimension::px(16), Dimension::px(6)),
+                    max_width: @width { Dimension::px((width.to_int() - 24).clamp(220, 560)) },
+                    padding: @width { Padding::hv_px(pick(width, 14, 22), 6) },
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
@@ -702,14 +741,9 @@ fn cine_labels(game: model!(Game)) -> Entity {
                     Text (
                         style: LABEL,
                         font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                        height: @width {
-                            Dimension::px(
-                                pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE)),
-                            )
-                        },
                         text_color: ColorToken::Primary,
                         text: ${ card_name_of(game.cine(), role_of(&game), game.lang()) },
-                        capacity: 48
+                        capacity: 64
                     )
                 }
             }
@@ -821,5 +855,85 @@ mod tests {
         // 22% of the usable height plus the card's vertical padding.
         let top = 20 + (369 - 20 - 16) * 22 / 100 + 8;
         assert!(banner.y.to_int().abs_diff(top) <= 2, "{banner:?}");
+    }
+
+    #[test]
+    fn boss_intro_name_plate_keeps_full_width_without_wrapping_clip() {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        for (w, h, lang, boss, role, expected) in [
+            (
+                1280u16,
+                720u16,
+                Lang::Zh,
+                EnemyId::KunIdol,
+                BossRole::Standard,
+                "两年半练习生",
+            ),
+            (
+                1280,
+                720,
+                Lang::Zh,
+                EnemyId::TheDeadline,
+                BossRole::Undefined404,
+                "404 未定义行为",
+            ),
+            (
+                1280,
+                720,
+                Lang::En,
+                EnemyId::TheDeadline,
+                BossRole::Undefined404,
+                "404 Undefined Behavior",
+            ),
+            (
+                400,
+                225,
+                Lang::Zh,
+                EnemyId::MilkFrogKing,
+                BossRole::Standard,
+                "终极奶蛙王",
+            ),
+        ] {
+            let mut app = App::headless(w, h);
+            let game = crate::install(&mut app);
+            game.update(|g| {
+                g.set_mode(crate::sim::RunMode::Classic);
+                g.start_run();
+                g.set_lang(lang);
+                g.cine = Cine::BossIntro { boss, major: true };
+                g.cine_role = Some(role);
+                g.cine_ms = 1200;
+                g.cine_len_ms = 2600;
+            });
+            for _ in 0..6 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            let rect = app
+                .world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    let r = app.world.get::<ComputedRect>(e)?.0;
+                    (r.w > Fixed::ZERO && t.resolve(None) == expected).then_some(r)
+                })
+                .unwrap_or_else(|| panic!("missing BossIntro title {expected:?} at {w}x{h}"));
+            let min_w = if w >= 960 { 520 } else { 300 };
+            assert!(
+                rect.w.to_int() >= min_w,
+                "BossIntro title {expected:?} collapsed to {rect:?} (expected width >= {min_w})"
+            );
+            // Single-line full display must stay well within 1 line height (never forced wrap!).
+            assert!(
+                rect.h.to_int() <= 72,
+                "BossIntro title {expected:?} unexpectedly wrapped tall: {rect:?}"
+            );
+            // Must fit cleanly above bottom letterbox bar (90% height).
+            assert!(
+                (rect.y + rect.h).to_int() < i32::from(h) * 90 / 100,
+                "BossIntro title {expected:?} collided with bottom bar: {rect:?}"
+            );
+        }
     }
 }

@@ -24,7 +24,11 @@ use crate::sim::BossRole;
 /// DebtCollector (终极审计官): towering obsidian-armored corporate auditor-reaper
 /// with spiked steel pauldrons, crimson ledger lapels, blazing red visor slit,
 /// golden Audit monolith + crimson-edged scythe, and levitating golden-red halo.
-const fn debt_collector() -> Scratch {
+pub(super) const fn debt_collector() -> Scratch {
+    debt_collector_ex(true)
+}
+
+pub(super) const fn debt_collector_ex(with_parts: bool) -> Scratch {
     let mut g = blank();
     // Flared obsidian trenchcoat skirt & armored boots (z = 0..11)
     cone(&mut g, [CX, CY], [22, 18], [16, 13], 0, 11, BODY_LO);
@@ -57,28 +61,35 @@ const fn debt_collector() -> Scratch {
     block(&mut g, [23, 21, 22], [32, 24, 26], INK);
     block(&mut g, [24, 20, 24], [31, 22, 25], EMBER);
     block(&mut g, [25, 20, 24], [30, 21, 24], GLOW);
-    // Levitating Audit Seal Halo Crown floating cleanly above the hood (z = 29..31)
-    ring(&mut g, [CX, CY], [11, 11], [15, 15], 29, 30, GOLD);
-    ring(&mut g, [CX, CY], [12, 12], [14, 14], 30, 31, EMBER);
-    // Left arm & chunky Golden Debt Ledger Monolith (x = 10..16)
+    // Arms
     limb(&mut g, [CX - 22, CY, 36], [CX - 28, CY - 8, 28], 4, BODY_LO);
-    block(&mut g, [10, 18, 11], [15, 25, 19], GOLD);
-    block(&mut g, [11, 17, 13], [14, 18, 17], EMBER);
-    // Right arm wielding towering Red Audit Scythe/Stamp (x = 40..47)
     limb(&mut g, [CX + 22, CY, 36], [CX + 28, CY - 8, 30], 4, BODY_LO);
-    block(&mut g, [41, 21, 4], [43, 23, 28], STEEL);
-    // Sweeping glowing crimson-gold scythe blade at the top of the shaft
-    block(&mut g, [36, 17, 25], [46, 22, 27], TRIM_HI);
-    block(&mut g, [34, 16, 23], [41, 20, 25], EMBER);
-    block(&mut g, [33, 16, 22], [37, 18, 24], GLOW);
-    block(&mut g, [42, 20, 28], [45, 23, 29], GOLD);
+    if with_parts {
+        // Levitating Audit Seal Halo Crown floating cleanly above the hood (z = 29..31)
+        ring(&mut g, [CX, CY], [11, 11], [15, 15], 29, 30, GOLD);
+        ring(&mut g, [CX, CY], [12, 12], [14, 14], 30, 31, EMBER);
+        // Chunky Golden Debt Ledger Monolith (x = 10..16)
+        block(&mut g, [10, 18, 11], [15, 25, 19], GOLD);
+        block(&mut g, [11, 17, 13], [14, 18, 17], EMBER);
+        // Towering Red Audit Scythe/Stamp (x = 40..47)
+        block(&mut g, [41, 21, 4], [43, 23, 28], STEEL);
+        // Sweeping glowing crimson-gold scythe blade at the top of the shaft
+        block(&mut g, [36, 17, 25], [46, 22, 27], TRIM_HI);
+        block(&mut g, [34, 16, 23], [41, 20, 25], EMBER);
+        block(&mut g, [33, 16, 22], [37, 18, 24], GLOW);
+        block(&mut g, [42, 20, 28], [45, 23, 29], GOLD);
+    }
     g
 }
 
 /// NasdaqBehemoth (纳斯达克巨兽): hulking bronze-and-gold armored cyber-bull
 /// colossus with huge sweeping golden horns, blazing market-ticker chest furnace,
 /// and dual emerald-green & crimson K-line candlestick spires erupting from its back.
-const fn nasdaq_behemoth() -> Scratch {
+pub(super) const fn nasdaq_behemoth() -> Scratch {
+    nasdaq_behemoth_ex(true)
+}
+
+pub(super) const fn nasdaq_behemoth_ex(with_candles: bool) -> Scratch {
     let mut g = blank();
     // Four heavy armored piston hooves planted wide (z = 0..8)
     block(&mut g, [15, 17, 0], [21, 23, 8], STEEL_LO);
@@ -139,13 +150,14 @@ const fn nasdaq_behemoth() -> Scratch {
         3,
         TRIM_HI,
     );
-    // Twin K-Line Candlestick Spires erupting from the upper back (z = 21..31):
-    // Left: tall green Bull-Market Candle; Right: fiery red-orange Bear-Market Candle
-    block(&mut g, [19, 26, 21], [23, 30, 29], ACCENT_HI);
-    block(&mut g, [20, 27, 23], [22, 29, 28], GLOW);
-    block(&mut g, [21, 28, 29], [21, 28, 31], EYE);
-    block(&mut g, [32, 26, 21], [36, 30, 27], EMBER);
-    block(&mut g, [34, 28, 27], [34, 28, 30], GOLD);
+    if with_candles {
+        // Twin K-Line Candlestick Spires erupting from the upper back (z = 21..31):
+        block(&mut g, [19, 26, 21], [23, 30, 29], ACCENT_HI);
+        block(&mut g, [20, 27, 23], [22, 29, 28], GLOW);
+        block(&mut g, [21, 28, 29], [21, 28, 31], EYE);
+        block(&mut g, [32, 26, 21], [36, 30, 27], EMBER);
+        block(&mut g, [34, 28, 27], [34, 28, 30], GOLD);
+    }
     // Middle golden signal spire
     cyl(&mut g, 4, [CX, CY + 8], 5, 21, 25, STEEL);
     block(&mut g, [27, 31, 25], [28, 32, 28], GOLD);
@@ -155,7 +167,11 @@ const fn nasdaq_behemoth() -> Scratch {
 /// Undefined404 (404 未定义行为): levitating geometric glitch-octahedron core
 /// suspended over a broken void-data anchor ring, glowing electric-cyan 404 eye,
 /// neon magenta fracture equator, and four orbiting detached corruption shards.
-const fn undefined_404() -> Scratch {
+pub(super) const fn undefined_404() -> Scratch {
+    undefined_404_ex(true)
+}
+
+pub(super) const fn undefined_404_ex(with_parts: bool) -> Scratch {
     let mut g = blank();
     // Subtle ground-anchor void-data corner ticks at z = 0..1 (preserves floating air gap)
     block(&mut g, [17, 17, 0], [19, 19, 1], ACCENT);
@@ -205,26 +221,24 @@ const fn undefined_404() -> Scratch {
     block(&mut g, [25, 38, 15], [30, 40, 19], ACCENT_HI);
     block(&mut g, [27, 39, 16], [28, 40, 18], GLOW);
 
-    // 4 detached orbiting floating corruption shards around the core
-    // Front-left cyan shard (high)
-    block(&mut g, [11, 12, 18], [14, 15, 24], ACCENT_HI);
-    block(&mut g, [12, 13, 19], [13, 14, 23], GLOW);
-    // Front-right magenta shard (mid-low)
-    block(&mut g, [41, 12, 9], [44, 15, 15], TRIM_HI);
-    block(&mut g, [42, 13, 10], [43, 14, 14], GOLD);
-    // Back-left magenta-gold shard (mid)
-    block(&mut g, [11, 40, 11], [14, 43, 17], TRIM);
-    block(&mut g, [12, 41, 13], [13, 42, 16], EMBER);
-    // Back-right cyan shard (high)
-    block(&mut g, [41, 40, 19], [44, 43, 25], ACCENT);
-    block(&mut g, [42, 41, 20], [43, 42, 24], GLOW);
+    if with_parts {
+        // 4 detached orbiting floating corruption shards around the core
+        block(&mut g, [11, 12, 18], [14, 15, 24], ACCENT_HI);
+        block(&mut g, [12, 13, 19], [13, 14, 23], GLOW);
+        block(&mut g, [41, 12, 9], [44, 15, 15], TRIM_HI);
+        block(&mut g, [42, 13, 10], [43, 14, 14], GOLD);
+        block(&mut g, [11, 40, 11], [14, 43, 17], TRIM);
+        block(&mut g, [12, 41, 13], [13, 42, 16], EMBER);
+        block(&mut g, [41, 40, 19], [44, 43, 25], ACCENT);
+        block(&mut g, [42, 41, 20], [43, 42, 24], GLOW);
 
-    // Fractured levitating glitch crown ring above apex (z = 29..31)
-    ring(&mut g, [CX, CY], [11, 11], [14, 14], 29, 30, ACCENT_HI);
-    carve(&mut g, [25, 18, 29], [30, 23, 30]);
-    carve(&mut g, [25, 32, 29], [30, 37, 30]);
-    put(&mut g, 27, 27, 31, GLOW);
-    put(&mut g, 28, 28, 31, GLOW);
+        // Fractured levitating glitch crown ring above apex (z = 29..31)
+        ring(&mut g, [CX, CY], [11, 11], [14, 14], 29, 30, ACCENT_HI);
+        carve(&mut g, [25, 18, 29], [30, 23, 30]);
+        carve(&mut g, [25, 32, 29], [30, 37, 30]);
+        put(&mut g, 27, 27, 31, GLOW);
+        put(&mut g, 28, 28, 31, GLOW);
+    }
     g
 }
 
@@ -232,7 +246,11 @@ const fn undefined_404() -> Scratch {
 /// spire braced by four heavy steel buttresses, bolted copper power busbars,
 /// glowing matrix-green terminal rune columns, pulsing emerald Core DB Eye,
 /// and twin vintage magnetic tape reels crowning the top rack.
-const fn legacy_monolith() -> Scratch {
+pub(super) const fn legacy_monolith() -> Scratch {
+    legacy_monolith_ex(true)
+}
+
+pub(super) const fn legacy_monolith_ex(with_reels: bool) -> Scratch {
     let mut g = blank();
     // Heavy beveled steel-and-obsidian mainframe plinth base (z = 0..5)
     block(&mut g, [15, 16, 0], [40, 39, 3], STEEL_LO);
@@ -300,13 +318,15 @@ const fn legacy_monolith() -> Scratch {
 
     // Upper tape-drive deck plate (z = 25..26)
     block(&mut g, [17, 19, 25], [38, 36, 26], STEEL);
-    // Twin vintage mainframe magnetic tape reels crowning left & right (z = 26..30)
-    cyl(&mut g, 4, [22 * 2, CY], 9, 26, 29, BODY_HI);
-    cyl(&mut g, 4, [22 * 2, CY], 5, 27, 30, TRIM_HI);
-    cyl(&mut g, 4, [22 * 2, CY], 2, 27, 31, GLOW);
-    cyl(&mut g, 4, [33 * 2, CY], 9, 26, 29, BODY_HI);
-    cyl(&mut g, 4, [33 * 2, CY], 5, 27, 30, TRIM_HI);
-    cyl(&mut g, 4, [33 * 2, CY], 2, 27, 31, GLOW);
+    if with_reels {
+        // Twin vintage mainframe magnetic tape reels crowning left & right (z = 26..30)
+        cyl(&mut g, 4, [22 * 2, CY], 9, 26, 29, BODY_HI);
+        cyl(&mut g, 4, [22 * 2, CY], 5, 27, 30, TRIM_HI);
+        cyl(&mut g, 4, [22 * 2, CY], 2, 27, 31, GLOW);
+        cyl(&mut g, 4, [33 * 2, CY], 9, 26, 29, BODY_HI);
+        cyl(&mut g, 4, [33 * 2, CY], 5, 27, 30, TRIM_HI);
+        cyl(&mut g, 4, [33 * 2, CY], 2, 27, 31, GLOW);
+    }
     // Central emerald SQL antenna spire bridging the twin tape reels (z = 26..31)
     block(&mut g, [27, 26, 26], [28, 29, 30], STEEL);
     block(&mut g, [27, 27, 30], [28, 28, 31], GLOW);

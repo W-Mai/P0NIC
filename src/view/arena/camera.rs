@@ -71,6 +71,24 @@ pub struct Threat {
     pub boss: bool,
 }
 
+/// Live Boss geometry used to couple third-person camera pitch, elevation,
+/// look-ahead, and framing zoom dynamically to the Boss's distance and height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BossFraming3D {
+    /// Horizontal world distance from the player to the Boss.
+    pub dist: Fixed,
+    /// Top of the Boss's rendered silhouette above the floor (world units,
+    /// including jump/leap elevation).
+    pub top_y: Fixed,
+    /// Camera heading in degrees, in (-180, 180], looking from player to Boss.
+    pub heading: Fixed,
+}
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Inputs for top-down adaptive tactical framing ("大框套小框" upgraded).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FramingInput {
@@ -330,6 +348,14 @@ pub struct CameraRig {
     /// Smoothed cinematic zoom multiplier (1 = normal).
     zoom: Fixed,
     zoom_target: Fixed,
+    /// Dynamic third-person pitch offset driven by live Boss distance & height (deg).
+    boss_pitch_delta: f32,
+    /// Dynamic third-person look-up offset driven by live Boss distance & height.
+    boss_look_up_delta: f32,
+    /// Dynamic third-person look-ahead offset driven by live Boss distance.
+    boss_look_ahead_delta: f32,
+    /// Dynamic third-person framing zoom scale for live Boss proportion (1 = neutral).
+    boss_zoom_scale: f32,
 }
 
 impl Default for CameraRig {
@@ -353,6 +379,10 @@ impl CameraRig {
             aim_boss: false,
             zoom: Fixed::ONE,
             zoom_target: Fixed::ONE,
+            boss_pitch_delta: 0.0,
+            boss_look_up_delta: 0.0,
+            boss_look_ahead_delta: 0.0,
+            boss_zoom_scale: 1.0,
         }
     }
 
@@ -488,6 +518,123 @@ impl CameraRig {
         self.zoom
     }
 
+    /// Target `(pitch_delta, look_up_delta, look_ahead_delta, zoom_scale)` for
+    /// dynamic Boss-coupled third-person framing relative to neutral 3D defaults.
+    fn boss_framing_goals(
+        &self,
+        boss: Option<BossFraming3D>,
+        ref_yaw: Fixed64,
+    ) -> (f32, f32, f32, f32) {
+        let Some(bf) = boss else {
+            return (0.0, 0.0, 0.0, 1.0);
+        };
+        let angle_diff = wrap_degrees(Fixed64::from(bf.heading) - ref_yaw)
+            .to_fixed()
+            .to_f32();
+        let cos_a = angle_diff.to_radians().cos();
+        // Full framing across the entire front ±90° hemisphere (no strafe wobble);
+        // eases gracefully toward neutral if the player deliberately turns away.
+        let view_w = smoothstep(-0.75, 0.0, cos_a) * 0.65 + 0.35;
+        let dist = bf.dist.to_f32().max(0.0);
+        let top_y = bf.top_y.to_f32().max(0.0);
+        let close_t = smoothstep(340.0, 80.0, dist);
+        let height_excess = ((top_y - 72.0) / 60.0).clamp(0.0, 1.2);
+        // Lower pitch looks higher up to frame close/tall/leaping Bosses;
+        // higher pitch opens the arena floor when the Boss is far away while
+        // keeping the Boss's crown comfortably clear of the top Boss HP bar.
+        let target_pitch =
+            (25.0 - 7.5 * close_t - 3.5 * (height_excess - 0.35).max(0.0)).clamp(14.5, 27.0);
+        let (neutral_up, neutral_ahead, target_up, target_ahead) = if self.touch {
+            (
+                TOUCH_LOOK_UP as f32,
+                TOUCH_LOOK_AHEAD as f32,
+                (17.0 + 6.0 * close_t + 7.0 * height_excess).clamp(14.0, 32.0),
+                (18.0 - 8.0 * close_t).clamp(8.0, 22.0),
+            )
+        } else {
+            (
+                THIRD_LOOK_UP as f32,
+                THIRD_LOOK_AHEAD as f32,
+                (24.0 + 9.0 * close_t + 10.0 * height_excess).clamp(20.0, 44.0),
+                (32.0 - 16.0 * close_t).clamp(14.0, 34.0),
+            )
+        };
+        let target_zoom = (0.90 - 0.05 * close_t - 0.04 * height_excess).clamp(0.80, 1.00);
+        (
+            (target_pitch - THIRD_PITCH_DEG as f32) * view_w,
+            (target_up - neutral_up) * view_w,
+            (target_ahead - neutral_ahead) * view_w,
+            1.0 + (target_zoom - 1.0) * view_w,
+        )
+    }
+
+    /// Smoothly adapt third-person pitch, look elevation, look-ahead, and zoom
+    /// to keep both the player's dodge floor and the live Boss's full vertical
+    /// silhouette framed in balanced proportion.
+    pub fn update_boss_framing(&mut self, dt_ms: u32, boss: Option<BossFraming3D>) {
+        let active = if self.third_person { boss } else { None };
+        let (gp, gu, ga, gz) = self.boss_framing_goals(active, self.heading);
+        let tau_ms = if active.is_some() {
+            280.0_f32
+        } else {
+            420.0_f32
+        };
+        let alpha = 1.0 - (-(dt_ms.min(1000) as f32) / tau_ms).exp();
+        let step_f = |cur: f32, goal: f32, snap_neutral: f32| {
+            let next = cur + (goal - cur) * alpha;
+            if active.is_none() && (next - snap_neutral).abs() < 0.002 {
+                snap_neutral
+            } else {
+                next
+            }
+        };
+        self.boss_pitch_delta = step_f(self.boss_pitch_delta, gp, 0.0);
+        self.boss_look_up_delta = step_f(self.boss_look_up_delta, gu, 0.0);
+        self.boss_look_ahead_delta = step_f(self.boss_look_ahead_delta, ga, 0.0);
+        self.boss_zoom_scale = step_f(self.boss_zoom_scale, gz, 1.0);
+    }
+
+    /// Snap the dynamic third-person Boss framing immediately (used on view
+    /// toggle so pressing `V` swings straight into the Boss-proportioned pose).
+    pub fn snap_boss_framing(&mut self, boss: Option<BossFraming3D>) {
+        let active = if self.third_person { boss } else { None };
+        let (gp, gu, ga, gz) = self.boss_framing_goals(active, self.heading);
+        self.boss_pitch_delta = gp;
+        self.boss_look_up_delta = gu;
+        self.boss_look_ahead_delta = ga;
+        self.boss_zoom_scale = gz;
+    }
+
+    /// Effective third-person pitch in degrees (lower = more upward tilt).
+    pub fn third_pitch(&self) -> Fixed {
+        Fixed::from_int(THIRD_PITCH_DEG) + Fixed::from_f32(self.boss_pitch_delta)
+    }
+
+    /// Effective third-person look-up height above the floor (world units).
+    pub fn third_look_up(&self) -> Fixed {
+        let base = if self.touch {
+            TOUCH_LOOK_UP
+        } else {
+            THIRD_LOOK_UP
+        };
+        Fixed::from_int(base) + Fixed::from_f32(self.boss_look_up_delta)
+    }
+
+    /// Effective third-person look-ahead along camera yaw (world units).
+    pub fn third_look_ahead(&self) -> Fixed {
+        let base = if self.touch {
+            TOUCH_LOOK_AHEAD
+        } else {
+            THIRD_LOOK_AHEAD
+        };
+        Fixed::from_int(base) + Fixed::from_f32(self.boss_look_ahead_delta)
+    }
+
+    /// Effective third-person Boss framing zoom scale (`1.0` when neutral).
+    pub fn third_boss_zoom(&self) -> Fixed {
+        Fixed::from_f32(self.boss_zoom_scale)
+    }
+
     /// Ease the heading toward a world direction (degrees) during a beat
     /// without resetting manual-turn idle tracking.
     pub fn cine_look(&mut self, deg: Fixed, dt_ms: u32) {
@@ -520,7 +667,9 @@ impl CameraRig {
         dt_ms: u32,
     ) -> [Fixed; 3] {
         let (_, _, _, pixels) = placement(view);
-        let scale = lerp(ZOOM, THIRD_ZOOM, self.blend()) * self.zoom * viewport_fov_scale(view);
+        let scale = lerp(ZOOM, THIRD_ZOOM * self.third_boss_zoom(), self.blend())
+            * self.zoom
+            * viewport_fov_scale(view);
         let span = f32::from(pixels[0].min(pixels[1])) / scale.to_f32().max(0.01);
         // Fractions of the short side, and the time constant in milliseconds.
         let (inner, outer, tau) = if self.touch {
@@ -573,25 +722,17 @@ pub fn rig_camera(center: [Fixed; 3], rig: &CameraRig) -> Camera {
     let perspective = Fixed64::from(blend) / Fixed64::from_int(THIRD_DISTANCE);
     let focal_distance =
         (perspective > Fixed64::ZERO).then(|| (Fixed64::ONE / perspective).to_fixed());
-    let (ahead, up) = if rig.touch {
-        (TOUCH_LOOK_AHEAD, TOUCH_LOOK_UP)
-    } else {
-        (THIRD_LOOK_AHEAD, THIRD_LOOK_UP)
-    };
-    let ahead = Fixed::from_int(ahead) * blend;
+    let ahead = rig.third_look_ahead() * blend;
+    let up = rig.third_look_up() * blend;
     Camera {
         center: [
             center[0] + Fixed::sin_deg(yaw) * ahead,
-            center[1] + Fixed::from_int(up) * blend,
+            center[1] + up,
             center[2] + Fixed::cos_deg(yaw) * ahead,
         ],
         yaw,
-        pitch: lerp(
-            Fixed::from_int(PITCH_DEG),
-            Fixed::from_int(THIRD_PITCH_DEG),
-            blend,
-        ),
-        scale: lerp(ZOOM, THIRD_ZOOM, blend) * rig.zoom(),
+        pitch: lerp(Fixed::from_int(PITCH_DEG), rig.third_pitch(), blend),
+        scale: lerp(ZOOM, THIRD_ZOOM * rig.third_boss_zoom(), blend) * rig.zoom(),
         focal_distance,
         range: Fixed::from_int(460),
     }
@@ -1035,5 +1176,91 @@ mod tests {
             [f(134), f(75)],
         );
         assert_eq!(clamped, [f(734), Fixed::ZERO, f(575)]);
+    }
+
+    #[test]
+    fn boss_3d_framing_tilts_up_when_close_or_leaping_and_opens_floor_when_far() {
+        let f = Fixed::from_int;
+        let view = Rect::new(Fixed::ZERO, Fixed::ZERO, f(1280), f(720));
+        let mut rig = CameraRig::new();
+        rig.restore(true, Fixed::PI / 2); // yaw = 0 (+z)
+
+        let far = BossFraming3D {
+            dist: f(340),
+            top_y: f(90),
+            heading: Fixed::ZERO,
+        };
+        rig.snap_boss_framing(Some(far));
+        let cam_far = rig_camera([Fixed::ZERO; 3], &rig);
+        let far_pitch = cam_far.pitch.to_f32();
+        let far_crown = project(cam_far, view, [Fixed::ZERO, f(90), f(340)]).unwrap();
+        let far_hero = project(cam_far, view, [Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]).unwrap();
+        let far_crown_frac = (far_crown.y / view.h).to_f32();
+        let far_hero_frac = (far_hero.y / view.h).to_f32();
+        assert!(
+            far_pitch > 24.0,
+            "far Boss should steepen pitch: {far_pitch}"
+        );
+        assert!(
+            (0.13..=0.45).contains(&far_crown_frac),
+            "far Boss crown should sit cleanly below the top Boss HP bar: frac={far_crown_frac}"
+        );
+        assert!(
+            (0.55..=0.90).contains(&far_hero_frac),
+            "far hero feet should sit cleanly above bottom HUD: frac={far_hero_frac}"
+        );
+
+        let close = BossFraming3D {
+            dist: f(90),
+            top_y: f(90),
+            heading: Fixed::ZERO,
+        };
+        rig.snap_boss_framing(Some(close));
+        let cam_close = rig_camera([Fixed::ZERO; 3], &rig);
+        let close_pitch = cam_close.pitch.to_f32();
+        let close_crown = project(cam_close, view, [Fixed::ZERO, f(90), f(90)]).unwrap();
+        let close_hero = project(cam_close, view, [Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]).unwrap();
+        let close_crown_frac = (close_crown.y / view.h).to_f32();
+        let close_hero_frac = (close_hero.y / view.h).to_f32();
+        assert!(
+            close_pitch < 19.0 && close_pitch < far_pitch - 6.0,
+            "close Boss should tilt up strongly: close={close_pitch} far={far_pitch}"
+        );
+        assert!(
+            (0.12..=0.50).contains(&close_crown_frac),
+            "close Boss crown should stay well below Boss HP bar: frac={close_crown_frac}"
+        );
+        assert!(
+            (0.55..=0.90).contains(&close_hero_frac),
+            "close hero feet should stay above bottom HUD: frac={close_hero_frac}"
+        );
+
+        let leap = BossFraming3D {
+            dist: f(90),
+            top_y: f(134),
+            heading: Fixed::ZERO,
+        };
+        rig.snap_boss_framing(Some(leap));
+        let cam_leap = rig_camera([Fixed::ZERO; 3], &rig);
+        let leap_pitch = cam_leap.pitch.to_f32();
+        let leap_crown = project(cam_leap, view, [Fixed::ZERO, f(134), f(90)]).unwrap();
+        let leap_crown_frac = (leap_crown.y / view.h).to_f32();
+        assert!(
+            leap_pitch < close_pitch - 1.5,
+            "leaping Boss should tilt further up: leap={leap_pitch} close={close_pitch}"
+        );
+        assert!(
+            leap_crown_frac >= 0.12,
+            "leaping Boss crown must clear top HUD: frac={leap_crown_frac}"
+        );
+
+        // Removing the Boss eases smoothly back to exact neutral 3D defaults.
+        for _ in 0..200 {
+            rig.update_boss_framing(33, None);
+        }
+        assert_eq!(rig.third_pitch(), Fixed::from_int(THIRD_PITCH_DEG));
+        assert_eq!(rig.third_look_up(), Fixed::from_int(THIRD_LOOK_UP));
+        assert_eq!(rig.third_look_ahead(), Fixed::from_int(THIRD_LOOK_AHEAD));
+        assert_eq!(rig.third_boss_zoom(), Fixed::ONE);
     }
 }

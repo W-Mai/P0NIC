@@ -402,6 +402,9 @@ pub struct Fx {
     pub visible: [u32; super::stage::CAP],
     pub visible_count: usize,
     pub(super) actors: Vec<super::stage::Actor>,
+    /// Number of primary actors (`0..primary_actors`) matching `visible[..visible_count]`
+    /// 1:1; articulated rig sub-parts (held weapons, boss limbs/props) live in `primary_actors..`.
+    pub(super) primary_actors: usize,
     pub hurt: Fixed,
     /// Smooth trailing HP fraction (`0..=1`) for the refined overhead hero bar.
     pub hero_hp_trail: Fixed,
@@ -489,7 +492,8 @@ impl Default for Fx {
             ),
             visible: [0u32; super::stage::CAP],
             visible_count: 0,
-            actors: Vec::with_capacity(super::stage::CAP),
+            actors: Vec::with_capacity(super::stage::CAP + 32),
+            primary_actors: 0,
             hurt: Fixed::ZERO,
             hero_hp_trail: Fixed::ONE,
             level: Fixed::ZERO,
@@ -553,8 +557,16 @@ impl Fx {
         Self::default()
     }
 
-    /// The sampled geometry actually submitted to the arena depth pass.
+    /// The primary sampled geometry paired 1:1 with `visible[..visible_count]`.
     pub fn actor_stacks(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &mirui_sprite_stack::PreparedSpriteStack<'static>> {
+        self.actors[..self.primary_actors].iter().map(|a| a.stack)
+    }
+
+    /// Every sampled stack submitted to the arena depth pass, including
+    /// articulated hero weapons and multi-part boss limbs/props.
+    pub fn all_actor_stacks(
         &self,
     ) -> impl ExactSizeIterator<Item = &mirui_sprite_stack::PreparedSpriteStack<'static>> {
         self.actors.iter().map(|a| a.stack)

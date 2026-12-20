@@ -5333,6 +5333,812 @@ fn main() {
                 app.tick();
             }
         }
+        "rig_flagships_3d"
+        | "rig_flagships_td"
+        | "rig_bosses_action_3d"
+        | "rig_endgame_3d"
+        | "rig_more_bosses_3d" => {
+            use p0nic::data::{EnemyId, WeaponId};
+            let is_3d = scene != "rig_flagships_td";
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.set_autoplay(Autoplay::Off);
+            // Point the hero north (-PI/2) BEFORE blending into 3D so the 3D
+            // over-the-shoulder camera faces straight north at the side-by-side lineup!
+            game.update(|g| {
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+            });
+            if is_3d {
+                game.toggle_camera();
+            }
+            for _ in 0..45 {
+                game.update(|g| {
+                    g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                });
+                mock::advance_ms(24);
+                app.tick();
+            }
+            game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
+                g.skip_cine();
+                g.sim.phase = Phase::Arena;
+                g.sim.enemies.clear();
+                g.sim.projectiles.clear();
+                g.sim.hazards.clear();
+                g.sim.world_props.clear();
+                g.sim.boss_arena.clear_arena();
+                let cx = fixed(800.0);
+                let cy = fixed(500.0);
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(140);
+                g.sim.player.vx = Fixed::from_int(80);
+                g.sim.player.vy = Fixed::ZERO;
+                g.sim.player.walk_cycle = Fixed::from_ratio(11, 10);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                g.sim.player.hp = g.sim.player.max_hp;
+                // Equip 4 varied 3D weapons (melee sweep slash, pistol recoil, fireball, thrust spear)!
+                g.sim.weapons.clear();
+                let loadout = [
+                    (
+                        WeaponId::Sweep,
+                        2u8,
+                        Fixed::from_ratio(10, 100),
+                        Fixed::from_ratio(6, 10),
+                        Fixed::from_ratio(6, 10),
+                    ),
+                    (
+                        WeaponId::Missile,
+                        2u8,
+                        Fixed::ZERO,
+                        Fixed::from_ratio(54, 100),
+                        Fixed::from_ratio(6, 10),
+                    ),
+                    (
+                        WeaponId::Fireball,
+                        2u8,
+                        Fixed::ZERO,
+                        Fixed::from_ratio(55, 100),
+                        Fixed::from_ratio(6, 10),
+                    ),
+                    (
+                        WeaponId::Thrust,
+                        2u8,
+                        Fixed::from_ratio(9, 100),
+                        Fixed::from_ratio(6, 10),
+                        Fixed::from_ratio(6, 10),
+                    ),
+                ];
+                for (i, (def, tier, swing, cd, cd_tot)) in loadout.into_iter().enumerate() {
+                    g.sim.weapons.push(sim::WeaponInst {
+                        def,
+                        tier,
+                        ring_slot: i as u8,
+                        cooldown: cd,
+                        cooldown_total: cd_tot,
+                        aim: Fixed::from_ratio(-157, 100),
+                        swing,
+                        swing_dir: Fixed::ONE,
+                        idle_angle: Fixed::ZERO,
+                    });
+                }
+
+                let make = |uid: u32,
+                            kind: EnemyId,
+                            role: sim::BossRole,
+                            x: Fixed,
+                            y: Fixed,
+                            state: sim::AiState,
+                            state_time: Fixed,
+                            anim: Fixed,
+                            phase: u8| {
+                    sim::Enemy {
+                        uid,
+                        kind,
+                        x,
+                        y,
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        hp: Fixed::from_int(5000),
+                        max_hp: Fixed::from_int(5000),
+                        radius: kind.def().radius,
+                        // In 3D over-the-shoulder view looking along -y, bosses
+                        // stand at y = cy - 45 facing +PI/2 (south, straight at camera!).
+                        facing: Fixed::PI * Fixed::HALF,
+                        elite: false,
+                        state,
+                        state_time,
+                        attack_cd: Fixed::from_int(10),
+                        hit_flash: Fixed::ZERO,
+                        burn: Fixed::ZERO,
+                        burn_dps: Fixed::ZERO,
+                        chill: Fixed::ZERO,
+                        anim,
+                        phase,
+                        dash_x: Fixed::ZERO,
+                        dash_y: Fixed::ZERO,
+                        alive: true,
+                        boss_role: role,
+                        posture: Fixed::ZERO,
+                        stagger_timer: Fixed::ZERO,
+                        stagger_count: 0,
+                        dps_window: Fixed::ZERO,
+                        phase_invuln: Fixed::ZERO,
+                        charge_combo: 0,
+                        charge_total: 0,
+                        prop_ambush: false,
+                    }
+                };
+
+                match scene.as_str() {
+                    "rig_flagships_3d" | "rig_flagships_td" => {
+                        let y = cy - Fixed::from_int(45);
+                        g.sim.enemies.push(make(
+                            9801,
+                            EnemyId::KunIdol,
+                            sim::BossRole::Standard,
+                            cx - Fixed::from_int(175),
+                            y,
+                            sim::AiState::Chase,
+                            Fixed::ZERO,
+                            Fixed::from_ratio(8, 10),
+                            0,
+                        ));
+                        g.sim.enemies.push(make(
+                            9802,
+                            EnemyId::KunIdol,
+                            sim::BossRole::Standard,
+                            cx - Fixed::from_int(58),
+                            y,
+                            sim::AiState::Dash,
+                            Fixed::from_ratio(15, 100),
+                            Fixed::from_ratio(15, 10),
+                            1,
+                        ));
+                        g.sim.enemies.push(make(
+                            9803,
+                            EnemyId::MilkFrogKing,
+                            sim::BossRole::Standard,
+                            cx + Fixed::from_int(62),
+                            y,
+                            sim::AiState::Laugh,
+                            Fixed::ZERO,
+                            Fixed::from_ratio(4, 10),
+                            0,
+                        ));
+                        g.sim.enemies.push(make(
+                            9804,
+                            EnemyId::MilkFrogKing,
+                            sim::BossRole::Standard,
+                            cx + Fixed::from_int(178),
+                            y,
+                            sim::AiState::Dash,
+                            Fixed::from_ratio(31, 100),
+                            Fixed::from_ratio(10, 10),
+                            1,
+                        ));
+                        g.sim.boss_uid = Some(9803);
+                    }
+                    "rig_bosses_action_3d" => {
+                        let y = cy - Fixed::from_int(45);
+                        g.sim.boss_arena.pie_angle = Fixed::from_ratio(11, 10);
+                        g.sim.enemies.push(make(
+                            9811,
+                            EnemyId::Butcher,
+                            sim::BossRole::Standard,
+                            cx - Fixed::from_int(180),
+                            y,
+                            sim::AiState::Windup,
+                            Fixed::from_ratio(3, 10),
+                            Fixed::ZERO,
+                            0,
+                        ));
+                        g.sim.enemies.push(make(
+                            9812,
+                            EnemyId::TheDeadline,
+                            sim::BossRole::Standard,
+                            cx - Fixed::from_int(60),
+                            y,
+                            sim::AiState::Chase,
+                            Fixed::ZERO,
+                            Fixed::from_ratio(10, 10),
+                            2,
+                        ));
+                        g.sim.enemies.push(make(
+                            9813,
+                            EnemyId::PieChartOverlord,
+                            sim::BossRole::Standard,
+                            cx + Fixed::from_int(62),
+                            y,
+                            sim::AiState::Windup,
+                            Fixed::from_ratio(3, 10),
+                            Fixed::from_ratio(12, 10),
+                            1,
+                        ));
+                        g.sim.enemies.push(make(
+                            9814,
+                            EnemyId::Tyrant,
+                            sim::BossRole::Standard,
+                            cx + Fixed::from_int(182),
+                            y,
+                            sim::AiState::Windup,
+                            Fixed::from_ratio(3, 10),
+                            Fixed::ZERO,
+                            1,
+                        ));
+                        g.sim.boss_uid = Some(9812);
+                    }
+                    "rig_endgame_3d" => {
+                        let y = cy - Fixed::from_int(45);
+                        g.sim.boss_arena.nasdaq_bull = true;
+                        g.sim.boss_arena.sql_grid.active = true;
+                        g.sim.enemies.push(make(
+                            9821,
+                            EnemyId::Tyrant,
+                            sim::BossRole::DebtCollector,
+                            cx - Fixed::from_int(180),
+                            y,
+                            sim::AiState::Windup,
+                            Fixed::from_ratio(3, 10),
+                            Fixed::ZERO,
+                            0,
+                        ));
+                        g.sim.enemies.push(make(
+                            9822,
+                            EnemyId::Golem,
+                            sim::BossRole::NasdaqBehemoth,
+                            cx - Fixed::from_int(60),
+                            y,
+                            sim::AiState::Dash,
+                            Fixed::from_ratio(2, 10),
+                            Fixed::from_ratio(7, 10),
+                            0,
+                        ));
+                        g.sim.enemies.push(make(
+                            9823,
+                            EnemyId::TheDeadline,
+                            sim::BossRole::Undefined404,
+                            cx + Fixed::from_int(62),
+                            y,
+                            sim::AiState::Chase,
+                            Fixed::ZERO,
+                            Fixed::from_ratio(12, 10),
+                            1,
+                        ));
+                        g.sim.enemies.push(make(
+                            9824,
+                            EnemyId::Golem,
+                            sim::BossRole::LegacyMonolith,
+                            cx + Fixed::from_int(182),
+                            y,
+                            sim::AiState::Chase,
+                            Fixed::ZERO,
+                            Fixed::from_ratio(10, 10),
+                            1,
+                        ));
+                        g.sim.boss_uid = Some(9824);
+                    }
+                    _ => {
+                        let y = cy - Fixed::from_int(45);
+                        g.sim.boss_arena.blackout = false;
+                        g.sim.enemies.push(make(
+                            9831,
+                            EnemyId::Golem,
+                            sim::BossRole::Standard,
+                            cx - Fixed::from_int(180),
+                            y,
+                            sim::AiState::Windup,
+                            Fixed::from_ratio(3, 10),
+                            Fixed::ZERO,
+                            0,
+                        ));
+                        g.sim.enemies.push(make(
+                            9832,
+                            EnemyId::ProdOutage,
+                            sim::BossRole::Standard,
+                            cx - Fixed::from_int(60),
+                            y,
+                            sim::AiState::Chase,
+                            Fixed::ZERO,
+                            Fixed::from_ratio(9, 10),
+                            1,
+                        ));
+                        g.sim.enemies.push(make(
+                            9833,
+                            EnemyId::ScopeCreep,
+                            sim::BossRole::Standard,
+                            cx + Fixed::from_int(62),
+                            y,
+                            sim::AiState::Windup,
+                            Fixed::from_ratio(3, 10),
+                            Fixed::from_ratio(6, 10),
+                            0,
+                        ));
+                        g.sim.enemies.push(make(
+                            9834,
+                            EnemyId::TheBurnout,
+                            sim::BossRole::Standard,
+                            cx + Fixed::from_int(182),
+                            y,
+                            sim::AiState::Chase,
+                            Fixed::ZERO,
+                            Fixed::from_ratio(11, 10),
+                            2,
+                        ));
+                        // Foreground signature animated mobs: MilkFrog (Laugh), Capybara (Tangerine)!
+                        g.sim.enemies.push(make(
+                            9835,
+                            EnemyId::MilkFrog,
+                            sim::BossRole::Standard,
+                            cx - Fixed::from_int(105),
+                            cy + Fixed::from_int(55),
+                            sim::AiState::Laugh,
+                            Fixed::ZERO,
+                            Fixed::from_ratio(4, 10),
+                            0,
+                        ));
+                        g.sim.enemies.push(make(
+                            9836,
+                            EnemyId::Capybara,
+                            sim::BossRole::Standard,
+                            cx + Fixed::from_int(105),
+                            cy + Fixed::from_int(55),
+                            sim::AiState::Chase,
+                            Fixed::ZERO,
+                            Fixed::from_ratio(8, 10),
+                            0,
+                        ));
+                        g.sim.boss_uid = Some(9831);
+                    }
+                }
+                let (bw, bh) = g.sim.world_bounds();
+                g.fx.follow(
+                    [cx, Fixed::ZERO, cy + Fixed::from_int(35)],
+                    [fixed(260.0), fixed(260.0)],
+                    [bw, bh],
+                    1000,
+                );
+            });
+            mock::advance_ms(32);
+            app.tick();
+        }
+        "qa_boss_intro" => {
+            use p0nic::data::EnemyId;
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.set_autoplay(Autoplay::Off);
+            game.update(|g| {
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.projectiles.clear();
+                let cx = fixed(800.0);
+                let cy = fixed(500.0);
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(110);
+                g.sim.player.facing = Fixed::PI * Fixed::HALF;
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                let boss = sim::Enemy {
+                    uid: 9950,
+                    kind: EnemyId::Tyrant,
+                    radius: EnemyId::Tyrant.def().radius,
+                    x: cx,
+                    y: cy - Fixed::from_int(20),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(99_999),
+                    max_hp: Fixed::from_int(99_999),
+                    facing: -Fixed::PI * Fixed::HALF,
+                    elite: false,
+                    state: sim::AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(10),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::from_ratio(8, 10),
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: sim::BossRole::Undefined404,
+                    posture: Fixed::ZERO,
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
+                    prop_ambush: false,
+                };
+                g.sim.boss_uid = Some(boss.uid);
+                g.sim.enemies.push(boss);
+                g.cine = p0nic::model::Cine::BossIntro {
+                    boss: EnemyId::Tyrant,
+                    major: true,
+                };
+                g.cine_role = Some(sim::BossRole::Undefined404);
+                g.cine_ms = 650;
+                g.cine_len_ms = 1_800;
+            });
+            mock::advance_ms(16);
+            app.tick();
+        }
+        "qa_3d_occlusion" => {
+            use p0nic::data::EnemyId;
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.set_autoplay(Autoplay::Off);
+            let px = fixed(800.0);
+            let py = fixed(380.0);
+            let bx = fixed(800.0);
+            let by = fixed(525.0);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.projectiles.clear();
+                g.sim.player.x = px;
+                g.sim.player.y = py;
+                g.sim.player.facing = Fixed::PI * Fixed::HALF;
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                let boss = sim::Enemy {
+                    uid: 9960,
+                    kind: EnemyId::TheDeadline,
+                    radius: EnemyId::TheDeadline.def().radius,
+                    x: bx,
+                    y: by,
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(99_999),
+                    max_hp: Fixed::from_int(99_999),
+                    facing: -Fixed::PI * Fixed::HALF,
+                    elite: false,
+                    state: sim::AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(10),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::from_ratio(6, 10),
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: sim::BossRole::Standard,
+                    posture: Fixed::ZERO,
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
+                    prop_ambush: false,
+                };
+                g.sim.boss_uid = Some(boss.uid);
+                g.sim.enemies.push(boss);
+                // 3 AlarmNodes activate the 3D orbiting mechanic-shell halo around TheDeadline.
+                for (i, (dx, dy)) in [(-140, 40), (140, 40), (0, 145)].into_iter().enumerate() {
+                    g.sim.boss_arena.nodes[i] = sim::BossNode {
+                        active: true,
+                        kind: sim::BossNodeKind::AlarmNode,
+                        x: bx + Fixed::from_int(dx),
+                        y: by + Fixed::from_int(dy),
+                        radius: Fixed::from_int(18),
+                        hp: Fixed::from_int(120),
+                        max_hp: Fixed::from_int(120),
+                        timer: Fixed::ZERO,
+                        aux: Fixed::ZERO,
+                    };
+                }
+            });
+            game.toggle_camera();
+            for _ in 0..85 {
+                game.update(|g| {
+                    g.sim.player.x = px;
+                    g.sim.player.y = py;
+                    g.sim.player.hp = g.sim.player.max_hp;
+                    if let Some(b) = g.sim.enemies.first_mut() {
+                        b.x = bx;
+                        b.y = by;
+                        b.vx = Fixed::ZERO;
+                        b.vy = Fixed::ZERO;
+                    }
+                    g.sim.projectiles.clear();
+                    g.sim.hazards.clear();
+                });
+                mock::advance_ms(16);
+                app.tick();
+            }
+            // Inject explicit depth-test fixtures right before render:
+            // - Cyan laser beam + bright fireballs STRICTLY BEHIND the Boss (y = by + 48) -> MUST be occluded behind Boss!
+            // - Warm gold laser beam + plasma orbs STRICTLY IN FRONT of the Boss (y = by - 44) -> MUST paint over Boss!
+            game.update(|g| {
+                let make_proj =
+                    |x: Fixed, y: Fixed, vx: Fixed, style: sim::ProjStyle, len: Fixed| {
+                        sim::Projectile {
+                            x,
+                            y,
+                            vx,
+                            vy: Fixed::ZERO,
+                            radius: Fixed::from_int(10),
+                            damage: Fixed::ZERO,
+                            crit: false,
+                            pierce_left: 0,
+                            life: Fixed::from_int(5),
+                            from_player: true,
+                            weapon: None,
+                            style,
+                            explosion: Fixed::ZERO,
+                            burn: Fixed::ZERO,
+                            chill: Fixed::ZERO,
+                            chain: 0,
+                            last_hit: 0,
+                            hit_count: 0,
+                            len,
+                            path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                            path_n: 0,
+                            accel: Fixed::ZERO,
+                            sway: Fixed::ZERO,
+                            delay: Fixed::ZERO,
+                            ast: sim::AstFlags::default(),
+                            slot: 0,
+                            recurse_depth: 0,
+                            bounce_left: 0,
+                            orbit_timer: Fixed::ZERO,
+                            orbit_angle: Fixed::ZERO,
+                        }
+                    };
+                // BEHIND Boss (y = by + 48): bright horizontal cyan laser & fireballs passing behind torso!
+                g.sim.projectiles.push(make_proj(
+                    bx,
+                    by + Fixed::from_int(48),
+                    Fixed::from_int(850),
+                    sim::ProjStyle::Laser,
+                    Fixed::from_int(240),
+                ));
+                for dx in [-85, -45, -10, 25, 65] {
+                    g.sim.projectiles.push(make_proj(
+                        bx + Fixed::from_int(dx),
+                        by + Fixed::from_int(42),
+                        Fixed::from_int(10),
+                        sim::ProjStyle::Fireball,
+                        Fixed::ZERO,
+                    ));
+                }
+                // IN FRONT of Boss (y = by - 44): crimson laser & glowing orbs crossing cleanly over Boss!
+                let mut front_laser = make_proj(
+                    bx,
+                    by - Fixed::from_int(44),
+                    Fixed::from_int(800),
+                    sim::ProjStyle::Laser,
+                    Fixed::from_int(220),
+                );
+                front_laser.from_player = false;
+                g.sim.projectiles.push(front_laser);
+                for dx in [-60, -15, 30] {
+                    let mut orb = make_proj(
+                        bx + Fixed::from_int(dx),
+                        by - Fixed::from_int(38),
+                        Fixed::from_int(10),
+                        sim::ProjStyle::BigOrb,
+                        Fixed::ZERO,
+                    );
+                    orb.from_player = false;
+                    g.sim.projectiles.push(orb);
+                }
+                // Active Boss rotating laser pointing diagonally BEHIND-RIGHT (+60 deg from +x = away from camera!)
+                g.sim.boss_arena.laser = sim::BossLaser {
+                    active: true,
+                    origin_x: bx,
+                    origin_y: by,
+                    angle: Fixed::from_ratio(105, 100), // ~60° into +x/+y (receding behind Boss!)
+                    angular_vel: Fixed::ZERO,
+                    charge_timer: Fixed::ZERO,
+                    active_timer: Fixed::from_int(3),
+                    length: Fixed::from_int(340),
+                    width: Fixed::from_int(18),
+                    tick_cd: Fixed::ZERO,
+                    oscillate: false,
+                    half_time: Fixed::ZERO,
+                };
+                g.sim.boss_arena.laser_uid = Some(9960);
+            });
+            mock::advance_ms(16);
+            app.tick();
+        }
+        "qa_3d_pitch_far" | "qa_3d_pitch_close" | "qa_3d_pitch_leap" => {
+            use p0nic::data::EnemyId;
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.set_autoplay(Autoplay::Off);
+            let dist = if scene == "qa_3d_pitch_far" { 340 } else { 90 };
+            let leap = scene == "qa_3d_pitch_leap";
+            let px = fixed(800.0);
+            let py = fixed(340.0);
+            let bx = fixed(800.0);
+            let by = py + Fixed::from_int(dist);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.projectiles.clear();
+                g.sim.player.x = px;
+                g.sim.player.y = py;
+                g.sim.player.facing = Fixed::PI * Fixed::HALF;
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                let boss = sim::Enemy {
+                    uid: 9970,
+                    kind: EnemyId::MilkFrogKing,
+                    radius: EnemyId::MilkFrogKing.def().radius,
+                    x: bx,
+                    y: by,
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(99_999),
+                    max_hp: Fixed::from_int(99_999),
+                    facing: -Fixed::PI * Fixed::HALF,
+                    elite: false,
+                    state: if leap {
+                        sim::AiState::Dash
+                    } else {
+                        sim::AiState::Chase
+                    },
+                    state_time: if leap {
+                        Fixed::from_ratio(31, 100)
+                    } else {
+                        Fixed::ZERO
+                    },
+                    attack_cd: Fixed::from_int(10),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::from_ratio(7, 10),
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: sim::BossRole::Standard,
+                    posture: Fixed::ZERO,
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
+                    prop_ambush: false,
+                };
+                g.sim.boss_uid = Some(boss.uid);
+                g.sim.enemies.push(boss);
+            });
+            game.toggle_camera();
+            for _ in 0..100 {
+                game.update(|g| {
+                    g.sim.player.x = px;
+                    g.sim.player.y = py;
+                    g.sim.player.hp = g.sim.player.max_hp;
+                    g.sim.projectiles.clear();
+                    g.sim.hazards.clear();
+                    if let Some(b) = g.sim.enemies.first_mut() {
+                        b.x = bx;
+                        b.y = by;
+                        b.vx = Fixed::ZERO;
+                        b.vy = Fixed::ZERO;
+                        b.state = if leap {
+                            sim::AiState::Dash
+                        } else {
+                            sim::AiState::Chase
+                        };
+                        b.state_time = if leap {
+                            Fixed::from_ratio(31, 100)
+                        } else {
+                            Fixed::ZERO
+                        };
+                    }
+                });
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "qa_3d_toasts" => {
+            use p0nic::data::EnemyId;
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.set_autoplay(Autoplay::Off);
+            let px = fixed(800.0);
+            let py = fixed(380.0);
+            let bx = fixed(800.0);
+            let by = fixed(565.0);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.projectiles.clear();
+                g.sim.player.x = px;
+                g.sim.player.y = py;
+                g.sim.player.facing = Fixed::PI * Fixed::HALF;
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.fx.combo_count = 82;
+                g.fx.combo_ms = 4_000;
+                let boss = sim::Enemy {
+                    uid: 9980,
+                    kind: EnemyId::Brood,
+                    radius: EnemyId::Brood.def().radius,
+                    x: bx,
+                    y: by,
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(1200),
+                    max_hp: Fixed::from_int(6000),
+                    facing: -Fixed::PI * Fixed::HALF,
+                    elite: false,
+                    state: sim::AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(10),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::from_ratio(5, 10),
+                    phase: 2,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: sim::BossRole::Standard,
+                    posture: Fixed::ZERO,
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
+                    prop_ambush: false,
+                };
+                g.sim.boss_uid = Some(boss.uid);
+                g.sim.enemies.push(boss);
+            });
+            game.toggle_camera();
+            for _ in 0..90 {
+                game.update(|g| {
+                    g.skip_cine();
+                    g.sim.player.x = px;
+                    g.sim.player.y = py;
+                    g.sim.player.hp = g.sim.player.max_hp;
+                    g.fx.combo_count = 82;
+                    g.fx.combo_ms = 4_000;
+                    if let Some(b) = g.sim.enemies.first_mut() {
+                        b.x = bx;
+                        b.y = by;
+                        b.vx = Fixed::ZERO;
+                        b.vy = Fixed::ZERO;
+                    }
+                    g.sim.projectiles.clear();
+                    g.sim.hazards.clear();
+                });
+                mock::advance_ms(16);
+                app.tick();
+            }
+            game.update(|g| {
+                g.push_toast(p0nic::model::ToastKind::SurfaceReaction(
+                    sim::ElementReactionKind::IcedAmericano,
+                ));
+                g.push_toast(p0nic::model::ToastKind::SurfaceReaction(
+                    sim::ElementReactionKind::BurningOil,
+                ));
+                g.push_toast(p0nic::model::ToastKind::SurfaceReaction(
+                    sim::ElementReactionKind::SteamMist,
+                ));
+            });
+            for _ in 0..3 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         other => panic!("unknown scene {other:?}"),
     }
 

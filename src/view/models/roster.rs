@@ -14,9 +14,9 @@ use super::palette::{
     STEEL_LO, TRIM, TRIM_HI, kun_idol_palette, milk_frog_palette, slots,
 };
 use super::sculpt::{
-    BossScratch, CX, CY, Scratch, bands, blank, blob, block, boss_blank, carve, cone, cyl, eyes,
-    face_plane, front_of, limb, paint_at, paint_back, paint_front, paint_top, put, resample_boxed,
-    ring, voxel_model, voxel_model_boxed, window,
+    BossScratch, CX, CY, Scratch, bands, blank, blob, block, boss_blank, carve, cell, cone, cyl,
+    eyes, face_plane, front_of, limb, paint_at, paint_back, paint_front, paint_top, put,
+    resample_boxed, ring, voxel_model, voxel_model_boxed, window,
 };
 use crate::data::Palette;
 
@@ -933,8 +933,6 @@ const fn legacy() -> Scratch {
 
 // ---------------------------------------------------------------- bosses ---
 
-/// Resampled boss grid: 52x32x54 cells at one world unit per cell (towering clock titan).
-type DeadlineBossGrid = [[[u8; 52]; 32]; 54];
 /// Resampled boss grid: 54x34x52 cells at one world unit per cell (tall hydra necks).
 type ScopeCreepGrid = [[[u8; 54]; 34]; 52];
 /// Resampled boss grid: 54x34x54 cells at one world unit per cell (hulking molten giant).
@@ -943,80 +941,152 @@ type BurnoutBossGrid = [[[u8; 54]; 34]; 54];
 type MergeHellGrid = [[[u8; 54]; 36]; 52];
 /// Resampled boss grid: 54x34x56 cells at one world unit per cell (towering siren giant).
 type ProdOutageGrid = [[[u8; 54]; 34]; 56];
-/// Resampled boss grid: 54x36x54 cells at one world unit per cell (true circular pie core).
-type PieOverlordGrid = [[[u8; 54]; 36]; 54];
 
-/// The Deadline: a clock-face titan, calendar pages for wings and a scythe for
-/// each hand.
-const fn deadline_boss_sculpt() -> Scratch {
-    let mut g = blank();
-    // The dial: a rimmed disc facing the camera, big enough to be the body.
-    blob(&mut g, [CX, CY, 32], [27, 9, 26], 2, BODY);
-    blob(&mut g, [CX, CY - 5, 32], [22, 7, 21], 2, BONE);
-    // The hands, one of them a scythe.
-    limb(&mut g, [CX, CY - 14, 32], [CX - 13, CY - 14, 44], 3, INK);
-    limb(
-        &mut g,
-        [CX - 13, CY - 14, 44],
-        [CX - 21, CY - 14, 38],
-        3,
-        INK,
-    );
-    limb(&mut g, [CX, CY - 14, 32], [CX + 15, CY - 14, 20], 3, INK);
-    blob(&mut g, [CX, CY - 15, 32], [4, 3, 4], 2, EMBER);
-    // Calendar-page wings: a white page with a red header and ruled lines.
-    block(&mut g, [1, 38, 12], [16, 42, 28], EYE);
-    block(&mut g, [1, 37, 24], [16, 42, 28], EMBER);
-    block(&mut g, [3, 37, 20], [14, 38, 20], STEEL_LO);
-    block(&mut g, [3, 37, 16], [14, 38, 16], STEEL_LO);
-    block(&mut g, [39, 38, 12], [54, 42, 28], EYE);
-    block(&mut g, [39, 37, 24], [54, 42, 28], EMBER);
-    block(&mut g, [41, 37, 20], [52, 38, 20], STEEL_LO);
-    block(&mut g, [41, 37, 16], [52, 38, 16], STEEL_LO);
-    // Scythe arms: a shaft from the shoulder and a blade on the ground.
-    limb(
-        &mut g,
-        [CX - 24, CY - 4, 24],
-        [CX - 30, CY - 12, 8],
-        4,
-        BODY_LO,
-    );
-    limb(
-        &mut g,
-        [CX - 30, CY - 12, 8],
-        [CX - 18, CY - 18, 3],
-        3,
-        STEEL,
-    );
-    limb(
-        &mut g,
-        [CX + 24, CY - 4, 24],
-        [CX + 30, CY - 12, 8],
-        4,
-        BODY_LO,
-    );
-    limb(
-        &mut g,
-        [CX + 30, CY - 12, 8],
-        [CX + 18, CY - 18, 3],
-        3,
-        STEEL,
-    );
-    // Legs.
-    limb(&mut g, [CX - 9, CY, 6], [CX - 11, CY, 1], 6, TRIM);
-    limb(&mut g, [CX + 9, CY, 6], [CX + 11, CY, 1], 6, TRIM);
+/// The Deadline: towering clock-face titan hand-sculpted directly on a 56×56×60
+/// boss grid so the clock dial stays a true 1:1 geometric circle (`34×34` diameter)
+/// standing on armored clock-legs and crowned with twin brass alarm-clock bells.
+pub(super) fn deadline_boss_tall(with_parts: bool) -> Box<BossScratch> {
+    let mut g = boss_blank();
+    // 1. Tall armored clock-titan legs & brass-studded feet (z = 0..14).
+    block(&mut g, [18, 22, 0], [24, 32, 3], TRIM);
+    block(&mut g, [31, 22, 0], [37, 32, 3], TRIM);
+    block(&mut g, [19, 21, 1], [23, 22, 2], GOLD);
+    block(&mut g, [32, 21, 1], [36, 22, 2], GOLD);
+    limb(&mut g, [CX - 14, CY, 5], [CX - 12, CY, 27], 6, BODY_LO);
+    limb(&mut g, [CX + 14, CY, 5], [CX + 12, CY, 27], 6, BODY_LO);
+
+    // 2. True 1:1 geometric circular clock dial (`rx = 34, rz = 34` centered at z = 29)!
+    let dial_cz = 58; // cell z = 28.5..29
+    blob(&mut g, [CX, CY, dial_cz], [34, 12, 34], 2, BODY);
+    // Beveled brass rim framing the circular dial face!
+    blob(&mut g, [CX, CY - 3, dial_cz], [31, 10, 31], 2, GOLD);
+    // Clean cream-bone circular dial face (28×28 perfect circle!).
+    blob(&mut g, [CX, CY - 5, dial_cz], [28, 9, 28], 2, BONE);
+    // Mechanical brass clockwork gear ring on the rear for 360° 3D readability.
+    blob(&mut g, [CX, CY + 10, dial_cz], [18, 4, 18], 2, STEEL_LO);
+    blob(&mut g, [CX, CY + 12, dial_cz], [10, 3, 10], 2, GOLD);
+
+    // Crisp 12-hour tick marks arranged in a true circle around the dial perimeter!
+    let dial_y = front_of(&g, 27, 29);
+    if dial_y >= 0 {
+        const TICKS: [[i32; 2]; 12] = [
+            [0, 12],
+            [6, 10],
+            [10, 6],
+            [12, 0],
+            [10, -6],
+            [6, -10],
+            [0, -12],
+            [-6, -10],
+            [-10, -6],
+            [-12, 0],
+            [-10, 6],
+            [-6, 10],
+        ];
+        for (i, [dx, dz]) in TICKS.into_iter().enumerate() {
+            let tx = 27 + dx;
+            let tz = 29 + dz;
+            let col = if i % 3 == 0 { EMBER } else { INK };
+            let fy = front_of(&g, tx, tz);
+            if fy >= 0 {
+                put(&mut g, tx, fy, tz, col);
+                put(&mut g, tx + 1, fy, tz, col);
+                if i % 3 == 0 {
+                    put(&mut g, tx, fy, tz - 1, col);
+                    put(&mut g, tx + 1, fy, tz - 1, col);
+                }
+            }
+        }
+    }
+    // Glowing crimson central clock hub boss.
+    blob(&mut g, [CX, CY - 14, dial_cz], [5, 3, 5], 2, EMBER);
+    blob(&mut g, [CX, CY - 16, dial_cz], [2, 2, 2], 2, GOLD);
+
+    // 3. Iconic twin brass alarm-clock bells + central hammer finial crowning z = 45..56!
+    limb(&mut g, [CX - 18, CY, 86], [CX - 26, CY, 96], 4, STEEL);
+    limb(&mut g, [CX + 18, CY, 86], [CX + 26, CY, 96], 4, STEEL);
+    blob(&mut g, [CX - 24, CY, 98], [11, 10, 8], 2, GOLD);
+    blob(&mut g, [CX + 24, CY, 98], [11, 10, 8], 2, GOLD);
+    blob(&mut g, [CX - 24, CY - 4, 100], [5, 4, 3], 2, EYE);
+    blob(&mut g, [CX + 24, CY - 4, 100], [5, 4, 3], 2, EYE);
+    // Central striker stem & crimson alarm hammer!
+    block(&mut g, [27, 27, 46], [28, 29, 54], STEEL);
+    block(&mut g, [25, 26, 53], [30, 30, 56], EMBER);
+
+    if with_parts {
+        // Static hands, calendar wings & scythe arms for Codex/Portrait.
+        limb(
+            &mut g,
+            [CX, CY - 15, dial_cz],
+            [CX - 14, CY - 15, dial_cz + 16],
+            3,
+            INK,
+        );
+        limb(
+            &mut g,
+            [CX - 14, CY - 15, dial_cz + 16],
+            [CX - 22, CY - 15, dial_cz + 10],
+            3,
+            STEEL,
+        );
+        limb(
+            &mut g,
+            [CX, CY - 15, dial_cz],
+            [CX + 16, CY - 15, dial_cz - 12],
+            3,
+            INK,
+        );
+        block(&mut g, [1, 35, 22], [15, 39, 44], EYE);
+        block(&mut g, [1, 34, 39], [15, 39, 44], EMBER);
+        block(&mut g, [3, 34, 34], [13, 35, 34], STEEL_LO);
+        block(&mut g, [3, 34, 29], [13, 35, 29], STEEL_LO);
+        block(&mut g, [40, 35, 22], [54, 39, 44], EYE);
+        block(&mut g, [40, 34, 39], [54, 39, 44], EMBER);
+        block(&mut g, [42, 34, 34], [52, 35, 34], STEEL_LO);
+        block(&mut g, [42, 34, 29], [52, 35, 29], STEEL_LO);
+        limb(
+            &mut g,
+            [CX - 32, CY - 2, 52],
+            [CX - 42, CY - 10, 18],
+            4,
+            BODY_LO,
+        );
+        limb(
+            &mut g,
+            [CX - 42, CY - 10, 18],
+            [CX - 26, CY - 16, 8],
+            3,
+            STEEL,
+        );
+        limb(
+            &mut g,
+            [CX + 32, CY - 2, 52],
+            [CX + 42, CY - 10, 18],
+            4,
+            BODY_LO,
+        );
+        limb(
+            &mut g,
+            [CX + 42, CY - 10, 18],
+            [CX + 26, CY - 16, 8],
+            3,
+            STEEL,
+        );
+    }
     g
 }
 
-/// Resampled to 52x32x54 cells for tall clock-titan stature.
-fn deadline_boss() -> Box<DeadlineBossGrid> {
-    let src = deadline_boss_sculpt();
-    resample_boxed::<56, 56, 32, 52, 32, 54>(&src, window(&src))
+fn deadline_boss() -> Box<BossScratch> {
+    deadline_boss_tall(true)
 }
 
 /// Scope Creep: a trunk of a body with necks fanning out of it, every one
 /// ending in a sticky note that wants one more thing.
-const fn scope_creep_sculpt() -> Scratch {
+pub(super) const fn scope_creep_sculpt() -> Scratch {
+    scope_creep_sculpt_ex(true)
+}
+
+pub(super) const fn scope_creep_sculpt_ex(with_heads: bool) -> Scratch {
     let mut g = blank();
     // The trunk: a squat body the necks grow out of.
     blob(&mut g, [CX, CY + 2, 12], [22, 18, 12], 2, BODY);
@@ -1038,17 +1108,19 @@ const fn scope_creep_sculpt() -> Scratch {
     limb(&mut g, [CX - 10, CY, 22], [CX - 20, CY - 2, 40], 6, BODY_LO);
     limb(&mut g, [CX + 10, CY, 22], [CX + 20, CY - 2, 40], 6, BODY_LO);
     limb(&mut g, [CX, CY - 2, 24], [CX, CY - 4, 52], 6, BODY_LO);
-    // The sticky-note heads, spread so the gaps between them stay open.
+    // Side wing notes stay anchored; top 3 main hydra heads articulate independently!
     block(&mut g, [1, 28, 8], [9, 30, 16], BODY_HI);
     block(&mut g, [46, 28, 8], [54, 30, 16], ACCENT);
-    block(&mut g, [14, 21, 19], [22, 23, 27], ACCENT);
-    block(&mut g, [33, 21, 19], [41, 23, 27], BODY_HI);
-    block(&mut g, [26, 17, 25], [29, 19, 31], ACCENT_HI);
-    // A face on the two front notes.
-    paint_front(&mut g, 16, 17, 22, 24, 1, INK);
-    paint_front(&mut g, 19, 20, 22, 24, 1, INK);
-    paint_front(&mut g, 35, 36, 22, 24, 1, INK);
-    paint_front(&mut g, 38, 39, 22, 24, 1, INK);
+    if with_heads {
+        block(&mut g, [14, 21, 19], [22, 23, 27], ACCENT);
+        block(&mut g, [33, 21, 19], [41, 23, 27], BODY_HI);
+        block(&mut g, [26, 17, 25], [29, 19, 31], ACCENT_HI);
+        // A face on the two front notes.
+        paint_front(&mut g, 16, 17, 22, 24, 1, INK);
+        paint_front(&mut g, 19, 20, 22, 24, 1, INK);
+        paint_front(&mut g, 35, 36, 22, 24, 1, INK);
+        paint_front(&mut g, 38, 39, 22, 24, 1, INK);
+    }
     // The trunk's own mouth and eyes.
     paint_front(&mut g, 22, 33, 4, 8, 1, INK);
     paint_front(&mut g, 24, 31, 5, 6, 2, EMBER);
@@ -1067,15 +1139,21 @@ fn scope_creep() -> Box<ScopeCreepGrid> {
 
 /// The Burnout: a hulking slab of ash with an ember core in its chest, a head
 /// sunk between the shoulders and a crown of smoke.
-const fn burnout_boss_sculpt() -> Scratch {
+pub(super) const fn burnout_boss_sculpt() -> Scratch {
+    burnout_boss_sculpt_ex(true)
+}
+
+pub(super) const fn burnout_boss_sculpt_ex(with_parts: bool) -> Scratch {
     let mut g = blank();
     // The torso: a hunched slab of ash.
     blob(&mut g, [CX, CY, 24], [30, 20, 22], 4, BODY);
     // The head, sunk between the shoulders.
     blob(&mut g, [CX, CY - 8, 50], [16, 14, 11], 2, BODY_HI);
-    // The arms, hanging to the ground, wide enough to be the silhouette.
-    limb(&mut g, [CX - 32, CY, 34], [CX - 40, CY - 6, 10], 8, BODY_LO);
-    limb(&mut g, [CX + 32, CY, 34], [CX + 40, CY - 6, 10], 8, BODY_LO);
+    if with_parts {
+        // The arms, hanging to the ground, wide enough to be the silhouette.
+        limb(&mut g, [CX - 32, CY, 34], [CX - 40, CY - 6, 10], 8, BODY_LO);
+        limb(&mut g, [CX + 32, CY, 34], [CX + 40, CY - 6, 10], 8, BODY_LO);
+    }
     // The ember core in the chest.
     blob(&mut g, [CX, CY - 18, 24], [11, 5, 11], 2, EMBER);
     // Cracks radiating from the core.
@@ -1086,10 +1164,12 @@ const fn burnout_boss_sculpt() -> Scratch {
     // The eyes: two embers.
     paint_front(&mut g, 22, 25, 25, 27, 1, GLOW);
     paint_front(&mut g, 30, 33, 25, 27, 1, GLOW);
-    // The smoke crown.
-    blob(&mut g, [CX - 14, CY + 4, 60], [7, 6, 3], 2, STEEL_LO);
-    blob(&mut g, [CX, CY + 4, 62], [8, 7, 3], 2, STEEL);
-    blob(&mut g, [CX + 14, CY + 4, 60], [7, 6, 3], 2, STEEL_LO);
+    if with_parts {
+        // The smoke crown.
+        blob(&mut g, [CX - 14, CY + 4, 60], [7, 6, 3], 2, STEEL_LO);
+        blob(&mut g, [CX, CY + 4, 62], [8, 7, 3], 2, STEEL);
+        blob(&mut g, [CX + 14, CY + 4, 60], [7, 6, 3], 2, STEEL_LO);
+    }
     // Legs.
     limb(&mut g, [CX - 12, CY, 8], [CX - 14, CY, 1], 7, BODY_LO);
     limb(&mut g, [CX + 12, CY, 8], [CX + 14, CY, 1], 7, BODY_LO);
@@ -1168,14 +1248,20 @@ fn merge_hell() -> Box<MergeHellGrid> {
 
 /// Prod Outage: a giant with a siren for a head, a board of red status lights
 /// down its chest and pagers circling it.
-const fn prod_outage_sculpt() -> Scratch {
+pub(super) const fn prod_outage_sculpt() -> Scratch {
+    prod_outage_sculpt_ex(true)
+}
+
+pub(super) const fn prod_outage_sculpt_ex(with_parts: bool) -> Scratch {
     let mut g = blank();
     // The body: a tall slab with a status board down the front.
     blob(&mut g, [CX, CY, 22], [26, 18, 22], 4, BODY);
-    // The neck and the siren head: a red dome with a horn on top.
+    // The neck & siren plinth base.
     block(&mut g, [22, 22, 22], [33, 33, 25], BODY_LO);
-    blob(&mut g, [CX, CY, 54], [16, 14, 8], 2, EMBER);
-    cone(&mut g, [CX, CY], [9, 9], [14, 13], 26, 30, EMBER);
+    if with_parts {
+        blob(&mut g, [CX, CY, 54], [16, 14, 8], 2, EMBER);
+        cone(&mut g, [CX, CY], [9, 9], [14, 13], 26, 30, EMBER);
+    }
     // Arms, out to the sides so the silhouette reads from above.
     limb(&mut g, [CX - 28, CY, 32], [CX - 40, CY - 8, 12], 7, BODY_LO);
     limb(&mut g, [CX + 28, CY, 32], [CX + 40, CY - 8, 12], 7, BODY_LO);
@@ -1197,11 +1283,13 @@ const fn prod_outage_sculpt() -> Scratch {
         }
         row += 1;
     }
-    // The pager swarm: small grey boxes circling the body.
-    block(&mut g, [3, 24, 22], [10, 30, 28], STEEL);
-    block(&mut g, [45, 24, 20], [52, 30, 26], STEEL);
-    block(&mut g, [6, 34, 12], [13, 40, 18], STEEL_LO);
-    block(&mut g, [42, 34, 10], [49, 40, 16], STEEL_LO);
+    if with_parts {
+        // The pager swarm: small grey boxes circling the body.
+        block(&mut g, [3, 24, 22], [10, 30, 28], STEEL);
+        block(&mut g, [45, 24, 20], [52, 30, 26], STEEL);
+        block(&mut g, [6, 34, 12], [13, 40, 18], STEEL_LO);
+        block(&mut g, [42, 34, 10], [49, 40, 16], STEEL_LO);
+    }
     // The siren's grille.
     paint_front(&mut g, 23, 32, 24, 25, 1, INK);
     g
@@ -1213,331 +1301,755 @@ fn prod_outage() -> Box<ProdOutageGrid> {
     resample_boxed::<56, 56, 32, 54, 34, 56>(&src, window(&src))
 }
 
-/// Trainee 2.5 (两年半练习生 / 蔡徐坤): tall, slender stage idol hand-sculpted
-/// directly on a 56×56×60 boss grid — voluminous fluffy silver-grey middle-parted
-/// curtain hair (`中分`) with razor-sharp dark parting & curved side bangs,
-/// fair peach humanoid idol face, sleek obsidian-black stage sweater with crisp
-/// pure-white front & back Y-suspenders, silver V-collar chain, long tailored
-/// light-grey trousers, crisp white sneakers, dynamic `铁山靠` dancer stance,
-/// and a clean spherical orange ribbed basketball tucked at the right hip.
+/// Articulated keyframe poses for `KunIdol` (蔡徐坤).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum KunPose {
+    /// Complete neutral pose with embedded basketball (Codex/Portrait).
+    Neutral,
+    /// Dribble high frame (no ball — detached `KUN_BALL` bounces live!).
+    DribbleUp,
+    /// Dribble low push frame (slight crouch, opposite sneaker forward).
+    DribbleDown,
+    /// Iconic `铁山靠` martial-arts stance (wide bent knees, left shoulder thrust, right arm flared back!).
+    IronShoulder,
+    /// BSOD Stagger slumped frame.
+    Stagger,
+}
+
 fn kun_idol() -> Box<BossScratch> {
+    kun_idol_pose(KunPose::Neutral)
+}
+
+/// Trainee 2.5 (两年半练习生 / 蔡徐坤): tall, slender stage idol hand-sculpted
+/// directly on a 56×56×60 boss grid with keyframe poses for dribbling, `铁山靠`,
+/// and stagger while his detached spherical basketball bounces in 3D.
+pub(super) fn kun_idol_pose(pose: KunPose) -> Box<BossScratch> {
     let mut g = boss_blank();
-    // 1. Crisp pure-white stage sneakers with jet-black soles (z = 0..4), wide dancer stance.
-    blob(&mut g, [CX - 16, CY - 5, 4], [8, 12, 4], 4, EYE);
-    blob(&mut g, [CX + 16, CY - 5, 4], [8, 12, 4], 4, EYE);
-    block(&mut g, [16, 19, 0], [23, 30, 0], PUPIL);
-    block(&mut g, [32, 19, 0], [39, 30, 0], PUPIL);
-    // 2. Long, slender tailored light-grey stage trousers (z = 4..23, 19 full layers of legs!).
-    limb(&mut g, [CX - 16, CY - 1, 7], [CX - 9, CY, 42], 6, TRIM);
-    limb(&mut g, [CX + 16, CY - 1, 7], [CX + 9, CY, 42], 6, TRIM);
-    blob(&mut g, [CX, CY, 43], [16, 11, 5], 4, TRIM);
-    // Crisp dark waist belt & brass buckle (z = 23..24).
-    ring(&mut g, [CX, CY], [0, 0], [16, 11], 23, 24, PUPIL);
-    paint_front(&mut g, 26, 29, 23, 24, 1, GOLD);
-    // 3. Sleek obsidian-black stage knit sweater torso (z = 24..39, athletic V-taper).
-    cone(&mut g, [CX, CY], [16, 10], [21, 11], 24, 38, BODY);
-    blob(&mut g, [CX, CY, 74], [22, 11, 5], 2, BODY);
+    let crouch = match pose {
+        KunPose::DribbleDown => -2,
+        KunPose::IronShoulder => -4,
+        KunPose::Stagger => -4,
+        _ => 0,
+    };
+    // 1. Crisp pure-white stage sneakers with jet-black soles (z = 0..4), animated stride!
+    let (lx, ly, lz, rx, ry, rz) = match pose {
+        KunPose::Neutral => (-16, -5, 4, 16, -5, 4),
+        KunPose::DribbleUp => (-17, -11, 5, 15, 2, 4),
+        KunPose::DribbleDown => (-15, 2, 4, 17, -11, 5),
+        KunPose::IronShoulder => (-23, -12, 4, 21, 8, 4),
+        KunPose::Stagger => (-13, -3, 4, 13, -3, 4),
+    };
+    blob(&mut g, [CX + lx, CY + ly, lz], [8, 12, 4], 4, EYE);
+    blob(&mut g, [CX + rx, CY + ry, rz], [8, 12, 4], 4, EYE);
+    let lx_c = cell(CX + lx);
+    let ly_c = cell(CY + ly);
+    let rx_c = cell(CX + rx);
+    let ry_c = cell(CY + ry);
+    block(
+        &mut g,
+        [lx_c - 4, ly_c - 6, 0],
+        [lx_c + 3, ly_c + 5, 0],
+        PUPIL,
+    );
+    block(
+        &mut g,
+        [rx_c - 4, ry_c - 6, 0],
+        [rx_c + 3, ry_c + 5, 0],
+        PUPIL,
+    );
+
+    // 2. Long, slender tailored light-grey stage trousers (z = 4..23 + crouch).
+    let hip_z = 43 + crouch * 2;
+    let waist_z = 23 + crouch;
+    limb(
+        &mut g,
+        [CX + lx, CY + ly + 4, 7],
+        [CX - 9, CY, hip_z - 1],
+        6,
+        TRIM,
+    );
+    limb(
+        &mut g,
+        [CX + rx, CY + ry + 4, 7],
+        [CX + 9, CY, hip_z - 1],
+        6,
+        TRIM,
+    );
+    blob(&mut g, [CX, CY, hip_z], [16, 11, 5], 4, TRIM);
+    // Crisp dark waist belt & brass buckle.
+    ring(
+        &mut g,
+        [CX, CY],
+        [0, 0],
+        [16, 11],
+        waist_z,
+        waist_z + 1,
+        PUPIL,
+    );
+    paint_front(&mut g, 26, 29, waist_z, waist_z + 1, 1, GOLD);
+
+    // 3. Sleek obsidian-black stage knit sweater torso (athletic V-taper).
+    let t0 = 24 + crouch;
+    let t1 = 38 + crouch;
+    cone(&mut g, [CX, CY], [16, 10], [21, 11], t0, t1, BODY);
+    blob(&mut g, [CX, CY, (t1 - 1) * 2], [22, 11, 5], 2, BODY);
     // Crisp pure-white front suspender straps (2 cells wide, shoulder to waistband!).
-    paint_front(&mut g, 21, 22, 24, 38, 1, EYE);
-    paint_front(&mut g, 33, 34, 24, 38, 1, EYE);
+    paint_front(&mut g, 21, 22, t0, t1, 1, EYE);
+    paint_front(&mut g, 33, 34, t0, t1, 1, EYE);
     // Brass trouser clips where white suspenders meet the belt.
-    paint_front(&mut g, 21, 22, 24, 25, 1, GOLD);
-    paint_front(&mut g, 33, 34, 24, 25, 1, GOLD);
+    paint_front(&mut g, 21, 22, t0, t0 + 1, 1, GOLD);
+    paint_front(&mut g, 33, 34, t0, t0 + 1, 1, GOLD);
     // Silver stage collar V-chain & luminous pendant centered on black knit chest.
-    paint_front(&mut g, 24, 25, 36, 37, 1, STEEL);
-    paint_front(&mut g, 30, 31, 36, 37, 1, STEEL);
-    paint_front(&mut g, 25, 26, 34, 35, 1, STEEL);
-    paint_front(&mut g, 29, 30, 34, 35, 1, STEEL);
-    paint_front(&mut g, 27, 28, 32, 34, 1, GLOW);
+    paint_front(&mut g, 24, 25, t1 - 2, t1 - 1, 1, STEEL);
+    paint_front(&mut g, 30, 31, t1 - 2, t1 - 1, 1, STEEL);
+    paint_front(&mut g, 25, 26, t1 - 4, t1 - 3, 1, STEEL);
+    paint_front(&mut g, 29, 30, t1 - 4, t1 - 3, 1, STEEL);
+    paint_front(&mut g, 27, 28, t1 - 6, t1 - 4, 1, GLOW);
     // Crisp white shoulder-top strap caps so Top-Down view reads the twin white straps too!
     paint_top(&mut g, 21, 22, 25, 30, 0, EYE);
     paint_top(&mut g, 33, 34, 25, 30, 0, EYE);
     // Iconic pure-white BACK Y-suspenders meeting at a golden spine clasp!
-    paint_back(&mut g, 21, 22, 35, 38, 1, EYE);
-    paint_back(&mut g, 33, 34, 35, 38, 1, EYE);
-    paint_back(&mut g, 23, 24, 33, 35, 1, EYE);
-    paint_back(&mut g, 31, 32, 33, 35, 1, EYE);
-    paint_back(&mut g, 25, 26, 31, 33, 1, EYE);
-    paint_back(&mut g, 29, 30, 31, 33, 1, EYE);
-    paint_back(&mut g, 27, 28, 24, 31, 1, EYE);
-    paint_back(&mut g, 26, 29, 30, 31, 1, GOLD);
-    // 4. Dynamic `铁山靠` dancer left arm + right arm cradling the spherical basketball.
-    limb(&mut g, [CX - 21, CY, 72], [CX - 35, CY - 4, 58], 5, BODY);
-    limb(
-        &mut g,
-        [CX - 35, CY - 4, 58],
-        [CX - 29, CY - 14, 50],
-        4,
-        BODY,
-    );
-    blob(&mut g, [CX - 28, CY - 16, 49], [4, 4, 4], 2, BONE);
-    limb(&mut g, [CX + 21, CY, 72], [CX + 33, CY - 4, 62], 5, BODY);
-    limb(
-        &mut g,
-        [CX + 33, CY - 4, 62],
-        [CX + 39, CY - 12, 52],
-        4,
-        BODY,
-    );
-    // Fair peach right hand palming the top of the basketball cleanly.
-    blob(&mut g, [CX + 41, CY - 12, 56], [5, 5, 3], 2, BONE);
-    // Clean, perfectly spherical vibrant orange basketball (14×14×14) with crisp black seams!
-    let (bx, by, bz) = (CX + 41, CY - 12, 43);
-    blob(&mut g, [bx, by, bz], [13, 13, 13], 2, ACCENT);
-    blob(&mut g, [bx - 4, by - 5, bz + 5], [5, 5, 4], 2, ACCENT_HI);
-    // Surface-conforming jet-black equatorial & meridian basketball seam lines.
-    let mut z = 15i32;
-    while z <= 28 {
-        let mut y = 15i32;
-        while y <= 29 {
-            let mut x = 42i32;
-            while x <= 55 {
-                let c = g[z as usize][y as usize][x as usize];
-                if c == ACCENT || c == ACCENT_HI {
-                    let dx = (2 * x + 1 - bx).abs();
-                    let dy = (2 * y + 1 - by).abs();
-                    let dz = (2 * z + 1 - bz).abs();
-                    let r2 = dx * dx + dy * dy + dz * dz;
-                    // Thin 1-cell seams on the outer shell so the orange sphere stays bright!
-                    if r2 >= 10 * 10 && (dz <= 1 || dx <= 1) {
-                        g[z as usize][y as usize][x as usize] = PUPIL;
+    paint_back(&mut g, 21, 22, t1 - 3, t1, 1, EYE);
+    paint_back(&mut g, 33, 34, t1 - 3, t1, 1, EYE);
+    paint_back(&mut g, 23, 24, t1 - 5, t1 - 3, 1, EYE);
+    paint_back(&mut g, 31, 32, t1 - 5, t1 - 3, 1, EYE);
+    paint_back(&mut g, 25, 26, t1 - 7, t1 - 5, 1, EYE);
+    paint_back(&mut g, 29, 30, t1 - 7, t1 - 5, 1, EYE);
+    paint_back(&mut g, 27, 28, t0, t1 - 7, 1, EYE);
+    paint_back(&mut g, 26, 29, t1 - 8, t1 - 7, 1, GOLD);
+
+    // 4. Pose-specific dynamic idol arms!
+    let sh_z = 72 + crouch * 2;
+    match pose {
+        KunPose::Neutral => {
+            limb(&mut g, [CX - 21, CY, sh_z], [CX - 35, CY - 4, 58], 5, BODY);
+            limb(
+                &mut g,
+                [CX - 35, CY - 4, 58],
+                [CX - 29, CY - 14, 50],
+                4,
+                BODY,
+            );
+            blob(&mut g, [CX - 28, CY - 16, 49], [4, 4, 4], 2, BONE);
+            limb(&mut g, [CX + 21, CY, sh_z], [CX + 33, CY - 4, 62], 5, BODY);
+            limb(
+                &mut g,
+                [CX + 33, CY - 4, 62],
+                [CX + 39, CY - 12, 52],
+                4,
+                BODY,
+            );
+            blob(&mut g, [CX + 41, CY - 12, 56], [5, 5, 3], 2, BONE);
+            // Embedded basketball only for static Neutral (Codex/Portrait).
+            let (bx, by, bz) = (CX + 41, CY - 12, 43);
+            blob(&mut g, [bx, by, bz], [13, 13, 13], 2, ACCENT);
+            blob(&mut g, [bx - 4, by - 5, bz + 5], [5, 5, 4], 2, ACCENT_HI);
+            let mut z = 15i32;
+            while z <= 28 {
+                let mut y = 15i32;
+                while y <= 29 {
+                    let mut x = 42i32;
+                    while x <= 55 {
+                        let c = g[z as usize][y as usize][x as usize];
+                        if c == ACCENT || c == ACCENT_HI {
+                            let dx = (2 * x + 1 - bx).abs();
+                            let dy = (2 * y + 1 - by).abs();
+                            let dz = (2 * z + 1 - bz).abs();
+                            let r2 = dx * dx + dy * dy + dz * dz;
+                            if r2 >= 10 * 10 && (dz <= 1 || dx <= 1) {
+                                g[z as usize][y as usize][x as usize] = PUPIL;
+                            }
+                        }
+                        x += 1;
                     }
+                    y += 1;
                 }
-                x += 1;
+                z += 1;
             }
-            y += 1;
         }
-        z += 1;
+        KunPose::DribbleUp => {
+            // Left dancer arm balanced outward; right dribbling arm raised high!
+            limb(
+                &mut g,
+                [CX - 21, CY, sh_z],
+                [CX - 37, CY - 6, sh_z - 8],
+                5,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX - 37, CY - 6, sh_z - 8],
+                [CX - 31, CY - 18, sh_z - 2],
+                4,
+                BODY,
+            );
+            blob(&mut g, [CX - 30, CY - 20, sh_z - 1], [4, 4, 4], 2, BONE);
+            limb(
+                &mut g,
+                [CX + 21, CY, sh_z],
+                [CX + 35, CY - 6, sh_z + 4],
+                5,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX + 35, CY - 6, sh_z + 4],
+                [CX + 41, CY - 14, sh_z - 4],
+                4,
+                BODY,
+            );
+            blob(&mut g, [CX + 42, CY - 14, sh_z - 5], [5, 5, 3], 2, BONE);
+        }
+        KunPose::DribbleDown => {
+            // Left arm tucked inward; right hand pumping down toward bouncing ball!
+            limb(
+                &mut g,
+                [CX - 21, CY, sh_z],
+                [CX - 33, CY + 2, sh_z - 16],
+                5,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX - 33, CY + 2, sh_z - 16],
+                [CX - 25, CY - 10, sh_z - 22],
+                4,
+                BODY,
+            );
+            blob(&mut g, [CX - 24, CY - 12, sh_z - 22], [4, 4, 4], 2, BONE);
+            limb(
+                &mut g,
+                [CX + 21, CY, sh_z],
+                [CX + 35, CY - 8, sh_z - 14],
+                5,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX + 35, CY - 8, sh_z - 14],
+                [CX + 41, CY - 16, sh_z - 26],
+                4,
+                BODY,
+            );
+            blob(&mut g, [CX + 42, CY - 16, sh_z - 27], [5, 5, 3], 2, BONE);
+        }
+        KunPose::IronShoulder => {
+            // Iconic `铁山靠`!! Left shoulder & forearm rammed aggressively forward-left,
+            // right arm swept dramatically wide behind the hip!
+            blob(&mut g, [CX - 24, CY - 6, sh_z - 2], [9, 9, 7], 2, BODY);
+            limb(
+                &mut g,
+                [CX - 24, CY - 6, sh_z - 2],
+                [CX - 39, CY - 14, sh_z - 12],
+                5,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX - 39, CY - 14, sh_z - 12],
+                [CX - 22, CY - 24, sh_z - 18],
+                4,
+                BODY,
+            );
+            blob(&mut g, [CX - 20, CY - 25, sh_z - 18], [4, 4, 4], 2, BONE);
+            limb(
+                &mut g,
+                [CX + 21, CY + 2, sh_z],
+                [CX + 39, CY + 12, sh_z - 10],
+                5,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX + 39, CY + 12, sh_z - 10],
+                [CX + 47, CY + 18, sh_z - 2],
+                4,
+                BODY,
+            );
+            blob(&mut g, [CX + 48, CY + 19, sh_z - 1], [4, 4, 4], 2, BONE);
+        }
+        KunPose::Stagger => {
+            // Limp drooping arms during BSOD stagger!
+            limb(
+                &mut g,
+                [CX - 21, CY, sh_z],
+                [CX - 29, CY - 4, sh_z - 26],
+                5,
+                BODY,
+            );
+            blob(&mut g, [CX - 29, CY - 5, sh_z - 28], [4, 4, 4], 2, BONE);
+            limb(
+                &mut g,
+                [CX + 21, CY, sh_z],
+                [CX + 29, CY - 4, sh_z - 26],
+                5,
+                BODY,
+            );
+            blob(&mut g, [CX + 29, CY - 5, sh_z - 28], [4, 4, 4], 2, BONE);
+        }
     }
-    // 5. Slender neck & handsome fair-peach humanoid idol head (z = 38..52).
-    //    Set slightly proud in front of the bangs so `under_brim` never shadows the peach face!
-    cyl(&mut g, 2, [CX, CY - 1], 6, 38, 41, BONE);
-    blob(&mut g, [CX, CY - 3, 93], [13, 12, 12], 2, BONE);
-    // Subtle peach ears framing the jawline.
-    blob(&mut g, [CX - 13, CY - 1, 91], [3, 3, 4], 2, BONE);
-    blob(&mut g, [CX + 13, CY - 1, 91], [3, 3, 4], 2, BONE);
-    // Clean, expressive idol facial features on a shared front plane (bright & unobstructed!).
-    let fp = face_plane(&g, 22, 33, 42, 48, 0);
-    // Crisp dark angled idol eyebrows (z = 48).
-    paint_at(&mut g, 22, 25, 48, 48, fp, PUPIL);
-    paint_at(&mut g, 30, 33, 48, 48, fp, PUPIL);
-    // Expressive eyes with crisp white sclera & dark irises (z = 45..46).
-    paint_at(&mut g, 22, 25, 45, 46, fp, EYE);
-    paint_at(&mut g, 30, 33, 45, 46, fp, EYE);
-    paint_at(&mut g, 24, 25, 45, 46, fp, PUPIL);
-    paint_at(&mut g, 30, 31, 45, 46, fp, PUPIL);
-    // Cool confident idol smirk (z = 42).
-    paint_at(&mut g, 26, 29, 42, 42, fp, EMBER);
-    // 6. Signature sleek voluminous silver-grey MIDDLE-PARTED CURTAIN HAIR (`中分`, z = 44..57)!
-    // Back & nape silver-grey volume.
-    blob(&mut g, [CX, CY + 5, 98], [15, 11, 13], 2, STEEL);
-    blob(&mut g, [CX, CY + 9, 89], [13, 7, 7], 2, STEEL_LO);
-    // Twin sleek arched middle-parted crown waves (smooth idol curtain silhouette, never pom-poms!).
-    blob(&mut g, [CX - 8, CY + 1, 106], [11, 13, 8], 2, STEEL);
-    blob(&mut g, [CX + 8, CY + 1, 106], [11, 13, 8], 2, STEEL);
-    // Bright silver sheen highlights sweeping along both hair crests.
-    blob(&mut g, [CX - 8, CY, 111], [6, 8, 2], 2, GLOW);
-    blob(&mut g, [CX + 8, CY, 111], [6, 8, 2], 2, GLOW);
-    // Swooping `八字` curtain bangs curving cleanly along the temples (clear of forehead/eyes!).
+
+    // 5. Slender neck & handsome fair-peach humanoid idol head.
+    let head_dz = crouch;
+    cyl(&mut g, 2, [CX, CY - 1], 6, 38 + head_dz, 41 + head_dz, BONE);
+    blob(
+        &mut g,
+        [CX, CY - 3, 93 + head_dz * 2],
+        [13, 12, 12],
+        2,
+        BONE,
+    );
+    blob(
+        &mut g,
+        [CX - 13, CY - 1, 91 + head_dz * 2],
+        [3, 3, 4],
+        2,
+        BONE,
+    );
+    blob(
+        &mut g,
+        [CX + 13, CY - 1, 91 + head_dz * 2],
+        [3, 3, 4],
+        2,
+        BONE,
+    );
+    let fp = face_plane(&g, 22, 33, 42 + head_dz, 48 + head_dz, 0);
+    paint_at(&mut g, 22, 25, 48 + head_dz, 48 + head_dz, fp, PUPIL);
+    paint_at(&mut g, 30, 33, 48 + head_dz, 48 + head_dz, fp, PUPIL);
+    if pose == KunPose::Stagger {
+        // Dizzy squinted X-eyes when staggered!
+        paint_at(&mut g, 22, 25, 45 + head_dz, 45 + head_dz, fp, PUPIL);
+        paint_at(&mut g, 30, 33, 45 + head_dz, 45 + head_dz, fp, PUPIL);
+        paint_at(&mut g, 26, 29, 42 + head_dz, 43 + head_dz, fp, INK);
+    } else {
+        paint_at(&mut g, 22, 25, 45 + head_dz, 46 + head_dz, fp, EYE);
+        paint_at(&mut g, 30, 33, 45 + head_dz, 46 + head_dz, fp, EYE);
+        paint_at(&mut g, 24, 25, 45 + head_dz, 46 + head_dz, fp, PUPIL);
+        paint_at(&mut g, 30, 31, 45 + head_dz, 46 + head_dz, fp, PUPIL);
+        paint_at(&mut g, 26, 29, 42 + head_dz, 42 + head_dz, fp, EMBER);
+    }
+
+    // 6. Signature sleek voluminous silver-grey MIDDLE-PARTED CURTAIN HAIR (`中分`)!
+    let hair_sweep = if pose == KunPose::IronShoulder { 3 } else { 0 };
+    blob(
+        &mut g,
+        [CX + hair_sweep, CY + 5, 98 + head_dz * 2],
+        [15, 11, 13],
+        2,
+        STEEL,
+    );
+    blob(
+        &mut g,
+        [CX + hair_sweep, CY + 9, 89 + head_dz * 2],
+        [13, 7, 7],
+        2,
+        STEEL_LO,
+    );
+    blob(
+        &mut g,
+        [CX - 8 + hair_sweep, CY + 1, 106 + head_dz * 2],
+        [11, 13, 8],
+        2,
+        STEEL,
+    );
+    blob(
+        &mut g,
+        [CX + 8 + hair_sweep, CY + 1, 106 + head_dz * 2],
+        [11, 13, 8],
+        2,
+        STEEL,
+    );
+    blob(
+        &mut g,
+        [CX - 8 + hair_sweep, CY, 111 + head_dz * 2],
+        [6, 8, 2],
+        2,
+        GLOW,
+    );
+    blob(
+        &mut g,
+        [CX + 8 + hair_sweep, CY, 111 + head_dz * 2],
+        [6, 8, 2],
+        2,
+        GLOW,
+    );
     limb(
         &mut g,
-        [CX - 12, CY - 7, 104],
-        [CX - 17, CY - 6, 88],
+        [CX - 12, CY - 7, 104 + head_dz * 2],
+        [CX - 17, CY - 6, 88 + head_dz * 2],
         4,
         STEEL,
     );
     limb(
         &mut g,
-        [CX + 12, CY - 7, 104],
-        [CX + 17, CY - 6, 88],
+        [CX + 12, CY - 7, 104 + head_dz * 2],
+        [CX + 17, CY - 6, 88 + head_dz * 2],
         4,
         STEEL,
     );
-    // Crisp V-shaped center parting (`中分`) exposing the clean bright forehead & top parting crease!
-    carve(&mut g, [27, 15, 49], [28, 21, 55]);
-    carve(&mut g, [27, 16, 56], [28, 23, 59]);
-    // Crisp dark center-parting line along top crown so Top-Down view reads `中分` immediately!
+    carve(&mut g, [27, 15, 49 + head_dz], [28, 21, 55 + head_dz]);
+    carve(&mut g, [27, 16, 56 + head_dz], [28, 23, 59]);
     paint_top(&mut g, 27, 28, 22, 33, 1, PUPIL);
-    // Keep forehead skin bright & cleanly exposed under the V-parting.
-    block(&mut g, [26, 20, 49], [29, 22, 50], BONE);
+    block(&mut g, [26, 20, 49 + head_dz], [29, 22, 50 + head_dz], BONE);
     g
 }
 
-/// Grand MilkFrog (终极奶蛙王 / 奶龙王): tall, upright chubby pear-shaped
-/// butter-yellow MilkFrog hand-sculpted directly on a 56×56×60 boss grid to
-/// match the office wall murals — smooth yellow skin (ZERO zebra stripes, ZERO
-/// horns/tail), giant clean pale-cream oval belly, chubby flared arms clutching
-/// its belly with dark olive-brown hands, wide-set stubby yellow legs & flat
-/// olive-brown webbed feet, front-facing bulging mint-green-rimmed frog eyes,
-/// huge dark-maroon laughing mouth with gleaming white upper teeth & coral-pink
-/// tongue, and a neat compact royal golden crown perched on its smooth dome head.
+/// Articulated keyframe poses for `MilkFrogKing` (奶龙王).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FrogPose {
+    /// Complete neutral pose with embedded crown (Codex/Portrait).
+    Neutral,
+    /// Waddle stride left webbed foot forward & lifted (no crown — detached spring crown!).
+    WalkL,
+    /// Waddle stride right webbed foot forward & lifted (no crown).
+    WalkR,
+    /// Iconic `捧腹仰天大笑` pose: crescent squinted `^ ^` eyes, giant laughing mouth, belly-slapping paws!
+    BellyLaugh,
+    /// Mid-air parabolic frog leap: legs stretched & kicked back, arms thrown joyfully wide!
+    Leap,
+}
+
 fn milk_frog_king() -> Box<BossScratch> {
+    milk_frog_king_pose(FrogPose::Neutral)
+}
+
+/// Grand MilkFrog (终极奶蛙王 / 奶龙王): tall, upright chubby pear-shaped
+/// butter-yellow MilkFrog hand-sculpted directly on a 56×56×60 boss grid with
+/// waddling strides, belly-laughing crescent-eye expression, and bullfrog leap poses.
+pub(super) fn milk_frog_king_pose(pose: FrogPose) -> Box<BossScratch> {
     let mut g = boss_blank();
-    // 1. Flat dark olive-brown webbed frog feet & separated chubby yellow legs (z = 0..11).
-    blob(&mut g, [CX - 14, CY - 8, 3], [10, 12, 3], 2, STEEL_LO);
-    blob(&mut g, [CX + 14, CY - 8, 3], [10, 12, 3], 2, STEEL_LO);
-    // Subtle toe notches on front edge of webbed feet.
-    carve(&mut g, [19, 17, 0], [19, 18, 1]);
-    carve(&mut g, [36, 17, 0], [36, 18, 1]);
-    limb(&mut g, [CX - 14, CY - 1, 5], [CX - 14, CY + 1, 20], 8, BODY);
-    limb(&mut g, [CX + 14, CY - 1, 5], [CX + 14, CY + 1, 20], 8, BODY);
+    // 1. Flat dark olive-brown webbed frog feet & separated chubby yellow legs!
+    match pose {
+        FrogPose::Neutral | FrogPose::BellyLaugh => {
+            blob(&mut g, [CX - 14, CY - 8, 3], [10, 12, 3], 2, STEEL_LO);
+            blob(&mut g, [CX + 14, CY - 8, 3], [10, 12, 3], 2, STEEL_LO);
+            carve(&mut g, [19, 17, 0], [19, 18, 1]);
+            carve(&mut g, [36, 17, 0], [36, 18, 1]);
+            limb(&mut g, [CX - 14, CY - 1, 5], [CX - 14, CY + 1, 20], 8, BODY);
+            limb(&mut g, [CX + 14, CY - 1, 5], [CX + 14, CY + 1, 20], 8, BODY);
+        }
+        FrogPose::WalkL => {
+            // Left webbed foot stepped forward & lifted cleanly off floor!
+            blob(&mut g, [CX - 15, CY - 16, 7], [10, 12, 3], 2, STEEL_LO);
+            blob(&mut g, [CX + 14, CY - 1, 3], [10, 12, 3], 2, STEEL_LO);
+            limb(
+                &mut g,
+                [CX - 15, CY - 10, 9],
+                [CX - 14, CY + 1, 20],
+                8,
+                BODY,
+            );
+            limb(&mut g, [CX + 14, CY + 3, 5], [CX + 14, CY + 1, 20], 8, BODY);
+        }
+        FrogPose::WalkR => {
+            // Right webbed foot stepped forward & lifted cleanly off floor!
+            blob(&mut g, [CX - 14, CY - 1, 3], [10, 12, 3], 2, STEEL_LO);
+            blob(&mut g, [CX + 15, CY - 16, 7], [10, 12, 3], 2, STEEL_LO);
+            limb(&mut g, [CX - 14, CY + 3, 5], [CX - 14, CY + 1, 20], 8, BODY);
+            limb(
+                &mut g,
+                [CX + 15, CY - 10, 9],
+                [CX + 14, CY + 1, 20],
+                8,
+                BODY,
+            );
+        }
+        FrogPose::Leap => {
+            // Mid-air bullfrog leap: both stubby legs & webbed feet kicked downward & behind!
+            limb(
+                &mut g,
+                [CX - 14, CY + 1, 20],
+                [CX - 18, CY + 14, 7],
+                8,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX + 14, CY + 1, 20],
+                [CX + 18, CY + 14, 7],
+                8,
+                BODY,
+            );
+            blob(&mut g, [CX - 20, CY + 18, 4], [10, 12, 3], 2, STEEL_LO);
+            blob(&mut g, [CX + 20, CY + 18, 4], [10, 12, 3], 2, STEEL_LO);
+        }
+    }
+
     // 2. Smooth tall upright chubby pear silhouette (z = 8..51, ZERO horizontal bands!).
-    //    Widest & roundest at the chubby lower belly, tapering smoothly into a dome head.
     blob(&mut g, [CX, CY + 1, 28], [32, 28, 17], 2, BODY);
     blob(&mut g, [CX, CY + 2, 39], [37, 33, 23], 2, BODY);
     blob(&mut g, [CX, CY + 1, 64], [31, 28, 22], 2, BODY);
     blob(&mut g, [CX, CY - 1, 86], [24, 22, 18], 2, BODY);
-    // Soft rounded pear lower rump behind (pure smooth pear butt, zero tail!).
     blob(&mut g, [CX, CY + 15, 32], [25, 16, 16], 2, BODY);
+
     // 3. Giant smooth pale-cream oval belly curved seamlessly onto lower front (z = 11..32).
     paint_front(&mut g, 20, 35, 11, 13, 0, TRIM);
     paint_front(&mut g, 16, 39, 14, 17, 0, TRIM);
     paint_front(&mut g, 14, 41, 18, 25, 0, TRIM);
     paint_front(&mut g, 16, 39, 26, 29, 0, TRIM);
     paint_front(&mut g, 19, 36, 30, 32, 0, TRIM);
-    // 4. Chubby yellow arms flaring playfully out & sweeping forward to clutch its
-    //    laughing belly with dark olive-brown paws (exact mural pose!).
-    limb(
-        &mut g,
-        [CX - 32, CY - 1, 64],
-        [CX - 49, CY - 10, 48],
-        7,
-        BODY,
-    );
-    limb(
-        &mut g,
-        [CX - 49, CY - 10, 48],
-        [CX - 18, CY - 32, 38],
-        7,
-        BODY,
-    );
-    limb(
-        &mut g,
-        [CX + 32, CY - 1, 64],
-        [CX + 49, CY - 10, 48],
-        7,
-        BODY,
-    );
-    limb(
-        &mut g,
-        [CX + 49, CY - 10, 48],
-        [CX + 18, CY - 32, 38],
-        7,
-        BODY,
-    );
-    // Cute rounded dark olive-brown hands resting right on the cream belly.
-    blob(&mut g, [CX - 13, CY - 35, 37], [7, 6, 6], 2, STEEL_LO);
-    blob(&mut g, [CX + 13, CY - 35, 37], [7, 6, 6], 2, STEEL_LO);
-    // 5. Expressive roaring belly-laugh mouth on the upper front pear slope (z = 33..40).
-    paint_front(&mut g, 22, 33, 33, 33, 1, INK);
-    paint_front(&mut g, 20, 35, 34, 39, 1, INK);
-    paint_front(&mut g, 21, 34, 39, 40, 1, EYE);
-    paint_front(&mut g, 24, 31, 34, 36, 1, EMBER);
-    // 6. Big iconic front-facing bulging mint-green-rimmed frog eyes + glossy pupils (z = 41..48).
-    //    Set cleanly forward on the dome slope so BOTH 3D Front and Top-Down read MilkFrog immediately!
-    blob(&mut g, [CX - 13, CY - 20, 89], [8, 6, 7], 2, ACCENT);
-    blob(&mut g, [CX + 13, CY - 20, 89], [8, 6, 7], 2, ACCENT);
-    blob(&mut g, [CX - 13, CY - 24, 89], [5, 3, 5], 2, EYE);
-    blob(&mut g, [CX + 13, CY - 24, 89], [5, 3, 5], 2, EYE);
-    blob(&mut g, [CX - 12, CY - 26, 88], [3, 2, 3], 2, PUPIL);
-    blob(&mut g, [CX + 12, CY - 26, 88], [3, 2, 3], 2, PUPIL);
-    // Surface-anchored specular white glints (never floating in empty space).
-    let ly = front_of(&g, 21, 45);
-    if ly >= 0 {
-        put(&mut g, 21, ly, 45, EYE);
+
+    // 4. Pose-specific chubby yellow arms & olive-brown hands!
+    match pose {
+        FrogPose::Leap => {
+            // Arms thrown joyfully wide & upward mid-leap!
+            limb(
+                &mut g,
+                [CX - 32, CY - 1, 64],
+                [CX - 50, CY - 10, 78],
+                7,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX + 32, CY - 1, 64],
+                [CX + 50, CY - 10, 78],
+                7,
+                BODY,
+            );
+            blob(&mut g, [CX - 51, CY - 12, 82], [7, 6, 6], 2, STEEL_LO);
+            blob(&mut g, [CX + 51, CY - 12, 82], [7, 6, 6], 2, STEEL_LO);
+        }
+        FrogPose::BellyLaugh => {
+            // Elbows flared wide & paws slapping high on his roaring belly!
+            limb(
+                &mut g,
+                [CX - 32, CY - 1, 64],
+                [CX - 52, CY - 8, 54],
+                7,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX - 52, CY - 8, 54],
+                [CX - 18, CY - 34, 44],
+                7,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX + 32, CY - 1, 64],
+                [CX + 52, CY - 8, 54],
+                7,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX + 52, CY - 8, 54],
+                [CX + 18, CY - 34, 44],
+                7,
+                BODY,
+            );
+            blob(&mut g, [CX - 13, CY - 36, 44], [7, 6, 6], 2, STEEL_LO);
+            blob(&mut g, [CX + 13, CY - 36, 44], [7, 6, 6], 2, STEEL_LO);
+        }
+        _ => {
+            let sway = match pose {
+                FrogPose::WalkL => 4,
+                FrogPose::WalkR => -4,
+                _ => 0,
+            };
+            limb(
+                &mut g,
+                [CX - 32, CY - 1, 64],
+                [CX - 49, CY - 10, 48 + sway],
+                7,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX - 49, CY - 10, 48 + sway],
+                [CX - 18, CY - 32, 38 + sway],
+                7,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX + 32, CY - 1, 64],
+                [CX + 49, CY - 10, 48 - sway],
+                7,
+                BODY,
+            );
+            limb(
+                &mut g,
+                [CX + 49, CY - 10, 48 - sway],
+                [CX + 18, CY - 32, 38 - sway],
+                7,
+                BODY,
+            );
+            blob(
+                &mut g,
+                [CX - 13, CY - 35, 37 + sway],
+                [7, 6, 6],
+                2,
+                STEEL_LO,
+            );
+            blob(
+                &mut g,
+                [CX + 13, CY - 35, 37 - sway],
+                [7, 6, 6],
+                2,
+                STEEL_LO,
+            );
+        }
     }
-    let ry = front_of(&g, 34, 45);
-    if ry >= 0 {
-        put(&mut g, 34, ry, 45, EYE);
+
+    // 5. Mouth & Eyes — BellyLaugh gets iconic squinted `^ ^` crescent eyes + huge roaring mouth!
+    if pose == FrogPose::BellyLaugh {
+        // Giant stretched roaring belly-laugh mouth!
+        paint_front(&mut g, 20, 35, 32, 33, 1, INK);
+        paint_front(&mut g, 18, 37, 34, 40, 1, INK);
+        paint_front(&mut g, 19, 36, 40, 41, 1, EYE);
+        paint_front(&mut g, 22, 33, 33, 36, 1, EMBER);
+        // Happy squinted `^ ^` crescent frog eyes on mint-green eye ridges!
+        blob(&mut g, [CX - 13, CY - 20, 89], [8, 5, 6], 2, ACCENT);
+        blob(&mut g, [CX + 13, CY - 20, 89], [8, 5, 6], 2, ACCENT);
+        paint_front(&mut g, 18, 25, 44, 45, 1, PUPIL);
+        paint_front(&mut g, 20, 23, 46, 46, 1, PUPIL);
+        paint_front(&mut g, 30, 37, 44, 45, 1, PUPIL);
+        paint_front(&mut g, 32, 35, 46, 46, 1, PUPIL);
+    } else {
+        // Expressive roaring belly-laugh mouth on the upper front pear slope (z = 33..40).
+        paint_front(&mut g, 22, 33, 33, 33, 1, INK);
+        paint_front(&mut g, 20, 35, 34, 39, 1, INK);
+        paint_front(&mut g, 21, 34, 39, 40, 1, EYE);
+        paint_front(&mut g, 24, 31, 34, 36, 1, EMBER);
+        // Big iconic front-facing bulging mint-green-rimmed frog eyes + glossy pupils (z = 41..48).
+        blob(&mut g, [CX - 13, CY - 20, 89], [8, 6, 7], 2, ACCENT);
+        blob(&mut g, [CX + 13, CY - 20, 89], [8, 6, 7], 2, ACCENT);
+        blob(&mut g, [CX - 13, CY - 24, 89], [5, 3, 5], 2, EYE);
+        blob(&mut g, [CX + 13, CY - 24, 89], [5, 3, 5], 2, EYE);
+        blob(&mut g, [CX - 12, CY - 26, 88], [3, 2, 3], 2, PUPIL);
+        blob(&mut g, [CX + 12, CY - 26, 88], [3, 2, 3], 2, PUPIL);
+        let ly = front_of(&g, 21, 45);
+        if ly >= 0 {
+            put(&mut g, 21, ly, 45, EYE);
+        }
+        let ry = front_of(&g, 34, 45);
+        if ry >= 0 {
+            put(&mut g, 34, ry, 45, EYE);
+        }
     }
-    // 7. Crisp classic royal golden crown perched neatly on the dome apex (z = 50..57).
-    //    Solid band + clean triangular peaks + glowing emerald centerpiece jewel!
-    ring(&mut g, [CX, CY - 1], [0, 0], [13, 12], 50, 51, BODY_LO);
-    ring(&mut g, [CX, CY - 1], [6, 6], [14, 13], 52, 54, GOLD);
-    // Classic 5-point royal crown crenellations (tapered points, solidly connected!).
-    block(&mut g, [21, 22, 55], [23, 24, 56], GOLD);
-    put(&mut g, 22, 23, 57, GOLD);
-    block(&mut g, [26, 20, 55], [29, 22, 56], GOLD);
-    block(&mut g, [27, 21, 57], [28, 22, 58], GOLD);
-    block(&mut g, [32, 22, 55], [34, 24, 56], GOLD);
-    put(&mut g, 33, 23, 57, GOLD);
-    block(&mut g, [22, 30, 55], [24, 32, 56], GOLD);
-    block(&mut g, [31, 30, 55], [33, 32, 56], GOLD);
-    // Glowing emerald centerpiece jewel set right on the front crown band.
-    paint_front(&mut g, 27, 28, 52, 54, 1, GLOW);
+
+    // 7. Embedded royal crown ONLY on Neutral (live arena uses detached spring-lagged `FROG_CROWN`!).
+    if pose == FrogPose::Neutral {
+        ring(&mut g, [CX, CY - 1], [0, 0], [13, 12], 50, 51, BODY_LO);
+        ring(&mut g, [CX, CY - 1], [6, 6], [14, 13], 52, 54, GOLD);
+        block(&mut g, [21, 22, 55], [23, 24, 56], GOLD);
+        put(&mut g, 22, 23, 57, GOLD);
+        block(&mut g, [26, 20, 55], [29, 22, 56], GOLD);
+        block(&mut g, [27, 21, 57], [28, 22, 58], GOLD);
+        block(&mut g, [32, 22, 55], [34, 24, 56], GOLD);
+        put(&mut g, 33, 23, 57, GOLD);
+        block(&mut g, [22, 30, 55], [24, 32, 56], GOLD);
+        block(&mut g, [31, 30, 55], [33, 32, 56], GOLD);
+        paint_front(&mut g, 27, 28, 52, 54, 1, GLOW);
+    }
     g
 }
 
-/// PPT Overlord (画饼总监): hovering executive mech built around a colossal
-/// 3-color holographic Pie-Chart core (gold / cyan / magenta) with a floating
-/// exploded wedge, PPT slide-monitor head, flanking Gantt-bar wings, and a
-/// blazing crimson laser-pointer scepter.
-const fn pie_overlord_sculpt() -> Scratch {
-    let mut g = blank();
-    // Hovering executive thruster podium base.
-    ring(&mut g, [CX, CY], [0, 0], [20, 16], 1, 3, STEEL_LO);
-    ring(&mut g, [CX, CY], [12, 10], [18, 14], 0, 1, ACCENT);
-    cyl(&mut g, 2, [CX, CY], 10, 3, 7, BODY_LO);
-    // Colossal 3D Pie-Chart Torso Disc facing the camera.
-    blob(&mut g, [CX, CY + 2, 28], [22, 11, 20], 2, BODY);
-    bands(&mut g, BODY, BODY_HI, BODY_LO, 18, 4);
-    // Paint three unmistakable Pie-Chart wedges across the front disc face:
-    // Top-left GOLD slice, Top-right CYAN slice, Bottom MAGENTA slice!
-    paint_front(&mut g, 17, 27, 14, 23, 2, GOLD);
-    paint_front(&mut g, 28, 38, 14, 23, 2, ACCENT);
-    paint_front(&mut g, 18, 37, 7, 13, 2, TRIM);
-    // Crisp dark divider spokes + luminous hub center dot.
-    paint_front(&mut g, 27, 28, 14, 23, 2, INK);
-    paint_front(&mut g, 17, 38, 13, 14, 2, INK);
-    paint_front(&mut g, 26, 29, 13, 16, 3, EYE);
+/// PPT Overlord (画饼总监): hovering executive mech hand-sculpted directly on a
+/// 56×56×60 boss grid so its colossal 3-color Pie-Chart Torso Disc stays a
+/// true 1:1 geometric circle (`30×30` diameter) crowned with a PPT slide monitor
+/// head, spinning circular holographic pie emblem, Gantt wings & laser scepter.
+pub(super) fn pie_overlord_tall(with_parts: bool) -> Box<BossScratch> {
+    let mut g = boss_blank();
+    // 1. Hovering executive thruster podium base (z = 0..11).
+    ring(&mut g, [CX, CY], [14, 12], [22, 18], 0, 2, ACCENT);
+    ring(&mut g, [CX, CY], [0, 0], [23, 19], 2, 6, STEEL_LO);
+    cyl(&mut g, 2, [CX, CY], 11, 6, 12, BODY_LO);
+
+    // 2. True 1:1 geometric circular 3D Pie-Chart Torso Disc (`rx = 30, rz = 30` at z = 26)!
+    let pie_cz = 52; // cell z = 25.5..26
+    blob(&mut g, [CX, CY + 2, pie_cz], [30, 13, 30], 2, BODY);
+    bands(&mut g, BODY, BODY_HI, BODY_LO, 34, 14);
+    // Paint exact radial Gold / Cyan / Magenta Pie-Chart wedges across the front disc!
+    for z in 11..=41i32 {
+        for x in 13..=42i32 {
+            let dx = 2 * x + 1 - CX;
+            let dz = 2 * z + 1 - pie_cz;
+            let r2 = dx * dx + dz * dz;
+            if r2 <= 26 * 26 {
+                let fy = front_of(&g, x, z);
+                if fy >= 0 {
+                    let col = if r2 <= 5 * 5 {
+                        EYE
+                    } else if dz.abs() <= 1 || (dz > 0 && dx.abs() <= 1) {
+                        INK
+                    } else if dz < 0 {
+                        TRIM // Bottom magenta layoff sector
+                    } else if dx < 0 {
+                        GOLD // Top-left gold bonus sector
+                    } else {
+                        ACCENT // Top-right cyan sector
+                    };
+                    for k in -2..=2 {
+                        put(&mut g, x, fy + k, z, col);
+                    }
+                }
+            }
+        }
+    }
     // Exploded 3D golden wedge jutting proudly forward from the top-left slice!
-    block(&mut g, [19, 17, 15], [26, 22, 21], GOLD);
-    block(&mut g, [20, 16, 16], [25, 17, 20], EYE);
-    // Executive PPT-slide monitor head crowned with a glowing top-down 3-color pie hologram!
-    block(&mut g, [19, 21, 23], [36, 33, 28], BODY);
-    block(&mut g, [20, 20, 24], [35, 22, 28], EYE);
-    // Glowing KPI upward bar-chart eyes on the slide face!
-    block(&mut g, [22, 19, 25], [24, 20, 27], ACCENT);
-    block(&mut g, [26, 19, 25], [28, 20, 27], GOLD);
-    block(&mut g, [30, 19, 25], [32, 20, 28], EMBER);
-    // Top-down holographic 3-slice Pie-Chart emblem inlaid boldly across the roof crown (z=29..30)!
-    block(&mut g, [19, 21, 29], [27, 27, 30], GOLD);
-    block(&mut g, [28, 21, 29], [36, 27, 30], ACCENT);
-    block(&mut g, [19, 28, 29], [36, 33, 30], TRIM_HI);
-    block(&mut g, [27, 21, 30], [28, 27, 30], INK);
-    block(&mut g, [19, 27, 30], [36, 27, 30], INK);
-    block(&mut g, [27, 26, 30], [28, 28, 30], EYE);
-    // Floating Gantt-bar wings flanking left & right (clean silhouette gaps).
-    block(&mut g, [2, 26, 21], [14, 30, 24], GOLD);
-    block(&mut g, [4, 27, 15], [15, 31, 18], ACCENT);
-    block(&mut g, [1, 28, 9], [12, 32, 12], TRIM);
-    block(&mut g, [41, 26, 21], [53, 30, 24], ACCENT);
-    block(&mut g, [40, 27, 15], [51, 31, 18], TRIM);
-    block(&mut g, [43, 28, 9], [54, 32, 12], GOLD);
-    // Right presenter arm holding a glowing crimson laser-pointer scepter!
+    block(&mut g, [17, 15, 28], [25, 21, 36], GOLD);
+    block(&mut g, [18, 14, 29], [24, 16, 35], EYE);
+
+    // 3. Executive PPT-slide monitor head (z = 40..51) with glowing KPI bar-chart eyes!
+    block(&mut g, [17, 20, 40], [38, 34, 51], BODY);
+    block(&mut g, [18, 19, 41], [37, 21, 50], EYE);
+    block(&mut g, [20, 18, 43], [23, 19, 46], ACCENT);
+    block(&mut g, [26, 18, 43], [29, 19, 48], GOLD);
+    block(&mut g, [32, 18, 43], [35, 19, 49], EMBER);
+
+    // Right presenter shoulder/arm stub
     limb(
         &mut g,
-        [CX + 22, CY - 4, 24],
-        [CX + 30, CY - 14, 22],
-        4,
+        [CX + 28, CY - 2, 54],
+        [CX + 38, CY - 12, 50],
+        5,
         STEEL_LO,
     );
-    limb(
-        &mut g,
-        [CX + 30, CY - 14, 12],
-        [CX + 32, CY - 20, 38],
-        2,
-        STEEL,
-    );
-    blob(&mut g, [CX + 32, CY - 20, 42], [4, 4, 4], 2, EMBER);
-    put(&mut g, 44, 18, 22, EYE);
+
+    if with_parts {
+        // Top-down holographic 3-slice circular Pie-Chart emblem (z = 53..55)
+        for y in 20..=35i32 {
+            for x in 20..=35i32 {
+                let dx = 2 * x + 1 - CX;
+                let dy = 2 * y + 1 - CY;
+                if dx * dx + dy * dy <= 16 * 16 {
+                    let col = if dy > 0 {
+                        TRIM_HI
+                    } else if dx < 0 {
+                        GOLD
+                    } else {
+                        ACCENT
+                    };
+                    block(&mut g, [x, y, 53], [x, y, 55], col);
+                }
+            }
+        }
+        // Floating Gantt-bar wings flanking left & right (z = 16..40)
+        block(&mut g, [0, 25, 34], [13, 30, 39], GOLD);
+        block(&mut g, [2, 26, 25], [14, 31, 30], ACCENT);
+        block(&mut g, [0, 29, 16], [12, 34, 21], TRIM);
+        block(&mut g, [42, 25, 34], [55, 30, 39], ACCENT);
+        block(&mut g, [41, 26, 25], [53, 31, 30], TRIM);
+        block(&mut g, [43, 29, 16], [55, 34, 21], GOLD);
+        // Crimson laser-pointer scepter
+        limb(
+            &mut g,
+            [CX + 38, CY - 12, 36],
+            [CX + 40, CY - 18, 72],
+            2,
+            STEEL,
+        );
+        blob(&mut g, [CX + 40, CY - 18, 76], [5, 5, 5], 2, EMBER);
+    }
     g
 }
 
-/// Resampled to 54x36x54 cells so the Pie-Chart core reads as a true circle and towers over the arena!
-fn pie_overlord() -> Box<PieOverlordGrid> {
-    let src = pie_overlord_sculpt();
-    resample_boxed::<56, 56, 32, 54, 36, 54>(&src, window(&src))
+fn pie_overlord() -> Box<BossScratch> {
+    pie_overlord_tall(true)
 }
 
 // ------------------------------------------------------------- the bakes ---

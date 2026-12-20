@@ -846,6 +846,53 @@ pub(super) const fn resample<
     out
 }
 
+/// Region `[x0, y0, z0, x1, y1, z1]` containing only occupied cells, trimmed
+/// tightly on all six sides (used for detached articulated rig sub-parts).
+pub(super) const fn trim_bounds<const GW: usize, const GD: usize, const GH: usize>(
+    g: &[[[u8; GW]; GD]; GH],
+) -> [i32; 6] {
+    let mut x0 = GW as i32;
+    let mut y0 = GD as i32;
+    let mut z0 = GH as i32;
+    let mut x1 = -1i32;
+    let mut y1 = -1i32;
+    let mut z1 = -1i32;
+    let mut z = 0;
+    while z < GH as i32 {
+        let mut y = 0;
+        while y < GD as i32 {
+            let mut x = 0;
+            while x < GW as i32 {
+                if g[z as usize][y as usize][x as usize] != EMPTY {
+                    if x < x0 {
+                        x0 = x;
+                    }
+                    if x > x1 {
+                        x1 = x;
+                    }
+                    if y < y0 {
+                        y0 = y;
+                    }
+                    if y > y1 {
+                        y1 = y;
+                    }
+                    if z < z0 {
+                        z0 = z;
+                    }
+                    if z > z1 {
+                        z1 = z;
+                    }
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        z += 1;
+    }
+    assert!(z1 >= 0, "empty voxel part");
+    [x0, y0, z0, x1, y1, z1]
+}
+
 /// Region `[x0, y0, z0, x1, y1, z1]` to bake: the occupied cells plus the
 /// mirror padding that keeps the extent centred on the sculpt centre, so the
 /// stack pivot lands on the actor position even when a horn or a tail sticks
@@ -954,6 +1001,123 @@ pub(super) fn bake_runtime_boxed<const GW: usize, const GD: usize, const GH: usi
     bake_runtime_ref(&mut grid, spacing, palette)
 }
 
+/// Pivot policy when baking a tightly-trimmed articulated rig sub-part.
+#[derive(Clone, Copy)]
+pub(super) enum PartPivot {
+    /// Bottom center `[w/2, d/2, 0]` (crowns, floating rings, toppers).
+    Base,
+    /// Exact geometric center `[w/2, d/2, (h-1)/2]` (spinning spheres, orbs, shards).
+    Center,
+    /// Explicit joint in scratch half-cells `[hx, hy, hz]` (hilts, shoulders, wing hinges).
+    Joint([i32; 3]),
+}
+
+/// Bakes a tightly-trimmed detached rig part with a custom joint pivot.
+#[inline(never)]
+pub(super) fn bake_part<const GW: usize, const GD: usize, const GH: usize>(
+    mut grid: [[[u8; GW]; GD]; GH],
+    spacing: i32,
+    palette: [[u8; 4]; SLOTS],
+    pivot_mode: PartPivot,
+) -> super::VoxelModel {
+    bake_part_ref(&mut grid, spacing, palette, pivot_mode)
+}
+
+/// Heap-backed variant of [`bake_part`] for large detached boss weapons/limbs.
+#[inline(never)]
+#[allow(dead_code)]
+pub(super) fn bake_part_boxed<const GW: usize, const GD: usize, const GH: usize>(
+    mut grid: Box<[[[u8; GW]; GD]; GH]>,
+    spacing: i32,
+    palette: [[u8; 4]; SLOTS],
+    pivot_mode: PartPivot,
+) -> super::VoxelModel {
+    bake_part_ref(&mut grid, spacing, palette, pivot_mode)
+}
+
+#[inline(never)]
+fn bake_part_ref<const GW: usize, const GD: usize, const GH: usize>(
+    grid: &mut [[[u8; GW]; GD]; GH],
+    spacing: i32,
+    palette: [[u8; 4]; SLOTS],
+    pivot_mode: PartPivot,
+) -> super::VoxelModel {
+    roof_in_place(grid);
+    let b = trim_bounds(grid);
+    let mw = (b[3] - b[0] + 1) as usize;
+    let md = (b[4] - b[1] + 1) as usize;
+    let mh = (b[5] - b[2] + 1) as usize;
+
+    let mut offsets = Vec::with_capacity(mh + 1);
+    offsets.push(0);
+    let mut cells = Vec::new();
+    for layer in 0..mh {
+        let z = (b[2] + layer as i32) as usize;
+        for y in b[1]..=b[4] {
+            let row = &grid[z][y as usize];
+            for x in b[0]..=b[3] {
+                let col = row[x as usize];
+                if col != EMPTY {
+                    cells.push(StackSample {
+                        x: (x - b[0]) as u8,
+                        y: (b[4] - y) as u8,
+                        color: col,
+                    });
+                }
+            }
+        }
+        offsets.push(cells.len());
+    }
+    assert!(
+        !cells.is_empty(),
+        "a baked rig part must carry at least one voxel"
+    );
+
+    let pivot_q8 = match pivot_mode {
+        PartPivot::Base => [mw as i32 * 128, md as i32 * 128, 0],
+        PartPivot::Center => [
+            mw as i32 * 128,
+            md as i32 * 128,
+            mh.saturating_sub(1) as i32 * 128,
+        ],
+        PartPivot::Joint([hx, hy, hz]) => [
+            (hx - 2 * b[0]) * 128,
+            (2 * (b[4] + 1) - hy) * 128,
+            (hz - 2 * b[2] - 1) * 128,
+        ],
+    };
+
+    let offsets: &'static [usize] = Box::leak(offsets.into_boxed_slice());
+    let cells: &'static [StackSample] = Box::leak(cells.into_boxed_slice());
+    let levels: &'static [SparseLevel<'static>] =
+        Box::leak(Box::new([
+            SparseLevel::new(1, offsets, cells).expect("runtime rig part sparse level")
+        ]));
+    let pal: &'static [[u8; 4]] = Box::leak(Box::new(palette));
+    let light: &'static [u32] = Box::leak(Box::new(light_bank(palette)));
+    let dark: &'static [u32] = Box::leak(Box::new(dark_bank(palette)));
+    let stack: &'static PreparedSpriteStack<'static> = Box::leak(Box::new(
+        PreparedSpriteStack::new(
+            [mw as u16, md as u16, mh as u16],
+            pivot_q8,
+            spacing,
+            pal,
+            levels,
+        )
+        .expect("runtime rig part model"),
+    ));
+    let rad_cells = (mw.max(md) as i32).max(1);
+    let radius = Fixed::from_ratio(rad_cells * spacing, 512);
+    super::VoxelModel {
+        stack,
+        light,
+        dark,
+        outline: outline_color(palette),
+        layers: mh as u16,
+        radius,
+    }
+}
+
 #[inline(never)]
 fn bake_runtime_ref<const GW: usize, const GD: usize, const GH: usize>(
     grid: &mut [[[u8; GW]; GD]; GH],
@@ -1053,3 +1217,29 @@ macro_rules! voxel_model_boxed {
     };
 }
 pub(super) use voxel_model_boxed;
+
+/// Declares one lazily baked tightly-trimmed articulated rig sub-part.
+macro_rules! voxel_part {
+    ($name:ident, $grid:expr, $spacing:literal, $palette:expr, $pivot:expr $(,)?) => {
+        pub(super) static $name: std::sync::LazyLock<super::VoxelModel> =
+            std::sync::LazyLock::new(|| {
+                let grid = $grid;
+                crate::view::models::sculpt::bake_part(grid, $spacing, $palette, $pivot)
+            });
+    };
+}
+pub(super) use voxel_part;
+
+/// Heap-backed variant of `voxel_part!` for tall articulated boss weapons/limbs.
+#[allow(unused_macros)]
+macro_rules! voxel_part_boxed {
+    ($name:ident, $grid:expr, $spacing:literal, $palette:expr, $pivot:expr $(,)?) => {
+        pub(super) static $name: std::sync::LazyLock<super::VoxelModel> =
+            std::sync::LazyLock::new(|| {
+                let grid = $grid;
+                crate::view::models::sculpt::bake_part_boxed(grid, $spacing, $palette, $pivot)
+            });
+    };
+}
+#[allow(unused_imports)]
+pub(super) use voxel_part_boxed;

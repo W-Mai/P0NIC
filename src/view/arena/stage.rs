@@ -611,6 +611,7 @@ fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bo
 mod cast;
 mod flat;
 mod perspective;
+mod rig;
 mod shell;
 pub(super) use cast::{Actor, ActorPass};
 
@@ -630,151 +631,7 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
     let Some(e) = game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
         return retired_part_visual(0);
     };
-    let kind = ModelKind::Enemy(e.kind);
-    let role = e.boss_role;
-    let pulse = game.fx.impacts.get(uid);
-    let (cycle, [dx, dy], squash) =
-        pulse.map_or((e.anim, [Fixed::ZERO; 2], Fixed::ZERO), |p| p.pose(e.anim));
-    let (mut bob, mut roll, _, sy) =
-        gait(kind, cycle, squash, e.state == crate::sim::AiState::Laugh);
-    if e.kind.flies() {
-        bob += Fixed::from_int(6) + Fixed::sin_rad(cycle) * 2;
-    }
-    let elite = e.elite && !e.kind.def().boss && role == crate::sim::BossRole::Standard;
-    let is_boss = e.kind.def().boss || role != crate::sim::BossRole::Standard;
-    let phase_scale = if is_boss {
-        Fixed::ONE + Fixed::from_ratio(i32::from(e.phase) * 3, 100)
-    } else {
-        Fixed::ONE
-    };
-    let bloat_scale = if e.kind == crate::data::EnemyId::ScopeCreep
-        && role == crate::sim::BossRole::Standard
-    {
-        (e.radius / e.kind.def().radius.max(Fixed::ONE)).clamp(Fixed::ONE, Fixed::from_ratio(5, 4))
-    } else {
-        Fixed::ONE
-    };
-    let mut scale = models::enemy_scale(e) * sy * phase_scale * bloat_scale;
-    let mut stagger_dx = Fixed::ZERO;
-    if is_boss && e.stagger_timer > Fixed::ZERO {
-        // BSOD Stagger electric micro-tremor jitter!
-        let jit = if ((game.clock_ms / 45) & 1) == 0 {
-            2
-        } else {
-            -2
-        };
-        stagger_dx = Fixed::from_int(jit);
-    }
-    let tower_spawning = game.sim.tower.active
-        && !is_boss
-        && !e.prop_ambush
-        && e.state == crate::sim::AiState::Spawning;
-    if tower_spawning {
-        let p = (e.state_time / crate::sim::enemies::TOWER_SPAWN_TELEGRAPH)
-            .clamp(Fixed::ZERO, Fixed::ONE);
-        scale = scale * (Fixed::from_ratio(42, 100) + Fixed::from_ratio(58, 100) * p);
-        bob += (Fixed::ONE - p) * Fixed::from_int(10);
-    }
-    let frog_inhaling = is_boss
-        && role == crate::sim::BossRole::Standard
-        && e.kind == crate::data::EnemyId::MilkFrogKing
-        && game.sim.frog_inhale_active();
-    let frog_inhale_p = if frog_inhaling {
-        game.sim.frog_inhale_progress()
-    } else {
-        Fixed::ZERO
-    };
-    if frog_inhaling {
-        // Squat slightly & vibrate with cheek pressure right before the laugh eruption!
-        bob -= frog_inhale_p * Fixed::from_int(3);
-        if frog_inhale_p > Fixed::from_ratio(65, 100) {
-            let jit = if ((game.clock_ms / 40) & 1) == 0 {
-                1
-            } else {
-                -1
-            };
-            stagger_dx += Fixed::from_int(jit);
-        }
-    }
-    if is_boss && e.state == crate::sim::AiState::Windup {
-        // Coil crouch before bull-rush charge or frog leap!
-        bob -= Fixed::from_int(if e.kind == crate::data::EnemyId::MilkFrogKing {
-            4
-        } else {
-            2
-        });
-    } else if is_boss
-        && e.kind == crate::data::EnemyId::MilkFrogKing
-        && e.state == crate::sim::AiState::Dash
-    {
-        // Grand MilkFrog true vertical parabolic hop-leap arc!
-        let p = (e.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION)
-            .clamp(Fixed::ZERO, Fixed::ONE);
-        bob += Fixed::sin_rad(p * Fixed::PI) * Fixed::from_int(44);
-    } else if is_boss && e.state == crate::sim::AiState::Blink {
-        // Phase-out levitation and flicker as boss teleports to rift.
-        bob += Fixed::from_int(6);
-        let shrink =
-            (e.state_time / crate::sim::enemies::BOSS_BLINK_WINDUP).clamp(Fixed::ZERO, Fixed::ONE);
-        scale = scale * (Fixed::ONE - shrink * Fixed::from_ratio(3, 10));
-    }
-    // The 404 morph has no hit event. Keep its own short flash.
-    let telegraph_flash = is_boss
-        && ((e.state == crate::sim::AiState::Windup && ((game.clock_ms / 85) & 1) == 0)
-            || (e.state == crate::sim::AiState::Blink && ((game.clock_ms / 55) & 1) == 0)
-            || (e.stagger_timer > Fixed::ZERO && ((game.clock_ms / 95) & 3) == 0));
-    let flashing = pulse.is_some_and(|p| p.bright())
-        || telegraph_flash
-        || (tower_spawning && ((game.clock_ms / 75) & 1) == 0)
-        || (role == crate::sim::BossRole::Undefined404 && e.hit_flash > Fixed::from_ratio(21, 100));
-    // Undefined404 real 3D model morphing: opens as the 404 hypercube, flashes
-    // back to the hypercube briefly during each morph glitch, and otherwise
-    // manifests the morphed defeated boss's real 3D voxel model!
-    let stack = if frog_inhaling && frog_inhale_p >= Fixed::from_ratio(1, 16) {
-        frog_inhale_stack(frog_inhale_p, flashing)
-    } else if role == crate::sim::BossRole::Undefined404
-        && game.sim.boss_arena.undefined_shift_idx > 0
-        && e.hit_flash <= Fixed::from_ratio(14, 100)
-    {
-        enemy_stack(e.kind, scale, flashing)
-    } else {
-        enemy_role_stack(e.kind, role, scale, flashing && !elite)
-    };
-    let mut yaw = facing_yaw(e.facing);
-    match role {
-        crate::sim::BossRole::Undefined404 => {
-            // Levitating cyber-anomaly slowly spins and hovers eerily above ground.
-            let phase = Fixed::from_int((game.clock_ms % 3600) as i32) * Fixed::from_ratio(1, 10);
-            yaw = phase;
-            bob += Fixed::from_int(4)
-                + Fixed::sin_deg(phase * Fixed::from_int(2)) * Fixed::from_int(3);
-            roll = Fixed::sin_deg(phase) * Fixed::from_int(6);
-        }
-        crate::sim::BossRole::DebtCollector => {
-            let phase = Fixed::from_int((game.clock_ms % 1800) as i32) * Fixed::from_ratio(1, 5);
-            bob += Fixed::from_int(2) + Fixed::sin_deg(phase) * Fixed::from_int(2);
-        }
-        crate::sim::BossRole::LegacyMonolith => {
-            // Heavy monolithic server spire hums with low tectonic vibration.
-            let phase = Fixed::from_int((game.clock_ms % 2400) as i32) * Fixed::from_ratio(3, 20);
-            bob += Fixed::sin_deg(phase).abs() * Fixed::from_ratio(3, 2);
-        }
-        _ => {}
-    }
-    let mut actor = Actor::new(
-        stack,
-        Pose {
-            position: [e.x + dx + stagger_dx, bob, e.y + dy],
-            yaw,
-            pitch: Fixed::ZERO,
-            roll,
-        },
-    )
-    .with_enemy(e.kind);
-    if elite {
-        actor.palette = &models::ELITE_COLORS[usize::from(flashing)];
-    }
-    actor
+    rig::enemy_body_actor(game, e)
 }
 
 /// One interactive 3D voxel room prop (desk, server rack, battery, coffee
@@ -1033,6 +890,12 @@ struct HeroFrame {
     character: CharacterId,
     look: Look,
     motion: Motion,
+    /// Dynamic forward lean (`+`) / hurt recoil (`-`) in degrees.
+    pitch: Fixed,
+    /// Subtle hip-twist yaw oscillation during running strides (degrees).
+    yaw_twist: Fixed,
+    /// 2-frame running stride selector (`-1 = WalkL`, `0 = neutral`, `+1 = WalkR`).
+    stride_step: i8,
     /// Degrees the orbiters and the aura ring have turned.
     spin: Fixed,
     /// The morph pop, for the sparkles.
@@ -1186,6 +1049,33 @@ impl HeroFrame {
                 flash = flash.max(invuln_flash);
             }
         }
+        // Dynamic velocity-driven sprint lean, Panic Dash plunge, hurt recoil,
+        // subtle stride hip-twist & 2-frame marching boot phase!
+        let speed_sq = player.vx * player.vx + player.vy * player.vy;
+        let moving =
+            speed_sq > Fixed::from_int(400) && transform_ms.is_none() && !game.aftermath.falling();
+        let dashing = game.sim.dash.timer > Fixed::ZERO && !game.aftermath.falling();
+        let stride_osc = Fixed::sin_rad(player.walk_cycle);
+        let mut pitch = Fixed::ZERO;
+        let mut yaw_twist = Fixed::ZERO;
+        let mut stride_step = 0i8;
+        if dashing {
+            pitch = Fixed::from_int(21);
+            stride_step = if stride_osc >= Fixed::ZERO { 1 } else { -1 };
+        } else if moving {
+            pitch = Fixed::from_int(8);
+            yaw_twist = stride_osc * Fixed::from_int(7);
+            motion.roll += stride_osc * Fixed::from_int(6);
+            stride_step = if stride_osc >= Fixed::ZERO { 1 } else { -1 };
+        } else if transform_ms.is_none() && !game.aftermath.falling() {
+            // Subtle lively idle breathing even when standing still!
+            let breath = Fixed::sin_deg(Fixed::from_int((game.clock_ms / 10) as i32 % 360));
+            motion.bob += (breath + Fixed::ONE) * Fixed::from_ratio(3, 8);
+            pitch = breath * Fixed::from_ratio(3, 2);
+        }
+        if player.hurt_flash > Fixed::ZERO && transform_ms.is_none() {
+            pitch -= fixed(player.hurt_flash) * Fixed::from_int(18);
+        }
         Self {
             x: fixed(player.x),
             z: fixed(player.y),
@@ -1193,6 +1083,9 @@ impl HeroFrame {
             character: game.sim.config.character,
             look,
             motion,
+            pitch,
+            yaw_twist,
+            stride_step,
             spin: Fixed::from_int((game.clock_ms / 6) as i32 % 360),
             pop,
             flash: flash.clamp(Fixed::ZERO, Fixed::ONE),
@@ -1221,24 +1114,19 @@ pub(crate) fn hero_crown_height(game: &Game) -> Fixed {
 }
 
 /// The hero itself: its model at the look's scale, in the look's tint, moving
-/// the look's gait.
+/// the look's gait with 2-frame marching strides & dynamic pitch/yaw-twist.
 fn body_stack(frame: &HeroFrame) -> Actor {
-    let model = models::model(ModelKind::Player(frame.character));
-    let stack = variant(
-        model,
-        hero_slot(frame.character),
-        frame.look.scale * frame.motion.squash,
-        frame.look.tint,
-    );
+    let stack = rig::hero_body_stack(frame, hero_slot(frame.character));
     Actor::new(
         stack,
         Pose {
             position: [frame.x, frame.motion.bob, frame.z],
-            yaw: facing_yaw(frame.facing),
-            pitch: Fixed::ZERO,
+            yaw: facing_yaw(frame.facing) + frame.yaw_twist,
+            pitch: frame.pitch,
             roll: frame.motion.roll,
         },
     )
+    .with_hero_body()
     .with_flash(frame.flash)
     .with_hidden(frame.blink_hidden)
 }
@@ -1468,6 +1356,7 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
         part_flash = part_flash.max(frame.invuln_flash);
     }
     Actor::new(variant(model, model_slot, scale, None), pose)
+        .with_hero_part(true)
         .with_flash(part_flash.clamp(Fixed::ZERO, Fixed::ONE))
         .with_hidden(sync_blink && frame.blink_hidden)
 }
@@ -1711,9 +1600,25 @@ fn build_anisotropic_variant(
     let samples: &'static [StackSample] = Box::leak(samples.into_boxed_slice());
     let level = SparseLevel::new(1, offsets, samples).expect("a resampled level is still valid");
     let levels: &'static [SparseLevel<'static>] = Box::leak(vec![level].into_boxed_slice());
+    let src_pivot = src.pivot_q8();
+    let px2 = if src_pivot[0] == i32::from(w) * 128 {
+        i32::from(w2) * 128
+    } else {
+        ((i64::from(src_pivot[0]) * i64::from(scale_xy_q) + 128) / 256) as i32
+    };
+    let py2 = if src_pivot[1] == i32::from(d) * 128 {
+        i32::from(d2) * 128
+    } else {
+        ((i64::from(src_pivot[1]) * i64::from(scale_xy_q) + 128) / 256) as i32
+    };
+    let pz2 = if src_pivot[2] == 0 {
+        0
+    } else {
+        ((i64::from(src_pivot[2]) * i64::from(scale_z_q) + 128) / 256) as i32
+    };
     let stack = PreparedSpriteStack::new(
         [w2, d2, h2],
-        [i32::from(w2) * 128, i32::from(d2) * 128, 0],
+        [px2, py2, pz2],
         src.spacing_q8(),
         palette,
         levels,
@@ -2269,6 +2174,9 @@ fn portrait_frame(game: &Game) -> HeroFrame {
         character: game.sim.config.character,
         look,
         motion,
+        pitch: Fixed::ZERO,
+        yaw_twist: Fixed::ZERO,
+        stride_step: 0,
         spin: Fixed::from_int((clock / 6) as i32 % 360),
         pop: Fixed::ZERO,
         flash: Fixed::ZERO,

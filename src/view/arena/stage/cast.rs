@@ -22,6 +22,8 @@ pub(in crate::view::arena) struct Actor {
     flash: Fixed,
     enemy: Option<EnemyId>,
     hidden: bool,
+    hero_body: bool,
+    hero_part: bool,
 }
 
 impl Actor {
@@ -33,6 +35,8 @@ impl Actor {
             flash: Fixed::ZERO,
             enemy: None,
             hidden: false,
+            hero_body: false,
+            hero_part: false,
         }
     }
 
@@ -43,6 +47,17 @@ impl Actor {
 
     pub(super) fn with_hidden(mut self, hidden: bool) -> Self {
         self.hidden = hidden;
+        self
+    }
+
+    pub(super) fn with_hero_body(mut self) -> Self {
+        self.hero_body = true;
+        self.hero_part = true;
+        self
+    }
+
+    pub(super) fn with_hero_part(mut self, is_hero: bool) -> Self {
+        self.hero_part = is_hero;
         self
     }
 
@@ -163,19 +178,43 @@ pub(super) fn sample_writer(
     }
 }
 
-/// Resolve each pose once. No per-actor ECS bindings, even when the nearest
-/// hundred enemies change every frame.
+/// Resolve each pose once. Primary actors (`0..primary_actors`) pair 1:1 with
+/// `fx.visible[..visible_count]`; articulated sub-parts (wielded 3D weapons,
+/// boss limbs, crowns, basketballs, tape reels) follow immediately in the same
+/// contiguous slice so worker threads and the depth buffer treat them uniformly.
 pub(super) fn prepare(game: &mut Game) {
     game.fx.actors.clear();
     let hero = HeroFrame::of(game);
-    for &uid in &game.fx.visible[..game.fx.visible_count] {
+    let visible_count = game.fx.visible_count;
+    let mut hero_visible = false;
+    for i in 0..visible_count {
+        let uid = game.fx.visible[i];
         let actor = match uid {
-            PLAYER_UID | MUTATED_UID => body_stack(&hero),
+            PLAYER_UID | MUTATED_UID => {
+                hero_visible = true;
+                body_stack(&hero)
+            }
             PART_UID_BASE.. => part_stack(&hero, (uid - PART_UID_BASE) as u8),
             _ => actor_visual(game, uid),
         };
         game.fx.actors.push(actor);
     }
+    game.fx.primary_actors = game.fx.actors.len();
+
+    // Emit articulated hero wielded 3D weapons & multi-part boss/mob sub-parts!
+    let mut scratch = core::mem::take(&mut game.fx.actors);
+    if hero_visible {
+        super::rig::emit_hero_attachments(&hero, game, &mut scratch);
+    }
+    for i in 0..visible_count {
+        let uid = game.fx.visible[i];
+        if uid < super::BOSS_NODE_UID_BASE
+            && let Some(e) = game.sim.enemies.iter().find(|e| e.uid == uid && e.alive)
+        {
+            super::rig::emit_enemy_attachments(game, e, &mut scratch);
+        }
+    }
+    game.fx.actors = scratch;
 }
 
 /// Native jobs can project an expensive cast while the main thread paints
@@ -183,7 +222,6 @@ pub(super) fn prepare(game: &mut Game) {
 /// Tiny scenes and single-threaded hosts keep the direct path.
 pub(in crate::view::arena) struct ActorPass<'a> {
     actors: &'a [Actor],
-    ids: &'a [u32],
     cam: Camera,
     pixels: [u16; 2],
     #[cfg(not(target_arch = "wasm32"))]
@@ -208,7 +246,6 @@ impl<'a> ActorPass<'a> {
         };
         Self {
             actors,
-            ids: &game.fx.visible[..game.fx.visible_count],
             cam,
             pixels,
             #[cfg(not(target_arch = "wasm32"))]
@@ -216,23 +253,21 @@ impl<'a> ActorPass<'a> {
         }
     }
 
-    /// The first actor is the live or transformed hero, if present. Sample
-    /// their actual vertical pose so hovering over cover drops the locator.
+    /// Sample the live or transformed hero's actual vertical midpoint so
+    /// hovering over cover drops the locator cleanly.
     pub(in crate::view::arena) fn hero_midpoint(&self) -> Option<[Fixed; 3]> {
-        if !matches!(self.ids.first().copied(), Some(PLAYER_UID | MUTATED_UID)) {
-            return None;
-        }
-        let a = self.actors.first()?;
+        let a = self.actors.iter().find(|a| a.hero_body)?;
         let [x, y, z] = a.pose.position;
         let height =
             Fixed::from(a.stack.extent()[2]) * Fixed::from_ratio(a.stack.spacing_q8(), 256);
         Some([x, y + height / 2, z])
     }
 
-    /// Restore only the hero and orbiters after clipping the covered cast.
+    /// Restore only the hero, their wielded 3D weapons, and orbiters after
+    /// clipping the covered cast.
     pub(in crate::view::arena) fn draw_hero(&self, tile: &mut SceneCanvas<'_, '_>) {
-        for (actor, &uid) in self.actors.iter().zip(self.ids) {
-            if uid >= PART_UID_BASE {
+        for actor in self.actors {
+            if actor.hero_part {
                 draw_batch(core::slice::from_ref(actor), self.cam, self.pixels, tile);
             }
         }

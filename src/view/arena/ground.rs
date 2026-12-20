@@ -390,7 +390,7 @@ pub fn paint_ground(
         inset += thick;
     }
     if !actors_drawn {
-        floor::paint_actors(&mut p, view, &mut cast);
+        floor::paint_actors(&mut p, cam, view, &mut cast);
     }
     super::effects::paint_airborne(&mut p, cam, view, game);
     p.finish();

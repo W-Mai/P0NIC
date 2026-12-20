@@ -1614,6 +1614,11 @@ impl Game {
             } else if self.autoplay == Autoplay::All {
                 crate::sim::bot_menu(&mut self.sim);
             }
+            // Dynamically couple third-person pitch, elevation, look-ahead, and
+            // framing zoom to any live Boss in the active room (works in both
+            // Auto and Manual aim modes and during Boss cinematics).
+            let boss_framing = self.boss_framing_3d();
+            self.fx.rig.update_boss_framing(elapsed_ms, boss_framing);
             // Left alone, the camera turns toward wherever the fight is.
             if !self.has_camera_cine() {
                 if self.sim.active.aim_mode == AimMode::Auto
@@ -1798,8 +1803,22 @@ impl Game {
 
     /// Swap between the top-down and the third-person camera.
     pub fn toggle_camera(&mut self) {
-        let facing = self.sim.player.facing * Fixed::from_int(180) / Fixed::PI;
+        let entering_3d = !self.fx.rig.third_person;
+        let boss_framing = self.boss_framing_3d();
+        let facing = if entering_3d
+            && let Some(bf) = boss_framing
+            && bf.dist >= Fixed::from_int(36)
+        {
+            // Point the initial 3D camera straight at the active Boss so
+            // pressing `V` opens directly into a Boss-framed shot.
+            Fixed::from_int(90) - bf.heading
+        } else {
+            self.sim.player.facing * Fixed::from_int(180) / Fixed::PI
+        };
         self.fx.rig.toggle(facing);
+        self.fx
+            .rig
+            .snap_boss_framing(if entering_3d { boss_framing } else { None });
         self.input.stick.aim_active = false;
         self.input.stick.aim_pointer_id = None;
         self.input.stick.aim_axis = [Fixed::ZERO; 2];
@@ -1887,6 +1906,56 @@ impl Game {
             x: input.x * c + input.y * s,
             y: -input.x * s + input.y * c,
         }
+    }
+
+    /// Live Boss geometry for dynamic third-person camera pitch & framing.
+    pub(crate) fn boss_framing_3d(&self) -> Option<crate::view::arena::camera::BossFraming3D> {
+        let (px, pz) = (self.sim.player.x, self.sim.player.y);
+        let is_primary_boss = |e: &crate::sim::Enemy| {
+            e.alive
+                && self.sim.tower.live_at(e.x, e.y)
+                && (e.kind.def().boss || e.boss_role != crate::sim::BossRole::Standard)
+                && e.boss_role != crate::sim::BossRole::Phantom
+        };
+        let boss = self
+            .sim
+            .boss_uid
+            .and_then(|uid| {
+                self.sim
+                    .enemies
+                    .iter()
+                    .find(|e| e.uid == uid && is_primary_boss(e))
+            })
+            .or_else(|| {
+                self.sim
+                    .enemies
+                    .iter()
+                    .filter(|e| is_primary_boss(e))
+                    .min_by_key(|e| {
+                        let dx = (e.x - px).to_f32();
+                        let dz = (e.y - pz).to_f32();
+                        (dx * dx + dz * dz).to_bits()
+                    })
+            })?;
+        let dx = boss.x - px;
+        let dz = boss.y - pz;
+        let dist = Fixed::from_f32(dx.to_f32().hypot(dz.to_f32()));
+        let heading = if dist >= Fixed::from_int(8) {
+            Fixed::atan2(dx, dz) * Fixed::from_int(180) / Fixed::PI
+        } else {
+            self.fx.rig.heading()
+        };
+        let mut top_y = crate::view::models::enemy_height(boss);
+        if boss.kind == EnemyId::MilkFrogKing && boss.state == crate::sim::AiState::Dash {
+            let p = (boss.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION)
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            top_y += Fixed::sin_rad(p * Fixed::PI) * Fixed::from_int(44);
+        }
+        Some(crate::view::arena::camera::BossFraming3D {
+            dist,
+            top_y,
+            heading,
+        })
     }
 
     /// Where the fight is: the 30° sector around the player that holds the most
@@ -5598,7 +5667,8 @@ impl Game {
 // here.
 impl Game {
     /// Push a non-intrusive live toast into the 3-slot fixed ring buffer.
-    /// Surface-reaction toasts are throttled per kind (`2.5s`) to prevent spam.
+    /// Surface-reaction toasts are throttled per kind (`18s` after first pop)
+    /// and duplicate kinds refresh in place instead of stacking over the fight.
     pub fn push_toast(&mut self, kind: ToastKind) {
         if kind == ToastKind::None {
             return;
@@ -5613,11 +5683,19 @@ impl Game {
                 ElementReactionKind::CryoShatter => 4,
             };
             if self.reaction_toast_ms[idx] != 0
-                && now.saturating_sub(self.reaction_toast_ms[idx]) < 2_500
+                && now.saturating_sub(self.reaction_toast_ms[idx]) < 18_000
             {
                 return;
             }
             self.reaction_toast_ms[idx] = now;
+        }
+        // Promote an identical toast in place so repeated triggers never clone rows.
+        if let Some(pos) = self.toasts.iter().position(|e| e.kind == kind) {
+            for i in (1..=pos).rev() {
+                self.toasts[i] = self.toasts[i - 1];
+            }
+            self.toasts[0] = ToastEntry { kind, at_ms: now };
+            return;
         }
         self.toasts[2] = self.toasts[1];
         self.toasts[1] = self.toasts[0];

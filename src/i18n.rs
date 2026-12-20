@@ -991,25 +991,23 @@ pub const TOAST_RING_FULL: Phrase = Phrase::new(
     "6-Ring Full! Sell or merge a slot in Shop first.",
     "6环已满！请先在商店出售或合成槽位。",
 );
-pub const REACT_COFFEE_SHOCK: Phrase = Phrase::new(
-    "Fusion: Coffee + Lightning -> 300% Chain Shock!",
-    "元素融合：咖啡 + 电击 -> 300% 连锁感电！",
-);
+pub const REACT_COFFEE_SHOCK: Phrase =
+    Phrase::new("Coffee+Shock -> 300% Chain!", "咖啡+电击 -> 300%连锁感电");
 pub const REACT_ICED_AMERICANO: Phrase = Phrase::new(
-    "Fusion: Coffee + Cryo -> Iced Americano (+Spd/+AS)!",
-    "元素融合：咖啡 + 液氮 -> 冰美式(+25%移速/+20%攻速)！",
+    "Coffee+Cryo -> Iced Americano (+Spd/+AS)",
+    "咖啡+液氮 -> 冰美式(+移速/+攻速)",
 );
 pub const REACT_BURNING_OIL: Phrase = Phrase::new(
-    "Fusion: Oil + Fire -> Burning Oil (3% MaxHP/s)!",
-    "元素融合：油污 + 火焰 -> 燃焰油池(每秒3%最大血)！",
+    "Oil+Fire -> Burning Oil (3% HP/s)",
+    "油污+火焰 -> 燃焰油池(3%血/秒)",
 );
 pub const REACT_STEAM_MIST: Phrase = Phrase::new(
-    "Fusion: Cryo + Fire -> Steam Cloud (+25% Dodge)!",
-    "元素融合：液氮 + 火焰 -> 蒸汽云(+25%闪避)！",
+    "Cryo+Fire -> Steam Cloud (+25% Dodge)",
+    "液氮+火焰 -> 蒸汽云(+25%闪避)",
 );
 pub const REACT_CRYO_SHATTER: Phrase = Phrase::new(
-    "Fusion: Cryo + Crit -> 6 Piercing Ice Shards!",
-    "元素融合：液氮 + 暴击 -> 6向穿透冰晶碎裂！",
+    "Cryo+Crit -> 6 Piercing Shards!",
+    "液氮+暴击 -> 6向穿透冰晶",
 );
 pub const BUFF_COFFEE: Phrase = Phrase::new("Coffee +12% AS", "咖啡 +12%攻速");
 pub const BUFF_CRYO: Phrase = Phrase::new("Cryo +25% Spd", "液氮 +25%移速");

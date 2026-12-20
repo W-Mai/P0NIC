@@ -1010,28 +1010,30 @@ fn paint_kun_shoulder_windup_airborne(
     {
         let r = Fixed::from_f32(10.0 + prog * 14.0);
         let a = (110.0 + prog * 135.0).clamp(90.0, 245.0) as u8;
-        p.disc(sp, r, Color::rgba(255, 214, 72, a / 2));
-        p.soft_ring(
-            sp,
-            r + Fixed::from_int(3),
-            Color::rgba(255, 244, 168, a),
-            Fixed::from_int(2),
-        );
-        p.disc(sp, Fixed::from_int(4), Color::rgba(255, 254, 232, a));
-        // Golden 4-point stage-star cross flare on the shoulder!
-        let arm = Fixed::from_f32(7.0 + prog * 11.0);
-        p.line(
-            Point::new(sp.x - arm, sp.y),
-            Point::new(sp.x + arm, sp.y),
-            Color::rgba(255, 238, 138, a),
-            Fixed::from_int(2),
-        );
-        p.line(
-            Point::new(sp.x, sp.y - arm),
-            Point::new(sp.x, sp.y + arm),
-            Color::rgba(255, 250, 214, a),
-            Fixed::from_int(2),
-        );
+        p.with_world_depth(cam, shoulder, -e.radius * Fixed::from_ratio(4, 10), |p| {
+            p.disc(sp, r, Color::rgba(255, 214, 72, a / 2));
+            p.soft_ring(
+                sp,
+                r + Fixed::from_int(3),
+                Color::rgba(255, 244, 168, a),
+                Fixed::from_int(2),
+            );
+            p.disc(sp, Fixed::from_int(4), Color::rgba(255, 254, 232, a));
+            // Golden 4-point stage-star cross flare on the shoulder!
+            let arm = Fixed::from_f32(7.0 + prog * 11.0);
+            p.line(
+                Point::new(sp.x - arm, sp.y),
+                Point::new(sp.x + arm, sp.y),
+                Color::rgba(255, 238, 138, a),
+                Fixed::from_int(2),
+            );
+            p.line(
+                Point::new(sp.x, sp.y - arm),
+                Point::new(sp.x, sp.y + arm),
+                Color::rgba(255, 250, 214, a),
+                Fixed::from_int(2),
+            );
+        });
     }
     let tick = (clock_ms / 40) as i32;
     for k in 0..5i32 {
@@ -1053,7 +1055,9 @@ fn paint_kun_shoulder_windup_airborne(
             } else {
                 Color::rgba(118, 244, 255, a)
             };
-            p.disc(sp, Fixed::from_int(2), col);
+            p.with_world_depth(cam, wpt, Fixed::from_int(-3), |p| {
+                p.disc(sp, Fixed::from_int(2), col);
+            });
         }
     }
 }
@@ -1092,11 +1096,17 @@ fn paint_kun_shoulder_dash_airborne(
         project(cam, view, left_wing),
         project(cam, view, right_wing),
     ) {
-        p.line(pl, p0, Color::rgba(255, 206, 62, 232), Fixed::from_int(7));
-        p.line(p0, pr, Color::rgba(255, 206, 62, 232), Fixed::from_int(7));
-        p.line(pl, p0, Color::rgba(255, 252, 212, 245), Fixed::from_int(3));
-        p.line(p0, pr, Color::rgba(255, 252, 212, 245), Fixed::from_int(3));
-        p.disc(p0, Fixed::from_int(7), Color::rgba(255, 246, 178, 240));
+        p.with_segment_depth(cam, view, left_wing, lead, Fixed::from_int(-6), |p| {
+            p.line(pl, p0, Color::rgba(255, 206, 62, 232), Fixed::from_int(7));
+            p.line(pl, p0, Color::rgba(255, 252, 212, 245), Fixed::from_int(3));
+        });
+        p.with_segment_depth(cam, view, lead, right_wing, Fixed::from_int(-6), |p| {
+            p.line(p0, pr, Color::rgba(255, 206, 62, 232), Fixed::from_int(7));
+            p.line(p0, pr, Color::rgba(255, 252, 212, 245), Fixed::from_int(3));
+        });
+        p.with_world_depth(cam, lead, Fixed::from_int(-6), |p| {
+            p.disc(p0, Fixed::from_int(7), Color::rgba(255, 246, 178, 240));
+        });
     }
     let tick = (clock_ms / 24) as i32;
     for k in 0..8i32 {
@@ -1119,16 +1129,18 @@ fn paint_kun_shoulder_dash_airborne(
             } else {
                 Color::rgba(92, 242, 255, a)
             };
-            p.fill(
-                Rect::new(
-                    Fixed::from_int((sp.x.to_int() & !1) - 2),
-                    Fixed::from_int(sp.y.to_int() & !1),
-                    Fixed::from_int(5),
-                    Fixed::from_int(3),
-                ),
-                col,
-                Fixed::ZERO,
-            );
+            p.with_world_depth(cam, wpt, Fixed::from_int(-3), |p| {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int((sp.x.to_int() & !1) - 2),
+                        Fixed::from_int(sp.y.to_int() & !1),
+                        Fixed::from_int(5),
+                        Fixed::from_int(3),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+            });
         }
     }
 }
@@ -1168,31 +1180,33 @@ fn paint_charge_windup_airborne(
             let sx = sp.x.to_int() & !1;
             let sy = sp.y.to_int() & !1;
             let a = ((1.0 - phase) * (175.0 + prog * 80.0)).clamp(40.0, 250.0) as u8;
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(sx - 2),
-                    Fixed::from_int(sy - 2),
-                    Fixed::from_int(6),
-                    Fixed::from_int(6),
-                ),
-                Color::rgba(24, 9, 18, (u16::from(a) * 80 / 100) as u8),
-                Fixed::ZERO,
-            );
-            let col = if (k & 1) == 0 {
-                Color::rgba(255, 228, 118, a)
-            } else {
-                Color::rgba(255, 98, 52, a)
-            };
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(sx),
-                    Fixed::from_int(sy),
-                    Fixed::from_int(2),
-                    Fixed::from_int(2),
-                ),
-                col,
-                Fixed::ZERO,
-            );
+            p.with_world_depth(cam, wpt, Fixed::from_int(-3), |p| {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx - 2),
+                        Fixed::from_int(sy - 2),
+                        Fixed::from_int(6),
+                        Fixed::from_int(6),
+                    ),
+                    Color::rgba(24, 9, 18, (u16::from(a) * 80 / 100) as u8),
+                    Fixed::ZERO,
+                );
+                let col = if (k & 1) == 0 {
+                    Color::rgba(255, 228, 118, a)
+                } else {
+                    Color::rgba(255, 98, 52, a)
+                };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(2),
+                        Fixed::from_int(2),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+            });
         }
     }
 
@@ -1211,17 +1225,19 @@ fn paint_charge_windup_airborne(
             let sz = 28i32;
             let sx = (sp.x.to_int() & !1) - sz / 2;
             let sy = (sp.y.to_int() & !1) - sz / 2;
-            with_impact_fx(false, fi, |tex| {
-                p.blit_alpha(
-                    Rect::new(
-                        Fixed::from_int(sx),
-                        Fixed::from_int(sy),
-                        Fixed::from_int(sz),
-                        Fixed::from_int(sz),
-                    ),
-                    tex,
-                    225,
-                );
+            p.with_world_depth(cam, nose, Fixed::from_int(-8), |p| {
+                with_impact_fx(false, fi, |tex| {
+                    p.blit_alpha(
+                        Rect::new(
+                            Fixed::from_int(sx),
+                            Fixed::from_int(sy),
+                            Fixed::from_int(sz),
+                            Fixed::from_int(sz),
+                        ),
+                        tex,
+                        225,
+                    );
+                });
             });
         }
     }
@@ -1254,17 +1270,19 @@ fn paint_charge_dash_airborne(
         let sz = 30i32;
         let sx = (sp.x.to_int() & !1) - sz / 2;
         let sy = (sp.y.to_int() & !1) - sz / 2;
-        with_impact_fx(false, fi, |tex| {
-            p.blit_alpha(
-                Rect::new(
-                    Fixed::from_int(sx),
-                    Fixed::from_int(sy),
-                    Fixed::from_int(sz),
-                    Fixed::from_int(sz),
-                ),
-                tex,
-                215,
-            );
+        p.with_world_depth(cam, nose, Fixed::from_int(-8), |p| {
+            with_impact_fx(false, fi, |tex| {
+                p.blit_alpha(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    tex,
+                    215,
+                );
+            });
         });
     }
 
@@ -1287,30 +1305,32 @@ fn paint_charge_dash_airborne(
             let sx = sp.x.to_int() & !1;
             let sy = sp.y.to_int() & !1;
             let a = ((1.0 - phase * 0.75) * 245.0).clamp(70.0, 248.0) as u8;
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(sx - 2),
-                    Fixed::from_int(sy - 2),
-                    Fixed::from_int(8),
-                    Fixed::from_int(6),
-                ),
-                Color::rgba(24, 9, 18, (u16::from(a) * 85 / 100) as u8),
-                Fixed::ZERO,
-            );
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(sx),
-                    Fixed::from_int(sy),
-                    Fixed::from_int(4),
-                    Fixed::from_int(2),
-                ),
-                if (k & 1) == 0 {
-                    Color::rgba(255, 240, 148, a)
-                } else {
-                    Color::rgba(255, 118, 48, a)
-                },
-                Fixed::ZERO,
-            );
+            p.with_world_depth(cam, wpt, Fixed::from_int(-3), |p| {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx - 2),
+                        Fixed::from_int(sy - 2),
+                        Fixed::from_int(8),
+                        Fixed::from_int(6),
+                    ),
+                    Color::rgba(24, 9, 18, (u16::from(a) * 85 / 100) as u8),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(4),
+                        Fixed::from_int(2),
+                    ),
+                    if (k & 1) == 0 {
+                        Color::rgba(255, 240, 148, a)
+                    } else {
+                        Color::rgba(255, 118, 48, a)
+                    },
+                    Fixed::ZERO,
+                );
+            });
         }
     }
 }
@@ -1337,29 +1357,31 @@ fn paint_blink_airborne(
         let cx = sc.x.to_int() & !1;
         let cy = sc.y.to_int() & !1;
         let bands = 5i32;
-        for b in 0..bands {
-            let h = hash2(b * 13 + tick * 7, e.uid as i32);
-            let max_shift = (6 + (prog * 14.0) as i32) & !1;
-            let shift = ((((h & 31) as i32) % (max_shift.max(2) * 2 + 1)) - max_shift) & !1;
-            let by = (cy - r_px + b * ((r_px * 2 / bands).max(6))) & !1;
-            let bw = ((r_px * (10 + ((h >> 6) as i32 % 7)) / 10) & !1).max(16);
-            let a = (115.0 + prog * 120.0).clamp(90.0, 240.0) as u8;
-            let col = match b % 3 {
-                0 => Color::rgba(92, 246, 255, a),
-                1 => Color::rgba(232, 82, 255, a),
-                _ => Color::rgba(16, 6, 30, a),
-            };
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(cx - bw / 2 + shift),
-                    Fixed::from_int(by),
-                    Fixed::from_int(bw),
-                    Fixed::from_int(4),
-                ),
-                col,
-                Fixed::ZERO,
-            );
-        }
+        p.with_world_depth(cam, src_body, -e.radius - Fixed::from_int(4), |p| {
+            for b in 0..bands {
+                let h = hash2(b * 13 + tick * 7, e.uid as i32);
+                let max_shift = (6 + (prog * 14.0) as i32) & !1;
+                let shift = ((((h & 31) as i32) % (max_shift.max(2) * 2 + 1)) - max_shift) & !1;
+                let by = (cy - r_px + b * ((r_px * 2 / bands).max(6))) & !1;
+                let bw = ((r_px * (10 + ((h >> 6) as i32 % 7)) / 10) & !1).max(16);
+                let a = (115.0 + prog * 120.0).clamp(90.0, 240.0) as u8;
+                let col = match b % 3 {
+                    0 => Color::rgba(92, 246, 255, a),
+                    1 => Color::rgba(232, 82, 255, a),
+                    _ => Color::rgba(16, 6, 30, a),
+                };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx - bw / 2 + shift),
+                        Fixed::from_int(by),
+                        Fixed::from_int(bw),
+                        Fixed::from_int(4),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+            }
+        });
     }
 
     // 2. Sculpted pixel-art vertical void-slit tear hovering over the arrival vortex
@@ -1378,63 +1400,65 @@ fn paint_blink_airborne(
             let span_y = (by - ty).clamp(10, 68);
             let rows = (span_y / 2).max(5);
             let max_hw = (4 + (prog * 6.0) as i32) & !1;
-            for r in 0..rows {
-                let frac = (r as f32 + 0.5) / rows as f32;
-                let belly = (frac * core::f32::consts::PI).sin();
-                let jitter =
-                    ((((hash2(r * 7 + tick, e.uid as i32) & 3) as i32) - 1) * 2).clamp(-2, 2);
-                let hw = (((belly * max_hw as f32).round() as i32) & !1).max(2);
-                let py = by - r * 2 - 2;
-                let cx = bx + if r == 0 || r + 1 == rows { 0 } else { jitter };
-                // Outer dark obsidian tear lip.
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(cx - hw - 4),
-                        Fixed::from_int(py),
-                        Fixed::from_int((hw + 4) * 2),
-                        Fixed::from_int(2),
-                    ),
-                    Color::rgba(14, 5, 28, 228),
-                    Fixed::ZERO,
-                );
-                // Chroma-split cyan / magenta plasma edge.
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(cx - hw - 2),
-                        Fixed::from_int(py),
-                        Fixed::from_int(2),
-                        Fixed::from_int(2),
-                    ),
-                    Color::rgba(92, 246, 255, 244),
-                    Fixed::ZERO,
-                );
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(cx + hw),
-                        Fixed::from_int(py),
-                        Fixed::from_int(2),
-                        Fixed::from_int(2),
-                    ),
-                    Color::rgba(232, 84, 255, 244),
-                    Fixed::ZERO,
-                );
-                // Pitch-black void interior slit with glowing core flicker.
-                let core = if (r + tick).rem_euclid(5) == 0 && hw >= 4 {
-                    Color::rgba(218, 252, 255, 242)
-                } else {
-                    Color::rgba(10, 4, 22, 242)
-                };
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(cx - hw),
-                        Fixed::from_int(py),
-                        Fixed::from_int(hw * 2),
-                        Fixed::from_int(2),
-                    ),
-                    core,
-                    Fixed::ZERO,
-                );
-            }
+            p.with_world_depth(cam, dst_base, Fixed::from_int(-8), |p| {
+                for r in 0..rows {
+                    let frac = (r as f32 + 0.5) / rows as f32;
+                    let belly = (frac * core::f32::consts::PI).sin();
+                    let jitter =
+                        ((((hash2(r * 7 + tick, e.uid as i32) & 3) as i32) - 1) * 2).clamp(-2, 2);
+                    let hw = (((belly * max_hw as f32).round() as i32) & !1).max(2);
+                    let py = by - r * 2 - 2;
+                    let cx = bx + if r == 0 || r + 1 == rows { 0 } else { jitter };
+                    // Outer dark obsidian tear lip.
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(cx - hw - 4),
+                            Fixed::from_int(py),
+                            Fixed::from_int((hw + 4) * 2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(14, 5, 28, 228),
+                        Fixed::ZERO,
+                    );
+                    // Chroma-split cyan / magenta plasma edge.
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(cx - hw - 2),
+                            Fixed::from_int(py),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(92, 246, 255, 244),
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(cx + hw),
+                            Fixed::from_int(py),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(232, 84, 255, 244),
+                        Fixed::ZERO,
+                    );
+                    // Pitch-black void interior slit with glowing core flicker.
+                    let core = if (r + tick).rem_euclid(5) == 0 && hw >= 4 {
+                        Color::rgba(218, 252, 255, 242)
+                    } else {
+                        Color::rgba(10, 4, 22, 242)
+                    };
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(cx - hw),
+                            Fixed::from_int(py),
+                            Fixed::from_int(hw * 2),
+                            Fixed::from_int(2),
+                        ),
+                        core,
+                        Fixed::ZERO,
+                    );
+                }
+            });
             // Orbiting dark-outlined cyan/gold pixel shards pulled inward toward the fissure!
             let er = e.radius.to_f32();
             let orbit_r = er * (1.05 - prog * 0.62);
@@ -1452,30 +1476,32 @@ fn paint_blink_airborne(
                 {
                     let sx = sp.x.to_int() & !1;
                     let sy = sp.y.to_int() & !1;
-                    p.fill(
-                        Rect::new(
-                            Fixed::from_int(sx - 4),
-                            Fixed::from_int(sy - 4),
-                            Fixed::from_int(8),
-                            Fixed::from_int(8),
-                        ),
-                        Color::rgba(18, 7, 36, 236),
-                        Fixed::ZERO,
-                    );
-                    p.fill(
-                        Rect::new(
-                            Fixed::from_int(sx - 2),
-                            Fixed::from_int(sy - 2),
-                            Fixed::from_int(4),
-                            Fixed::from_int(4),
-                        ),
-                        if (k & 1) == 0 {
-                            Color::rgba(104, 248, 255, 252)
-                        } else {
-                            Color::rgba(255, 232, 138, 250)
-                        },
-                        Fixed::ZERO,
-                    );
+                    p.with_world_depth(cam, wpt, Fixed::from_int(-3), |p| {
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(sx - 4),
+                                Fixed::from_int(sy - 4),
+                                Fixed::from_int(8),
+                                Fixed::from_int(8),
+                            ),
+                            Color::rgba(18, 7, 36, 236),
+                            Fixed::ZERO,
+                        );
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(sx - 2),
+                                Fixed::from_int(sy - 2),
+                                Fixed::from_int(4),
+                                Fixed::from_int(4),
+                            ),
+                            if (k & 1) == 0 {
+                                Color::rgba(104, 248, 255, 252)
+                            } else {
+                                Color::rgba(255, 232, 138, 250)
+                            },
+                            Fixed::ZERO,
+                        );
+                    });
                 }
             }
             // Crackling cyan FX_IMPACT flash right at the tear belly as arrival nears!
@@ -1484,17 +1510,19 @@ fn paint_blink_airborne(
                 let sz = (24 + (prog * 14.0) as i32) & !1;
                 let sx = bx - sz / 2;
                 let sy = (((by + ty) / 2) & !1) - sz / 2;
-                with_impact_fx(true, fi, |tex| {
-                    p.blit_alpha(
-                        Rect::new(
-                            Fixed::from_int(sx),
-                            Fixed::from_int(sy),
-                            Fixed::from_int(sz),
-                            Fixed::from_int(sz),
-                        ),
-                        tex,
-                        235,
-                    );
+                p.with_world_depth(cam, dst_base, Fixed::from_int(-10), |p| {
+                    with_impact_fx(true, fi, |tex| {
+                        p.blit_alpha(
+                            Rect::new(
+                                Fixed::from_int(sx),
+                                Fixed::from_int(sy),
+                                Fixed::from_int(sz),
+                                Fixed::from_int(sz),
+                            ),
+                            tex,
+                            235,
+                        );
+                    });
                 });
             }
         }
@@ -1774,20 +1802,22 @@ fn paint_frog_leap_windup_airborne(
         {
             let sx = sp.x.to_int() & !1;
             let sy = sp.y.to_int() & !1;
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(sx - 2),
-                    Fixed::from_int(sy - 2),
-                    Fixed::from_int(4),
-                    Fixed::from_int(4),
-                ),
-                if (k & 1) == 0 {
-                    Color::rgba(255, 242, 146, 220)
-                } else {
-                    Color::rgba(128, 234, 122, 210)
-                },
-                Fixed::ZERO,
-            );
+            p.with_world_depth(cam, wpt, Fixed::from_int(-4), |p| {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx - 2),
+                        Fixed::from_int(sy - 2),
+                        Fixed::from_int(4),
+                        Fixed::from_int(4),
+                    ),
+                    if (k & 1) == 0 {
+                        Color::rgba(255, 242, 146, 220)
+                    } else {
+                        Color::rgba(128, 234, 122, 210)
+                    },
+                    Fixed::ZERO,
+                );
+            });
         }
     }
 }
@@ -1822,8 +1852,10 @@ fn paint_frog_leap_dash_airborne(
             fixed(e.y) + ny * lat - uy * (e.radius * Fixed::from_ratio(155, 100)),
         ];
         if let (Some(a), Some(b)) = (project(cam, view, head_pt), project(cam, view, tail_pt)) {
-            p.line(a, b, Color::rgba(255, 214, 72, 140), Fixed::from_int(4));
-            p.line(a, b, Color::rgba(255, 250, 214, 215), Fixed::from_int(2));
+            p.with_segment_depth(cam, view, head_pt, tail_pt, Fixed::from_int(-4), |p| {
+                p.line(a, b, Color::rgba(255, 214, 72, 140), Fixed::from_int(4));
+                p.line(a, b, Color::rgba(255, 250, 214, 215), Fixed::from_int(2));
+            });
         }
     }
 }

@@ -255,8 +255,8 @@ pub(super) fn paint_approval_dome_airborne(
     for &(h_pct, r_pct, dir_sign) in &[(42i32, 90i32, 1i32), (76i32, 62i32, -1i32)] {
         let wy = Fixed::from_int(2) + dome_h * Fixed::from_ratio(h_pct, 100);
         let lr = r_w * Fixed::from_ratio(r_pct, 100);
-        let mut prev: Option<Point> = None;
-        let mut first: Option<Point> = None;
+        let mut prev: Option<([Fixed; 3], Point)> = None;
+        let mut first: Option<([Fixed; 3], Point)> = None;
         for seg in 0..=12i32 {
             let deg = (seg * 30 + spin_deg * dir_sign).rem_euclid(360);
             let a = Fixed::from_int(deg);
@@ -265,19 +265,23 @@ pub(super) fn paint_approval_dome_airborne(
                 wy,
                 fixed(node.y) + Fixed::sin_deg(a) * lr,
             ];
-            let cur = project(cam, view, wpt);
+            let cur = project(cam, view, wpt).map(|pt| (wpt, pt));
             if seg == 0 {
                 first = cur;
             }
-            if let (Some(p0), Some(p1)) = (prev, cur) {
-                p.line(p0, p1, lat_outer, Fixed::from_int(4));
-                p.line(p0, p1, lat_core, Fixed::from_int(2));
+            if let (Some((w0, p0)), Some((w1, p1))) = (prev, cur) {
+                p.with_segment_depth(cam, view, w0, w1, Fixed::from_int(-2), |p| {
+                    p.line(p0, p1, lat_outer, Fixed::from_int(4));
+                    p.line(p0, p1, lat_core, Fixed::from_int(2));
+                });
             }
             prev = cur;
         }
-        if let (Some(p0), Some(p1)) = (prev, first) {
-            p.line(p0, p1, lat_outer, Fixed::from_int(4));
-            p.line(p0, p1, lat_core, Fixed::from_int(2));
+        if let (Some((w0, p0)), Some((w1, p1))) = (prev, first) {
+            p.with_segment_depth(cam, view, w0, w1, Fixed::from_int(-2), |p| {
+                p.line(p0, p1, lat_outer, Fixed::from_int(4));
+                p.line(p0, p1, lat_core, Fixed::from_int(2));
+            });
         }
     }
 
@@ -289,55 +293,57 @@ pub(super) fn paint_approval_dome_airborne(
         let az = Fixed::from_int((arch * 45 + spin_deg / 2) % 360);
         let ca = Fixed::cos_deg(az);
         let sa = Fixed::sin_deg(az);
-        let mut prev: Option<Point> = None;
+        let mut prev: Option<([Fixed; 3], Point)> = None;
         for step in 0..=8i32 {
             // `elev` sweeps 0° -> 180° across the semi-dome arch.
             let elev = Fixed::from_int(step * 22 + if step == 8 { 4 } else { 0 });
             let horiz = Fixed::cos_deg(elev) * r_w;
             let wy = Fixed::from_int(2) + Fixed::sin_deg(elev) * dome_h;
             let wpt = [fixed(node.x) + ca * horiz, wy, fixed(node.y) + sa * horiz];
-            let cur = project(cam, view, wpt);
-            if let (Some(p0), Some(p1)) = (prev, cur) {
-                p.line(p0, p1, rib_glow, Fixed::from_int(4));
-                p.line(p0, p1, rib_core, Fixed::from_int(2));
-                if (step == 3 || step == 4) && (hero_inside || flash_t > Fixed::ZERO) {
-                    p.line(p0, p1, rib_hot, Fixed::ONE);
-                }
+            let cur = project(cam, view, wpt).map(|pt| (wpt, pt));
+            if let (Some((w0, p0)), Some((w1, p1))) = (prev, cur) {
+                p.with_segment_depth(cam, view, w0, w1, Fixed::from_int(-2), |p| {
+                    p.line(p0, p1, rib_glow, Fixed::from_int(4));
+                    p.line(p0, p1, rib_core, Fixed::from_int(2));
+                    if (step == 3 || step == 4) && (hero_inside || flash_t > Fixed::ZERO) {
+                        p.line(p0, p1, rib_hot, Fixed::ONE);
+                    }
+                });
             }
             prev = cur;
         }
     }
 
     // 3. Soft emerald crown glint at the dome apex.
-    if let Some(apex) = project(
-        cam,
-        view,
-        [fixed(node.x), dome_h + Fixed::from_int(2), fixed(node.y)],
-    ) && on_screen(view, apex)
+    let apex_w = [fixed(node.x), dome_h + Fixed::from_int(2), fixed(node.y)];
+    if let Some(apex) = project(cam, view, apex_w)
+        && on_screen(view, apex)
     {
         let ax = apex.x.to_int() & !1;
         let ay = apex.y.to_int() & !1;
         let a_col = Color::rgba(218, 255, 236, (176 + boost_a / 2).clamp(140, 250) as u8);
-        p.fill(
-            Rect::new(
-                Fixed::from_int(ax - 4),
-                Fixed::from_int(ay),
-                Fixed::from_int(10),
-                Fixed::from_int(2),
-            ),
-            a_col,
-            Fixed::ZERO,
-        );
-        p.fill(
-            Rect::new(
-                Fixed::from_int(ax),
-                Fixed::from_int(ay - 4),
-                Fixed::from_int(2),
-                Fixed::from_int(10),
-            ),
-            a_col,
-            Fixed::ZERO,
-        );
+        p.with_world_depth(cam, apex_w, Fixed::from_int(-2), |p| {
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(ax - 4),
+                    Fixed::from_int(ay),
+                    Fixed::from_int(10),
+                    Fixed::from_int(2),
+                ),
+                a_col,
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(ax),
+                    Fixed::from_int(ay - 4),
+                    Fixed::from_int(2),
+                    Fixed::from_int(10),
+                ),
+                a_col,
+                Fixed::ZERO,
+            );
+        });
     }
 
     // 4. Six gentle rising emerald energy motes drifting up the dome surface.
@@ -349,39 +355,36 @@ pub(super) fn paint_approval_dome_airborne(
         let az = Fixed::from_int((spin_deg + (k as i32) * 60 + phase * 2) % 360);
         let horiz = Fixed::cos_deg(elev) * r_w * Fixed::from_ratio(94, 100);
         let wy = Fixed::from_int(4) + Fixed::sin_deg(elev) * dome_h;
-        if let Some(mp) = project(
-            cam,
-            view,
-            [
-                fixed(node.x) + Fixed::cos_deg(az) * horiz,
-                wy,
-                fixed(node.y) + Fixed::sin_deg(az) * horiz,
-            ],
-        ) {
+        let mw = [
+            fixed(node.x) + Fixed::cos_deg(az) * horiz,
+            wy,
+            fixed(node.y) + Fixed::sin_deg(az) * horiz,
+        ];
+        if let Some(mp) = project(cam, view, mw) {
             let fade = (Fixed::ONE - (frac - Fixed::HALF).abs() * 2).clamp(Fixed::ZERO, Fixed::ONE);
             let a = (fade * Fixed::from_int(215)).to_int().clamp(40, 235) as u8;
             let mx = mp.x.to_int() & !1;
             let my = mp.y.to_int() & !1;
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(mx),
-                    Fixed::from_int(my),
-                    Fixed::from_int(2),
-                    Fixed::from_int(if (k & 1) == 0 { 4 } else { 2 }),
-                ),
-                Color::rgba(176, 255, 214, a),
-                Fixed::ZERO,
-            );
+            p.with_world_depth(cam, mw, Fixed::from_int(-2), |p| {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(mx),
+                        Fixed::from_int(my),
+                        Fixed::from_int(2),
+                        Fixed::from_int(if (k & 1) == 0 { 4 } else { 2 }),
+                    ),
+                    Color::rgba(176, 255, 214, a),
+                    Fixed::ZERO,
+                );
+            });
         }
     }
 
     // 5. Crisp geometric pixel-art emerald shield crest floating softly in dome center (ZERO text!).
     let bob = Fixed::sin_deg(Fixed::from_int(((clock_ms / 10) % 360) as i32)) * Fixed::from_int(3);
-    if let Some(sc) = project(
-        cam,
-        view,
-        [fixed(node.x), Fixed::from_int(22) + bob, fixed(node.y)],
-    ) && on_screen(view, sc)
+    let crest_w = [fixed(node.x), Fixed::from_int(22) + bob, fixed(node.y)];
+    if let Some(sc) = project(cam, view, crest_w)
+        && on_screen(view, sc)
     {
         const SHIELD_CREST: &[&[u8]] = &[
             b"..kkkkkk..",
@@ -406,38 +409,40 @@ pub(super) fn paint_approval_dome_airborne(
         } else {
             208u8
         };
-        for (ry, row) in SHIELD_CREST.iter().enumerate() {
-            let mut i = 0usize;
-            while i < row.len() {
-                let ch = row[i];
-                if ch == b'.' {
-                    i += 1;
-                    continue;
+        p.with_world_depth(cam, crest_w, Fixed::from_int(-4), |p| {
+            for (ry, row) in SHIELD_CREST.iter().enumerate() {
+                let mut i = 0usize;
+                while i < row.len() {
+                    let ch = row[i];
+                    if ch == b'.' {
+                        i += 1;
+                        continue;
+                    }
+                    let start = i;
+                    while i < row.len() && row[i] == ch {
+                        i += 1;
+                    }
+                    let col = match ch {
+                        b'k' => Color::rgba(8, 28, 20, crest_a),
+                        b'h' => Color::rgba(182, 255, 216, crest_a),
+                        b'l' => Color::rgba(76, 242, 154, crest_a),
+                        b's' => Color::rgba(32, 174, 108, crest_a),
+                        b'w' => Color::rgba(236, 255, 246, 248),
+                        _ => continue,
+                    };
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(x0 + start as i32 * step),
+                            Fixed::from_int(y0 + ry as i32 * step),
+                            Fixed::from_int((i - start) as i32 * step),
+                            Fixed::from_int(step),
+                        ),
+                        col,
+                        Fixed::ZERO,
+                    );
                 }
-                let start = i;
-                while i < row.len() && row[i] == ch {
-                    i += 1;
-                }
-                let col = match ch {
-                    b'k' => Color::rgba(8, 28, 20, crest_a),
-                    b'h' => Color::rgba(182, 255, 216, crest_a),
-                    b'l' => Color::rgba(76, 242, 154, crest_a),
-                    b's' => Color::rgba(32, 174, 108, crest_a),
-                    b'w' => Color::rgba(236, 255, 246, 248),
-                    _ => continue,
-                };
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(x0 + start as i32 * step),
-                        Fixed::from_int(y0 + ry as i32 * step),
-                        Fixed::from_int((i - start) as i32 * step),
-                        Fixed::from_int(step),
-                    ),
-                    col,
-                    Fixed::ZERO,
-                );
             }
-        }
+        });
     }
 
     // 6. Expanding emerald block-ripple wave pulsing across the dome rim when absorbing a hit!
@@ -447,23 +452,34 @@ pub(super) fn paint_approval_dome_airborne(
         let rip_y = Fixed::from_int(6) + prog * Fixed::from_int(26);
         let alpha = (flash_t * Fixed::from_int(248)).to_int().clamp(24, 248) as u8;
         let col = Color::rgba(162, 255, 210, alpha);
-        let mut prev: Option<Point> = None;
-        let mut first: Option<Point> = None;
+        let mut prev: Option<([Fixed; 3], Point)> = None;
+        let mut first: Option<([Fixed; 3], Point)> = None;
         for seg in 0..=16i32 {
             let a = Fixed::from_int((seg * 22 + spin_deg) % 360);
-            let cur = project(
-                cam,
-                view,
-                [
-                    fixed(node.x) + Fixed::cos_deg(a) * rip_r,
-                    rip_y,
-                    fixed(node.y) + Fixed::sin_deg(a) * rip_r,
-                ],
-            );
+            let wpt = [
+                fixed(node.x) + Fixed::cos_deg(a) * rip_r,
+                rip_y,
+                fixed(node.y) + Fixed::sin_deg(a) * rip_r,
+            ];
+            let cur = project(cam, view, wpt).map(|pt| (wpt, pt));
             if seg == 0 {
                 first = cur;
             }
-            if let (Some(p0), Some(p1)) = (prev, cur) {
+            if let (Some((w0, p0)), Some((w1, p1))) = (prev, cur) {
+                p.with_segment_depth(cam, view, w0, w1, Fixed::from_int(-2), |p| {
+                    p.line(p0, p1, col, Fixed::from_int(4));
+                    p.line(
+                        p0,
+                        p1,
+                        Color::rgba(240, 255, 248, alpha),
+                        Fixed::from_int(2),
+                    );
+                });
+            }
+            prev = cur;
+        }
+        if let (Some((w0, p0)), Some((w1, p1))) = (prev, first) {
+            p.with_segment_depth(cam, view, w0, w1, Fixed::from_int(-2), |p| {
                 p.line(p0, p1, col, Fixed::from_int(4));
                 p.line(
                     p0,
@@ -471,17 +487,7 @@ pub(super) fn paint_approval_dome_airborne(
                     Color::rgba(240, 255, 248, alpha),
                     Fixed::from_int(2),
                 );
-            }
-            prev = cur;
-        }
-        if let (Some(p0), Some(p1)) = (prev, first) {
-            p.line(p0, p1, col, Fixed::from_int(4));
-            p.line(
-                p0,
-                p1,
-                Color::rgba(240, 255, 248, alpha),
-                Fixed::from_int(2),
-            );
+            });
         }
     }
 }
@@ -860,36 +866,36 @@ pub(super) fn paint_cool_zone_airborne(
             let mx = mp.x.to_int() & !1;
             let my = mp.y.to_int() & !1;
             let w_px = if (k & 1) == 0 { 10 } else { 8 };
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(mx - w_px / 2),
-                    Fixed::from_int(my - 2),
-                    Fixed::from_int(w_px),
-                    Fixed::from_int(4),
-                ),
-                Color::rgba(226, 250, 255, a),
-                Fixed::ZERO,
-            );
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(mx - w_px / 4),
-                    Fixed::from_int(my - 4),
-                    Fixed::from_int((w_px / 2).max(4)),
-                    Fixed::from_int(2),
-                ),
-                Color::rgba(248, 254, 255, a),
-                Fixed::ZERO,
-            );
+            p.with_world_depth(cam, wpt, Fixed::from_int(-2), |p| {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(mx - w_px / 2),
+                        Fixed::from_int(my - 2),
+                        Fixed::from_int(w_px),
+                        Fixed::from_int(4),
+                    ),
+                    Color::rgba(226, 250, 255, a),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(mx - w_px / 4),
+                        Fixed::from_int(my - 4),
+                        Fixed::from_int((w_px / 2).max(4)),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(248, 254, 255, a),
+                    Fixed::ZERO,
+                );
+            });
         }
     }
 
     // 2. Crisp pixel-art Iced Americano Cup with straw, ice cubes & frost glints (ZERO text!).
     let bob = Fixed::sin_deg(Fixed::from_int(((clock_ms / 11) % 360) as i32)) * Fixed::from_int(3);
-    if let Some(sc) = project(
-        cam,
-        view,
-        [fixed(node.x), Fixed::from_int(20) + bob, fixed(node.y)],
-    ) && on_screen(view, sc)
+    let cup_w = [fixed(node.x), Fixed::from_int(20) + bob, fixed(node.y)];
+    if let Some(sc) = project(cam, view, cup_w)
+        && on_screen(view, sc)
     {
         const ICED_CUP: &[&[u8]] = &[
             b"......kk....",
@@ -911,64 +917,66 @@ pub(super) fn paint_cool_zone_airborne(
         let x0 = cx - 12;
         let y0 = cy - 12;
         let crest_a = if hero_inside { 248u8 } else { 226u8 };
-        for (ry, row) in ICED_CUP.iter().enumerate() {
-            let mut i = 0usize;
-            while i < row.len() {
-                let ch = row[i];
-                if ch == b'.' {
-                    i += 1;
-                    continue;
+        p.with_world_depth(cam, cup_w, Fixed::from_int(-4), |p| {
+            for (ry, row) in ICED_CUP.iter().enumerate() {
+                let mut i = 0usize;
+                while i < row.len() {
+                    let ch = row[i];
+                    if ch == b'.' {
+                        i += 1;
+                        continue;
+                    }
+                    let start = i;
+                    while i < row.len() && row[i] == ch {
+                        i += 1;
+                    }
+                    let col = match ch {
+                        b'k' => Color::rgba(10, 24, 40, crest_a),
+                        b'w' => Color::rgba(240, 254, 255, 250),
+                        b'c' => Color::rgba(116, 236, 255, crest_a),
+                        b'i' => Color::rgba(198, 248, 255, 246),
+                        b'b' => Color::rgba(128, 76, 42, crest_a),
+                        b'd' => Color::rgba(74, 42, 26, crest_a),
+                        _ => continue,
+                    };
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(x0 + start as i32 * step),
+                            Fixed::from_int(y0 + ry as i32 * step),
+                            Fixed::from_int((i - start) as i32 * step),
+                            Fixed::from_int(step),
+                        ),
+                        col,
+                        Fixed::ZERO,
+                    );
                 }
-                let start = i;
-                while i < row.len() && row[i] == ch {
-                    i += 1;
-                }
-                let col = match ch {
-                    b'k' => Color::rgba(10, 24, 40, crest_a),
-                    b'w' => Color::rgba(240, 254, 255, 250),
-                    b'c' => Color::rgba(116, 236, 255, crest_a),
-                    b'i' => Color::rgba(198, 248, 255, 246),
-                    b'b' => Color::rgba(128, 76, 42, crest_a),
-                    b'd' => Color::rgba(74, 42, 26, crest_a),
-                    _ => continue,
-                };
+            }
+            // Tiny sparkling cyan frost snowflake glint twinkling beside the iced cup!
+            if ((clock_ms / 160) & 1) == 0 {
+                let gx = x0 + 26;
+                let gy = y0 + 6;
                 p.fill(
                     Rect::new(
-                        Fixed::from_int(x0 + start as i32 * step),
-                        Fixed::from_int(y0 + ry as i32 * step),
-                        Fixed::from_int((i - start) as i32 * step),
-                        Fixed::from_int(step),
+                        Fixed::from_int(gx - 2),
+                        Fixed::from_int(gy),
+                        Fixed::from_int(6),
+                        Fixed::from_int(2),
                     ),
-                    col,
+                    Color::rgba(232, 254, 255, 232),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(gx),
+                        Fixed::from_int(gy - 2),
+                        Fixed::from_int(2),
+                        Fixed::from_int(6),
+                    ),
+                    Color::rgba(128, 242, 255, 232),
                     Fixed::ZERO,
                 );
             }
-        }
-        // Tiny sparkling cyan frost snowflake glint twinkling beside the iced cup!
-        if ((clock_ms / 160) & 1) == 0 {
-            let gx = x0 + 26;
-            let gy = y0 + 6;
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(gx - 2),
-                    Fixed::from_int(gy),
-                    Fixed::from_int(6),
-                    Fixed::from_int(2),
-                ),
-                Color::rgba(232, 254, 255, 232),
-                Fixed::ZERO,
-            );
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(gx),
-                    Fixed::from_int(gy - 2),
-                    Fixed::from_int(2),
-                    Fixed::from_int(6),
-                ),
-                Color::rgba(128, 242, 255, 232),
-                Fixed::ZERO,
-            );
-        }
+        });
     }
 }
 
@@ -2847,450 +2855,456 @@ pub(super) fn paint_server_rack_vfx(
             && sim.player.alive
             && crate::sim::dist(sim.player.x, sim.player.y, node.x, node.y) <= Fixed::from_int(84);
 
-        // 0. Diegetic 3-bar vertical status LED column mounted on every ServerRack front bezel:
-        //    visibly steps Red -> Amber -> Green as repair progress (`node.timer / 1.5s`) fills!
-        if let Some(led_pt) = project(
-            cam,
-            view,
-            [
-                fixed(node.x + Fixed::from_int(9)),
-                Fixed::from_int(22),
-                fixed(node.y - Fixed::from_int(8)),
-            ],
-        ) {
-            let lx = (led_pt.x.to_int() & !1) - 4;
-            let ly = (led_pt.y.to_int() & !1) - 10;
-            // Dark steel bezel housing 3 stacked status LED bars (bottom -> mid -> top).
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(lx - 2),
-                    Fixed::from_int(ly - 2),
-                    Fixed::from_int(10),
+        p.with_world_depth(cam, anchor, Fixed::from_int(-18), |p| {
+            // 0. Diegetic 3-bar vertical status LED column mounted on every ServerRack front bezel:
+            //    visibly steps Red -> Amber -> Green as repair progress (`node.timer / 1.5s`) fills!
+            if let Some(led_pt) = project(
+                cam,
+                view,
+                [
+                    fixed(node.x + Fixed::from_int(9)),
                     Fixed::from_int(22),
-                ),
-                Color::rgba(10, 12, 20, 242),
-                Fixed::ZERO,
-            );
-            let blink_on = ((clock_ms / 130 + slot as u64) & 1) == 0;
-            let led_step = if repaired {
-                3i32
-            } else if repair_frac >= Fixed::from_ratio(2, 3) {
-                2
-            } else if repair_frac >= Fixed::from_ratio(1, 3) {
-                1
-            } else {
-                0
-            };
-            for idx in 0..3i32 {
-                // `idx = 0` is bottom LED, `idx = 2` is top LED.
-                let cy = ly + (2 - idx) * 6;
-                let col = if repaired {
-                    Color::rgba(72, 252, 162, 252)
-                } else if idx < led_step {
-                    if led_step >= 2 {
-                        Color::rgba(92, 246, 152, 248) // green
-                    } else {
-                        Color::rgba(255, 198, 56, 248) // amber
-                    }
-                } else if idx == led_step && (hero_repairing || node.timer > Fixed::ZERO) {
-                    if led_step == 2 {
-                        if blink_on {
-                            Color::rgba(156, 255, 204, 252)
-                        } else {
-                            Color::rgba(64, 232, 146, 236)
-                        }
-                    } else if led_step == 1 {
-                        if blink_on {
-                            Color::rgba(255, 232, 118, 252)
-                        } else {
-                            Color::rgba(255, 178, 48, 236)
-                        }
-                    } else if blink_on {
-                        Color::rgba(255, 142, 54, 248)
-                    } else {
-                        Color::rgba(255, 58, 68, 236)
-                    }
-                } else if blink_on {
-                    Color::rgba(232, 42, 56, 228) // urgent fault red
-                } else {
-                    Color::rgba(74, 18, 28, 210)
-                };
+                    fixed(node.y - Fixed::from_int(8)),
+                ],
+            ) {
+                let lx = (led_pt.x.to_int() & !1) - 4;
+                let ly = (led_pt.y.to_int() & !1) - 10;
+                // Dark steel bezel housing 3 stacked status LED bars (bottom -> mid -> top).
                 p.fill(
                     Rect::new(
-                        Fixed::from_int(lx),
-                        Fixed::from_int(cy),
-                        Fixed::from_int(6),
-                        Fixed::from_int(4),
+                        Fixed::from_int(lx - 2),
+                        Fixed::from_int(ly - 2),
+                        Fixed::from_int(10),
+                        Fixed::from_int(22),
                     ),
-                    col,
+                    Color::rgba(10, 12, 20, 242),
                     Fixed::ZERO,
                 );
-                // Tiny crisp specular pip on lit green/amber LEDs.
-                if repaired || idx < led_step || (idx == led_step && hero_repairing && blink_on) {
+                let blink_on = ((clock_ms / 130 + slot as u64) & 1) == 0;
+                let led_step = if repaired {
+                    3i32
+                } else if repair_frac >= Fixed::from_ratio(2, 3) {
+                    2
+                } else if repair_frac >= Fixed::from_ratio(1, 3) {
+                    1
+                } else {
+                    0
+                };
+                for idx in 0..3i32 {
+                    // `idx = 0` is bottom LED, `idx = 2` is top LED.
+                    let cy = ly + (2 - idx) * 6;
+                    let col = if repaired {
+                        Color::rgba(72, 252, 162, 252)
+                    } else if idx < led_step {
+                        if led_step >= 2 {
+                            Color::rgba(92, 246, 152, 248) // green
+                        } else {
+                            Color::rgba(255, 198, 56, 248) // amber
+                        }
+                    } else if idx == led_step && (hero_repairing || node.timer > Fixed::ZERO) {
+                        if led_step == 2 {
+                            if blink_on {
+                                Color::rgba(156, 255, 204, 252)
+                            } else {
+                                Color::rgba(64, 232, 146, 236)
+                            }
+                        } else if led_step == 1 {
+                            if blink_on {
+                                Color::rgba(255, 232, 118, 252)
+                            } else {
+                                Color::rgba(255, 178, 48, 236)
+                            }
+                        } else if blink_on {
+                            Color::rgba(255, 142, 54, 248)
+                        } else {
+                            Color::rgba(255, 58, 68, 236)
+                        }
+                    } else if blink_on {
+                        Color::rgba(232, 42, 56, 228) // urgent fault red
+                    } else {
+                        Color::rgba(74, 18, 28, 210)
+                    };
                     p.fill(
                         Rect::new(
                             Fixed::from_int(lx),
                             Fixed::from_int(cy),
-                            Fixed::from_int(2),
-                            Fixed::from_int(2),
+                            Fixed::from_int(6),
+                            Fixed::from_int(4),
                         ),
-                        Color::rgba(248, 255, 248, 238),
+                        col,
                         Fixed::ZERO,
                     );
+                    // Tiny crisp specular pip on lit green/amber LEDs.
+                    if repaired || idx < led_step || (idx == led_step && hero_repairing && blink_on)
+                    {
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(lx),
+                                Fixed::from_int(cy),
+                                Fixed::from_int(2),
+                                Fixed::from_int(2),
+                            ),
+                            Color::rgba(248, 255, 248, 238),
+                            Fixed::ZERO,
+                        );
+                    }
                 }
             }
-        }
 
-        if repaired {
-            // Calm emerald coolant vapor / telemetry motes rising from the restored top fan.
-            for k in 0..4u64 {
-                let life = ((clock_ms / 18 + seed + k * 23) % 92) as i32;
-                let y_w = 28 + life * 24 / 92;
-                let drift = (((life + k as i32 * 11) % 16) - 8) / 2;
-                let wx = node.x + Fixed::from_int(drift);
-                let wz = node.y + Fixed::from_int(((k as i32) - 2) * 3);
-                if let Some(pt) = project(cam, view, [fixed(wx), Fixed::from_int(y_w), fixed(wz)]) {
-                    let alpha = (210 - life * 2).clamp(32, 210) as u8;
-                    let px = pt.x.to_int() & !1;
-                    let py = pt.y.to_int() & !1;
-                    p.fill(
-                        Rect::new(
-                            Fixed::from_int(px),
-                            Fixed::from_int(py),
-                            Fixed::from_int(2),
-                            Fixed::from_int(2),
-                        ),
-                        Color::rgba(116, 252, 186, alpha),
-                        Fixed::ZERO,
-                    );
+            if repaired {
+                // Calm emerald coolant vapor / telemetry motes rising from the restored top fan.
+                for k in 0..4u64 {
+                    let life = ((clock_ms / 18 + seed + k * 23) % 92) as i32;
+                    let y_w = 28 + life * 24 / 92;
+                    let drift = (((life + k as i32 * 11) % 16) - 8) / 2;
+                    let wx = node.x + Fixed::from_int(drift);
+                    let wz = node.y + Fixed::from_int(((k as i32) - 2) * 3);
+                    if let Some(pt) =
+                        project(cam, view, [fixed(wx), Fixed::from_int(y_w), fixed(wz)])
+                    {
+                        let alpha = (210 - life * 2).clamp(32, 210) as u8;
+                        let px = pt.x.to_int() & !1;
+                        let py = pt.y.to_int() & !1;
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(px),
+                                Fixed::from_int(py),
+                                Fixed::from_int(2),
+                                Fixed::from_int(2),
+                            ),
+                            Color::rgba(116, 252, 186, alpha),
+                            Fixed::ZERO,
+                        );
+                    }
                 }
-            }
-            // Crisp pulsing emerald top beacon glint on the fan grille.
-            if let Some(top_pt) = project(
-                cam,
-                view,
-                [fixed(node.x), Fixed::from_int(30), fixed(node.y)],
-            ) {
-                let tx = top_pt.x.to_int() & !1;
-                let ty = top_pt.y.to_int() & !1;
-                let pulse = ((clock_ms / 180 + slot as u64) & 3) == 0;
-                let arm = if pulse { 6 } else { 4 };
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(tx - arm),
-                        Fixed::from_int(ty),
-                        Fixed::from_int(arm * 2 + 2),
-                        Fixed::from_int(2),
-                    ),
-                    Color::rgba(128, 255, 196, 220),
-                    Fixed::ZERO,
-                );
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(tx),
-                        Fixed::from_int(ty - arm),
-                        Fixed::from_int(2),
-                        Fixed::from_int(arm * 2 + 2),
-                    ),
-                    Color::rgba(128, 255, 196, 220),
-                    Fixed::ZERO,
-                );
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(tx),
-                        Fixed::from_int(ty),
-                        Fixed::from_int(2),
-                        Fixed::from_int(2),
-                    ),
-                    Color::rgba(242, 255, 248, 248),
-                    Fixed::ZERO,
-                );
-            }
-            continue;
-        }
-
-        // 1. Rising 2-tone stepped pixel soot smoke column erupting above the ruptured roof fan.
-        for k in 0..6u64 {
-            let phase = ((clock_ms / 22 + seed * 3 + k * 16) % 96) as i32;
-            let t = Fixed::from_ratio(phase, 96);
-            let y_w = Fixed::from_int(32) + Fixed::from_int(40) * t;
-            let sway = Fixed::sin_deg(Fixed::from_int((phase * 4 + k as i32 * 60) % 360))
-                * Fixed::from_int(8);
-            let wx = node.x + sway + Fixed::from_int(((k as i32) - 2) * 3);
-            let wz = node.y - Fixed::from_int(2) + Fixed::from_int(phase / 12);
-            if let Some(sp) = project(cam, view, [fixed(wx), y_w, fixed(wz)]) {
-                let sz = (((sr * (36 + phase / 3) / 100) + 1) & !1).clamp(8, 20);
-                let sx = sp.x.to_int() & !1;
-                let sy = sp.y.to_int() & !1;
-                let fade = (100 - phase).clamp(0, 100);
-                let alpha = (fade * 218 / 100).clamp(0, 218) as u8;
-                if alpha > 18 {
-                    // Underside lit warm amber-charcoal near the flames, cooling to dark soot higher up.
-                    let warm = (44 - phase).clamp(0, 44);
-                    let lit_col = Color::rgba(
-                        (56 + warm * 2).min(176) as u8,
-                        (46 + warm).min(98) as u8,
-                        (58 + warm / 3).min(80) as u8,
-                        alpha,
-                    );
-                    let dark_col = Color::rgba(16, 12, 22, (u16::from(alpha) * 90 / 100) as u8);
+                // Crisp pulsing emerald top beacon glint on the fan grille.
+                if let Some(top_pt) = project(
+                    cam,
+                    view,
+                    [fixed(node.x), Fixed::from_int(30), fixed(node.y)],
+                ) {
+                    let tx = top_pt.x.to_int() & !1;
+                    let ty = top_pt.y.to_int() & !1;
+                    let pulse = ((clock_ms / 180 + slot as u64) & 3) == 0;
+                    let arm = if pulse { 6 } else { 4 };
                     p.fill(
                         Rect::new(
-                            Fixed::from_int(sx - sz / 2 + 2),
-                            Fixed::from_int(sy - sz / 2 + 2),
-                            Fixed::from_int(sz),
-                            Fixed::from_int((sz - 2).max(4)),
+                            Fixed::from_int(tx - arm),
+                            Fixed::from_int(ty),
+                            Fixed::from_int(arm * 2 + 2),
+                            Fixed::from_int(2),
                         ),
-                        dark_col,
+                        Color::rgba(128, 255, 196, 220),
                         Fixed::ZERO,
                     );
                     p.fill(
                         Rect::new(
-                            Fixed::from_int(sx - sz / 2),
-                            Fixed::from_int(sy - sz / 2),
-                            Fixed::from_int((sz - 2).max(4)),
-                            Fixed::from_int((sz - 4).max(4)),
+                            Fixed::from_int(tx),
+                            Fixed::from_int(ty - arm),
+                            Fixed::from_int(2),
+                            Fixed::from_int(arm * 2 + 2),
                         ),
-                        lit_col,
+                        Color::rgba(128, 255, 196, 220),
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(tx),
+                            Fixed::from_int(ty),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(242, 255, 248, 248),
                         Fixed::ZERO,
                     );
                 }
+                return;
             }
-        }
 
-        // 2. Three staggered 3D-projected 12-frame pixel flame plumes licking from
-        //    the breached front blade bay, glowing right heat louver, and ruptured top chimney!
-        let flames: [([i32; 3], i32, i32, usize); 3] = [
-            // Breached front-left blade cavity
-            ([-8, 17, -7], 94, 122, 4),
-            // Overheated right louver vent
-            ([8, 21, 3], 86, 112, 8),
-            // Main top chimney exhaust inferno
-            ([0, 27, 0], 142, 188, 0),
-        ];
-        for (fi, &([ox, oy, oz], wp, hp, f_off)) in flames.iter().enumerate() {
-            let world_pt = [
-                fixed(node.x + Fixed::from_int(ox)),
-                Fixed::from_int(oy),
-                fixed(node.y + Fixed::from_int(oz)),
+            // 1. Rising 2-tone stepped pixel soot smoke column erupting above the ruptured roof fan.
+            for k in 0..6u64 {
+                let phase = ((clock_ms / 22 + seed * 3 + k * 16) % 96) as i32;
+                let t = Fixed::from_ratio(phase, 96);
+                let y_w = Fixed::from_int(32) + Fixed::from_int(40) * t;
+                let sway = Fixed::sin_deg(Fixed::from_int((phase * 4 + k as i32 * 60) % 360))
+                    * Fixed::from_int(8);
+                let wx = node.x + sway + Fixed::from_int(((k as i32) - 2) * 3);
+                let wz = node.y - Fixed::from_int(2) + Fixed::from_int(phase / 12);
+                if let Some(sp) = project(cam, view, [fixed(wx), y_w, fixed(wz)]) {
+                    let sz = (((sr * (36 + phase / 3) / 100) + 1) & !1).clamp(8, 20);
+                    let sx = sp.x.to_int() & !1;
+                    let sy = sp.y.to_int() & !1;
+                    let fade = (100 - phase).clamp(0, 100);
+                    let alpha = (fade * 218 / 100).clamp(0, 218) as u8;
+                    if alpha > 18 {
+                        // Underside lit warm amber-charcoal near the flames, cooling to dark soot higher up.
+                        let warm = (44 - phase).clamp(0, 44);
+                        let lit_col = Color::rgba(
+                            (56 + warm * 2).min(176) as u8,
+                            (46 + warm).min(98) as u8,
+                            (58 + warm / 3).min(80) as u8,
+                            alpha,
+                        );
+                        let dark_col = Color::rgba(16, 12, 22, (u16::from(alpha) * 90 / 100) as u8);
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(sx - sz / 2 + 2),
+                                Fixed::from_int(sy - sz / 2 + 2),
+                                Fixed::from_int(sz),
+                                Fixed::from_int((sz - 2).max(4)),
+                            ),
+                            dark_col,
+                            Fixed::ZERO,
+                        );
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(sx - sz / 2),
+                                Fixed::from_int(sy - sz / 2),
+                                Fixed::from_int((sz - 2).max(4)),
+                                Fixed::from_int((sz - 4).max(4)),
+                            ),
+                            lit_col,
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
+
+            // 2. Three staggered 3D-projected 12-frame pixel flame plumes licking from
+            //    the breached front blade bay, glowing right heat louver, and ruptured top chimney!
+            let flames: [([i32; 3], i32, i32, usize); 3] = [
+                // Breached front-left blade cavity
+                ([-8, 17, -7], 94, 122, 4),
+                // Overheated right louver vent
+                ([8, 21, 3], 86, 112, 8),
+                // Main top chimney exhaust inferno
+                ([0, 27, 0], 142, 188, 0),
             ];
-            let Some(fp) = project(cam, view, world_pt) else {
-                continue;
-            };
-            let fw = (((sr * wp) / 100) & !1).clamp(12, 54);
-            let fh = (((sr * hp) / 100) & !1).clamp(16, 72);
-            let fx = (fp.x.to_int() & !1) - fw / 2;
-            let fy = (fp.y.to_int() & !1) - fh + (fh / 6);
-            let f_idx = (f_base + f_off + slot * 3 + fi) % FX_FLAME_FRAMES;
-            with_pixel_fx(FX_FLAME_BASE + f_idx, |tex| {
-                p.blit(
-                    Rect::new(
-                        Fixed::from_int(fx),
-                        Fixed::from_int(fy),
-                        Fixed::from_int(fw),
-                        Fixed::from_int(fh),
-                    ),
-                    tex,
-                );
-            });
-        }
-
-        // 3. Intermittent crackling short-circuit pixel lightning arc + breach spark burst!
-        let arc_cycle = ((clock_ms / 45).wrapping_add(seed)) % 13;
-        if arc_cycle < 3
-            && let (Some(a0), Some(a1)) = (
-                project(
-                    cam,
-                    view,
-                    [
-                        fixed(node.x - Fixed::from_int(10)),
-                        Fixed::from_int(15 + (arc_cycle as i32) * 3),
-                        fixed(node.y - Fixed::from_int(9)),
-                    ],
-                ),
-                project(
-                    cam,
-                    view,
-                    [
-                        fixed(node.x + Fixed::from_int(10)),
-                        Fixed::from_int(23 - (arc_cycle as i32) * 2),
-                        fixed(node.y - Fixed::from_int(8)),
-                    ],
-                ),
-            )
-        {
-            let jitter = if (arc_cycle & 1) == 0 {
-                Fixed::from_int(6)
-            } else {
-                Fixed::from_int(-6)
-            };
-            let mid = Point::new(
-                Fixed::from_int(((a0.x + a1.x) / 2).to_int() & !1),
-                Fixed::from_int((((a0.y + a1.y) / 2) + jitter).to_int() & !1),
-            );
-            for seg in [(a0, mid), (mid, a1)] {
-                p.line(
-                    seg.0,
-                    seg.1,
-                    Color::rgba(255, 168, 52, 165),
-                    Fixed::from_int(4),
-                );
-                p.line(
-                    seg.0,
-                    seg.1,
-                    Color::rgba(148, 244, 255, 240),
-                    Fixed::from_int(2),
-                );
-                p.line(seg.0, seg.1, Color::rgba(255, 255, 246, 252), Fixed::ONE);
-            }
-            if arc_cycle == 0 {
-                let sf = ((clock_ms / 28) as usize + slot) % crate::materials::FX_IMPACT_FRAMES;
-                let ssz = (sr & !1).clamp(14, 26);
-                let sx = (mid.x.to_int() & !1) - ssz / 2;
-                let sy = (mid.y.to_int() & !1) - ssz / 2;
-                crate::materials::with_impact_fx(false, sf, |tex| {
-                    p.blit_alpha(
+            for (fi, &([ox, oy, oz], wp, hp, f_off)) in flames.iter().enumerate() {
+                let world_pt = [
+                    fixed(node.x + Fixed::from_int(ox)),
+                    Fixed::from_int(oy),
+                    fixed(node.y + Fixed::from_int(oz)),
+                ];
+                let Some(fp) = project(cam, view, world_pt) else {
+                    continue;
+                };
+                let fw = (((sr * wp) / 100) & !1).clamp(12, 54);
+                let fh = (((sr * hp) / 100) & !1).clamp(16, 72);
+                let fx = (fp.x.to_int() & !1) - fw / 2;
+                let fy = (fp.y.to_int() & !1) - fh + (fh / 6);
+                let f_idx = (f_base + f_off + slot * 3 + fi) % FX_FLAME_FRAMES;
+                with_pixel_fx(FX_FLAME_BASE + f_idx, |tex| {
+                    p.blit(
                         Rect::new(
-                            Fixed::from_int(sx),
-                            Fixed::from_int(sy),
-                            Fixed::from_int(ssz),
-                            Fixed::from_int(ssz),
+                            Fixed::from_int(fx),
+                            Fixed::from_int(fy),
+                            Fixed::from_int(fw),
+                            Fixed::from_int(fh),
                         ),
                         tex,
-                        230,
                     );
                 });
             }
-        }
 
-        // 4. Six rising incandescent pixel embers spiraling up through the heat draft.
-        for k in 0..6u64 {
-            let phase = ((clock_ms / 16 + seed * 5 + k * 17) % 72) as i32;
-            let ang = Fixed::from_int((phase * 7 + k as i32 * 60) % 360);
-            let rad_e = Fixed::from_int(5 + (phase / 10));
-            let wx = node.x + Fixed::cos_deg(ang) * rad_e;
-            let wz = node.y + Fixed::sin_deg(ang) * rad_e * Fixed::from_ratio(7, 10);
-            let wy = Fixed::from_int(14 + phase * 46 / 72);
-            if let Some(ep) = project(cam, view, [fixed(wx), wy, fixed(wz)]) {
-                let ex = ep.x.to_int() & !1;
-                let ey = ep.y.to_int() & !1;
-                let col = if phase < 18 {
-                    Color::rgba(255, 252, 214, 248)
-                } else if phase < 38 {
-                    Color::rgba(255, 198, 62, 232)
-                } else if phase < 56 {
-                    Color::rgba(255, 108, 38, 196)
+            // 3. Intermittent crackling short-circuit pixel lightning arc + breach spark burst!
+            let arc_cycle = ((clock_ms / 45).wrapping_add(seed)) % 13;
+            if arc_cycle < 3
+                && let (Some(a0), Some(a1)) = (
+                    project(
+                        cam,
+                        view,
+                        [
+                            fixed(node.x - Fixed::from_int(10)),
+                            Fixed::from_int(15 + (arc_cycle as i32) * 3),
+                            fixed(node.y - Fixed::from_int(9)),
+                        ],
+                    ),
+                    project(
+                        cam,
+                        view,
+                        [
+                            fixed(node.x + Fixed::from_int(10)),
+                            Fixed::from_int(23 - (arc_cycle as i32) * 2),
+                            fixed(node.y - Fixed::from_int(8)),
+                        ],
+                    ),
+                )
+            {
+                let jitter = if (arc_cycle & 1) == 0 {
+                    Fixed::from_int(6)
                 } else {
-                    Color::rgba(196, 46, 36, 130)
+                    Fixed::from_int(-6)
                 };
-                let ew = if phase < 26 && (k & 1) == 0 { 4 } else { 2 };
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(ex),
-                        Fixed::from_int(ey),
-                        Fixed::from_int(ew),
+                let mid = Point::new(
+                    Fixed::from_int(((a0.x + a1.x) / 2).to_int() & !1),
+                    Fixed::from_int((((a0.y + a1.y) / 2) + jitter).to_int() & !1),
+                );
+                for seg in [(a0, mid), (mid, a1)] {
+                    p.line(
+                        seg.0,
+                        seg.1,
+                        Color::rgba(255, 168, 52, 165),
+                        Fixed::from_int(4),
+                    );
+                    p.line(
+                        seg.0,
+                        seg.1,
+                        Color::rgba(148, 244, 255, 240),
                         Fixed::from_int(2),
-                    ),
-                    col,
-                    Fixed::ZERO,
-                );
+                    );
+                    p.line(seg.0, seg.1, Color::rgba(255, 255, 246, 252), Fixed::ONE);
+                }
+                if arc_cycle == 0 {
+                    let sf = ((clock_ms / 28) as usize + slot) % crate::materials::FX_IMPACT_FRAMES;
+                    let ssz = (sr & !1).clamp(14, 26);
+                    let sx = (mid.x.to_int() & !1) - ssz / 2;
+                    let sy = (mid.y.to_int() & !1) - ssz / 2;
+                    crate::materials::with_impact_fx(false, sf, |tex| {
+                        p.blit_alpha(
+                            Rect::new(
+                                Fixed::from_int(sx),
+                                Fixed::from_int(sy),
+                                Fixed::from_int(ssz),
+                                Fixed::from_int(ssz),
+                            ),
+                            tex,
+                            230,
+                        );
+                    });
+                }
             }
-        }
 
-        // 4b. Bright sizzling welding sparks & hot arc flash while player stands nearby repairing!
-        if hero_repairing {
-            let weld_world = [
-                fixed(node.x + Fixed::from_int(4)),
-                Fixed::from_int(18),
-                fixed(node.y - Fixed::from_int(6)),
-            ];
-            if let Some(wp) = project(cam, view, weld_world) {
-                let wx = wp.x.to_int() & !1;
-                let wy = wp.y.to_int() & !1;
-                let weld_flash = ((clock_ms / 32 + slot as u64) & 1) == 0;
-                // Intense white-gold welding arc hotspot on the cabinet panel.
-                p.disc(
-                    wp,
-                    Fixed::from_int(if weld_flash { 9 } else { 6 }),
-                    Color::rgba(116, 236, 255, 132),
-                );
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(wx - 4),
-                        Fixed::from_int(wy - 4),
-                        Fixed::from_int(8),
-                        Fixed::from_int(8),
-                    ),
-                    Color::rgba(255, 224, 96, 232),
-                    Fixed::ZERO,
-                );
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(wx - 2),
-                        Fixed::from_int(wy - 2),
-                        Fixed::from_int(4),
-                        Fixed::from_int(4),
-                    ),
-                    Color::rgba(255, 255, 248, 254),
-                    Fixed::ZERO,
-                );
-                // 8 fast parabolic welding sparks spraying out from the soldering point!
-                let wt = (clock_ms / 18) as i32;
-                for k in 0..8i32 {
-                    let life = (wt + k * 7 + slot as i32 * 5) % 14;
-                    let ang = Fixed::from_int(((k * 43 + slot as i32 * 29 + 210) % 240) - 30);
-                    let dist_s = Fixed::from_int(5 + life * 3);
-                    let grav = Fixed::from_int((life * life) / 5);
-                    let sx = (wp.x + Fixed::cos_deg(ang) * dist_s).to_int() & !1;
-                    let sy =
-                        (wp.y + Fixed::sin_deg(ang) * dist_s * Fixed::from_ratio(7, 10) + grav)
-                            .to_int()
-                            & !1;
-                    let col = if life < 4 {
-                        Color::rgba(255, 255, 244, 252)
-                    } else if life < 9 {
-                        Color::rgba(255, 222, 88, 238)
+            // 4. Six rising incandescent pixel embers spiraling up through the heat draft.
+            for k in 0..6u64 {
+                let phase = ((clock_ms / 16 + seed * 5 + k * 17) % 72) as i32;
+                let ang = Fixed::from_int((phase * 7 + k as i32 * 60) % 360);
+                let rad_e = Fixed::from_int(5 + (phase / 10));
+                let wx = node.x + Fixed::cos_deg(ang) * rad_e;
+                let wz = node.y + Fixed::sin_deg(ang) * rad_e * Fixed::from_ratio(7, 10);
+                let wy = Fixed::from_int(14 + phase * 46 / 72);
+                if let Some(ep) = project(cam, view, [fixed(wx), wy, fixed(wz)]) {
+                    let ex = ep.x.to_int() & !1;
+                    let ey = ep.y.to_int() & !1;
+                    let col = if phase < 18 {
+                        Color::rgba(255, 252, 214, 248)
+                    } else if phase < 38 {
+                        Color::rgba(255, 198, 62, 232)
+                    } else if phase < 56 {
+                        Color::rgba(255, 108, 38, 196)
                     } else {
-                        Color::rgba(255, 134, 42, 165)
+                        Color::rgba(196, 46, 36, 130)
                     };
-                    let ssz = if life < 5 { 4 } else { 2 };
+                    let ew = if phase < 26 && (k & 1) == 0 { 4 } else { 2 };
                     p.fill(
                         Rect::new(
-                            Fixed::from_int(sx),
-                            Fixed::from_int(sy),
-                            Fixed::from_int(ssz),
+                            Fixed::from_int(ex),
+                            Fixed::from_int(ey),
+                            Fixed::from_int(ew),
                             Fixed::from_int(2),
                         ),
                         col,
                         Fixed::ZERO,
                     );
                 }
-                // Crisp repair-welding spark conduit linking hero -> rack!
-                if let Some(hp) = project(
-                    cam,
-                    view,
-                    [
+            }
+
+            // 4b. Bright sizzling welding sparks & hot arc flash while player stands nearby repairing!
+            if hero_repairing {
+                let weld_world = [
+                    fixed(node.x + Fixed::from_int(4)),
+                    Fixed::from_int(18),
+                    fixed(node.y - Fixed::from_int(6)),
+                ];
+                if let Some(wp) = project(cam, view, weld_world) {
+                    let wx = wp.x.to_int() & !1;
+                    let wy = wp.y.to_int() & !1;
+                    let weld_flash = ((clock_ms / 32 + slot as u64) & 1) == 0;
+                    // Intense white-gold welding arc hotspot on the cabinet panel.
+                    p.disc(
+                        wp,
+                        Fixed::from_int(if weld_flash { 9 } else { 6 }),
+                        Color::rgba(116, 236, 255, 132),
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(wx - 4),
+                            Fixed::from_int(wy - 4),
+                            Fixed::from_int(8),
+                            Fixed::from_int(8),
+                        ),
+                        Color::rgba(255, 224, 96, 232),
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(wx - 2),
+                            Fixed::from_int(wy - 2),
+                            Fixed::from_int(4),
+                            Fixed::from_int(4),
+                        ),
+                        Color::rgba(255, 255, 248, 254),
+                        Fixed::ZERO,
+                    );
+                    // 8 fast parabolic welding sparks spraying out from the soldering point!
+                    let wt = (clock_ms / 18) as i32;
+                    for k in 0..8i32 {
+                        let life = (wt + k * 7 + slot as i32 * 5) % 14;
+                        let ang = Fixed::from_int(((k * 43 + slot as i32 * 29 + 210) % 240) - 30);
+                        let dist_s = Fixed::from_int(5 + life * 3);
+                        let grav = Fixed::from_int((life * life) / 5);
+                        let sx = (wp.x + Fixed::cos_deg(ang) * dist_s).to_int() & !1;
+                        let sy =
+                            (wp.y + Fixed::sin_deg(ang) * dist_s * Fixed::from_ratio(7, 10) + grav)
+                                .to_int()
+                                & !1;
+                        let col = if life < 4 {
+                            Color::rgba(255, 255, 244, 252)
+                        } else if life < 9 {
+                            Color::rgba(255, 222, 88, 238)
+                        } else {
+                            Color::rgba(255, 134, 42, 165)
+                        };
+                        let ssz = if life < 5 { 4 } else { 2 };
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(sx),
+                                Fixed::from_int(sy),
+                                Fixed::from_int(ssz),
+                                Fixed::from_int(2),
+                            ),
+                            col,
+                            Fixed::ZERO,
+                        );
+                    }
+                    // Crisp repair-welding spark conduit linking hero -> rack!
+                    let hero_w = [
                         fixed(sim.player.x),
                         Fixed::from_int(16),
                         fixed(sim.player.y),
-                    ],
-                ) {
-                    p.line(
-                        hp,
-                        wp,
-                        Color::rgba(92, 238, 255, if weld_flash { 165 } else { 96 }),
-                        Fixed::from_int(2),
-                    );
-                    if weld_flash {
-                        p.line(hp, wp, Color::rgba(248, 255, 255, 228), Fixed::ONE);
+                    ];
+                    let weld_w = [fixed(node.x), Fixed::from_int(22), fixed(node.y)];
+                    if let Some(hp) = project(cam, view, hero_w) {
+                        p.with_segment_depth(cam, view, hero_w, weld_w, Fixed::from_int(-4), |p| {
+                            p.line(
+                                hp,
+                                wp,
+                                Color::rgba(92, 238, 255, if weld_flash { 165 } else { 96 }),
+                                Fixed::from_int(2),
+                            );
+                            if weld_flash {
+                                p.line(hp, wp, Color::rgba(248, 255, 255, 228), Fixed::ONE);
+                            }
+                        });
                     }
                 }
             }
-        }
+        });
 
         // 5. Crisp beveled pixel rollback progress bar floating above the chimney when repairing
         //    (steps Red -> Amber -> Emerald-Green matching the cabinet LED progression!).
-        if node.timer > Fixed::ZERO
+        if !repaired
+            && node.timer > Fixed::ZERO
             && let Some(top) = project(
                 cam,
                 view,

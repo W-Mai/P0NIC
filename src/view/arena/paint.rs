@@ -126,6 +126,145 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         }
     }
 
+    /// Record the 3D scene's per-pixel camera-space depth buffer (actors and
+    /// solid walls) so subsequent airborne 3D VFX depth-test cleanly against
+    /// bosses, heroes, and walls.
+    pub(super) fn write_scene_depth(&mut self, area: Rect, depth: &[Fixed], w: usize, h: usize) {
+        if let Some(grid) = &mut self.grid {
+            grid.write_depth(area, depth, w, h);
+        }
+    }
+
+    #[inline]
+    pub(super) fn has_3d_depth(&self) -> bool {
+        self.grid.as_ref().is_some_and(grid::Grid::has_depth)
+    }
+
+    /// Temporarily test all drawn pixels against a constant camera-space depth
+    /// (smaller depth = closer to the camera). No-op when 3D depth is inactive.
+    pub(super) fn with_depth<R>(&mut self, depth: Fixed, f: impl FnOnce(&mut Self) -> R) -> R {
+        let Some(grid) = &mut self.grid else {
+            return f(self);
+        };
+        if !grid.has_depth() {
+            return f(self);
+        }
+        let prev = grid.set_depth_test(Some(grid::DepthTest::Constant(depth)));
+        let out = f(self);
+        if let Some(grid) = &mut self.grid {
+            grid.set_depth_test(prev);
+        }
+        out
+    }
+
+    /// Temporarily test all drawn pixels against the camera-space depth of a
+    /// 3D world point plus `bias` (negative bias brings surface effects slightly
+    /// forward toward the camera). No-op in top-down orthographic mode.
+    pub(super) fn with_world_depth<R>(
+        &mut self,
+        cam: mirui_sprite_stack::Camera,
+        world: [Fixed; 3],
+        bias: Fixed,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !self.has_3d_depth() {
+            return f(self);
+        }
+        let [_, _, depth] = super::camera::to_camera(cam, world);
+        self.with_depth(depth + bias, f)
+    }
+
+    /// Temporarily test all drawn pixels against the perspective-correct
+    /// interpolated depth along a 3D world segment `a -> b` (for Boss lasers,
+    /// SQL beams, Git conflict tethers, and chain lightning).
+    pub(super) fn with_segment_depth<R>(
+        &mut self,
+        cam: mirui_sprite_stack::Camera,
+        view: Rect,
+        a: [Fixed; 3],
+        b: [Fixed; 3],
+        bias: Fixed,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !self.has_3d_depth() {
+            return f(self);
+        }
+        let Some(focal) = cam.focal_distance else {
+            return f(self);
+        };
+        let focal_f = focal.to_f32();
+        if focal_f <= 1e-3 {
+            return f(self);
+        }
+        let near = super::camera::near_depth(cam);
+        let (mut ca, mut cb) = (
+            super::camera::to_camera(cam, a),
+            super::camera::to_camera(cam, b),
+        );
+        if ca[2] < near || cb[2] < near {
+            if ca[2] < near && cb[2] < near {
+                return f(self);
+            }
+            let denom = cb[2] - ca[2];
+            if denom.is_zero() {
+                return f(self);
+            }
+            let t = (near - ca[2]) / denom;
+            let cut = [
+                ca[0] + (cb[0] - ca[0]) * t,
+                ca[1] + (cb[1] - ca[1]) * t,
+                near,
+            ];
+            if ca[2] < near {
+                ca = cut;
+            } else {
+                cb = cut;
+            }
+        }
+        let Some((pa, _)) = super::camera::project_camera_space(cam, view, ca[0], ca[1], ca[2])
+        else {
+            return f(self);
+        };
+        let Some((pb, _)) = super::camera::project_camera_space(cam, view, cb[0], cb[1], cb[2])
+        else {
+            return f(self);
+        };
+        let test = {
+            let Some(grid) = &self.grid else {
+                return f(self);
+            };
+            let (x0, y0) = grid.grid_point(pa);
+            let (x1, y1) = grid.grid_point(pb);
+            let dx = x1 - x0;
+            let dy = y1 - y0;
+            let len2 = dx * dx + dy * dy;
+            if len2 < 0.25 {
+                grid::DepthTest::Constant(ca[2].min(cb[2]) + bias)
+            } else {
+                let persp = 1.0 / focal_f;
+                let iw0 = 1.0 / (1.0 + ca[2].to_f32() * persp).max(0.12);
+                let iw1 = 1.0 / (1.0 + cb[2].to_f32() * persp).max(0.12);
+                grid::DepthTest::Segment {
+                    x0,
+                    y0,
+                    dx,
+                    dy,
+                    inv_len2: 1.0 / len2,
+                    iw0,
+                    iw1,
+                    persp,
+                    bias: bias.to_f32(),
+                }
+            }
+        };
+        let prev = self.grid.as_mut().unwrap().set_depth_test(Some(test));
+        let out = f(self);
+        if let Some(grid) = &mut self.grid {
+            grid.set_depth_test(prev);
+        }
+        out
+    }
+
     pub(super) fn occluded(&self, point: [Fixed; 3]) -> bool {
         self.sight.is_some_and(|s| s.blocked(point))
     }

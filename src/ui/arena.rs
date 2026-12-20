@@ -4910,11 +4910,19 @@ fn context_pedestal_synergy_badge(game: &crate::model::GameHandle) -> (String, C
 }
 
 const TOAST_LIFE_MS: u64 = 3_800;
+const REACTION_TOAST_LIFE_MS: u64 = 2_400;
+
+fn toast_duration_ms(kind: ToastKind) -> u64 {
+    match kind {
+        ToastKind::SurfaceReaction(_) => REACTION_TOAST_LIFE_MS,
+        _ => TOAST_LIFE_MS,
+    }
+}
 
 pub(super) fn toast_live(entry: ToastEntry, clock_ms: u64) -> bool {
     entry.kind != ToastKind::None
         && entry.at_ms > 0
-        && clock_ms.saturating_sub(entry.at_ms) < TOAST_LIFE_MS
+        && clock_ms.saturating_sub(entry.at_ms) < toast_duration_ms(entry.kind)
 }
 
 fn toast_life_ratio(entry: ToastEntry, clock_ms: u64) -> f32 {
@@ -4922,7 +4930,8 @@ fn toast_life_ratio(entry: ToastEntry, clock_ms: u64) -> f32 {
         return 0.0;
     }
     let elapsed = clock_ms.saturating_sub(entry.at_ms);
-    (1.0 - (elapsed as f32 / TOAST_LIFE_MS as f32)).clamp(0.0, 1.0)
+    let life = toast_duration_ms(entry.kind) as f32;
+    (1.0 - (elapsed as f32 / life)).clamp(0.0, 1.0)
 }
 
 fn toast_tech_icon(game: &Game, slot: usize) -> Option<usize> {
@@ -5210,13 +5219,82 @@ struct ToastLayout {
 }
 
 fn toast_layout(game: &crate::model::GameHandle) -> ToastLayout {
+    let _ = game.revision();
     let area = crate::ui::safe_area::current();
     let (w, h) = (area.content_width(), area.content_height());
     let compact = is_compact(Fixed::from_int(w));
-    let tower = game.hud().tower_active;
+    let hud = game.hud();
+    let tower = hud.tower_active;
+    let combo = hud.combo_tier > 0;
+    let third_person = game.read(|g| g.fx.rig.third_person);
     let beside = tower && game.input_mode() == InputMode::Touch && area.map_beside_timer();
     let boss = plate_visible(game);
-    let (x0, x1, y) = if game.hud().phase == Phase::Shop {
+    if third_person && hud.phase == Phase::Arena {
+        // In 3D third-person view the upper-center corridor is the Boss and
+        // horizon sightline. Dock combat notifications onto the right
+        // peripheral rail (below run-state, combo badge, and Tower minimap) so
+        // skill/reaction descriptions never obscure the Boss.
+        if w >= 1024 {
+            let width = 304.min((w - HUD_EDGE * 2).max(1));
+            let top = if tower {
+                if combo { 258 } else { 224 }
+            } else if combo {
+                166
+            } else {
+                116
+            };
+            let slots = ((h - 92 - top) / 68).clamp(1, 2) as usize;
+            return ToastLayout {
+                left: (w - HUD_EDGE - width).max(0),
+                top,
+                width,
+                slots,
+            };
+        } else if !compact {
+            let width = (w / 3).clamp(230, 290).min((w - HUD_EDGE * 2).max(1));
+            let top = if tower {
+                if combo { 244 } else { 212 }
+            } else if combo {
+                154
+            } else {
+                108
+            };
+            let slots = ((h - 86 - top) / 68).clamp(1, 2) as usize;
+            return ToastLayout {
+                left: (w - HUD_EDGE - width).max(0),
+                top,
+                width,
+                slots,
+            };
+        } else if w >= 480 && h < 480 {
+            let width = (w / 3).clamp(180, 236).min((w - 16).max(1));
+            let top = if tower && !beside {
+                if combo { 148 } else { 118 }
+            } else if combo {
+                118
+            } else {
+                62
+            };
+            return ToastLayout {
+                left: (w - 8 - width).max(0),
+                top,
+                width,
+                slots: 1,
+            };
+        } else {
+            // Narrow portrait phones: single slim top strip so notifications
+            // never cascade down over the 3D Boss silhouette.
+            let width = (w - 20).clamp(1, 340);
+            let top = if tower || boss { 150 } else { 124 };
+            return ToastLayout {
+                left: (w - width) / 2,
+                top,
+                width,
+                slots: 1,
+            };
+        }
+    }
+    let (x0, x1, y) = if hud.phase == Phase::Shop {
         (12, w - 12, 8)
     } else if compact {
         // Vitals are 124 px. On short touch screens the map occupies another
@@ -5241,7 +5319,7 @@ fn toast_layout(game: &crate::model::GameHandle) -> ToastLayout {
     };
     let width = (x1 - x0).clamp(1, if compact { 370 } else { 480 });
     // Keep the area around the player free even with three simultaneous drops.
-    let slots = if game.hud().phase == Phase::Shop {
+    let slots = if hud.phase == Phase::Shop {
         1
     } else {
         ((h / 2 - 30 - y) / 68).clamp(1, 3) as usize
@@ -5269,7 +5347,12 @@ fn banner_has_room(game: &crate::model::GameHandle) -> bool {
         .take_while(|&&e| toast_live(e, now))
         .count();
     let banner = banner_layout(game);
-    banner.top + banner.text_height() + 8 <= layout.top
+    let center_x = banner.left + banner.width / 2;
+    let half_title = (banner.width / 4).min(220);
+    let horizontally_clear =
+        layout.left >= center_x + half_title || layout.left + layout.width <= center_x - half_title;
+    horizontally_clear
+        || banner.top + banner.text_height() + 8 <= layout.top
         || banner.top >= layout.top + rows as i32 * 68
 }
 
@@ -5547,6 +5630,134 @@ mod tests {
                     app.tick();
                 }
                 assert!(!show_toast(&game, 0) && show_toast(&game, 1));
+            }
+        }
+    }
+
+    #[test]
+    fn third_person_notifications_dock_to_right_rail_clear_of_boss_sightline() {
+        let _clock = mock::install();
+        for (w, h, tower) in [
+            (1280, 720, false),
+            (1280, 720, true),
+            (900, 600, false),
+            (640, 360, false),
+        ] {
+            mock::set_ms(1_000);
+            let mut app = App::headless(w, h);
+            let game = crate::install(&mut app);
+            game.update(|g| {
+                g.set_mode(if tower {
+                    crate::sim::RunMode::Tower
+                } else {
+                    crate::sim::RunMode::Classic
+                });
+                g.start_run();
+                g.skip_cine();
+                g.set_lang(Lang::Zh);
+                g.sim.player.invuln = Fixed::from_int(10);
+                g.sim.enemies.clear();
+                let uid = g.sim.spawn_enemy(
+                    EnemyId::Brood,
+                    g.sim.player.x,
+                    g.sim.player.y + Fixed::from_int(180),
+                    false,
+                );
+                let _ = g.sim.drain_events();
+                g.sim.boss_uid = Some(uid);
+                g.fx.combo_count = 82;
+                g.fx.combo_ms = 4_000;
+                g.fx.rig.restore(true, Fixed::PI * Fixed::HALF);
+            });
+            mock::advance_ms(400);
+            app.tick();
+            game.update(|g| {
+                g.skip_cine();
+                g.fx.combo_count = 82;
+                g.fx.combo_ms = 4_000;
+                g.push_toast(ToastKind::SurfaceReaction(
+                    ElementReactionKind::IcedAmericano,
+                ));
+                g.push_toast(ToastKind::SurfaceReaction(ElementReactionKind::BurningOil));
+                g.push_toast(ToastKind::SurfaceReaction(ElementReactionKind::SteamMist));
+                // Duplicate reaction within 18s must be throttled and never clone rows.
+                g.push_toast(ToastKind::SurfaceReaction(ElementReactionKind::SteamMist));
+            });
+            for _ in 0..4 {
+                game.update(|g| {
+                    g.skip_cine();
+                    g.fx.combo_count = 82;
+                    g.fx.combo_ms = 4_000;
+                });
+                mock::advance_ms(16);
+                app.tick();
+            }
+            let layout = toast_layout(&game);
+            assert!(
+                layout.left >= i32::from(w) * 60 / 100,
+                "{w}x{h} tower={tower}: 3D toasts must dock on right rail clear of Boss center: {layout:?}"
+            );
+            assert!(
+                layout.slots <= if w < 780 { 1 } else { 2 },
+                "{w}x{h} tower={tower}: 3D toasts must cap rows cleanly: {layout:?}"
+            );
+            let toasts = game.toasts();
+            assert_eq!(
+                toasts
+                    .iter()
+                    .filter(|t| t.kind == ToastKind::SurfaceReaction(ElementReactionKind::SteamMist))
+                    .count(),
+                1,
+                "duplicate reaction toast must never clone rows"
+            );
+            // Reaction toast expires quickly after 2.4s.
+            assert!(toast_live(toasts[0], toasts[0].at_ms + 2_000));
+            assert!(!toast_live(toasts[0], toasts[0].at_ms + 2_500));
+            // Verify rendered toast text sits cleanly inside right rail & clear of Boss plate.
+            let find = |needle: &str| {
+                app.world.query::<Text>().iter().find_map(|(e, t)| {
+                    let rect = app.world.get::<ComputedRect>(e)?.0;
+                    (rect.w > Fixed::ZERO
+                        && rect.h > Fixed::ZERO
+                        && t.resolve(None).contains(needle))
+                    .then_some(rect)
+                })
+            };
+            let toast_rect = find("蒸汽云").unwrap_or_else(|| {
+                let texts: Vec<_> = app
+                    .world
+                    .query::<Text>()
+                    .iter()
+                    .filter_map(|(e, t)| {
+                        let rect = app.world.get::<ComputedRect>(e)?.0;
+                        (rect.w > Fixed::ZERO && rect.h > Fixed::ZERO)
+                            .then(|| (t.resolve(None).to_string(), rect))
+                    })
+                    .collect();
+                panic!(
+                    "{w}x{h} tower={tower}: missing 3D reaction toast; cine={:?} phase={:?} toasts={:?} texts={texts:?}",
+                    game.cine(),
+                    game.hud().phase,
+                    game.toasts()
+                );
+            });
+            assert!(
+                toast_rect.x >= Fixed::from_int(layout.left),
+                "{w}x{h} tower={tower}: toast {toast_rect:?} left of rail {}",
+                layout.left
+            );
+            if let Some(boss_rect) = find("虫母") {
+                assert!(
+                    toast_rect.x >= boss_rect.x + boss_rect.w
+                        || toast_rect.y >= boss_rect.y + boss_rect.h,
+                    "{w}x{h} tower={tower}: toast {toast_rect:?} overlaps Boss header {boss_rect:?}"
+                );
+            }
+            if let Some(combo_rect) = find("82x") {
+                assert!(
+                    toast_rect.y >= combo_rect.y + combo_rect.h,
+                    "{w}x{h} tower={tower}: toast {toast_rect:?} overlaps combo {combo_rect:?}"
+                );
             }
         }
     }

@@ -1098,3 +1098,145 @@ fn mob_wave_bias_shifts_toward_one_sided_pack_and_centers_when_surrounded() {
         "surrounded hero should ease back to centered camera: |dx|={surrounded_dx}"
     );
 }
+
+#[test]
+fn third_person_toggle_and_pitch_adapt_dynamically_to_live_boss() {
+    use p0nic::data::EnemyId;
+    use p0nic::sim::AiState;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.start_run();
+    game.set_autoplay(Autoplay::Off);
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.enemies.clear();
+        g.sim.hazards.clear();
+        g.sim.player.x = Fixed::from_int(600);
+        g.sim.player.y = Fixed::from_int(500);
+        // Hero faces WEST, while the Boss spawns EAST: pressing `V` should
+        // still swing the 3D camera directly toward the Boss!
+        g.sim.player.facing = Fixed::PI;
+        g.sim.player.max_hp = Fixed::from_int(9999);
+        g.sim.player.hp = Fixed::from_int(9999);
+        let mut boss = make_test_enemy(9901, EnemyId::MilkFrogKing, 940, 500);
+        boss.hp = Fixed::from_int(99_999);
+        boss.max_hp = Fixed::from_int(99_999);
+        g.sim.boss_uid = Some(boss.uid);
+        g.sim.enemies.push(boss);
+    });
+
+    game.toggle_camera();
+    let heading_after_toggle = game.read(|g| g.fx.rig.heading().to_f32());
+    assert!(
+        (heading_after_toggle - 90.0).abs() <= 2.0,
+        "toggling into 3D during a Boss fight should orient toward the east Boss: heading={heading_after_toggle}"
+    );
+
+    // 1. Far Boss (340u): pitch steepens to expose the dodge floor.
+    for _ in 0..80 {
+        game.update(|g| {
+            g.sim.player.x = Fixed::from_int(600);
+            g.sim.player.y = Fixed::from_int(500);
+            g.sim.player.hp = g.sim.player.max_hp;
+            if let Some(b) = g.sim.enemies.first_mut() {
+                b.x = Fixed::from_int(940);
+                b.y = Fixed::from_int(500);
+                b.state = AiState::Chase;
+            }
+        });
+        mock::advance_ms(16);
+        app.tick();
+    }
+    let far_pitch = game.read(|g| g.fx.camera().pitch.to_f32());
+
+    // 2. Close Boss (90u): pitch tilts UP cleanly to frame the towering Boss.
+    for _ in 0..90 {
+        game.update(|g| {
+            g.sim.player.x = Fixed::from_int(600);
+            g.sim.player.y = Fixed::from_int(500);
+            g.sim.player.hp = g.sim.player.max_hp;
+            if let Some(b) = g.sim.enemies.first_mut() {
+                b.x = Fixed::from_int(690);
+                b.y = Fixed::from_int(500);
+                b.state = AiState::Chase;
+            }
+        });
+        mock::advance_ms(16);
+        app.tick();
+    }
+    let (close_pitch, close_crown_frac, close_hero_frac) = game.read(|g| {
+        let cam = g.fx.camera();
+        let view = g.fx.view_rect;
+        let crown = project(
+            cam,
+            view,
+            [
+                Fixed::from_int(690),
+                Fixed::from_int(90),
+                Fixed::from_int(500),
+            ],
+        )
+        .unwrap();
+        let hero = project(
+            cam,
+            view,
+            [Fixed::from_int(600), Fixed::ZERO, Fixed::from_int(500)],
+        )
+        .unwrap();
+        (
+            cam.pitch.to_f32(),
+            (crown.y / view.h).to_f32(),
+            (hero.y / view.h).to_f32(),
+        )
+    });
+    assert!(
+        far_pitch > 24.0 && close_pitch < 19.5 && far_pitch - close_pitch > 5.5,
+        "3D pitch must dynamically adapt with Boss distance: far={far_pitch} close={close_pitch}"
+    );
+    assert!(
+        (0.10..=0.55).contains(&close_crown_frac) && (0.55..=0.90).contains(&close_hero_frac),
+        "both Boss crown ({close_crown_frac}) and hero feet ({close_hero_frac}) must stay well framed"
+    );
+
+    // 3. MilkFrogKing mid-leap peak (+44u): tilts further UP to keep crown clear of top HUD.
+    for _ in 0..90 {
+        game.update(|g| {
+            g.sim.player.x = Fixed::from_int(600);
+            g.sim.player.y = Fixed::from_int(500);
+            g.sim.player.hp = g.sim.player.max_hp;
+            if let Some(b) = g.sim.enemies.first_mut() {
+                b.x = Fixed::from_int(690);
+                b.y = Fixed::from_int(500);
+                b.state = AiState::Dash;
+                b.state_time = Fixed::from_ratio(31, 100);
+            }
+        });
+        mock::advance_ms(16);
+        app.tick();
+    }
+    let leap_pitch = game.read(|g| g.fx.camera().pitch.to_f32());
+    assert!(
+        leap_pitch < close_pitch - 1.2,
+        "leaping Boss should tilt camera further up: leap={leap_pitch} close={close_pitch}"
+    );
+
+    // 4. Clearing the Boss eases pitch smoothly back toward neutral 22°.
+    game.update(|g| {
+        g.sim.enemies.clear();
+        g.sim.boss_uid = None;
+    });
+    for _ in 0..160 {
+        game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+        mock::advance_ms(16);
+        app.tick();
+    }
+    let neutral_pitch = game.read(|g| g.fx.camera().pitch.to_f32());
+    assert!(
+        (neutral_pitch - 22.0).abs() < 0.6,
+        "after Boss dies, pitch should ease smoothly back to neutral 22°: {neutral_pitch}"
+    );
+}

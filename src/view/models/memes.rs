@@ -23,12 +23,37 @@ use crate::data::Palette;
 /// with white upper teeth and pink tongue, chubby yellow arms with dark olive-
 /// brown hands resting on its belly, and flat dark olive-brown webbed feet.
 const fn milk_frog() -> Scratch {
+    milk_frog_pose(0)
+}
+
+/// Posed small MilkFrog mob: `0 = neutral`, `-1 = WalkL`, `1 = WalkR`,
+/// `2 = BellyLaugh` (squinted crescent eyes `^ ^`, huge laughing mouth & belly-slapping paws!).
+pub(super) const fn milk_frog_pose(pose: i32) -> Scratch {
     let mut g = blank();
+    let (lf_y, lf_z, rf_y, rf_z) = if pose == -1 {
+        (-8, 4, -2, 2)
+    } else if pose == 1 {
+        (-2, 2, -8, 4)
+    } else {
+        (-5, 2, -5, 2)
+    };
     // Flat dark olive-brown webbed feet & separated chubby butter-yellow legs (z = 0..7).
-    blob(&mut g, [CX - 7, CY - 5, 2], [6, 8, 2], 2, STEEL_LO);
-    blob(&mut g, [CX + 7, CY - 5, 2], [6, 8, 2], 2, STEEL_LO);
-    limb(&mut g, [CX - 7, CY - 1, 3], [CX - 7, CY, 12], 5, BODY);
-    limb(&mut g, [CX + 7, CY - 1, 3], [CX + 7, CY, 12], 5, BODY);
+    blob(&mut g, [CX - 7, CY + lf_y, lf_z], [6, 8, 2], 2, STEEL_LO);
+    blob(&mut g, [CX + 7, CY + rf_y, rf_z], [6, 8, 2], 2, STEEL_LO);
+    limb(
+        &mut g,
+        [CX - 7, CY + lf_y + 4, lf_z + 1],
+        [CX - 7, CY, 12],
+        5,
+        BODY,
+    );
+    limb(
+        &mut g,
+        [CX + 7, CY + rf_y + 4, rf_z + 1],
+        [CX + 7, CY, 12],
+        5,
+        BODY,
+    );
     // Tall upright chubby pear silhouette (z = 5..30, ~22w × 20d × 31h — H/W = 1.41!).
     blob(&mut g, [CX, CY + 1, 22], [20, 18, 14], 2, BODY);
     blob(&mut g, [CX, CY, 36], [17, 15, 13], 2, BODY);
@@ -40,56 +65,82 @@ const fn milk_frog() -> Scratch {
     paint_front(&mut g, 21, 34, 9, 14, 0, TRIM);
     paint_front(&mut g, 22, 33, 15, 17, 0, TRIM);
     paint_front(&mut g, 24, 31, 18, 18, 0, TRIM);
-    // Chubby yellow arms sweeping neatly forward to rest dark olive-brown hands on belly.
+    // Chubby yellow arms: during BellyLaugh flare wider and slap belly harder!
+    let (elbow_out, hand_z) = if pose == 2 { (25, 25) } else { (21, 23) };
     limb(
         &mut g,
         [CX - 17, CY - 1, 36],
-        [CX - 21, CY - 6, 27],
+        [CX - elbow_out, CY - 6, 27],
         4,
         BODY,
     );
     limb(
         &mut g,
-        [CX - 21, CY - 6, 27],
-        [CX - 9, CY - 17, 23],
+        [CX - elbow_out, CY - 6, 27],
+        [CX - 9, CY - 17, hand_z],
         4,
         BODY,
     );
     limb(
         &mut g,
         [CX + 17, CY - 1, 36],
-        [CX + 21, CY - 6, 27],
+        [CX + elbow_out, CY - 6, 27],
         4,
         BODY,
     );
     limb(
         &mut g,
-        [CX + 21, CY - 6, 27],
-        [CX + 9, CY - 17, 23],
+        [CX + elbow_out, CY - 6, 27],
+        [CX + 9, CY - 17, hand_z],
         4,
         BODY,
     );
-    blob(&mut g, [CX - 7, CY - 19, 22], [4, 4, 3], 2, STEEL_LO);
-    blob(&mut g, [CX + 7, CY - 19, 22], [4, 4, 3], 2, STEEL_LO);
-    // Cheeky open maroon laughing mouth with crisp white upper teeth & pink tongue (z = 19..22).
-    paint_front(&mut g, 25, 30, 19, 22, 1, INK);
-    paint_front(&mut g, 25, 30, 22, 22, 1, EYE);
-    paint_front(&mut g, 26, 29, 19, 20, 1, EMBER);
-    // Iconic front-facing bulging mint-green-rimmed frog eyes + glossy pupils (z = 23..28).
-    blob(&mut g, [CX - 7, CY - 11, 51], [5, 4, 5], 2, ACCENT);
-    blob(&mut g, [CX + 7, CY - 11, 51], [5, 4, 5], 2, ACCENT);
-    blob(&mut g, [CX - 7, CY - 14, 51], [3, 2, 3], 2, EYE);
-    blob(&mut g, [CX + 7, CY - 14, 51], [3, 2, 3], 2, EYE);
-    blob(&mut g, [CX - 6, CY - 15, 50], [2, 2, 2], 2, PUPIL);
-    blob(&mut g, [CX + 6, CY - 15, 50], [2, 2, 2], 2, PUPIL);
-    // Surface-anchored specular white catchlights (guaranteed never floating in air).
-    let ly = front_of(&g, 24, 26);
-    if ly >= 0 {
-        put(&mut g, 24, ly, 26, EYE);
-    }
-    let ry = front_of(&g, 31, 26);
-    if ry >= 0 {
-        put(&mut g, 31, ry, 26, EYE);
+    blob(
+        &mut g,
+        [CX - 7, CY - 19, hand_z - 1],
+        [4, 4, 3],
+        2,
+        STEEL_LO,
+    );
+    blob(
+        &mut g,
+        [CX + 7, CY - 19, hand_z - 1],
+        [4, 4, 3],
+        2,
+        STEEL_LO,
+    );
+    if pose == 2 {
+        // Giant roaring laugh mouth + squinted happy `^ ^` crescent eyes!
+        paint_front(&mut g, 23, 32, 18, 22, 1, INK);
+        paint_front(&mut g, 24, 31, 22, 22, 1, EYE);
+        paint_front(&mut g, 25, 30, 18, 20, 1, EMBER);
+        blob(&mut g, [CX - 7, CY - 11, 51], [5, 4, 4], 2, ACCENT);
+        blob(&mut g, [CX + 7, CY - 11, 51], [5, 4, 4], 2, ACCENT);
+        paint_front(&mut g, 22, 25, 25, 25, 1, PUPIL);
+        paint_front(&mut g, 23, 24, 26, 26, 1, PUPIL);
+        paint_front(&mut g, 30, 33, 25, 25, 1, PUPIL);
+        paint_front(&mut g, 31, 32, 26, 26, 1, PUPIL);
+    } else {
+        // Cheeky open maroon laughing mouth with crisp white upper teeth & pink tongue (z = 19..22).
+        paint_front(&mut g, 25, 30, 19, 22, 1, INK);
+        paint_front(&mut g, 25, 30, 22, 22, 1, EYE);
+        paint_front(&mut g, 26, 29, 19, 20, 1, EMBER);
+        // Iconic front-facing bulging mint-green-rimmed frog eyes + glossy pupils (z = 23..28).
+        blob(&mut g, [CX - 7, CY - 11, 51], [5, 4, 5], 2, ACCENT);
+        blob(&mut g, [CX + 7, CY - 11, 51], [5, 4, 5], 2, ACCENT);
+        blob(&mut g, [CX - 7, CY - 14, 51], [3, 2, 3], 2, EYE);
+        blob(&mut g, [CX + 7, CY - 14, 51], [3, 2, 3], 2, EYE);
+        blob(&mut g, [CX - 6, CY - 15, 50], [2, 2, 2], 2, PUPIL);
+        blob(&mut g, [CX + 6, CY - 15, 50], [2, 2, 2], 2, PUPIL);
+        // Surface-anchored specular white catchlights (guaranteed never floating in air).
+        let ly = front_of(&g, 24, 26);
+        if ly >= 0 {
+            put(&mut g, 24, ly, 26, EYE);
+        }
+        let ry = front_of(&g, 31, 26);
+        if ry >= 0 {
+            put(&mut g, 31, ry, 26, EYE);
+        }
     }
     g
 }
@@ -189,6 +240,10 @@ const fn hakimi() -> Scratch {
 /// Capybara: a long barrel of a body in tan, a long blunt head in a darker
 /// brown, small ears and eyes set high and far back, short legs with dark feet.
 const fn capybara() -> Scratch {
+    capybara_ex(true)
+}
+
+pub(super) const fn capybara_ex(with_tangerine: bool) -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY + 6, 20], [34, 30, 18], 4, BODY);
     blob(&mut g, [CX, CY - 20, 27], [22, 20, 15], 4, TRIM);
@@ -207,11 +262,13 @@ const fn capybara() -> Scratch {
     paint_top(&mut g, 32, 34, 11, 13, 1, PUPIL);
     paint_top(&mut g, 21, 21, 11, 11, 1, EYE);
     paint_top(&mut g, 32, 32, 11, 11, 1, EYE);
-    // Iconic plump tangerine balanced serenely atop the capybara's crown!
-    blob(&mut g, [CX, CY - 15, 44], [6, 6, 4], 2, EMBER);
-    blob(&mut g, [CX - 2, CY - 16, 46], [2, 2, 2], 2, GOLD);
-    put(&mut g, 28, 20, 24, INK);
-    blob(&mut g, [CX + 4, CY - 15, 48], [3, 2, 1], 2, GLOW);
+    if with_tangerine {
+        // Iconic plump tangerine balanced serenely atop the capybara's crown!
+        blob(&mut g, [CX, CY - 15, 44], [6, 6, 4], 2, EMBER);
+        blob(&mut g, [CX - 2, CY - 16, 46], [2, 2, 2], 2, GOLD);
+        put(&mut g, 28, 20, 24, INK);
+        blob(&mut g, [CX + 4, CY - 15, 48], [3, 2, 1], 2, GLOW);
+    }
     // The blunt snout: a dark flat front with two nostrils.
     paint_front(&mut g, 21, 34, 12, 20, 1, ACCENT);
     paint_front(&mut g, 25, 26, 17, 17, 2, INK);

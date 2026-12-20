@@ -66,6 +66,13 @@ const fn min_i(a: i32, b: i32) -> i32 {
 }
 
 const fn build(h: Hero) -> Scratch {
+    build_posed(h, 0)
+}
+
+/// Builds a hero in neutral (`stride == 0`), left-foot-forward (`stride == -1`),
+/// or right-foot-forward (`stride == +1`) running stride pose with alternating
+/// lifted boots and counter-swinging arms.
+const fn build_posed(h: Hero, stride: i32) -> Scratch {
     let mut g = blank();
     let rz = h.body[2];
     let cz = 2 * h.lift + rz;
@@ -96,10 +103,10 @@ const fn build(h: Hero) -> Scratch {
     paint_front(&mut g, 21, 34, belt_z, belt_z + 1, 0, STEEL_LO);
     paint_front(&mut g, 27, 28, belt_z, belt_z + 1, 1, GOLD);
     if h.boots > 0 {
-        boots(&mut g, h);
+        boots_posed(&mut g, h, stride);
     }
     if h.arms > 0 {
-        arms(&mut g, h, cz);
+        arms_posed(&mut g, h, cz, stride);
     }
     // The face sits in the upper middle of the body and the hat seats itself on
     // the first layer above it, so a brim shades the eyes instead of hiding them.
@@ -112,15 +119,19 @@ const fn build(h: Hero) -> Scratch {
 }
 
 /// Boots sit where the lower front of the body is widest, so they read as feet
-/// under a potato instead of floating in front of it.
-const fn boots(g: &mut Scratch, h: Hero) {
-    let fy = CY - h.body[1] * 7 / 10;
+/// under a potato instead of floating in front of it. `stride` steps one foot
+/// forward & up while planting the trailing foot back.
+const fn boots_posed(g: &mut Scratch, h: Hero, stride: i32) {
+    let base_fy = CY - h.body[1] * 7 / 10;
     let mut side = -1;
     while side <= 1 {
         let fx = CX + side * h.body[0] * 45 / 100;
+        let step_dir = side * stride; // +1 = leading foot, -1 = trailing foot
+        let fy = base_fy - step_dir * 4;
+        let lift_z = if step_dir > 0 { 2 } else { 0 };
         blob(
             g,
-            [fx, fy, h.lift + 3],
+            [fx, fy, h.lift + 3 + lift_z * 2],
             [h.boots, h.boots, h.lift + 4],
             2,
             TRIM,
@@ -128,27 +139,38 @@ const fn boots(g: &mut Scratch, h: Hero) {
         // Reinforced dark-iron sole & gleaming metallic toe cap glint.
         let bx = cell(fx);
         let by = cell(fy);
-        block(g, [bx - 1, by - 1, 0], [bx + 1, by + 1, 1], STEEL_LO);
+        block(
+            g,
+            [bx - 1, by - 1, lift_z],
+            [bx + 1, by + 1, lift_z + 1],
+            STEEL_LO,
+        );
         put(
             g,
             bx,
             max_i(by - 1, 0),
-            min_i(h.lift + 1, H as i32 - 1),
+            min_i(h.lift + 1 + lift_z, H as i32 - 1),
             GOLD,
         );
         side += 2;
     }
 }
 
-const fn arms(g: &mut Scratch, h: Hero, cz: i32) {
+const fn arms_posed(g: &mut Scratch, h: Hero, cz: i32, stride: i32) {
     let az = cz + h.body[2] / 5;
     let mut side = -1;
     while side <= 1 {
         let ax = CX + side * (h.body[0] - 1);
+        // Arms swing opposite to feet (`-side * stride`): leading arm reaches forward & up!
+        let swing = -side * stride;
         limb(
             g,
             [ax, CY - 2, az],
-            [ax + side * (h.arms / 2 + 1), CY - 5, az - h.arms * 2],
+            [
+                ax + side * (h.arms / 2 + 1),
+                CY - 5 - swing * 5,
+                az - h.arms * 2 + swing * 4,
+            ],
             h.arms,
             BODY_LO,
         );
@@ -688,3 +710,48 @@ voxel_model!(
     256,
     slots(HUNTER_HERO.look.palette())
 );
+
+/// Core hero index `0..10` for the ten potato-builder heroes.
+pub(super) const fn core_hero_index(id: CharacterId) -> Option<usize> {
+    Some(match id {
+        CharacterId::Allrounder => 0,
+        CharacterId::Warrior => 1,
+        CharacterId::Mage => 2,
+        CharacterId::Ranger => 3,
+        CharacterId::Tank => 4,
+        CharacterId::Assassin => 5,
+        CharacterId::Guardian => 6,
+        CharacterId::Healer => 7,
+        CharacterId::Engineer => 8,
+        CharacterId::Hunter => 9,
+        _ => return None,
+    })
+}
+
+const CORE_HEROES: [Hero; 10] = [
+    ALLROUNDER_HERO,
+    WARRIOR_HERO,
+    MAGE_HERO,
+    RANGER_HERO,
+    TANK_HERO,
+    ASSASSIN_HERO,
+    GUARDIAN_HERO,
+    HEALER_HERO,
+    ENGINEER_HERO,
+    HUNTER_HERO,
+];
+
+/// Lazily baked 2-frame running stride poses (`WalkL` / `WalkR`) for all 10
+/// core potato heroes with stepping boots and counter-swinging arms.
+pub fn hero_stride_model(id: CharacterId, right_lead: bool) -> Option<&'static super::VoxelModel> {
+    static STRIDES: std::sync::OnceLock<[std::sync::OnceLock<super::VoxelModel>; 20]> =
+        std::sync::OnceLock::new();
+    let idx = core_hero_index(id)?;
+    let slot = idx * 2 + usize::from(right_lead);
+    let pool = STRIDES.get_or_init(|| core::array::from_fn(|_| std::sync::OnceLock::new()));
+    Some(pool[slot].get_or_init(|| {
+        let h = CORE_HEROES[idx];
+        let step = if right_lead { 1 } else { -1 };
+        super::sculpt::bake_runtime(build_posed(h, step), 256, slots(h.look.palette()))
+    }))
+}

@@ -39,6 +39,8 @@ thread_local! {
     /// pixel-art wall rasterization (exact pixel lock to `StackViewport`).
     static SCENE_FRAME: RefCell<Option<(VoxelFrame, Workspace)>> = const { RefCell::new(None) };
     static WALL_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// Reusable per-pixel depth buffer combining actors + solid 3D Tower walls.
+    static WALL_DEPTH: RefCell<Vec<Fixed>> = const { RefCell::new(Vec::new()) };
     /// Reusable 2-row `RGBA8888` strip (`<= 640×2`, 5 KB) for 1-blit sky dither seams.
     static SKY_SEAM_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -201,6 +203,7 @@ struct WallCam<'a> {
     cp: f64,
     sc: f64,
     persp: f64,
+    focal: f64,
     near_depth: f64,
     half_w: f64,
     half_h: f64,
@@ -214,9 +217,12 @@ impl WallCam<'_> {
         if sc <= 1e-4 || fw == 0 || fh == 0 {
             return None;
         }
-        let persp = match cam.focal_distance {
-            Some(distance) if distance.is_positive() => 1.0 / f64::from(distance.to_f32()),
-            _ => 0.0,
+        let (persp, focal) = match cam.focal_distance {
+            Some(distance) if distance.is_positive() => {
+                let f = f64::from(distance.to_f32());
+                (1.0 / f, f)
+            }
+            _ => (0.0, 0.0),
         };
         let near_depth = if persp > 0.0 {
             (0.14 - 1.0) / persp
@@ -234,6 +240,7 @@ impl WallCam<'_> {
             cp: f64::from(Fixed::cos_deg(cam.pitch).to_f32()),
             sc,
             persp,
+            focal,
             near_depth,
             half_w: fw as f64 * 0.5,
             half_h: fh as f64 * 0.5,
@@ -301,6 +308,7 @@ const WALL_VERT_SHADE: [i32; 32] = [
 #[allow(clippy::too_many_arguments)]
 fn rasterize_uv_tri(
     buf: &mut [u8],
+    mut depth_out: Option<&mut [Fixed]>,
     cam: &WallCam<'_>,
     v0: ScreenUvVert,
     v1: ScreenUvVert,
@@ -424,6 +432,15 @@ fn rasterize_uv_tri(
                             buf[di + 1] = fg;
                             buf[di + 2] = fb;
                             buf[di + 3] = 255;
+                            if let Some(d_out) = depth_out.as_deref_mut()
+                                && cam.focal > 0.0
+                            {
+                                let z_idx = row_off / 4 + px as usize;
+                                let wz = Fixed::from_f32(((w - 1.0) * cam.focal) as f32);
+                                if wz < d_out[z_idx] {
+                                    d_out[z_idx] = wz;
+                                }
+                            }
                         } else {
                             let inv_a = 255 - ta;
                             let da = i32::from(buf[di + 3]);
@@ -460,6 +477,7 @@ fn rasterize_uv_tri(
 #[allow(clippy::too_many_arguments)]
 fn emit_textured_world_quad(
     buf: &mut [u8],
+    mut depth_out: Option<&mut [Fixed]>,
     wcam: &WallCam<'_>,
     world: [[f64; 3]; 4],
     uvs: [[f64; 2]; 4],
@@ -531,6 +549,7 @@ fn emit_textured_world_quad(
     for i in 1..(n - 1) {
         rasterize_uv_tri(
             buf,
+            depth_out.as_deref_mut(),
             wcam,
             screen[0],
             screen[i],
@@ -548,7 +567,12 @@ fn emit_textured_world_quad(
 
 /// The perspective tower already drew its actors in the wall pass. Other
 /// views use the same colour/depth storage, with no second viewport.
-pub(super) fn paint_actors(p: &mut ArenaPainter<'_, '_>, view: Rect, cast: &mut ActorPass<'_>) {
+pub(super) fn paint_actors(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    cast: &mut ActorPass<'_>,
+) {
     let (origin, sx, sy, pixels) = placement(view);
     let [w, h] = pixels;
     if w == 0 || h == 0 {
@@ -561,10 +585,11 @@ pub(super) fn paint_actors(p: &mut ArenaPainter<'_, '_>, view: Rect, cast: &mut 
         let Ok(tex) = Texture::from_ref(tile.color.bytes, w, h, ColorFormat::RGBA8888) else {
             return false;
         };
-        p.blit(
-            Rect::new(origin.x, origin.y, Fixed::from(w) * sx, Fixed::from(h) * sy),
-            &tex,
-        );
+        let dst = Rect::new(origin.x, origin.y, Fixed::from(w) * sx, Fixed::from(h) * sy);
+        p.blit(dst, &tex);
+        if cam.focal_distance.is_some() {
+            p.write_scene_depth(dst, tile.depth, usize::from(w), usize::from(h));
+        }
         true
     });
 }
@@ -641,94 +666,99 @@ pub(super) fn rasterize_tower_walls_3d(
         let buf = &mut *tile.color.bytes;
         let mut y0 = 0;
         let mut y1 = fh;
-        let rendered = crate::materials::wall_mips(|walls| {
-            for &r in r_order {
-                let wz0 = (r as i32 * TOWER_TILE) as f64;
-                let wz1 = ((r as i32 + 1) * TOWER_TILE) as f64;
-                for &c in c_order {
-                    let tk = tower.tile(c, r);
-                    if matches!(tk, TileKind::Void | TileKind::Floor | TileKind::DoorOpen) {
-                        continue;
-                    }
-                    let brightness = i32::from(tower.exposure(c, r).light());
-                    if brightness == 0 {
-                        continue;
-                    }
-                    let shade = |value: i32| (value * (brightness + 1)) >> 8;
-                    let fog_rgb = (shade(fog_rgb.0), shade(fog_rgb.1), shade(fog_rgb.2));
-                    let wx0 = (c as i32 * TOWER_TILE) as f64;
-                    let wx1 = ((c as i32 + 1) * TOWER_TILE) as f64;
-                    match tk {
-                        TileKind::WallSolid
-                        | TileKind::WallCracked
-                        | TileKind::Bulkhead
-                        | TileKind::Pillar
-                        | TileKind::ArmoredGlass => {
-                            let (tex, roof_tex) = match tk {
-                                TileKind::Pillar => (&kit.pier.mip, &kit.cap.mip),
-                                TileKind::Bulkhead => (&kit.brace.mip, &kit.cap.mip),
-                                TileKind::ArmoredGlass => (&kit.glass.mip, &kit.window.mip),
-                                TileKind::WallCracked => (
-                                    &walls[crate::materials::WALL_CRACKED],
-                                    &walls[crate::materials::WALL_ROOF],
-                                ),
-                                _ => (&walls[floor_panel], &walls[crate::materials::WALL_ROOF]),
-                            };
-                            let height = |col, row| {
-                                if tower.exposure(col, row) == crate::sim::Exposure::Hidden {
-                                    0.0
+        let record_depth = cam.focal_distance.is_some();
+        WALL_DEPTH.with(|dcell| {
+            let mut depth_buf = dcell.borrow_mut();
+            if record_depth {
+                if depth_buf.len() != fw * fh {
+                    depth_buf.resize(fw * fh, Fixed::MAX);
+                }
+                depth_buf.copy_from_slice(tile.depth);
+            }
+            let rendered = crate::materials::wall_mips(|walls| {
+                let mut wall_z = if record_depth {
+                    Some(depth_buf.as_mut_slice())
+                } else {
+                    None
+                };
+                for &r in r_order {
+                    let wz0 = (r as i32 * TOWER_TILE) as f64;
+                    let wz1 = ((r as i32 + 1) * TOWER_TILE) as f64;
+                    for &c in c_order {
+                        let tk = tower.tile(c, r);
+                        if matches!(tk, TileKind::Void | TileKind::Floor | TileKind::DoorOpen) {
+                            continue;
+                        }
+                        let brightness = i32::from(tower.exposure(c, r).light());
+                        if brightness == 0 {
+                            continue;
+                        }
+                        let shade = |value: i32| (value * (brightness + 1)) >> 8;
+                        let fog_rgb = (shade(fog_rgb.0), shade(fog_rgb.1), shade(fog_rgb.2));
+                        let wx0 = (c as i32 * TOWER_TILE) as f64;
+                        let wx1 = ((c as i32 + 1) * TOWER_TILE) as f64;
+                        match tk {
+                            TileKind::WallSolid
+                            | TileKind::WallCracked
+                            | TileKind::Bulkhead
+                            | TileKind::Pillar
+                            | TileKind::ArmoredGlass => {
+                                let (tex, roof_tex) = match tk {
+                                    TileKind::Pillar => (&kit.pier.mip, &kit.cap.mip),
+                                    TileKind::Bulkhead => (&kit.brace.mip, &kit.cap.mip),
+                                    TileKind::ArmoredGlass => (&kit.glass.mip, &kit.window.mip),
+                                    TileKind::WallCracked => (
+                                        &walls[crate::materials::WALL_CRACKED],
+                                        &walls[crate::materials::WALL_ROOF],
+                                    ),
+                                    _ => (&walls[floor_panel], &walls[crate::materials::WALL_ROOF]),
+                                };
+                                let height = |col, row| {
+                                    if tower.exposure(col, row) == crate::sim::Exposure::Hidden {
+                                        0.0
+                                    } else {
+                                        section.height(
+                                            col,
+                                            row,
+                                            tower.tile(col, row).opaque_height(),
+                                        )
+                                    }
+                                };
+                                let wh = if tk == TileKind::ArmoredGlass {
+                                    62.
                                 } else {
-                                    section.height(col, row, tower.tile(col, row).opaque_height())
-                                }
-                            };
-                            let wh = if tk == TileKind::ArmoredGlass {
-                                62.
-                            } else {
-                                height(c, r)
-                            };
-                            let is_solid = |col, row| height(col, row) >= wh;
-                            let south_open = r == 0 || !is_solid(c, r - 1);
-                            let north_open = r + 1 >= TOWER_ROWS || !is_solid(c, r + 1);
-                            let west_open = c == 0 || !is_solid(c - 1, r);
-                            let east_open = c + 1 >= TOWER_COLS || !is_solid(c + 1, r);
+                                    height(c, r)
+                                };
+                                let is_solid = |col, row| height(col, row) >= wh;
+                                let south_open = r == 0 || !is_solid(c, r - 1);
+                                let north_open = r + 1 >= TOWER_ROWS || !is_solid(c, r + 1);
+                                let west_open = c == 0 || !is_solid(c - 1, r);
+                                let east_open = c + 1 >= TOWER_COLS || !is_solid(c + 1, r);
 
-                            let decal_for = |face: u8| {
-                                if tk == TileKind::WallSolid {
-                                    murals::tower_wall_decal(tower, c, r, face)
-                                } else if tk == TileKind::Pillar {
-                                    murals::tower_pillar_decal(tower, c, r, face)
-                                } else {
-                                    None
-                                }
-                            };
+                                let decal_for = |face: u8| {
+                                    if tk == TileKind::WallSolid {
+                                        murals::tower_wall_decal(tower, c, r, face)
+                                    } else if tk == TileKind::Pillar {
+                                        murals::tower_pillar_decal(tower, c, r, face)
+                                    } else {
+                                        None
+                                    }
+                                };
 
-                            if south_open && ez < wz0 {
-                                let quad = [
-                                    [wx0, 0.0, wz0],
-                                    [wx1, 0.0, wz0],
-                                    [wx1, wh, wz0],
-                                    [wx0, wh, wz0],
-                                ];
-                                emit_textured_world_quad(
-                                    buf,
-                                    &wcam,
-                                    quad,
-                                    UV_QUAD,
-                                    tex,
-                                    shade(256),
-                                    256,
-                                    fog_rgb,
-                                    true,
-                                    &mut y0,
-                                    &mut y1,
-                                );
-                                if let Some(decal) = decal_for(0) {
+                                if south_open && ez < wz0 {
+                                    let quad = [
+                                        [wx0, 0.0, wz0],
+                                        [wx1, 0.0, wz0],
+                                        [wx1, wh, wz0],
+                                        [wx0, wh, wz0],
+                                    ];
                                     emit_textured_world_quad(
                                         buf,
+                                        wall_z.as_deref_mut(),
                                         &wcam,
                                         quad,
                                         UV_QUAD,
-                                        &decal.mip,
+                                        tex,
                                         shade(256),
                                         256,
                                         fog_rgb,
@@ -736,35 +766,37 @@ pub(super) fn rasterize_tower_walls_3d(
                                         &mut y0,
                                         &mut y1,
                                     );
+                                    if let Some(decal) = decal_for(0) {
+                                        emit_textured_world_quad(
+                                            buf,
+                                            None,
+                                            &wcam,
+                                            quad,
+                                            UV_QUAD,
+                                            &decal.mip,
+                                            shade(256),
+                                            256,
+                                            fog_rgb,
+                                            true,
+                                            &mut y0,
+                                            &mut y1,
+                                        );
+                                    }
                                 }
-                            }
-                            if north_open && ez > wz1 {
-                                let quad = [
-                                    [wx1, 0.0, wz1],
-                                    [wx0, 0.0, wz1],
-                                    [wx0, wh, wz1],
-                                    [wx1, wh, wz1],
-                                ];
-                                emit_textured_world_quad(
-                                    buf,
-                                    &wcam,
-                                    quad,
-                                    UV_QUAD,
-                                    tex,
-                                    shade(226),
-                                    256,
-                                    fog_rgb,
-                                    true,
-                                    &mut y0,
-                                    &mut y1,
-                                );
-                                if let Some(decal) = decal_for(1) {
+                                if north_open && ez > wz1 {
+                                    let quad = [
+                                        [wx1, 0.0, wz1],
+                                        [wx0, 0.0, wz1],
+                                        [wx0, wh, wz1],
+                                        [wx1, wh, wz1],
+                                    ];
                                     emit_textured_world_quad(
                                         buf,
+                                        wall_z.as_deref_mut(),
                                         &wcam,
                                         quad,
                                         UV_QUAD,
-                                        &decal.mip,
+                                        tex,
                                         shade(226),
                                         256,
                                         fog_rgb,
@@ -772,35 +804,37 @@ pub(super) fn rasterize_tower_walls_3d(
                                         &mut y0,
                                         &mut y1,
                                     );
+                                    if let Some(decal) = decal_for(1) {
+                                        emit_textured_world_quad(
+                                            buf,
+                                            None,
+                                            &wcam,
+                                            quad,
+                                            UV_QUAD,
+                                            &decal.mip,
+                                            shade(226),
+                                            256,
+                                            fog_rgb,
+                                            true,
+                                            &mut y0,
+                                            &mut y1,
+                                        );
+                                    }
                                 }
-                            }
-                            if west_open && ex < wx0 {
-                                let quad = [
-                                    [wx0, 0.0, wz1],
-                                    [wx0, 0.0, wz0],
-                                    [wx0, wh, wz0],
-                                    [wx0, wh, wz1],
-                                ];
-                                emit_textured_world_quad(
-                                    buf,
-                                    &wcam,
-                                    quad,
-                                    UV_QUAD,
-                                    tex,
-                                    shade(272),
-                                    256,
-                                    fog_rgb,
-                                    true,
-                                    &mut y0,
-                                    &mut y1,
-                                );
-                                if let Some(decal) = decal_for(2) {
+                                if west_open && ex < wx0 {
+                                    let quad = [
+                                        [wx0, 0.0, wz1],
+                                        [wx0, 0.0, wz0],
+                                        [wx0, wh, wz0],
+                                        [wx0, wh, wz1],
+                                    ];
                                     emit_textured_world_quad(
                                         buf,
+                                        wall_z.as_deref_mut(),
                                         &wcam,
                                         quad,
                                         UV_QUAD,
-                                        &decal.mip,
+                                        tex,
                                         shade(272),
                                         256,
                                         fog_rgb,
@@ -808,35 +842,37 @@ pub(super) fn rasterize_tower_walls_3d(
                                         &mut y0,
                                         &mut y1,
                                     );
+                                    if let Some(decal) = decal_for(2) {
+                                        emit_textured_world_quad(
+                                            buf,
+                                            None,
+                                            &wcam,
+                                            quad,
+                                            UV_QUAD,
+                                            &decal.mip,
+                                            shade(272),
+                                            256,
+                                            fog_rgb,
+                                            true,
+                                            &mut y0,
+                                            &mut y1,
+                                        );
+                                    }
                                 }
-                            }
-                            if east_open && ex > wx1 {
-                                let quad = [
-                                    [wx1, 0.0, wz0],
-                                    [wx1, 0.0, wz1],
-                                    [wx1, wh, wz1],
-                                    [wx1, wh, wz0],
-                                ];
-                                emit_textured_world_quad(
-                                    buf,
-                                    &wcam,
-                                    quad,
-                                    UV_QUAD,
-                                    tex,
-                                    shade(206),
-                                    256,
-                                    fog_rgb,
-                                    true,
-                                    &mut y0,
-                                    &mut y1,
-                                );
-                                if let Some(decal) = decal_for(3) {
+                                if east_open && ex > wx1 {
+                                    let quad = [
+                                        [wx1, 0.0, wz0],
+                                        [wx1, 0.0, wz1],
+                                        [wx1, wh, wz1],
+                                        [wx1, wh, wz0],
+                                    ];
                                     emit_textured_world_quad(
                                         buf,
+                                        wall_z.as_deref_mut(),
                                         &wcam,
                                         quad,
                                         UV_QUAD,
-                                        &decal.mip,
+                                        tex,
                                         shade(206),
                                         256,
                                         fog_rgb,
@@ -844,126 +880,149 @@ pub(super) fn rasterize_tower_walls_3d(
                                         &mut y0,
                                         &mut y1,
                                     );
+                                    if let Some(decal) = decal_for(3) {
+                                        emit_textured_world_quad(
+                                            buf,
+                                            None,
+                                            &wcam,
+                                            quad,
+                                            UV_QUAD,
+                                            &decal.mip,
+                                            shade(206),
+                                            256,
+                                            fog_rgb,
+                                            true,
+                                            &mut y0,
+                                            &mut y1,
+                                        );
+                                    }
                                 }
+                                // Riveted industrial steel roof deck cap (slightly brighter on exposed parapet corners).
+                                let exposed_edges = i32::from(south_open)
+                                    + i32::from(north_open)
+                                    + i32::from(west_open)
+                                    + i32::from(east_open);
+                                let roof_shade = 236 + exposed_edges * 7;
+                                emit_textured_world_quad(
+                                    buf,
+                                    wall_z.as_deref_mut(),
+                                    &wcam,
+                                    [
+                                        [wx0, wh, wz0],
+                                        [wx1, wh, wz0],
+                                        [wx1, wh, wz1],
+                                        [wx0, wh, wz1],
+                                    ],
+                                    UV_ROOF,
+                                    roof_tex,
+                                    shade(roof_shade),
+                                    256,
+                                    fog_rgb,
+                                    false,
+                                    &mut y0,
+                                    &mut y1,
+                                );
                             }
-                            // Riveted industrial steel roof deck cap (slightly brighter on exposed parapet corners).
-                            let exposed_edges = i32::from(south_open)
-                                + i32::from(north_open)
-                                + i32::from(west_open)
-                                + i32::from(east_open);
-                            let roof_shade = 236 + exposed_edges * 7;
-                            emit_textured_world_quad(
-                                buf,
-                                &wcam,
-                                [
-                                    [wx0, wh, wz0],
-                                    [wx1, wh, wz0],
-                                    [wx1, wh, wz1],
-                                    [wx0, wh, wz1],
-                                ],
-                                UV_ROOF,
-                                roof_tex,
-                                shade(roof_shade),
-                                256,
-                                fog_rgb,
-                                false,
-                                &mut y0,
-                                &mut y1,
-                            );
+                            TileKind::WallGlass => {
+                                let tex = &walls[crate::materials::WALL_GLASS];
+                                let zm = (wz0 + wz1) * 0.5;
+                                let xm = (wx0 + wx1) * 0.5;
+                                let horiz = (c > 0 && !tower.tile(c - 1, r).walkable())
+                                    || (c + 1 < TOWER_COLS && !tower.tile(c + 1, r).walkable());
+                                let quad = if horiz {
+                                    [[wx0, 0.0, zm], [wx1, 0.0, zm], [wx1, wh, zm], [wx0, wh, zm]]
+                                } else {
+                                    [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
+                                };
+                                emit_textured_world_quad(
+                                    buf,
+                                    None,
+                                    &wcam,
+                                    quad,
+                                    UV_QUAD,
+                                    tex,
+                                    shade(256),
+                                    220,
+                                    fog_rgb,
+                                    false,
+                                    &mut y0,
+                                    &mut y1,
+                                );
+                            }
+                            TileKind::DoorVault | TileKind::DoorLaser => {
+                                let tex = &walls[crate::materials::WALL_VAULT_GATE];
+                                let zm = (wz0 + wz1) * 0.5;
+                                let xm = (wx0 + wx1) * 0.5;
+                                let horiz = tower.horizontal_gate(c, r);
+                                let quad = if horiz {
+                                    [[wx0, 0.0, zm], [wx1, 0.0, zm], [wx1, wh, zm], [wx0, wh, zm]]
+                                } else {
+                                    [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
+                                };
+                                emit_textured_world_quad(
+                                    buf,
+                                    None,
+                                    &wcam,
+                                    quad,
+                                    UV_QUAD,
+                                    tex,
+                                    shade(if tk == TileKind::DoorVault { 256 } else { 220 }),
+                                    gate_alpha,
+                                    fog_rgb,
+                                    false,
+                                    &mut y0,
+                                    &mut y1,
+                                );
+                            }
+                            _ => {}
                         }
-                        TileKind::WallGlass => {
-                            let tex = &walls[crate::materials::WALL_GLASS];
-                            let zm = (wz0 + wz1) * 0.5;
-                            let xm = (wx0 + wx1) * 0.5;
-                            let horiz = (c > 0 && !tower.tile(c - 1, r).walkable())
-                                || (c + 1 < TOWER_COLS && !tower.tile(c + 1, r).walkable());
-                            let quad = if horiz {
-                                [[wx0, 0.0, zm], [wx1, 0.0, zm], [wx1, wh, zm], [wx0, wh, zm]]
-                            } else {
-                                [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
-                            };
-                            emit_textured_world_quad(
-                                buf,
-                                &wcam,
-                                quad,
-                                UV_QUAD,
-                                tex,
-                                shade(256),
-                                220,
-                                fog_rgb,
-                                false,
-                                &mut y0,
-                                &mut y1,
-                            );
-                        }
-                        TileKind::DoorVault | TileKind::DoorLaser => {
-                            let tex = &walls[crate::materials::WALL_VAULT_GATE];
-                            let zm = (wz0 + wz1) * 0.5;
-                            let xm = (wx0 + wx1) * 0.5;
-                            let horiz = tower.horizontal_gate(c, r);
-                            let quad = if horiz {
-                                [[wx0, 0.0, zm], [wx1, 0.0, zm], [wx1, wh, zm], [wx0, wh, zm]]
-                            } else {
-                                [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
-                            };
-                            emit_textured_world_quad(
-                                buf,
-                                &wcam,
-                                quad,
-                                UV_QUAD,
-                                tex,
-                                shade(if tk == TileKind::DoorVault { 256 } else { 220 }),
-                                gate_alpha,
-                                fog_rgb,
-                                false,
-                                &mut y0,
-                                &mut y1,
-                            );
-                        }
-                        _ => {}
                     }
                 }
+            });
+            if rendered.is_none() {
+                return false;
             }
-        });
-        if rendered.is_none() {
-            return false;
-        }
-        let Ok(tex) = Texture::from_ref(buf, pixels[0], pixels[1], ColorFormat::RGBA8888) else {
-            return false;
-        };
-        let dst = Rect::new(
-            origin.x,
-            origin.y,
-            Fixed::from(pixels[0]) * sx,
-            Fixed::from(pixels[1]) * sy,
-        );
-        p.blit(dst, &tex);
-        // A small hollow chevron gives the player their bearings. Never
-        // repaint the covered body, weapons or another actor over the wall.
-        if let Some(sight) = p.sight
-            && cam.focal_distance.is_some()
-            && let Some(mid) = cast.hero_midpoint()
-            && section.covers_hero(&wcam, sight, mid)
-            && let Some(at) = super::camera::project(cam, view, mid)
-        {
-            let f = Fixed::from_int;
-            for (ink, w) in [(Color::rgb(9, 22, 41), 6), (Color::rgb(87, 255, 214), 2)] {
-                for sign in [-1, 1] {
-                    p.line(
-                        Point::new(at.x + f(8 * sign), at.y - f(10)),
-                        Point::new(at.x, at.y - f(3)),
-                        ink,
-                        f(w),
-                    );
-                }
-            }
-            p.fill(
-                Rect::new(at.x - f(2), at.y + f(2), f(4), f(4)),
-                Color::rgb(87, 255, 214),
-                Fixed::ZERO,
+            let Ok(tex) = Texture::from_ref(buf, pixels[0], pixels[1], ColorFormat::RGBA8888)
+            else {
+                return false;
+            };
+            let dst = Rect::new(
+                origin.x,
+                origin.y,
+                Fixed::from(pixels[0]) * sx,
+                Fixed::from(pixels[1]) * sy,
             );
-        }
-        true
+            p.blit(dst, &tex);
+            if record_depth {
+                p.write_scene_depth(dst, &depth_buf, fw, fh);
+            }
+            // A small hollow chevron gives the player their bearings. Never
+            // repaint the covered body, weapons or another actor over the wall.
+            if let Some(sight) = p.sight
+                && cam.focal_distance.is_some()
+                && let Some(mid) = cast.hero_midpoint()
+                && section.covers_hero(&wcam, sight, mid)
+                && let Some(at) = super::camera::project(cam, view, mid)
+            {
+                let f = Fixed::from_int;
+                for (ink, w) in [(Color::rgb(9, 22, 41), 6), (Color::rgb(87, 255, 214), 2)] {
+                    for sign in [-1, 1] {
+                        p.line(
+                            Point::new(at.x + f(8 * sign), at.y - f(10)),
+                            Point::new(at.x, at.y - f(3)),
+                            ink,
+                            f(w),
+                        );
+                    }
+                }
+                p.fill(
+                    Rect::new(at.x - f(2), at.y + f(2), f(4), f(4)),
+                    Color::rgb(87, 255, 214),
+                    Fixed::ZERO,
+                );
+            }
+            true
+        })
     })
 }
 
@@ -1028,15 +1087,15 @@ fn rasterize_classic_walls_3d(
                     // South perimeter wall (viewed looking -Z: left-to-right is x2 -> x)
                     let quad = [[x2, 0.0, 0.0], [x, 0.0, 0.0], [x, wh, 0.0], [x2, wh, 0.0]];
                     emit_textured_world_quad(
-                        &mut buf, &wcam, quad, UV_BAY, brick, 220, 256, fog_rgb, true, &mut y0,
-                        &mut y1,
+                        &mut buf, None, &wcam, quad, UV_BAY, brick, 220, 256, fog_rgb, true,
+                        &mut y0, &mut y1,
                     );
                     if let Some(decal) =
                         murals::classic_wall_decal(wave, 1, x_bays, x_bays - 1 - col)
                     {
                         emit_textured_world_quad(
-                            &mut buf, &wcam, quad, UV_BAY, &decal.mip, 220, 256, fog_rgb, true,
-                            &mut y0, &mut y1,
+                            &mut buf, None, &wcam, quad, UV_BAY, &decal.mip, 220, 256, fog_rgb,
+                            true, &mut y0, &mut y1,
                         );
                     }
                 }
@@ -1044,13 +1103,13 @@ fn rasterize_classic_walls_3d(
                     // North perimeter wall (viewed looking +Z: left-to-right is x -> x2)
                     let quad = [[x, 0.0, h], [x2, 0.0, h], [x2, wh, h], [x, wh, h]];
                     emit_textured_world_quad(
-                        &mut buf, &wcam, quad, UV_BAY, brick, 244, 256, fog_rgb, true, &mut y0,
-                        &mut y1,
+                        &mut buf, None, &wcam, quad, UV_BAY, brick, 244, 256, fog_rgb, true,
+                        &mut y0, &mut y1,
                     );
                     if let Some(decal) = murals::classic_wall_decal(wave, 0, x_bays, col) {
                         emit_textured_world_quad(
-                            &mut buf, &wcam, quad, UV_BAY, &decal.mip, 244, 256, fog_rgb, true,
-                            &mut y0, &mut y1,
+                            &mut buf, None, &wcam, quad, UV_BAY, &decal.mip, 244, 256, fog_rgb,
+                            true, &mut y0, &mut y1,
                         );
                     }
                 }
@@ -1062,13 +1121,13 @@ fn rasterize_classic_walls_3d(
                     // West perimeter wall (viewed looking -X: left-to-right is z -> z2)
                     let quad = [[0.0, 0.0, z], [0.0, 0.0, z2], [0.0, wh, z2], [0.0, wh, z]];
                     emit_textured_world_quad(
-                        &mut buf, &wcam, quad, UV_BAY, brick, 256, 256, fog_rgb, true, &mut y0,
-                        &mut y1,
+                        &mut buf, None, &wcam, quad, UV_BAY, brick, 256, 256, fog_rgb, true,
+                        &mut y0, &mut y1,
                     );
                     if let Some(decal) = murals::classic_wall_decal(wave, 2, z_bays, row) {
                         emit_textured_world_quad(
-                            &mut buf, &wcam, quad, UV_BAY, &decal.mip, 256, 256, fog_rgb, true,
-                            &mut y0, &mut y1,
+                            &mut buf, None, &wcam, quad, UV_BAY, &decal.mip, 256, 256, fog_rgb,
+                            true, &mut y0, &mut y1,
                         );
                     }
                 }
@@ -1076,15 +1135,15 @@ fn rasterize_classic_walls_3d(
                     // East perimeter wall (viewed looking +X: left-to-right is z2 -> z)
                     let quad = [[w, 0.0, z2], [w, 0.0, z], [w, wh, z], [w, wh, z2]];
                     emit_textured_world_quad(
-                        &mut buf, &wcam, quad, UV_BAY, brick, 206, 256, fog_rgb, true, &mut y0,
-                        &mut y1,
+                        &mut buf, None, &wcam, quad, UV_BAY, brick, 206, 256, fog_rgb, true,
+                        &mut y0, &mut y1,
                     );
                     if let Some(decal) =
                         murals::classic_wall_decal(wave, 3, z_bays, z_bays - 1 - row)
                     {
                         emit_textured_world_quad(
-                            &mut buf, &wcam, quad, UV_BAY, &decal.mip, 206, 256, fog_rgb, true,
-                            &mut y0, &mut y1,
+                            &mut buf, None, &wcam, quad, UV_BAY, &decal.mip, 206, 256, fog_rgb,
+                            true, &mut y0, &mut y1,
                         );
                     }
                 }

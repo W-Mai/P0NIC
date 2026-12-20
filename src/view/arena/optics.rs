@@ -2115,23 +2115,25 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
         let ry = rx * squash;
         let alpha = ((t * Fixed::from_int(150)).to_int()).clamp(20, 145) as u8;
         // Subtle dual chromatic dispersion crescent glints (cyan outer / warm inner)!
-        p.pixel_ring_ellipse(
-            Point::new(c.x + Fixed::from_int(2), c.y),
-            rx,
-            ry,
-            Color::rgba(92, 242, 255, alpha / 3),
-            Fixed::from_int(2),
-        );
-        p.pixel_ring_ellipse(
-            Point::new(c.x - Fixed::from_int(2), c.y),
-            rx,
-            ry,
-            Color {
-                a: alpha / 3,
-                ..color
-            },
-            Fixed::from_int(2),
-        );
+        p.with_world_depth(cam, base, -wave_r * Fixed::from_ratio(4, 10), |p| {
+            p.pixel_ring_ellipse(
+                Point::new(c.x + Fixed::from_int(2), c.y),
+                rx,
+                ry,
+                Color::rgba(92, 242, 255, alpha / 3),
+                Fixed::from_int(2),
+            );
+            p.pixel_ring_ellipse(
+                Point::new(c.x - Fixed::from_int(2), c.y),
+                rx,
+                ry,
+                Color {
+                    a: alpha / 3,
+                    ..color
+                },
+                Fixed::from_int(2),
+            );
+        });
     }
 
     // 2. Rising 2px aerodynamic heat-shimmer glint bars over active BurningOil puddles!
@@ -2152,20 +2154,23 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
                     Fixed::from_int(i32::from(SIN256[((phase * 9 + k * 70) & 255) as usize]) / 24);
                 let wx = fixed(patch.x) + Fixed::from_int((k - 1) * 22) + sway;
                 let wz = fixed(patch.y) + Fixed::from_int(((k * 17) % 24) - 12);
-                if let Some(pt) = project(cam, view, [wx, lift, wz]) {
+                let wpt = [wx, lift, wz];
+                if let Some(pt) = project(cam, view, wpt) {
                     let a = ((42 - phase) * 3).clamp(18, 96) as u8;
                     let px = (pt.x.to_int() & !1) - 4;
                     let py = pt.y.to_int() & !1;
-                    p.fill(
-                        Rect::new(
-                            Fixed::from_int(px),
-                            Fixed::from_int(py),
-                            Fixed::from_int(8),
-                            Fixed::from_int(2),
-                        ),
-                        Color::rgba(255, 224, 152, a),
-                        Fixed::ZERO,
-                    );
+                    p.with_world_depth(cam, wpt, Fixed::from_int(-3), |p| {
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(px),
+                                Fixed::from_int(py),
+                                Fixed::from_int(8),
+                                Fixed::from_int(2),
+                            ),
+                            Color::rgba(255, 224, 152, a),
+                            Fixed::ZERO,
+                        );
+                    });
                 }
             }
         }
@@ -2186,25 +2191,27 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
             let rx =
                 (fixed(bh.radius) * scale * Fixed::from_ratio(82, 100)).max(Fixed::from_int(12));
             let ry = rx * squash;
-            for k in 0..2i32 {
-                let ang = Fixed::from_int((rift_tick * 29 + k * 180) % 360);
-                let a0 = Point::new(
-                    c.x + Fixed::cos_deg(ang) * rx,
-                    c.y + Fixed::sin_deg(ang) * ry,
-                );
-                let ang2 = ang + Fixed::from_int(38);
-                let a1 = Point::new(
-                    c.x + Fixed::cos_deg(ang2) * rx * Fixed::from_ratio(112, 100),
-                    c.y + Fixed::sin_deg(ang2) * ry * Fixed::from_ratio(112, 100),
-                );
-                p.line(a0, a1, Color::rgba(92, 244, 255, 175), Fixed::from_int(2));
-                p.line(
-                    Point::new(a0.x - Fixed::from_int(2), a0.y),
-                    Point::new(a1.x - Fixed::from_int(2), a1.y),
-                    Color::rgba(248, 72, 212, 160),
-                    Fixed::from_int(2),
-                );
-            }
+            p.with_world_depth(cam, base, -fixed(bh.radius) * Fixed::HALF, |p| {
+                for k in 0..2i32 {
+                    let ang = Fixed::from_int((rift_tick * 29 + k * 180) % 360);
+                    let a0 = Point::new(
+                        c.x + Fixed::cos_deg(ang) * rx,
+                        c.y + Fixed::sin_deg(ang) * ry,
+                    );
+                    let ang2 = ang + Fixed::from_int(38);
+                    let a1 = Point::new(
+                        c.x + Fixed::cos_deg(ang2) * rx * Fixed::from_ratio(112, 100),
+                        c.y + Fixed::sin_deg(ang2) * ry * Fixed::from_ratio(112, 100),
+                    );
+                    p.line(a0, a1, Color::rgba(92, 244, 255, 175), Fixed::from_int(2));
+                    p.line(
+                        Point::new(a0.x - Fixed::from_int(2), a0.y),
+                        Point::new(a1.x - Fixed::from_int(2), a1.y),
+                        Color::rgba(248, 72, 212, 160),
+                        Fixed::from_int(2),
+                    );
+                }
+            });
         }
     }
 

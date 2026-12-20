@@ -108,15 +108,20 @@ const fn feet(g: &mut Scratch, body: [i32; 3], spread: i32, r: i32, col: u8) {
 }
 
 /// Six legs, three per side, with a raised knee and a foot on the ground.
-const fn legs6(g: &mut Scratch, z: i32, reach: i32, r: i32, col: u8) {
+/// `phase == 0` is neutral; `phase == ±1` lifts and swings alternating spider
+/// tripods forward/back.
+const fn legs6_posed(g: &mut Scratch, z: i32, reach: i32, r: i32, col: u8, phase: i32) {
     const DIRS: [[i32; 2]; 6] = [[10, -7], [10, 0], [10, 7], [-10, -7], [-10, 0], [-10, 7]];
     let mut i = 0;
     while i < 6 {
+        let tripod = if matches!(i, 0 | 2 | 4) { 1 } else { -1 };
+        let stride = tripod * phase;
         let dx = DIRS[i][0] * reach / 10;
-        let dy = DIRS[i][1] * reach / 10;
-        let root = [CX + dx / 2, CY + dy / 2, 2 * z];
-        let knee = [CX + dx * 3 / 4, CY + dy * 3 / 4, 2 * z + 8];
-        let foot = [CX + dx, CY + dy, 2];
+        let dy = DIRS[i][1] * reach / 10 - stride * 6;
+        let lift = if stride > 0 { 6 } else { 0 };
+        let root = [CX + dx / 2, CY + DIRS[i][1] * reach / 20, 2 * z];
+        let knee = [CX + dx * 3 / 4, CY + dy * 3 / 4, 2 * z + 8 + lift];
+        let foot = [CX + dx, CY + dy, 2 + lift];
         limb(g, root, knee, r, col);
         limb(g, knee, foot, r, col);
         i += 1;
@@ -500,7 +505,11 @@ const fn heavy_chaser() -> Scratch {
 }
 
 /// Butcher: a hulking apron and a cleaver, with a hook for the other hand.
-const fn butcher_sculpt() -> Scratch {
+pub(super) const fn butcher_sculpt() -> Scratch {
+    butcher_sculpt_ex(true)
+}
+
+pub(super) const fn butcher_sculpt_ex(with_weapons: bool) -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY, 30], [30, 28, 28], 2, BODY);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 21, 6);
@@ -527,27 +536,29 @@ const fn butcher_sculpt() -> Scratch {
     block(&mut g, [17, 22, 0], [25, 34, 6], TRIM);
     block(&mut g, [31, 22, 0], [39, 34, 6], TRIM);
     limb(&mut g, [CX + 24, CY, 40], [CX + 30, CY - 6, 30], 5, BODY_LO);
-    // Razor-sharp gleaming cleaver blade with brass hilt rivets & specular edge.
-    block(&mut g, [40, 18, 20], [42, 32, 40], STEEL);
-    block(&mut g, [40, 18, 20], [42, 20, 40], EYE);
-    block(&mut g, [40, 30, 20], [42, 32, 40], STEEL_LO);
-    put(&mut g, 41, 27, 23, GOLD);
-    put(&mut g, 41, 27, 36, GOLD);
     limb(&mut g, [CX - 24, CY, 40], [CX - 30, CY - 6, 28], 5, BODY_LO);
-    limb(
-        &mut g,
-        [CX - 31, CY - 8, 26],
-        [CX - 31, CY - 8, 12],
-        2,
-        STEEL,
-    );
-    limb(
-        &mut g,
-        [CX - 31, CY - 8, 12],
-        [CX - 26, CY - 10, 10],
-        2,
-        STEEL,
-    );
+    if with_weapons {
+        // Razor-sharp gleaming cleaver blade with brass hilt rivets & specular edge.
+        block(&mut g, [40, 18, 20], [42, 32, 40], STEEL);
+        block(&mut g, [40, 18, 20], [42, 20, 40], EYE);
+        block(&mut g, [40, 30, 20], [42, 32, 40], STEEL_LO);
+        put(&mut g, 41, 27, 23, GOLD);
+        put(&mut g, 41, 27, 36, GOLD);
+        limb(
+            &mut g,
+            [CX - 31, CY - 8, 26],
+            [CX - 31, CY - 8, 12],
+            2,
+            STEEL,
+        );
+        limb(
+            &mut g,
+            [CX - 31, CY - 8, 12],
+            [CX - 26, CY - 10, 10],
+            2,
+            STEEL,
+        );
+    }
     let plane = eyes(&mut g, 26, 2, 4, 4, 1);
     brow(&mut g, 30, 2, 5, TRIM, plane);
     paint_front(&mut g, 24, 31, 22, 24, 1, INK);
@@ -555,7 +566,11 @@ const fn butcher_sculpt() -> Scratch {
 }
 
 /// Brood: an egg sac on six legs, studded with pods, with a fanged head.
-const fn brood_sculpt() -> Scratch {
+pub(super) const fn brood_sculpt() -> Scratch {
+    brood_sculpt_ex(0)
+}
+
+pub(super) const fn brood_sculpt_ex(leg_phase: i32) -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY + 4, 24], [32, 30, 24], 2, BODY);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 17, 4);
@@ -582,7 +597,7 @@ const fn brood_sculpt() -> Scratch {
         3,
         STEEL,
     );
-    legs6(&mut g, 10, 34, 4, TRIM);
+    legs6_posed(&mut g, 10, 34, 4, TRIM, leg_phase);
     paint_front(&mut g, 24, 26, 12, 14, 1, GLOW);
     paint_front(&mut g, 30, 32, 12, 14, 1, GLOW);
     paint_front(&mut g, 22, 23, 16, 17, 1, GLOW);
@@ -591,7 +606,11 @@ const fn brood_sculpt() -> Scratch {
 }
 
 /// Golem: a stone torso with a glowing core, blocky shoulders and fists.
-const fn golem_sculpt() -> Scratch {
+pub(super) const fn golem_sculpt() -> Scratch {
+    golem_sculpt_ex(true)
+}
+
+pub(super) const fn golem_sculpt_ex(with_arms: bool) -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY, 28], [30, 24, 26], 4, BODY);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 20, 5);
@@ -599,13 +618,15 @@ const fn golem_sculpt() -> Scratch {
     block(&mut g, [30, 20, 0], [40, 36, 8], TRIM);
     blob(&mut g, [CX - 26, CY, 44], [11, 15, 12], 4, BODY_HI);
     blob(&mut g, [CX + 26, CY, 44], [11, 15, 12], 4, BODY_HI);
-    limb(&mut g, [CX - 30, CY, 38], [CX - 32, CY - 8, 16], 7, BODY_LO);
-    limb(&mut g, [CX + 30, CY, 38], [CX + 32, CY - 8, 16], 7, BODY_LO);
-    blob(&mut g, [CX - 32, CY - 10, 10], [9, 9, 9], 4, BODY_LO);
-    blob(&mut g, [CX + 32, CY - 10, 10], [9, 9, 9], 4, BODY_LO);
-    // Glowing magma knuckle veins & gilded shoulder rune plates.
-    paint_front(&mut g, 11, 13, 4, 6, 1, EMBER);
-    paint_front(&mut g, 42, 44, 4, 6, 1, EMBER);
+    if with_arms {
+        limb(&mut g, [CX - 30, CY, 38], [CX - 32, CY - 8, 16], 7, BODY_LO);
+        limb(&mut g, [CX + 30, CY, 38], [CX + 32, CY - 8, 16], 7, BODY_LO);
+        blob(&mut g, [CX - 32, CY - 10, 10], [9, 9, 9], 4, BODY_LO);
+        blob(&mut g, [CX + 32, CY - 10, 10], [9, 9, 9], 4, BODY_LO);
+        // Glowing magma knuckle veins
+        paint_front(&mut g, 11, 13, 4, 6, 1, EMBER);
+        paint_front(&mut g, 42, 44, 4, 6, 1, EMBER);
+    }
     paint_top(&mut g, 13, 16, 26, 30, 0, GOLD);
     paint_top(&mut g, 39, 42, 26, 30, 0, GOLD);
     blob(&mut g, [CX, CY - 2, 58], [13, 12, 9], 4, BODY_LO);
@@ -618,7 +639,11 @@ const fn golem_sculpt() -> Scratch {
 }
 
 /// Tyrant: crowned, horned and caped, with shoulder spikes, gilded trim and a chest gem.
-const fn tyrant_sculpt() -> Scratch {
+pub(super) const fn tyrant_sculpt() -> Scratch {
+    tyrant_sculpt_ex(true)
+}
+
+pub(super) const fn tyrant_sculpt_ex(with_crown: bool) -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY, 28], [30, 24, 26], 2, BODY);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 20, 5);
@@ -633,18 +658,20 @@ const fn tyrant_sculpt() -> Scratch {
     limb(&mut g, [CX - 30, CY, 40], [CX - 34, CY - 8, 20], 6, BODY_LO);
     limb(&mut g, [CX + 30, CY, 40], [CX + 34, CY - 8, 20], 6, BODY_LO);
     blob(&mut g, [CX, CY - 2, 54], [16, 15, 10], 2, BODY_HI);
-    ring(&mut g, [CX, CY - 2], [12, 12], [17, 17], 28, 30, GOLD);
-    const POINTS: [[i32; 2]; 6] = [[17, 0], [9, 15], [-9, 15], [-17, 0], [-9, -15], [9, -15]];
-    let mut i = 0;
-    while i < 6 {
-        let x = cell(CX + POINTS[i][0]);
-        let y = cell(CY - 2 + POINTS[i][1]);
-        put(&mut g, x, y, 31, GOLD);
-        i += 1;
+    if with_crown {
+        ring(&mut g, [CX, CY - 2], [12, 12], [17, 17], 28, 30, GOLD);
+        const POINTS: [[i32; 2]; 6] = [[17, 0], [9, 15], [-9, 15], [-17, 0], [-9, -15], [9, -15]];
+        let mut i = 0;
+        while i < 6 {
+            let x = cell(CX + POINTS[i][0]);
+            let y = cell(CY - 2 + POINTS[i][1]);
+            put(&mut g, x, y, 31, GOLD);
+            i += 1;
+        }
+        // Crown centerpiece jewel
+        paint_front(&mut g, 27, 28, 29, 30, 1, GLOW);
+        paint_front(&mut g, 27, 27, 30, 30, 2, EYE);
     }
-    // Crown centerpiece jewel + armored steel chest ribs around the glowing heart.
-    paint_front(&mut g, 27, 28, 29, 30, 1, GLOW);
-    paint_front(&mut g, 27, 27, 30, 30, 2, EYE);
     limb(
         &mut g,
         [CX - 16, CY - 2, 54],

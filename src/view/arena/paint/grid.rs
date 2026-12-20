@@ -13,15 +13,78 @@ const MAX_SIDE: usize = 642;
 
 thread_local! {
     static BUFFER: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+    static DEPTH_BUFFER: Cell<Vec<Fixed>> = const { Cell::new(Vec::new()) };
+}
+
+/// Optional per-pixel camera-space depth test applied to airborne 3D effects
+/// painted over the voxel actor/wall scene buffer (`SCENE_FRAME`).
+#[derive(Clone, Copy)]
+pub(crate) enum DepthTest {
+    /// Constant camera-space depth `z` (passes when `z <= scene_depth[idx]`).
+    Constant(Fixed),
+    /// Perspective-correct depth interpolated along a projected 3D segment in
+    /// grid-pixel coordinates `(x0, y0) -> (x0 + dx, y0 + dy)`.
+    /// Passes when `scene_z == Fixed::MAX` or `iw * (1 + (scene_z - bias) * persp) >= 1`.
+    Segment {
+        x0: f32,
+        y0: f32,
+        dx: f32,
+        dy: f32,
+        inv_len2: f32,
+        iw0: f32,
+        iw1: f32,
+        persp: f32,
+        bias: f32,
+    },
+}
+
+#[inline]
+fn passes_depth(test: DepthTest, scene_z: Fixed, gx: i32, gy: i32) -> bool {
+    if scene_z == Fixed::MAX {
+        return true;
+    }
+    match test {
+        DepthTest::Constant(z) => z <= scene_z,
+        DepthTest::Segment {
+            x0,
+            y0,
+            dx,
+            dy,
+            inv_len2,
+            iw0,
+            iw1,
+            persp,
+            bias,
+        } => {
+            let t = (((gx as f32 + 0.5 - x0) * dx + (gy as f32 + 0.5 - y0) * dy) * inv_len2)
+                .clamp(0.0, 1.0);
+            let iw = iw0 + (iw1 - iw0) * t;
+            iw * (1.0 + (scene_z.to_f32() - bias) * persp) >= 1.0
+        }
+    }
 }
 
 pub(super) struct Grid {
     rgba: Vec<u8>,
+    depth: Vec<Fixed>,
+    depth_valid: bool,
+    depth_test: Option<DepthTest>,
     step: i32,
     width: i32,
     height: i32,
     origin: Point,
     view: Rect,
+}
+
+impl Drop for Grid {
+    fn drop(&mut self) {
+        if !self.rgba.is_empty() {
+            BUFFER.set(core::mem::take(&mut self.rgba));
+        }
+        if !self.depth.is_empty() {
+            DEPTH_BUFFER.set(core::mem::take(&mut self.depth));
+        }
+    }
 }
 
 /// Metrics of the active integer voxel grid exposed to world-plane pixel shaders.
@@ -135,6 +198,9 @@ impl Grid {
         // Both the sky and the top-down floor start with an opaque backdrop.
         Some(Self {
             rgba,
+            depth: Vec::new(),
+            depth_valid: false,
+            depth_test: None,
             step,
             width,
             height,
@@ -143,7 +209,7 @@ impl Grid {
         })
     }
 
-    pub(super) fn present(self, p: &mut super::ArenaPainter<'_, '_>) {
+    pub(super) fn present(mut self, p: &mut super::ArenaPainter<'_, '_>) {
         let w = self.width as u16;
         let h = self.height as u16;
         let tex = Texture::from_ref(&self.rgba, w, h, ColorFormat::RGBA8888)
@@ -155,7 +221,68 @@ impl Grid {
             Fixed::from(h) * self.step,
         );
         p.blit(area, &tex);
-        BUFFER.set(self.rgba);
+        BUFFER.set(core::mem::take(&mut self.rgba));
+        if !self.depth.is_empty() {
+            DEPTH_BUFFER.set(core::mem::take(&mut self.depth));
+        }
+    }
+
+    pub(super) fn write_depth(&mut self, area: Rect, src_depth: &[Fixed], w: usize, h: usize) {
+        let [l, t, r, b] = self.bounds(area);
+        let (x0, x1) = (l.max(0), r.min(self.width));
+        let (y0, y1) = (t.max(0), b.min(self.height));
+        let total = (self.width * self.height) as usize;
+        if self.depth.is_empty() {
+            self.depth = DEPTH_BUFFER.take();
+        }
+        if self.depth.len() != total {
+            self.depth.resize(total, Fixed::MAX);
+        }
+        self.depth.fill(Fixed::MAX);
+        self.depth_valid = true;
+        if x0 >= x1 || y0 >= y1 || w == 0 || h == 0 || src_depth.len() < w * h {
+            return;
+        }
+        let aligned = w as i32 == r - l && h as i32 == b - t;
+        for y in y0..y1 {
+            let dst_row = (y * self.width + x0) as usize;
+            let len = (x1 - x0) as usize;
+            if aligned {
+                let sy = (y - t) as usize;
+                let sx = (x0 - l) as usize;
+                let src_row = sy * w + sx;
+                self.depth[dst_row..dst_row + len]
+                    .copy_from_slice(&src_depth[src_row..src_row + len]);
+            } else {
+                let sy = (((i64::from(y - t) * 2 + 1) * h as i64) / (2 * i64::from(b - t)))
+                    .clamp(0, h as i64 - 1) as usize;
+                let src_base = sy * w;
+                for (off, x) in (x0..x1).enumerate() {
+                    let sx = (((i64::from(x - l) * 2 + 1) * w as i64) / (2 * i64::from(r - l)))
+                        .clamp(0, w as i64 - 1) as usize;
+                    self.depth[dst_row + off] = src_depth[src_base + sx];
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn has_depth(&self) -> bool {
+        self.depth_valid
+    }
+
+    #[inline]
+    pub(super) fn set_depth_test(&mut self, test: Option<DepthTest>) -> Option<DepthTest> {
+        core::mem::replace(&mut self.depth_test, test)
+    }
+
+    #[inline]
+    pub(super) fn grid_point(&self, pt: Point) -> (f32, f32) {
+        let step = self.step as f32;
+        (
+            (pt.x - self.origin.x).to_f32() / step,
+            (pt.y - self.origin.y).to_f32() / step,
+        )
     }
 
     #[inline]
@@ -210,6 +337,32 @@ impl Grid {
             return;
         }
         let rgba = [c.r, c.g, c.b, c.a];
+        if self.depth_valid
+            && let Some(test) = self.depth_test
+        {
+            for y in t.max(0)..b.min(self.height) {
+                let row_px = (y * self.width + l) as usize;
+                let count = (r - l) as usize;
+                let pixels = self.rgba[row_px * 4..(row_px + count) * 4]
+                    .as_chunks_mut::<4>()
+                    .0;
+                let depths = &self.depth[row_px..row_px + count];
+                if c.a == 255 {
+                    for (off, (d, &sz)) in pixels.iter_mut().zip(depths).enumerate() {
+                        if passes_depth(test, sz, l + off as i32, y) {
+                            *d = rgba;
+                        }
+                    }
+                } else {
+                    for (off, (d, &sz)) in pixels.iter_mut().zip(depths).enumerate() {
+                        if passes_depth(test, sz, l + off as i32, y) {
+                            blend(d, rgba, c.a);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         for y in t.max(0)..b.min(self.height) {
             let start = (y * self.width + l) as usize * 4;
             let end = (y * self.width + r) as usize * 4;
@@ -255,7 +408,12 @@ impl Grid {
         };
         let (w, h) = (i32::from(pixels.width()), i32::from(pixels.height()));
         let direct = pixels.direct_format() == Some(ColorFormat::RGBA8888);
-        let aligned = direct && w == r - l && opacity == 255;
+        let depth_test = if self.depth_valid {
+            self.depth_test
+        } else {
+            None
+        };
+        let aligned = direct && w == r - l && opacity == 255 && depth_test.is_none();
         // Scale light masks and FX once per axis instead of one division and
         // a texture format dispatch per pixel. The map is clipped to the grid.
         let sample = |i: i32, size: i32, span: i32| {
@@ -269,11 +427,40 @@ impl Grid {
             }
         }
         for y in y0..y1 {
-            let row = (y * self.width + x0) as usize * 4;
+            let row_px = (y * self.width + x0) as usize;
+            let row = row_px * 4;
             let len = columns.len() * 4;
             let out = &mut self.rgba[row..row + len];
             let sy = sample(y - t, h, b - t);
-            if aligned {
+            if let Some(test) = depth_test {
+                let depths = &self.depth[row_px..row_px + columns.len()];
+                if direct {
+                    let i = sy * pixels.stride();
+                    let src = pixels.bytes()[i..i + w as usize * 4].as_chunks::<4>().0;
+                    for (off, ((&x, d), &sz)) in columns
+                        .iter()
+                        .zip(out.as_chunks_mut::<4>().0)
+                        .zip(depths)
+                        .enumerate()
+                    {
+                        if passes_depth(test, sz, x0 + off as i32, y) {
+                            over(d, src[usize::from(x)], opacity);
+                        }
+                    }
+                } else {
+                    for (off, ((&x, d), &sz)) in columns
+                        .iter()
+                        .zip(out.as_chunks_mut::<4>().0)
+                        .zip(depths)
+                        .enumerate()
+                    {
+                        if passes_depth(test, sz, x0 + off as i32, y) {
+                            let c = pixels.get_pixel(i32::from(x), sy as i32);
+                            over(d, [c.r, c.g, c.b, c.a], opacity);
+                        }
+                    }
+                }
+            } else if aligned {
                 let i = sy * pixels.stride() + (x0 - l) as usize * 4;
                 blit_line(out, &pixels.bytes()[i..i + len]);
             } else if direct {
@@ -494,5 +681,87 @@ mod tests {
         assert_eq!(g.rgba[2], 125);
         assert_eq!(g.rgba[18], 125);
         assert_eq!(g.rgba[n + 6], 0);
+    }
+
+    #[test]
+    fn constant_depth_test_occludes_far_fx_and_preserves_near_fx() {
+        let v = view(40, 20);
+        let mut g = Grid::new(v).unwrap();
+        g.fill(v, Color::rgb(10, 10, 10), None);
+        let w = g.width as usize;
+        let h = g.height as usize;
+        // Left half: background (Fixed::MAX). Right half: a Boss at camera depth z = 100.
+        let mut scene_depth = vec![Fixed::MAX; w * h];
+        for y in 0..h {
+            for x in (w / 2)..w {
+                scene_depth[y * w + x] = Fixed::from_int(100);
+            }
+        }
+        let dst = Rect::new(
+            g.origin.x,
+            g.origin.y,
+            Fixed::from_int(g.width * g.step),
+            Fixed::from_int(g.height * g.step),
+        );
+        g.write_depth(dst, &scene_depth, w, h);
+        assert!(g.has_depth());
+
+        // Effect BEHIND the Boss (z = 140 > 100): draws on background left, blocked on Boss right.
+        g.set_depth_test(Some(DepthTest::Constant(Fixed::from_int(140))));
+        g.fill(v, Color::rgb(250, 20, 40), None);
+        let left_px = g.rgba[0..4].to_vec();
+        let right_px = g.rgba[(w / 2 + 2) * 4..(w / 2 + 2) * 4 + 4].to_vec();
+        assert_eq!(left_px, vec![250, 20, 40, 255]);
+        assert_eq!(right_px, vec![10, 10, 10, 255]);
+
+        // Effect IN FRONT of the Boss (z = 60 < 100): draws across both halves.
+        g.set_depth_test(Some(DepthTest::Constant(Fixed::from_int(60))));
+        g.fill(v, Color::rgb(40, 220, 255), None);
+        assert_eq!(&g.rgba[0..4], &[40, 220, 255, 255]);
+        assert_eq!(
+            &g.rgba[(w / 2 + 2) * 4..(w / 2 + 2) * 4 + 4],
+            &[40, 220, 255, 255]
+        );
+    }
+
+    #[test]
+    fn segment_depth_test_interpolates_perspective_depth_across_boss_occluder() {
+        let v = view(80, 20);
+        let mut g = Grid::new(v).unwrap();
+        g.fill(v, Color::rgb(8, 8, 8), None);
+        let w = g.width as usize;
+        let h = g.height as usize;
+        // Solid Boss pillar spanning the whole width at depth z = 100.
+        let scene_depth = vec![Fixed::from_int(100); w * h];
+        let dst = Rect::new(
+            g.origin.x,
+            g.origin.y,
+            Fixed::from_int(g.width * g.step),
+            Fixed::from_int(g.height * g.step),
+        );
+        g.write_depth(dst, &scene_depth, w, h);
+
+        // Horizontal laser beam running from near (z0 = 40, x = 0) to far (z1 = 220, x = w - 1).
+        let persp = 1.0_f32 / 260.0_f32;
+        let x0 = 0.0_f32;
+        let dx = (w - 1) as f32;
+        g.set_depth_test(Some(DepthTest::Segment {
+            x0,
+            y0: 5.0,
+            dx,
+            dy: 0.0,
+            inv_len2: 1.0 / (dx * dx),
+            iw0: 1.0 / (1.0 + 40.0 * persp),
+            iw1: 1.0 / (1.0 + 220.0 * persp),
+            persp,
+            bias: 0.0,
+        }));
+        g.fill(v, Color::rgb(255, 210, 40), None);
+
+        // Near end (x = 1) must be in front of the z=100 Boss; far end (x = w - 2) must be occluded!
+        let near_i = (5 * w + 1) * 4;
+        let far_i = (5 * w + (w - 2)) * 4;
+        assert_eq!(&g.rgba[near_i..near_i + 4], &[255, 210, 40, 255]);
+        assert_eq!(&g.rgba[far_i..far_i + 4], &[8, 8, 8, 255]);
     }
 }
