@@ -1,26 +1,54 @@
-//! Reuse the stage's sampled voxel rasterizer, retaining the depth of each
-//! visible sample until the textured wall pass has finished.
-#[cfg(not(target_arch = "wasm32"))]
-mod workers;
+//! Sampled voxel actor pass built directly on `mirui-sprite-stack` 0.63's
+//! `ProjectedStack`, `VoxelScratch`, `should_use_steep`, and `draw_steep_faces`,
+//! sharing the color/depth canvas with the 3D textured wall pass.
+
+use std::sync::{Mutex, OnceLock};
 
 use super::{
     Camera, Fixed, Game, Geometry, HeroFrame, MUTATED_UID, PART_UID_BASE, PLAYER_UID, Pose,
     PreparedSpriteStack, StackVisual, actor_visual, body_stack, camera, part_stack,
 };
-use crate::data::EnemyId;
 use mirui::types::Color;
 use mirui_sprite_stack::raster::{
-    SceneCanvas,
-    sprites::{ProjectedStack, StackTransform},
+    Projection, SceneCanvas,
+    sprites::{ProjectedStack, StackTransform, VoxelScratch, draw_steep_faces, should_use_steep},
 };
+
+/// Palette indices `>= 32` carry baked outlines and contact AO on enemy sculpts;
+/// hit-flashing preserves them so silhouettes stay crisp.
+pub(super) const OUTLINE_PRESERVE_FROM: u16 = 32;
+
+const MAX_SCRATCH_SLOTS: usize = if cfg!(target_arch = "wasm32") { 1 } else { 4 };
+const SCRATCH_EXTENT: [u16; 3] = [64, 64, 64];
+
+fn with_scratch<R>(f: impl FnOnce(&mut VoxelScratch) -> R) -> R {
+    static POOL: OnceLock<Box<[Mutex<Option<VoxelScratch>>]>> = OnceLock::new();
+    let pool = POOL.get_or_init(|| {
+        (0..MAX_SCRATCH_SLOTS)
+            .map(|_| Mutex::new(None))
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    });
+    let mut guard = pool
+        .iter()
+        .find_map(|slot| slot.try_lock().ok())
+        .unwrap_or_else(|| pool[0].lock().unwrap_or_else(|e| e.into_inner()));
+    let scratch = guard.get_or_insert_with(|| {
+        let budget =
+            VoxelScratch::required_bytes(SCRATCH_EXTENT).expect("64x64x64 VoxelScratch budget");
+        VoxelScratch::new(SCRATCH_EXTENT, budget).expect("allocate VoxelScratch")
+    });
+    f(scratch)
+}
 
 #[derive(Clone, Copy)]
 pub(in crate::view::arena) struct Actor {
     pub(in crate::view::arena) stack: &'static PreparedSpriteStack<'static>,
-    pose: Pose,
+    pub(super) pose: Pose,
     pub(super) palette: &'static [[u8; 4]],
-    flash: Fixed,
-    enemy: Option<EnemyId>,
+    pub(super) tint: Option<([u8; 3], Fixed)>,
+    pub(super) flash: Fixed,
+    pub(super) flash_preserve_from: u16,
     hidden: bool,
     hero_body: bool,
     hero_part: bool,
@@ -32,17 +60,13 @@ impl Actor {
             stack,
             pose,
             palette: stack.palette(),
+            tint: None,
             flash: Fixed::ZERO,
-            enemy: None,
+            flash_preserve_from: u16::MAX,
             hidden: false,
             hero_body: false,
             hero_part: false,
         }
-    }
-
-    pub(super) fn with_enemy(mut self, kind: EnemyId) -> Self {
-        self.enemy = Some(kind);
-        self
     }
 
     pub(super) fn with_hidden(mut self, hidden: bool) -> Self {
@@ -61,44 +85,53 @@ impl Actor {
         self
     }
 
-    pub(super) fn flat_level(&self, scale: Fixed) -> mirui_sprite_stack::SparseLevel<'static> {
-        if let Some(kind) = self.enemy
-            && let Some(shell) = super::shell::select(kind, self.stack, scale)
-        {
-            return shell;
-        }
-        self.stack.levels()[0]
+    pub(super) fn with_tint(mut self, tint: Option<[u8; 3]>, strength: Fixed) -> Self {
+        self.tint = tint.map(|rgb| (rgb, strength.clamp(Fixed::ZERO, Fixed::ONE)));
+        self
     }
 
     pub(super) fn with_flash(mut self, flash: Fixed) -> Self {
         self.flash = flash.clamp(Fixed::ZERO, Fixed::ONE);
+        self.flash_preserve_from = u16::MAX;
+        self
+    }
+
+    pub(super) fn with_flash_preserving(mut self, flash: Fixed, preserve_from: u16) -> Self {
+        self.flash = flash.clamp(Fixed::ZERO, Fixed::ONE);
+        self.flash_preserve_from = preserve_from;
         self
     }
 
     pub(super) fn visual(self) -> StackVisual {
-        let visual = StackVisual::new(Geometry::Sampled(self.stack))
+        let mut visual = StackVisual::new(Geometry::Sampled(self.stack))
             .at(self.pose)
-            .flash(self.flash);
-        if core::ptr::eq(self.palette, self.stack.palette()) {
-            visual
-        } else {
-            visual.palette(self.palette)
+            .visible(!self.hidden);
+        if !core::ptr::eq(self.palette, self.stack.palette()) {
+            visual = visual.palette(self.palette);
         }
+        if let Some(([r, g, b], strength)) = self.tint {
+            visual = visual.tint(Color::rgb(r, g, b), strength);
+        }
+        if !self.flash.is_zero() {
+            visual = if self.flash_preserve_from < u16::MAX {
+                visual.flash_preserving(self.flash, self.flash_preserve_from)
+            } else {
+                visual.flash(self.flash)
+            };
+        }
+        visual
     }
 
-    // Most actors use their native palette with no flash. Resolve the rare
-    // overrides once per palette entry instead of once per visible voxel.
-    pub(super) fn colors<'a>(&self, out: &'a mut [[u8; 4]; 256]) -> &'a [[u8; 4]] {
-        if self.flash.is_zero() && core::ptr::eq(self.palette, self.stack.palette()) {
-            return self.palette;
-        }
+    /// Pre-bake palette -> tint -> flash once per actor onto a stack LUT so hot
+    /// voxel loops do O(1) lookups with zero per-voxel blending.
+    pub(super) fn shade_lut<'a>(&self, out: &'a mut [u32; 256]) -> &'a [u32] {
         let count = self
             .palette
             .len()
             .min(self.stack.palette().len())
             .min(out.len());
-        for (i, c) in out[..count].iter_mut().enumerate() {
-            *c = self.shade(i).to_le_bytes();
+        for (i, dst) in out[..count].iter_mut().enumerate() {
+            *dst = self.shade(i);
         }
         &out[..count]
     }
@@ -106,14 +139,15 @@ impl Actor {
     pub(super) fn shade(&self, i: usize) -> u32 {
         let [r, g, b, _] = self.palette[i];
         let a = self.stack.palette()[i][3];
-        if self.flash.is_zero() {
-            return u32::from_le_bytes([r, g, b, a]);
+        let mut c = Color::rgba(r, g, b, a);
+        if let Some(([tr, tg, tb], strength)) = self.tint
+            && !strength.is_zero()
+        {
+            c = Color::lerp(c, Color::rgba(tr, tg, tb, a), strength);
         }
-        let c = Color::lerp(
-            Color::rgba(r, g, b, a),
-            Color::rgba(255, 255, 255, a),
-            self.flash,
-        );
+        if !self.flash.is_zero() && i < usize::from(self.flash_preserve_from) {
+            c = Color::lerp(c, Color::rgba(255, 255, 255, a), self.flash);
+        }
         u32::from_le_bytes([c.r, c.g, c.b, a])
     }
 
@@ -122,11 +156,14 @@ impl Actor {
         let (sy, cy) = (Fixed::sin_deg(pose.yaw), Fixed::cos_deg(pose.yaw));
         let (sp, cp) = (Fixed::sin_deg(pose.pitch), Fixed::cos_deg(pose.pitch));
         let (sr, cr) = (Fixed::sin_deg(pose.roll), Fixed::cos_deg(pose.roll));
-        // Stack coordinates are right, forward, up. Pose uses Y up.
-        let axes = [0, 2, 1].map(|axis| {
-            let mut unit = [Fixed::ZERO; 3];
-            unit[axis] = Fixed::ONE;
-            let [x, y, z] = unit;
+        let [sx, sy_scale, sz] = pose.scale;
+        // Stack coordinates are [right, forward, up]; Pose is Y-up with scale [sx, sy, sz].
+        let local_axes = [
+            [sx, Fixed::ZERO, Fixed::ZERO],
+            [Fixed::ZERO, Fixed::ZERO, sz],
+            [Fixed::ZERO, sy_scale, Fixed::ZERO],
+        ];
+        let axes = local_axes.map(|[x, y, z]| {
             let (y, z) = (y * cp + z * sp, z * cp - y * sp);
             let (x, y) = (x * cr - y * sr, x * sr + y * cr);
             [x * cy + z * sy, y, z * cy - x * sy]
@@ -141,7 +178,7 @@ impl Actor {
             [right, depth, up]
         });
         stack.layer_spacing = Fixed::from_ratio(self.stack.spacing_q8(), 256);
-        // The nearest corner controls perspective LOD, including scaled bosses.
+        // Nearest corner controls perspective LOD, automatically respecting Pose.scale.
         let pivots = self.stack.pivot_q8().map(|p| Fixed::from_ratio(p, 256));
         for (i, n) in self.stack.extent().into_iter().enumerate() {
             let pivot = pivots[i];
@@ -156,32 +193,10 @@ impl Actor {
     }
 }
 
-/// Both projections must clip against the same tile and accept depth ties
-/// in draw order. All samples from one cell share a single RGBA value.
-pub(super) fn sample_writer(
-    tile: &mut SceneCanvas<'_, '_>,
-) -> impl FnMut(i32, i32, Fixed, [u8; 4]) {
-    let [left, top, right, bottom] = tile.color.clip;
-    let [ox, oy] = tile.color.origin;
-    let pitch = tile.color.pitch;
-    let colors = tile.color.bytes.as_chunks_mut::<4>().0;
-    let depths = &mut *tile.depth;
-    move |x, y, depth, color| {
-        if x < left || x >= right || y < top || y >= bottom {
-            return;
-        }
-        let at = (y - oy) as usize * pitch + (x - ox) as usize;
-        if depth <= depths[at] {
-            depths[at] = depth;
-            colors[at] = color;
-        }
-    }
-}
-
 /// Resolve each pose once. Primary actors (`0..primary_actors`) pair 1:1 with
 /// `fx.visible[..visible_count]`; articulated sub-parts (wielded 3D weapons,
 /// boss limbs, crowns, basketballs, tape reels) follow immediately in the same
-/// contiguous slice so worker threads and the depth buffer treat them uniformly.
+/// contiguous slice so parallel band passes and the depth buffer treat them uniformly.
 pub(super) fn prepare(game: &mut Game) {
     game.fx.actors.clear();
     let hero = HeroFrame::of(game);
@@ -217,15 +232,12 @@ pub(super) fn prepare(game: &mut Game) {
     game.fx.actors = scratch;
 }
 
-/// Native jobs can project an expensive cast while the main thread paints
-/// the terrain. Join in the *current* frame before the first depth test.
-/// Tiny scenes and single-threaded hosts keep the direct path.
+/// Read-only `Sync` actor batch for serial or `ParallelWorkspaces` band rendering.
 pub(in crate::view::arena) struct ActorPass<'a> {
     actors: &'a [Actor],
     cam: Camera,
     pixels: [u16; 2],
-    #[cfg(not(target_arch = "wasm32"))]
-    pending: Option<workers::Pending>,
+    parallel: bool,
 }
 
 impl<'a> ActorPass<'a> {
@@ -236,21 +248,18 @@ impl<'a> ActorPass<'a> {
     ) -> Self {
         let actors = &game.fx.actors;
         let pixels = camera::placement(view).3;
-        #[cfg(not(target_arch = "wasm32"))]
-        let pending = if actors.len() >= 24
-            || (cam.focal_distance.is_some() && game.sim.boss_uid.is_some())
-        {
-            workers::Pending::begin(actors, cam, pixels)
-        } else {
-            None
-        };
+        let parallel = actors.len() >= 24
+            || (cam.focal_distance.is_some() && game.sim.boss_uid.is_some());
         Self {
             actors,
             cam,
             pixels,
-            #[cfg(not(target_arch = "wasm32"))]
-            pending,
+            parallel,
         }
+    }
+
+    pub(in crate::view::arena) const fn wants_parallel(&self) -> bool {
+        self.parallel
     }
 
     /// Sample the live or transformed hero's actual vertical midpoint so
@@ -258,63 +267,88 @@ impl<'a> ActorPass<'a> {
     pub(in crate::view::arena) fn hero_midpoint(&self) -> Option<[Fixed; 3]> {
         let a = self.actors.iter().find(|a| a.hero_body)?;
         let [x, y, z] = a.pose.position;
-        let height =
-            Fixed::from(a.stack.extent()[2]) * Fixed::from_ratio(a.stack.spacing_q8(), 256);
+        let height = Fixed::from(a.stack.extent()[2])
+            * Fixed::from_ratio(a.stack.spacing_q8(), 256)
+            * a.pose.scale[1];
         Some([x, y + height / 2, z])
     }
 
     /// Restore only the hero, their wielded 3D weapons, and orbiters after
     /// clipping the covered cast.
     pub(in crate::view::arena) fn draw_hero(&self, tile: &mut SceneCanvas<'_, '_>) {
-        for actor in self.actors {
-            if actor.hero_part {
-                draw_batch(core::slice::from_ref(actor), self.cam, self.pixels, tile);
+        let projection = camera::projection(self.cam, self.pixels);
+        with_scratch(|scratch| {
+            for actor in self.actors {
+                if actor.hero_part && !actor.hidden {
+                    draw_actor(actor, self.cam, &projection, tile, scratch);
+                }
             }
-        }
+        });
     }
 
-    pub(in crate::view::arena) fn draw(&mut self, tile: &mut SceneCanvas<'_, '_>) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(jobs) = self.pending.take() {
-            jobs.join(self.actors, self.cam, self.pixels, tile);
-            return;
-        }
+    pub(in crate::view::arena) fn draw(&self, tile: &mut SceneCanvas<'_, '_>) {
         draw_batch(self.actors, self.cam, self.pixels, tile);
     }
 }
 
 fn draw_batch(actors: &[Actor], cam: Camera, pixels: [u16; 2], tile: &mut SceneCanvas<'_, '_>) {
     let projection = camera::projection(cam, pixels);
-    for actor in actors {
-        if actor.hidden {
-            continue;
+    with_scratch(|scratch| {
+        for actor in actors {
+            if !actor.hidden {
+                draw_actor(actor, cam, &projection, tile, scratch);
+            }
         }
-        let transform = actor.transform(cam);
-        if super::flat::draw(actor, transform, &projection, tile)
-            || super::perspective::draw(actor, transform, &projection, tile)
-        {
-            continue;
-        }
-        // Up to 64 source layers for towering bosses, including variants scaled to 1.875x.
-        let Some(mut stack) =
-            ProjectedStack::<128>::new(actor.stack, transform, &projection, Fixed::ONE, |_, _| {
-                Some(Fixed::ZERO)
-            })
-        else {
-            continue;
-        };
-        stack.prepare_regions(&projection);
-        stack
-            .view()
-            .draw(tile, &projection, |s| actor.shade(usize::from(s.color)));
+    });
+}
+
+fn draw_actor(
+    actor: &Actor,
+    cam: Camera,
+    projection: &Projection,
+    tile: &mut SceneCanvas<'_, '_>,
+    scratch: &mut VoxelScratch,
+) {
+    let transform = actor.transform(cam);
+    let mut lut = [0u32; 256];
+    let colors = actor.shade_lut(&mut lut);
+    let use_steep = should_use_steep(&transform, projection)
+        || (projection.perspective.is_positive()
+            && actor.pose.scale[1] > Fixed::ONE
+            && {
+                let den = Fixed::ONE + projection.apply_perspective(transform.origin[1]);
+                den >= Fixed::from_ratio(2, 10)
+                    && transform.axes[2][2].abs()
+                        * transform.layer_spacing
+                        * (projection.scale / den)
+                        > Fixed::from_ratio(9, 10)
+            });
+    if use_steep
+        && draw_steep_faces(actor.stack, transform, projection, tile, scratch, |i| {
+            colors[usize::from(i)]
+        })
+    {
+        return;
     }
+    let Some(mut stack) =
+        ProjectedStack::<128>::new(actor.stack, transform, projection, Fixed::ONE, |_, _| {
+            Some(Fixed::ZERO)
+        })
+    else {
+        return;
+    };
+    stack.prepare_regions(projection);
+    stack
+        .view()
+        .draw_with_scratch(tile, projection, scratch, |s| colors[usize::from(s.color)]);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view::arena::stage::enemy_stack;
-    use mirui_sprite_stack::raster::{Frame, Projection, Workspace};
+    use crate::data::EnemyId;
+    use crate::view::models::{ModelKind, model};
+    use mirui_sprite_stack::raster::{Frame, ParallelWorkspaces, Projection, Workspace};
 
     fn matches_reference(
         actor: &Actor,
@@ -332,16 +366,21 @@ mod tests {
                 }
             }
         };
+        let mut lut = [0u32; 256];
+        let colors = actor.shade_lut(&mut lut);
         reset(tile);
-        if p.perspective.is_positive() {
-            assert!(super::super::perspective::draw(actor, t, p, tile));
-        } else {
-            assert!(super::super::flat::draw(actor, t, p, tile));
-        }
-        let colors = tile.color.bytes.to_vec();
-        let depths = tile.depth.to_vec();
+        with_scratch(|scratch| {
+            let mut fast =
+                ProjectedStack::<128>::new(actor.stack, t, p, Fixed::ONE, |_, _| Some(Fixed::ZERO))
+                    .unwrap();
+            fast.prepare_regions(p);
+            fast.view()
+                .draw_with_scratch(tile, p, scratch, |s| colors[usize::from(s.color)]);
+        });
+        let color_out = tile.color.bytes.to_vec();
+        let depth_out = tile.depth.to_vec();
         if cover {
-            assert!(colors.iter().any(|c| *c != 0));
+            assert!(color_out.iter().any(|c| *c != 0));
         }
         reset(tile);
         let mut reference =
@@ -350,8 +389,8 @@ mod tests {
         reference.prepare_regions(p);
         reference
             .view()
-            .draw(tile, p, |s| actor.shade(s.color as usize));
-        colors == tile.color.bytes && depths == tile.depth
+            .draw(tile, p, |s| actor.shade(usize::from(s.color)));
+        color_out == tile.color.bytes && depth_out == tile.depth
     }
 
     #[test]
@@ -365,12 +404,10 @@ mod tests {
         let p = camera::projection(cam, [103, 71]);
         work.with_canvas(&mut frame, |tile| {
             tile.color.set_bounds([8, 3, 94, 64]);
-            // Cross the 8x8 footprint boundary, including negative offsets,
-            // oblique rotations, existing cover and the large-cell fallback.
             for depth in [0, -96, -146] {
                 for yaw in [0, 26, 47, 135, 270] {
                     let actor = Actor::new(
-                        enemy_stack(EnemyId::Hakimi, Fixed::ONE, false),
+                        model(ModelKind::Enemy(EnemyId::Hakimi)).stack,
                         Pose {
                             position: [Fixed::ZERO; 3],
                             yaw: Fixed::from_int(yaw),
@@ -408,7 +445,7 @@ mod tests {
                 let p = camera::projection(cam, [80, 64]);
                 for id in EnemyId::ALL.into_iter().filter(|id| !id.def().boss) {
                     let actor = Actor::new(
-                        enemy_stack(id, Fixed::ONE, false),
+                        model(ModelKind::Enemy(id)).stack,
                         Pose {
                             position: [Fixed::ZERO; 3],
                             yaw: Fixed::from_int(id as i32 * 113 % 360),
@@ -416,8 +453,7 @@ mod tests {
                             roll: Fixed::from_int(3),
                             scale: [Fixed::ONE; 3],
                         },
-                    )
-                    .with_enemy(id);
+                    );
                     let mut t = actor.transform(cam);
                     t.origin = [
                         Fixed::from_ratio(-5, 7),
@@ -435,9 +471,6 @@ mod tests {
 
     #[test]
     fn perspective_keeps_off_axis_details_at_phone_scale() {
-        // At this field of view the turret's yellow lamp at (290, 69)
-        // and the tank's bright panel at (311, 69) both need interior
-        // samples, even though a cell is smaller than one pixel.
         let mut frame = Frame::new(320, 147).unwrap();
         let mut work = Workspace::new(320, 147).unwrap();
         let mut cam = camera::camera([Fixed::ZERO; 3]);
@@ -449,7 +482,7 @@ mod tests {
             for (id, x, z) in [(EnemyId::Turret, 240, 40), (EnemyId::Tank, 220, 0)] {
                 for side in [1, -1] {
                     let actor = Actor::new(
-                        enemy_stack(id, Fixed::ONE, false),
+                        model(ModelKind::Enemy(id)).stack,
                         Pose {
                             position: [side * x, -16, z].map(Fixed::from_int),
                             yaw: Fixed::ZERO,
@@ -457,8 +490,7 @@ mod tests {
                             roll: Fixed::ZERO,
                             scale: [Fixed::ONE; 3],
                         },
-                    )
-                    .with_enemy(id);
+                    );
                     for cover in [false, true] {
                         assert!(
                             matches_reference(&actor, actor.transform(cam), &p, tile, cover),
@@ -482,8 +514,6 @@ mod tests {
 
     #[test]
     fn foreground_sides_hide_the_layer_behind_them_without_sealing_windows() {
-        // Upright, like a character's flank. Projecting only the horizontal
-        // slices shows stripes of the rear colour at this viewing angle.
         check_foreground_sheet(
             [0, -16, -90],
             Fixed::from_ratio(3, 2),
@@ -494,8 +524,6 @@ mod tests {
 
     fn check_foreground_sheet(position: [i32; 3], scale: Fixed, vertical: bool, angles: &[i32]) {
         use mirui_sprite_stack::{SparseLevel, StackSample};
-        // Two solid sheets with a square opening. A crack in the upper
-        // sheet exposes red or the floor. Filling the bounds hides the hole.
         const COUNT: usize = 20 * 20 - 6 * 6;
         const fn sheets(vertical: bool) -> ([StackSample; COUNT * 2], [usize; 21]) {
             let mut offsets = [0; 21];
@@ -576,9 +604,15 @@ mod tests {
                 for s in tile.depth.iter_mut().step_by(7) {
                     *s = Fixed::MIN;
                 }
-                assert!(super::super::perspective::draw(&actor, t, &p, tile));
-                // Probe halfway between neighbouring cells as well as
-                // their centres on the front of the second sheet.
+                assert!(should_use_steep(&t, &p));
+                let mut lut = [0u32; 256];
+                let colors = actor.shade_lut(&mut lut);
+                let handled = with_scratch(|scratch| {
+                    draw_steep_faces(actor.stack, t, &p, tile, scratch, |i| {
+                        colors[usize::from(i)]
+                    })
+                });
+                assert!(handled);
                 for x in -16..=16 {
                     for y in -16..=16 {
                         let (row, height) = if vertical { (3, y) } else { (y, 3) };
@@ -634,7 +668,7 @@ mod tests {
                     {
                         for yaw in [0, 35, 90, 147, 216, 300] {
                             let mut actor = Actor::new(
-                                enemy_stack(id, Fixed::ONE, false),
+                                model(ModelKind::Enemy(id)).stack,
                                 Pose {
                                     position: [
                                         Fixed::from_ratio(103 * k as i32 - 106, 3),
@@ -647,11 +681,8 @@ mod tests {
                                     scale: [Fixed::ONE; 3],
                                 },
                             )
-                            .with_enemy(id)
                             .with_flash(Fixed::HALF);
                             if yaw == 35 {
-                                // Alternate reward palettes provide RGB while the
-                                // original stack continues to own opacity.
                                 actor.palette = &[[180, 130, 70, 31]; 256];
                             }
                             let t = actor.transform(cam);
@@ -664,5 +695,60 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn parallel_bands_match_serial_color_even_on_ties_and_resize() {
+        let actors: Vec<_> = (0..72)
+            .map(|i| {
+                let n = i % 18;
+                Actor::new(
+                    model(ModelKind::Enemy(EnemyId::Hakimi)).stack,
+                    Pose {
+                        position: [
+                            Fixed::from_int(n % 6 * 25 - 65),
+                            Fixed::ZERO,
+                            Fixed::from_int(n / 6 * 35 - 44),
+                        ],
+                        yaw: Fixed::from_int(n * 13),
+                        pitch: Fixed::ZERO,
+                        roll: Fixed::from_int(n % 5),
+                        scale: [Fixed::ONE; 3],
+                    },
+                )
+                .with_flash(Fixed::from_ratio(i / 18, 3))
+            })
+            .collect();
+        for (width, height, perspective) in [(163, 95, false), (180, 101, true), (163, 95, true)] {
+            let pixels = [width as u16, height as u16];
+            let mut cam = camera::camera([Fixed::ZERO; 3]);
+            if perspective {
+                cam.pitch_deg = Fixed::from_int(22);
+                cam.focal_distance = Some(Fixed::from_int(260));
+                cam.scale = Fixed::from_ratio(3, 2);
+            }
+            let mut serial_frame = Frame::new(width, height).unwrap();
+            let mut serial_work = Workspace::new(width, height).unwrap();
+            serial_work.with_canvas(&mut serial_frame, |tile| {
+                tile.depth.fill(Fixed::MAX);
+                tile.color.bytes.fill(0);
+                draw_batch(&actors, cam, pixels, tile);
+            });
+
+            let mut par_frame = Frame::new(width, height).unwrap();
+            let mut par_work = ParallelWorkspaces::new(width, height.div_ceil(4).max(1), 4).unwrap();
+            par_work
+                .render_rows(&mut par_frame, &|tile| {
+                    tile.depth.fill(Fixed::MAX);
+                    tile.color.bytes.fill(0);
+                    draw_batch(&actors, cam, pixels, tile);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(
+                serial_frame.texture.read_pixels().unwrap().bytes(),
+                par_frame.texture.read_pixels().unwrap().bytes()
+            );
+        }
     }
 }

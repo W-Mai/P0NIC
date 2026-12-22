@@ -1,33 +1,25 @@
-//! Articulated multi-part 3D voxel rig engine, hierarchical socket math,
-//! multi-frame keyframe pose selection, and procedural kinematics for all
-//! 18 heroes, all 16 bosses, and signature mobs.
+//! Articulated multi-part 3D voxel rig engine, hierarchical socket math via
+//! `Pose::compose`, multi-frame keyframe pose selection, and procedural
+//! kinematics for all 18 heroes, all 16 bosses, and signature mobs.
 //!
-//! All rescaled & hit-flashed stacks are lazily baked once in `OnceLock` pools
-//! so steady-state arena rendering remains allocation-free.
-
-use std::sync::OnceLock;
+//! All scaling and hit-flashing flow directly through `Pose::scale` and
+//! `StackVisual::flash_preserving` with zero variant pools and zero heap allocations.
 
 use mirui::types::Fixed;
 use mirui_sprite_stack::{Pose, PreparedSpriteStack};
 
-use crate::data::{CharacterId, EnemyBehavior, EnemyId, WeaponId, WeaponKind, WeaponLook};
+use crate::data::{EnemyBehavior, EnemyId, WeaponKind, WeaponLook};
 use crate::model::Game;
 use crate::sim::{AiState, BossRole, Enemy};
 use crate::view::models::{self, ModelKind, RigModelId, rig_model};
-use crate::view::mutations::TINTS;
 
-use super::{
-    Actor, ENEMY_BUCKETS, ENEMY_SCALES, FLASH_STRENGTH, FLASH_TINT, HeroFrame, SCALE_BUCKETS,
-    SCALE_MIN_Q, SCALE_STEP, TINT_SLOTS, TINT_STRENGTH, build_anisotropic_variant, build_variant,
-    enemy_role_stack, enemy_stack, facing_yaw, frog_inhale_stack, gait, variant,
-};
+use super::{Actor, FLASH_STRENGTH, HeroFrame, OUTLINE_PRESERVE_FROM, facing_yaw, gait};
 
 // ============================================================================
-// Hierarchical 3D Rig Root & Socket Transform Math
+// Hierarchical 3D Rig Root & Socket Transform Math (via `Pose::compose`)
 // ============================================================================
 
-/// World transform of an articulated character root, matching the exact Euler
-/// rotation order (`pitch -> roll -> yaw`) of [`Actor::transform`].
+/// World transform of an articulated character root backed by `Pose::compose`.
 #[derive(Clone, Copy)]
 pub(super) struct RigRoot {
     pub pos: [Fixed; 3],
@@ -38,29 +30,25 @@ pub(super) struct RigRoot {
 }
 
 impl RigRoot {
-    /// Transforms a local unscaled offset `[right, up, fwd]` (where `+right` is
-    /// scratch `+x`, `+up` is scratch `+z`, and `+fwd` is face direction = local `-z`)
-    /// into world coordinates.
-    pub(super) fn local_to_world(&self, right: Fixed, up: Fixed, fwd: Fixed) -> [Fixed; 3] {
-        let mut x = right * self.scale;
-        let mut y = up * self.scale;
-        let mut z = -fwd * self.scale;
-        let (sp, cp) = (Fixed::sin_deg(self.pitch), Fixed::cos_deg(self.pitch));
-        let (sr, cr) = (Fixed::sin_deg(self.roll), Fixed::cos_deg(self.roll));
-        let (sy, cy) = (Fixed::sin_deg(self.yaw), Fixed::cos_deg(self.yaw));
-        // Exact same order as Actor::transform: pitch around X, roll around Z, yaw around Y.
-        let (y1, z1) = (y * cp + z * sp, z * cp - y * sp);
-        y = y1;
-        z = z1;
-        let (x2, y2) = (x * cr - y * sr, x * sr + y * cr);
-        x = x2;
-        y = y2;
-        let wx = x * cy + z * sy;
-        let wz = z * cy - x * sy;
-        [self.pos[0] + wx, self.pos[1] + y, self.pos[2] + wz]
+    fn pose(&self) -> Pose {
+        Pose {
+            position: self.pos,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            roll: self.roll,
+            scale: [self.scale; 3],
+        }
     }
 
-    /// Computes a child `Pose` rigidly mounted on this root with local Euler deltas.
+    /// Transforms a local unscaled offset `[right, up, fwd]` (where `+fwd` is
+    /// face direction = local `-z`) into world coordinates via `Pose::compose`.
+    #[cfg(test)]
+    pub(super) fn local_to_world(&self, right: Fixed, up: Fixed, fwd: Fixed) -> [Fixed; 3] {
+        self.pose().compose(Pose::at(right, up, -fwd)).position
+    }
+
+    /// Computes a child `Pose` rigidly mounted on this root via 3×3 matrix
+    /// composition (`Pose::compose`), automatically propagating `self.scale`.
     pub(super) fn socket(
         &self,
         right: Fixed,
@@ -70,16 +58,12 @@ impl RigRoot {
         dpitch: Fixed,
         droll: Fixed,
     ) -> Pose {
-        Pose {
-            position: self.local_to_world(right, up, fwd),
-            yaw: self.yaw + dyaw,
-            pitch: self.pitch + dpitch,
-            roll: self.roll + droll,
-            scale: [Fixed::ONE; 3],
-        }
+        self.pose()
+            .compose(Pose::at(right, up, -fwd).rotated(dyaw, dpitch, droll))
     }
 
-    /// Computes a child `Pose` positioned on this root with explicit world angles.
+    /// Computes a child `Pose` positioned on this root with explicit world angles
+    /// and `self.scale`.
     pub(super) fn world_socket(
         &self,
         right: Fixed,
@@ -90,11 +74,11 @@ impl RigRoot {
         roll: Fixed,
     ) -> Pose {
         Pose {
-            position: self.local_to_world(right, up, fwd),
+            position: self.pose().compose(Pose::at(right, up, -fwd)).position,
             yaw,
             pitch,
             roll,
-            scale: [Fixed::ONE; 3],
+            scale: [self.scale; 3],
         }
     }
 }
@@ -120,152 +104,29 @@ fn rad_to_deg(rad: Fixed) -> Fixed {
     rad * fi(180) / Fixed::PI
 }
 
-// ============================================================================
-// Zero-Allocation Variant Caches (Rig Models, Hero Strides, Hero 3D Weapons)
-// ============================================================================
-
-const RIG_POOL_LEN: usize = RigModelId::COUNT * 2 * ENEMY_BUCKETS;
-static RIG_VARIANTS: OnceLock<Box<[OnceLock<&'static PreparedSpriteStack<'static>>]>> =
-    OnceLock::new();
-
-/// Resolves a rescaled, optionally hit-flashed stack for any [`RigModelId`]
-/// without allocating after first warm-up.
-pub(super) fn rig_stack(
-    id: RigModelId,
-    scale: Fixed,
-    flash: bool,
-) -> &'static PreparedSpriteStack<'static> {
-    let model = rig_model(id);
-    let wanted = scale.to_bits();
-    let bucket = ENEMY_SCALES
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, scale_q)| (*scale_q - wanted).abs())
-        .map_or(0, |(bucket, _)| bucket);
-    let scale_q = ENEMY_SCALES[bucket];
-    if scale_q == 256 && !flash {
-        return model.stack;
-    }
-    let pool = RIG_VARIANTS.get_or_init(|| {
-        (0..RIG_POOL_LEN)
-            .map(|_| OnceLock::new())
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
-    });
-    let index = (id as usize * 2 + usize::from(flash)) * ENEMY_BUCKETS + bucket;
-    pool[index].get_or_init(|| {
-        let tint = if flash { Some(FLASH_TINT) } else { None };
-        let strength = if flash { FLASH_STRENGTH } else { TINT_STRENGTH };
-        build_variant(model, scale_q, tint, strength)
-    })
+/// Anisotropic `[sx, sy, sz]` scale for `MilkFrogKing`'s cheek-inflate vacuum inhale:
+/// balloons horizontally up to `1.24×` base scale while keeping vertical height compact.
+pub(super) fn frog_inhale_scale(base: Fixed, progress: Fixed) -> [Fixed; 3] {
+    let p = progress.clamp(Fixed::ZERO, Fixed::ONE);
+    let xy = base * (Fixed::ONE + p * fr(24, 100));
+    let y = base * (Fixed::ONE - p * fr(3, 100));
+    [xy, y, xy]
 }
 
-/// Cached horizontally-puffed voxel stacks for `MilkFrogKing`'s crown-free torso
-/// during cheek-inflate vacuum inhale (so his detached golden crown can bounce
-/// independently above his inflating head!).
-const FROG_PUFF_XY: [i32; 4] = [407, 430, 453, 476];
-const FROG_PUFF_Z: [i32; 4] = [384, 380, 376, 372];
-static FROG_RIG_PUFF_VARIANTS: OnceLock<[OnceLock<&'static PreparedSpriteStack<'static>>; 8]> =
-    OnceLock::new();
-
-fn frog_rig_inhale_stack(progress: Fixed, flash: bool) -> &'static PreparedSpriteStack<'static> {
-    let bucket = ((progress * fi(4)).to_int()).clamp(0, 3) as usize;
-    let index = bucket * 2 + usize::from(flash);
-    let pool = FROG_RIG_PUFF_VARIANTS.get_or_init(|| core::array::from_fn(|_| OnceLock::new()));
-    pool[index].get_or_init(|| {
-        let model = rig_model(RigModelId::FrogKingWalkL);
-        let tint = if flash { Some(FLASH_TINT) } else { None };
-        let strength = if flash { FLASH_STRENGTH } else { TINT_STRENGTH };
-        build_anisotropic_variant(
-            model,
-            FROG_PUFF_XY[bucket],
-            FROG_PUFF_Z[bucket],
-            tint,
-            strength,
-        )
-    })
-}
-
-const CORE_HERO_STRIDE_POOL: usize = 20 * TINT_SLOTS * SCALE_BUCKETS;
-static HERO_STRIDE_VARIANTS: OnceLock<Box<[OnceLock<&'static PreparedSpriteStack<'static>>]>> =
-    OnceLock::new();
-
-/// Resolves the hero's body stack, selecting 2-frame marching boots & swinging
+/// Resolves the hero's base body stack, selecting 2-frame marching boots & swinging
 /// arms (`WalkL` / `WalkR`) whenever a core hero is actively running.
-pub(super) fn hero_body_stack(
-    frame: &HeroFrame,
-    base_slot: usize,
-) -> &'static PreparedSpriteStack<'static> {
-    let scale = frame.look.scale * frame.motion.squash;
+pub(super) fn hero_body_stack(frame: &HeroFrame) -> &'static PreparedSpriteStack<'static> {
     if frame.stride_step != 0
         && let Some(stride_model) =
             models::hero_stride_model(frame.character, frame.stride_step > 0)
     {
-        let bucket = ((scale.to_bits() - SCALE_MIN_Q) / SCALE_STEP)
-            .clamp(0, SCALE_BUCKETS as i32 - 1) as usize;
-        let scale_q = SCALE_MIN_Q + bucket as i32 * SCALE_STEP;
-        let tint_slot = frame
-            .look
-            .tint
-            .and_then(|tint| TINTS.iter().position(|known| *known == tint))
-            .map_or(0, |index| index + 1);
-        if scale_q == 256 && tint_slot == 0 {
-            return stride_model.stack;
-        }
-        let core_idx = core_hero_slot(frame.character);
-        let pose_slot = core_idx * 2 + usize::from(frame.stride_step > 0);
-        let index = (pose_slot * TINT_SLOTS + tint_slot) * SCALE_BUCKETS + bucket;
-        let pool = HERO_STRIDE_VARIANTS.get_or_init(|| {
-            (0..CORE_HERO_STRIDE_POOL)
-                .map(|_| OnceLock::new())
-                .collect::<Vec<_>>()
-                .into_boxed_slice()
-        });
-        return pool[index]
-            .get_or_init(|| build_variant(stride_model, scale_q, frame.look.tint, TINT_STRENGTH));
+        return stride_model.stack;
     }
-    let model = models::model(ModelKind::Player(frame.character));
-    variant(model, base_slot, scale, frame.look.tint)
+    models::model(ModelKind::Player(frame.character)).stack
 }
 
-fn core_hero_slot(id: CharacterId) -> usize {
-    match id {
-        CharacterId::Allrounder => 0,
-        CharacterId::Warrior => 1,
-        CharacterId::Mage => 2,
-        CharacterId::Ranger => 3,
-        CharacterId::Tank => 4,
-        CharacterId::Assassin => 5,
-        CharacterId::Guardian => 6,
-        CharacterId::Healer => 7,
-        CharacterId::Engineer => 8,
-        CharacterId::Hunter => 9,
-        _ => 0,
-    }
-}
-
-/// Crisp `0.69×` cached stack per `WeaponId` for live 3D wielded hero weapons.
-static WIELDED_WEAPON_STACKS: OnceLock<Box<[OnceLock<&'static PreparedSpriteStack<'static>>]>> =
-    OnceLock::new();
-const WIELDED_WEAPON_SCALE_Q: i32 = 176; // ~0.69x chunky handheld voxel size
-
-fn wielded_weapon_stack(
-    id: WeaponId,
-) -> (
-    &'static PreparedSpriteStack<'static>,
-    Option<&'static [[u8; 4]]>,
-) {
-    let prop = models::entry_prop(models::EntryKind::Weapon(id));
-    let pool = WIELDED_WEAPON_STACKS.get_or_init(|| {
-        (0..WeaponId::COUNT)
-            .map(|_| OnceLock::new())
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
-    });
-    let stack = pool[id as usize]
-        .get_or_init(|| build_variant(prop.model, WIELDED_WEAPON_SCALE_Q, None, 0));
-    (*stack, prop.palette)
-}
+/// Crisp `0.69×` handheld scale for live 3D wielded hero weapons (`176 / 256`).
+const WIELDED_WEAPON_SCALE: Fixed = Fixed::from_ratio(176, 256);
 
 // ============================================================================
 // Stage 2: Hero Live 3D Wielded Weapons (Up to 6 Aiming / Swinging / Recoiling)
@@ -288,7 +149,8 @@ pub(super) fn emit_hero_attachments(frame: &HeroFrame, game: &Game, out: &mut Ve
 
     for (idx, w) in game.sim.weapons.iter().take(count).enumerate() {
         let def = w.def.def();
-        let (stack, palette) = wielded_weapon_stack(w.def);
+        let prop = models::entry_prop(models::EntryKind::Weapon(w.def));
+        let (stack, palette) = (prop.model.stack, prop.palette);
 
         // Place equipped weapons in balanced flanking arcs around the hero so
         // left & right hands hold weapons symmetrically without occluding the face.
@@ -400,7 +262,7 @@ pub(super) fn emit_hero_attachments(frame: &HeroFrame, game: &Game, out: &mut Ve
                 yaw: wyaw,
                 pitch: wpitch,
                 roll: wroll,
-                scale: [Fixed::ONE; 3],
+                scale: [WIELDED_WEAPON_SCALE; 3],
             },
         )
         .with_hero_part(true)
@@ -686,27 +548,23 @@ fn compute_enemy_rig_state(game: &Game, e: &Enemy) -> EnemyRigState {
     }
 }
 
-/// Selects the primary body stack for an enemy (using articulated stripped torsos
-/// or multi-frame keyframe poses wherever rigged).
+/// Selects the base primary body stack and `[sx, sy, sz]` scale for an enemy
+/// (using articulated stripped torsos or multi-frame keyframe poses wherever rigged).
 fn select_enemy_body_stack(
-    game: &Game,
+    _game: &Game,
     e: &Enemy,
     st: &EnemyRigState,
-) -> &'static PreparedSpriteStack<'static> {
-    let flash = st.flashing && !st.elite;
+) -> (&'static PreparedSpriteStack<'static>, [Fixed; 3]) {
     let role = e.boss_role;
+    let uniform = [st.root.scale; 3];
 
     // Special Endgame Bosses first
     match role {
-        BossRole::DebtCollector => return rig_stack(RigModelId::DebtBody, st.root.scale, flash),
-        BossRole::NasdaqBehemoth => {
-            return rig_stack(RigModelId::NasdaqBody, st.root.scale, flash);
-        }
-        BossRole::LegacyMonolith => {
-            return rig_stack(RigModelId::MonolithBody, st.root.scale, flash);
-        }
+        BossRole::DebtCollector => return (rig_model(RigModelId::DebtBody).stack, uniform),
+        BossRole::NasdaqBehemoth => return (rig_model(RigModelId::NasdaqBody).stack, uniform),
+        BossRole::LegacyMonolith => return (rig_model(RigModelId::MonolithBody).stack, uniform),
         BossRole::Undefined404 if !st.void_morphed => {
-            return rig_stack(RigModelId::Void404Body, st.root.scale, flash);
+            return (rig_model(RigModelId::Void404Body).stack, uniform);
         }
         BossRole::Undefined404 => {
             // Morphed into a defeated boss! Let it animate as that boss's live articulated rig!
@@ -726,11 +584,14 @@ fn select_enemy_body_stack(
             } else {
                 RigModelId::KunDribbleDown
             };
-            rig_stack(pose, st.root.scale, flash)
+            (rig_model(pose).stack, uniform)
         }
         EnemyId::MilkFrogKing => {
             if st.frog_inhaling && st.frog_inhale_p >= fr(1, 16) {
-                frog_rig_inhale_stack(st.frog_inhale_p, flash)
+                (
+                    rig_model(RigModelId::FrogKingWalkL).stack,
+                    frog_inhale_scale(st.root.scale, st.frog_inhale_p),
+                )
             } else {
                 let pose = if e.state == AiState::Dash {
                     RigModelId::FrogKingLeap
@@ -741,7 +602,7 @@ fn select_enemy_body_stack(
                 } else {
                     RigModelId::FrogKingWalkR
                 };
-                rig_stack(pose, st.root.scale, flash)
+                (rig_model(pose).stack, uniform)
             }
         }
         EnemyId::MilkFrog => {
@@ -752,33 +613,30 @@ fn select_enemy_body_stack(
             } else {
                 RigModelId::FrogMobWalkR
             };
-            rig_stack(pose, st.root.scale, flash)
+            (rig_model(pose).stack, uniform)
         }
-        EnemyId::Capybara => rig_stack(RigModelId::CapyBody, st.root.scale, flash),
-        EnemyId::Butcher => rig_stack(RigModelId::ButcherBody, st.root.scale, flash),
-        EnemyId::Tyrant => rig_stack(RigModelId::TyrantBody, st.root.scale, flash),
-        EnemyId::TheDeadline => rig_stack(RigModelId::DeadlineBody, st.root.scale, flash),
-        EnemyId::PieChartOverlord => rig_stack(RigModelId::PieBody, st.root.scale, flash),
-        EnemyId::Golem => rig_stack(RigModelId::GolemBody, st.root.scale, flash),
-        EnemyId::TheBurnout => rig_stack(RigModelId::BurnoutBody, st.root.scale, flash),
-        EnemyId::ProdOutage => rig_stack(RigModelId::OutageBody, st.root.scale, flash),
-        EnemyId::ScopeCreep => rig_stack(RigModelId::ScopeBody, st.root.scale, flash),
+        EnemyId::Capybara => (rig_model(RigModelId::CapyBody).stack, uniform),
+        EnemyId::Butcher => (rig_model(RigModelId::ButcherBody).stack, uniform),
+        EnemyId::Tyrant => (rig_model(RigModelId::TyrantBody).stack, uniform),
+        EnemyId::TheDeadline => (rig_model(RigModelId::DeadlineBody).stack, uniform),
+        EnemyId::PieChartOverlord => (rig_model(RigModelId::PieBody).stack, uniform),
+        EnemyId::Golem => (rig_model(RigModelId::GolemBody).stack, uniform),
+        EnemyId::TheBurnout => (rig_model(RigModelId::BurnoutBody).stack, uniform),
+        EnemyId::ProdOutage => (rig_model(RigModelId::OutageBody).stack, uniform),
+        EnemyId::ScopeCreep => (rig_model(RigModelId::ScopeBody).stack, uniform),
         EnemyId::Brood => {
             let pose = if Fixed::sin_rad(st.cycle * 3) >= Fixed::ZERO {
                 RigModelId::BroodWalkA
             } else {
                 RigModelId::BroodWalkB
             };
-            rig_stack(pose, st.root.scale, flash)
+            (rig_model(pose).stack, uniform)
         }
         _ => {
-            if st.frog_inhaling && st.frog_inhale_p >= fr(1, 16) {
-                frog_inhale_stack(st.frog_inhale_p, st.flashing)
-            } else if st.void_morphed {
-                enemy_stack(e.kind, st.root.scale, st.flashing)
+            if st.void_morphed {
+                (models::model(ModelKind::Enemy(e.kind)).stack, uniform)
             } else {
-                let _ = game;
-                enemy_role_stack(e.kind, role, st.root.scale, flash)
+                (models::enemy_model(e.kind, role).stack, uniform)
             }
         }
     }
@@ -787,7 +645,7 @@ fn select_enemy_body_stack(
 /// Builds the primary body [`Actor`] for live enemy `e`.
 pub(super) fn enemy_body_actor(game: &Game, e: &Enemy) -> Actor {
     let st = compute_enemy_rig_state(game, e);
-    let stack = select_enemy_body_stack(game, e, &st);
+    let (stack, scale) = select_enemy_body_stack(game, e, &st);
     let mut actor = Actor::new(
         stack,
         Pose {
@@ -795,12 +653,13 @@ pub(super) fn enemy_body_actor(game: &Game, e: &Enemy) -> Actor {
             yaw: st.root.yaw,
             pitch: st.root.pitch,
             roll: st.root.roll,
-            scale: [Fixed::ONE; 3],
+            scale,
         },
-    )
-    .with_enemy(e.kind);
+    );
     if st.elite {
         actor.palette = &models::ELITE_COLORS[usize::from(st.flashing)];
+    } else if st.flashing {
+        actor = actor.with_flash_preserving(FLASH_STRENGTH, OUTLINE_PRESERVE_FROM);
     }
     actor
 }
@@ -843,9 +702,11 @@ pub(super) fn emit_enemy_attachments(game: &Game, e: &Enemy, out: &mut Vec<Actor
     let clock = game.clock_ms;
 
     let push_part = |out: &mut Vec<Actor>, id: RigModelId, scale: Fixed, pose: Pose| {
-        let mut a = Actor::new(rig_stack(id, scale, flash), pose);
+        let mut a = Actor::new(rig_model(id).stack, pose.scaled(scale));
         if st.elite {
             a.palette = &models::ELITE_COLORS[usize::from(st.flashing)];
+        } else if flash {
+            a = a.with_flash_preserving(FLASH_STRENGTH, OUTLINE_PRESERVE_FROM);
         }
         out.push(a);
     };
@@ -1698,6 +1559,7 @@ fn emit_monolith_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::WeaponId;
 
     #[test]
     fn rig_root_socket_matches_facing_axes() {
@@ -1739,12 +1601,10 @@ mod tests {
     }
 
     #[test]
-    fn rig_stack_cache_is_stable_and_every_boss_emits_articulated_parts() {
-        let s1 = rig_stack(RigModelId::KunBall, models::BOSS_SCALE, false);
-        let s2 = rig_stack(RigModelId::KunBall, models::BOSS_SCALE, false);
-        assert!(core::ptr::eq(s1, s2), "rig_stack must reuse cached stack");
-        let sf = rig_stack(RigModelId::KunBall, models::BOSS_SCALE, true);
-        assert!(!core::ptr::eq(s1, sf), "hit-flash variant must be distinct");
+    fn every_boss_emits_articulated_parts_without_variant_clones() {
+        let s1 = rig_model(RigModelId::KunBall).stack;
+        let s2 = rig_model(RigModelId::KunBall).stack;
+        assert!(core::ptr::eq(s1, s2), "rig_model returns static base stack");
 
         let mut app = mirui::prelude::App::headless(1280, 720);
         let save = crate::save::install(&mut app, None);

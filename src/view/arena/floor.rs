@@ -2,22 +2,17 @@
 //! slabs, bevels, flecks, cracks and seams as the top-down path, carried
 //! through the camera as polygons, plus the sky and far walls the third-person
 //! pose reveals.
-//!
-//! Every polygon is cut at the camera's near plane, projected, cut to the view
-//! and only then submitted, and never as a quad with a zero-length edge. The
-//! software rasterizer decides a quad's winding with a shoelace in Q24.8 over
-//! absolute physical pixels, which overflows for corners far outside the frame
-//! and mis-fills a degenerate quad, so [`emit`] keeps the corners inside the
-//! view and splits polygons that grow past [`MAX_EDGE_PX`].
 
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 
 use super::stage::ActorPass;
 use mirui::prelude::*;
 use mirui::render::texture::{ColorFormat, Texture};
+use mirui::types::Fixed64;
 use mirui_sprite_stack::{
-    Camera,
-    raster::{Frame as VoxelFrame, SceneCanvas, Workspace},
+    Camera, ViewProjection,
+    raster::{Frame as VoxelFrame, ParallelWorkspaces, Projection, SceneCanvas, TexturedQuad, Workspace},
 };
 
 use crate::materials::mip::{Filter, Tile};
@@ -34,13 +29,57 @@ mod section;
 pub(super) mod structures;
 mod terrain;
 
+struct SceneBuffers {
+    frame: VoxelFrame,
+    work: Workspace,
+    parallel: ParallelWorkspaces,
+    depth_atomic: Vec<AtomicI32>,
+    depth_flat: Vec<Fixed>,
+}
+
+impl SceneBuffers {
+    fn new(fw: usize, fh: usize) -> Option<Self> {
+        let workers = if cfg!(target_arch = "wasm32") {
+            1
+        } else {
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(4)
+        };
+        let band_rows = fh.div_ceil(workers).max(1);
+        let frame = VoxelFrame::new(fw, fh).ok()?;
+        let work = Workspace::new(fw, fh).ok()?;
+        let parallel = ParallelWorkspaces::new(fw, band_rows, workers).ok()?;
+        Some(Self {
+            frame,
+            work,
+            parallel,
+            depth_atomic: Vec::new(),
+            depth_flat: Vec::new(),
+        })
+    }
+
+    fn ensure_depth(&mut self, len: usize) {
+        if self.depth_atomic.len() != len {
+            self.depth_atomic = (0..len)
+                .map(|_| AtomicI32::new(Fixed::MAX.to_bits()))
+                .collect();
+            self.depth_flat.resize(len, Fixed::MAX);
+        }
+    }
+
+    fn flush_atomic_depth(&mut self) -> &[Fixed] {
+        for (dst, src) in self.depth_flat.iter_mut().zip(&self.depth_atomic) {
+            *dst = Fixed::from_bits(src.load(Ordering::Relaxed));
+        }
+        &self.depth_flat
+    }
+}
+
 thread_local! {
-    /// Reusable `RGBA8888` scanline buffer for perspective-correct 3D `.mirx`
-    /// pixel-art wall rasterization (exact pixel lock to `StackViewport`).
-    static SCENE_FRAME: RefCell<Option<(VoxelFrame, Workspace)>> = const { RefCell::new(None) };
-    static WALL_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    /// Reusable per-pixel depth buffer combining actors + solid 3D Tower walls.
-    static WALL_DEPTH: RefCell<Vec<Fixed>> = const { RefCell::new(Vec::new()) };
+    /// Reusable `RGBA8888` + depth workspaces (`Workspace` & `ParallelWorkspaces`)
+    /// shared by actors and perspective-correct 3D `.mirx` textured walls.
+    static SCENE_BUFFERS: RefCell<Option<SceneBuffers>> = const { RefCell::new(None) };
     /// Reusable 2-row `RGBA8888` strip (`<= 640×2`, 5 KB) for 1-blit sky dither seams.
     static SKY_SEAM_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -95,15 +134,6 @@ fn sky_dither_seam(
 /// Corner budget: a convex polygon gains at most two corners per cut, four
 /// cuts follow the near plane, and the parity fix may add one more.
 const MAX_CORNERS: usize = 16;
-/// Longest polygon edge, in physical pixels, the winding test stays exact for:
-/// its running sum is bounded by (|x| + |y|) * edge, so 384 px keeps the Q24.8
-/// sum inside i32 for frames far wider than 4K.
-const MAX_EDGE_PX: i32 = 384;
-/// How often a polygon may be quartered to get under [`MAX_EDGE_PX`].
-const MAX_SPLITS: u32 = 4;
-/// Physical frame area past which a single shoelace product (x * y in Q24.8)
-/// leaves i32, so the floor falls back to a flat fill.
-const SAFE_AREA: i64 = 8_388_608;
 /// Bevel strip along a slab's far and right edges, in world units.
 const RIM_WORLD: i32 = 4;
 /// A slab narrower than this on screen drops its bevel, flecks and crack.
@@ -113,44 +143,35 @@ const FLECK_DIVISOR: i32 = 22;
 /// Far-wall height at full third-person weight, in world units.
 const WALL_H: i32 = 56;
 
-/// What every floor helper needs: the camera, the view and the frame's scale.
+/// What every floor helper needs: the camera, the view and the near plane.
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
     cam: Camera,
     view: Rect,
-    /// Physical pixels per logical pixel.
-    scale: Fixed,
     /// Shallowest depth the projection accepts.
     near: Fixed,
 }
 
 impl Frame {
-    /// Build a clipped projection frame, or `None` past the 4K rasterizer safety area.
-    pub(super) fn new(p: &ArenaPainter<'_, '_>, cam: Camera, view: Rect) -> Option<Self> {
-        let scale = p.output_scale().max(Fixed::ONE);
-        let area = i64::from((view.w * scale).to_int()) * i64::from((view.h * scale).to_int());
-        if area >= SAFE_AREA {
-            return None;
-        }
-        Some(Self {
+    /// Build a clipped projection frame.
+    pub(super) fn new(cam: Camera, view: Rect) -> Self {
+        Self {
             cam,
             view,
-            scale,
             near: near_depth(cam),
-        })
+        }
     }
 }
 
-/// Publicly accessible clipped & subdivided 3D world quad emitter for Tower walls
-/// and other perspective ground geometry so `SwRenderer`'s Q24.8 winding test
-/// never overflows near the camera plane or viewport border.
+/// Publicly accessible clipped 3D world quad emitter for Tower walls and
+/// perspective ground geometry.
 pub(super) fn emit_world_quad(
     p: &mut ArenaPainter<'_, '_>,
     f: Frame,
     world: [[Fixed; 3]; 4],
     color: Color,
 ) -> bool {
-    emit(p, f, world, color, 0)
+    emit(p, f, world, color)
 }
 
 /// Publicly accessible near-plane and viewport-clipped 3D line segment emitter.
@@ -168,121 +189,10 @@ pub(super) fn emit_world_segment(
 }
 
 // ---------------------------------------------------------------------------
-// Perspective-correct 3D Pixel-Art Textured Wall Rasterizer (Zero Alloc!)
-// Renders `tower_walls.mirx` (32x32 I4 tiles) onto `WALL_BUF` locked to the
-// exact `StackViewport` integer pixel-art resolution (`640x360` at 2x).
+// Perspective-correct 3D Pixel-Art Textured Wall Rasterizer via
+// `mirui_sprite_stack::SceneCanvas::draw_textured_quad` (Early-Z, top-left,
+// Q48.16 UVs, zero heap allocation).
 // ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy)]
-struct CamUvVert {
-    cx: f64,
-    cy: f64,
-    depth: f64,
-    u: f64,
-    v: f64,
-}
-
-#[derive(Clone, Copy)]
-struct ScreenUvVert {
-    x: f64,
-    y: f64,
-    inv_w: f64,
-    u_w: f64,
-    v_w: f64,
-    depth: f64,
-}
-
-struct WallCam<'a> {
-    actor_depth: &'a [Fixed],
-    cx: f64,
-    cy: f64,
-    cz: f64,
-    syaw: f64,
-    cyaw: f64,
-    sp: f64,
-    cp: f64,
-    sc: f64,
-    persp: f64,
-    focal: f64,
-    near_depth: f64,
-    half_w: f64,
-    half_h: f64,
-    fw: usize,
-    fh: usize,
-}
-
-impl WallCam<'_> {
-    fn from_cam(cam: Camera, fw: usize, fh: usize) -> Option<Self> {
-        let sc = f64::from(cam.scale.to_f32());
-        if sc <= 1e-4 || fw == 0 || fh == 0 {
-            return None;
-        }
-        let (persp, focal) = match cam.focal_distance {
-            Some(distance) if distance.is_positive() => {
-                let f = f64::from(distance.to_f32());
-                (1.0 / f, f)
-            }
-            _ => (0.0, 0.0),
-        };
-        let near_depth = if persp > 0.0 {
-            (0.14 - 1.0) / persp
-        } else {
-            -1.0e9
-        };
-        Some(Self {
-            actor_depth: &[],
-            cx: f64::from(cam.center[0].to_f32()),
-            cy: f64::from(cam.center[1].to_f32()),
-            cz: f64::from(cam.center[2].to_f32()),
-            syaw: f64::from(Fixed::sin_deg(cam.yaw_deg).to_f32()),
-            cyaw: f64::from(Fixed::cos_deg(cam.yaw_deg).to_f32()),
-            sp: f64::from(Fixed::sin_deg(cam.pitch_deg).to_f32()),
-            cp: f64::from(Fixed::cos_deg(cam.pitch_deg).to_f32()),
-            sc,
-            persp,
-            focal,
-            near_depth,
-            half_w: fw as f64 * 0.5,
-            half_h: fh as f64 * 0.5,
-            fw,
-            fh,
-        })
-    }
-
-    #[inline]
-    fn to_cam_vert(&self, world: [f64; 3], u: f64, v: f64) -> CamUvVert {
-        let dx = world[0] - self.cx;
-        let dy = world[1] - self.cy;
-        let dz = world[2] - self.cz;
-        let rx = dx * self.cyaw - dz * self.syaw;
-        let fwd = dx * self.syaw + dz * self.cyaw;
-        let cy = dy * self.cp + fwd * self.sp;
-        let depth = fwd * self.cp - dy * self.sp;
-        CamUvVert {
-            cx: rx,
-            cy,
-            depth,
-            u,
-            v,
-        }
-    }
-
-    #[inline]
-    fn project(&self, v: CamUvVert) -> ScreenUvVert {
-        let denom = (1.0 + v.depth * self.persp).max(0.12);
-        let inv_w = 1.0 / denom;
-        let x = self.half_w + v.cx * self.sc * inv_w;
-        let y = self.half_h - v.cy * self.sc * inv_w;
-        ScreenUvVert {
-            x,
-            y,
-            inv_w,
-            u_w: v.u * inv_w,
-            v_w: v.v * inv_w,
-            depth: v.depth,
-        }
-    }
-}
 
 /// Per-floor atmospheric distance fog color harmonized with each Tower biome.
 pub(super) fn tower_biome_fog(floor: u8) -> (i32, i32, i32) {
@@ -298,45 +208,58 @@ pub(super) fn tower_biome_fog(floor: u8) -> (i32, i32, i32) {
 }
 
 /// Vertical wall shading LUT (0 = top cornice, 31 = floor baseboard contact):
-/// adds crisp sunlit parapet cornice rim (+14%) and deep floor-contact base AO (-35%)
-/// at zero extra multiply cost inside `rasterize_uv_tri`.
+/// adds crisp sunlit parapet cornice rim (+14%) and deep floor-contact base AO (-35%).
 const WALL_VERT_SHADE: [i32; 32] = [
     292, 280, 268, 260, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256,
     256, 256, 254, 250, 246, 240, 234, 224, 214, 202, 190, 178, 166,
 ];
 
+const UV_QUAD: [[Fixed64; 2]; 4] = [
+    [Fixed64::ZERO, Fixed64::ONE],
+    [Fixed64::ONE, Fixed64::ONE],
+    [Fixed64::ONE, Fixed64::ZERO],
+    [Fixed64::ZERO, Fixed64::ZERO],
+];
+const UV_ROOF: [[Fixed64; 2]; 4] = [
+    [Fixed64::ZERO, Fixed64::ZERO],
+    [Fixed64::ONE, Fixed64::ZERO],
+    [Fixed64::ONE, Fixed64::ONE],
+    [Fixed64::ZERO, Fixed64::ONE],
+];
+/// Slight closer depth bias (`1/16` world unit) so wall murals blend cleanly
+/// over their own masonry face while remaining occluded by closer actors.
+const DECAL_DEPTH_BIAS: Fixed = Fixed::from_ratio(1, 16);
+
 #[allow(clippy::too_many_arguments)]
-fn rasterize_uv_tri(
-    buf: &mut [u8],
-    mut depth_out: Option<&mut [Fixed]>,
-    cam: &WallCam<'_>,
-    v0: ScreenUvVert,
-    v1: ScreenUvVert,
-    v2: ScreenUvVert,
+fn emit_textured_world_quad(
+    tile: &mut SceneCanvas<'_, '_>,
+    vp: &ViewProjection,
+    proj: &Projection,
+    world: [[Fixed; 3]; 4],
+    uvs: [[Fixed64; 2]; 4],
     tex: &Tile,
     shade_256: i32,
     alpha_scale_256: i32,
     fog_rgb: (i32, i32, i32),
     wall_vert_ao: bool,
-    dirty_y0: &mut usize,
-    dirty_y1: &mut usize,
+    write_depth: bool,
+    depth_bias: Fixed,
 ) {
-    let (fw, fh) = (cam.fw, cam.fh);
-    let min_x = v0.x.min(v1.x).min(v2.x).floor().max(0.0) as i32;
-    let max_x = v0.x.max(v1.x).max(v2.x).ceil().min((fw as i32 - 1) as f64) as i32;
-    let min_y = v0.y.min(v1.y).min(v2.y).floor().max(0.0) as i32;
-    let max_y = v0.y.max(v1.y).max(v2.y).ceil().min((fh as i32 - 1) as f64) as i32;
-    if min_x > max_x || min_y > max_y {
+    let corners = world.map(|w| vp.world_to_camera(w));
+    let near = if !proj.perspective.is_zero() {
+        -proj.divide_perspective(Fixed::from_ratio(86, 100))
+    } else {
+        Fixed::MIN
+    };
+    let far = Fixed::from_int(1600);
+    if corners.iter().all(|c| c.depth < near || c.depth > far) {
         return;
     }
-    let area = (v1.x - v0.x) * (v2.y - v0.y) - (v2.x - v0.x) * (v1.y - v0.y);
-    if area.abs() < 1e-4 {
-        return;
-    }
-    let inv_area = 1.0 / area;
-
-    // Average depth fog per triangle (keeps pixel loop blazing fast!).
-    let avg_depth = (v0.depth + v1.depth + v2.depth) * (1.0 / 3.0);
+    let avg_depth = (corners[0].depth.to_f32()
+        + corners[1].depth.to_f32()
+        + corners[2].depth.to_f32()
+        + corners[3].depth.to_f32())
+        * 0.25;
     let fog = if avg_depth > 420.0 {
         (((avg_depth - 420.0) / 960.0).clamp(0.0, 0.56) * 256.0) as i32
     } else {
@@ -344,275 +267,140 @@ fn rasterize_uv_tri(
     };
     let inv_fog = 256 - fog;
     let (fog_r, fog_g, fog_b) = fog_rgb;
-
-    // Edge equation partial derivatives for O(1) incremental barycentric stepping.
-    let e0_dx = v1.y - v2.y;
-    let e0_dy = v2.x - v1.x;
-    let e1_dx = v2.y - v0.y;
-    let e1_dy = v0.x - v2.x;
-    let e2_dx = v0.y - v1.y;
-    let e2_dy = v1.x - v0.x;
-    let sign = if area > 0.0 { 1.0 } else { -1.0 };
-
-    let px0 = min_x as f64 + 0.5;
-    let py0 = min_y as f64 + 0.5;
-    let mut w0_row = ((px0 - v1.x) * e0_dx + (py0 - v1.y) * e0_dy) * sign;
-    let mut w1_row = ((px0 - v2.x) * e1_dx + (py0 - v2.y) * e1_dy) * sign;
-    let mut w2_row = ((px0 - v0.x) * e2_dx + (py0 - v0.y) * e2_dy) * sign;
-    let s_e0_dx = e0_dx * sign;
-    let s_e1_dx = e1_dx * sign;
-    let s_e2_dx = e2_dx * sign;
-    let s_e0_dy = e0_dy * sign;
-    let s_e1_dy = e1_dy * sign;
-    let s_e2_dy = e2_dy * sign;
-    let abs_inv_area = inv_area.abs();
-    // Differentiate (u/w, v/w, 1/w) once per triangle. The quotient
-    // rule below keeps adjacent triangles on a wall at the same LOD.
-    let gradient = |a: f64, b: f64, c: f64| {
-        [
-            (a * s_e0_dx + b * s_e1_dx + c * s_e2_dx) * abs_inv_area,
-            (a * s_e0_dy + b * s_e1_dy + c * s_e2_dy) * abs_inv_area,
-        ]
-    };
-    let gi = gradient(v0.inv_w, v1.inv_w, v2.inv_w);
-    let gu = gradient(v0.u_w, v1.u_w, v2.u_w);
-    let gv = gradient(v0.v_w, v1.v_w, v2.v_w);
-
-    if (min_y as usize) < *dirty_y0 {
-        *dirty_y0 = min_y as usize;
-    }
-    if (max_y as usize + 1) > *dirty_y1 {
-        *dirty_y1 = max_y as usize + 1;
-    }
-
-    for py in min_y..=max_y {
-        let mut w0 = w0_row;
-        let mut w1 = w1_row;
-        let mut w2 = w2_row;
-        let row_off = py as usize * fw * 4;
-        for px in min_x..=max_x {
-            if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
-                let b0 = w0 * abs_inv_area;
-                let b1 = w1 * abs_inv_area;
-                let b2 = w2 * abs_inv_area;
-                let iw = b0 * v0.inv_w + b1 * v1.inv_w + b2 * v2.inv_w;
-                // The reciprocal projection denominator interpolates linearly.
-                // Reject wall fragments behind a voxel before sampling the texture.
-                let covered = cam
-                    .actor_depth
-                    .get(row_off / 4 + px as usize)
-                    .is_some_and(|&z| {
-                        z != Fixed::MAX && iw * (1.0 + f64::from(z.to_f32()) * cam.persp) < 1.0
-                    });
-                if iw > 1e-6 && !covered {
-                    let w = 1.0 / iw;
-                    let u = (b0 * v0.u_w + b1 * v1.u_w + b2 * v2.u_w) * w;
-                    let v = (b0 * v0.v_w + b1 * v1.v_w + b2 * v2.v_w) * w;
-                    let span = |i: usize| (gu[i] - u * gi[i]).abs().max((gv[i] - v * gi[i]).abs());
-                    let filter = Filter::new(32, span(0).max(span(1)) * w * 32.);
-                    let uv = |t: f64| (t * 65536.).floor() as i64 as usize & 65535;
-                    let ty = uv(v) >> 11;
-                    let rgba = filter.sample(tex, uv(u), uv(v));
-                    let ta = (i32::from(rgba[3]) * alpha_scale_256) >> 8;
-                    if ta > 0 {
-                        let eff_shade = if wall_vert_ao {
-                            (shade_256 * WALL_VERT_SHADE[ty]) >> 8
-                        } else {
-                            shade_256
-                        };
-                        let sr = ((i32::from(rgba[0]) * eff_shade) >> 8).min(255);
-                        let sg = ((i32::from(rgba[1]) * eff_shade) >> 8).min(255);
-                        let sb = ((i32::from(rgba[2]) * eff_shade) >> 8).min(255);
-                        let fr = ((sr * inv_fog + fog_r * fog) >> 8) as u8;
-                        let fg = ((sg * inv_fog + fog_g * fog) >> 8) as u8;
-                        let fb = ((sb * inv_fog + fog_b * fog) >> 8) as u8;
-                        let di = row_off + px as usize * 4;
-                        if ta >= 250 {
-                            buf[di] = fr;
-                            buf[di + 1] = fg;
-                            buf[di + 2] = fb;
-                            buf[di + 3] = 255;
-                            if let Some(d_out) = depth_out.as_deref_mut()
-                                && cam.focal > 0.0
-                            {
-                                let z_idx = row_off / 4 + px as usize;
-                                let wz = Fixed::from_f32(((w - 1.0) * cam.focal) as f32);
-                                if wz < d_out[z_idx] {
-                                    d_out[z_idx] = wz;
-                                }
-                            }
-                        } else {
-                            let inv_a = 255 - ta;
-                            let da = i32::from(buf[di + 3]);
-                            if da == 0 {
-                                buf[di] = fr;
-                                buf[di + 1] = fg;
-                                buf[di + 2] = fb;
-                                buf[di + 3] = ta as u8;
-                            } else {
-                                buf[di] =
-                                    ((i32::from(fr) * ta + i32::from(buf[di]) * inv_a) / 255) as u8;
-                                buf[di + 1] = ((i32::from(fg) * ta
-                                    + i32::from(buf[di + 1]) * inv_a)
-                                    / 255) as u8;
-                                buf[di + 2] = ((i32::from(fb) * ta
-                                    + i32::from(buf[di + 2]) * inv_a)
-                                    / 255) as u8;
-                                buf[di + 3] = (ta + (da * inv_a) / 255).min(255) as u8;
-                            }
-                        }
-                    }
-                }
-            }
-            w0 += s_e0_dx;
-            w1 += s_e1_dx;
-            w2 += s_e2_dx;
+    let persp = proj.perspective.to_bits() as f64 / 65536.0;
+    let inv_scale = 1.0 / f64::from(proj.scale.to_f32()).max(1e-4);
+    let texels_per_world = 32.0 / f64::from(TILE);
+    let mut last_d = i32::MIN;
+    let mut filter = Filter::new(32, 0.5);
+    let quad = TexturedQuad::new(corners, uvs)
+        .with_write_depth(write_depth)
+        .with_depth_bias(depth_bias);
+    tile.draw_textured_quad(proj, quad, |u, v, depth| {
+        let d_key = depth.to_bits() >> 8;
+        if d_key != last_d {
+            last_d = d_key;
+            let denom = (1.0 + f64::from(depth.to_f32()) * persp).max(0.12);
+            filter = Filter::new(32, denom * inv_scale * texels_per_world);
         }
-        w0_row += s_e0_dy;
-        w1_row += s_e1_dy;
-        w2_row += s_e2_dy;
-    }
+        let u_q16 = (u.to_bits() as usize) & 65535;
+        let v_q16 = (v.to_bits() as usize) & 65535;
+        let rgba = filter.sample(tex, u_q16, v_q16);
+        let ta = (i32::from(rgba[3]) * alpha_scale_256) >> 8;
+        if ta <= 0 {
+            return 0;
+        }
+        let eff_shade = if wall_vert_ao {
+            (shade_256 * WALL_VERT_SHADE[v_q16 >> 11]) >> 8
+        } else {
+            shade_256
+        };
+        let sr = ((i32::from(rgba[0]) * eff_shade) >> 8).min(255);
+        let sg = ((i32::from(rgba[1]) * eff_shade) >> 8).min(255);
+        let sb = ((i32::from(rgba[2]) * eff_shade) >> 8).min(255);
+        let fr = ((sr * inv_fog + fog_r * fog) >> 8) as u8;
+        let fg = ((sg * inv_fog + fog_g * fog) >> 8) as u8;
+        let fb = ((sb * inv_fog + fog_b * fog) >> 8) as u8;
+        let a = if ta >= 250 { 255 } else { ta as u8 };
+        u32::from_le_bytes([fr, fg, fb, a])
+    });
 }
 
-#[allow(clippy::too_many_arguments)]
-fn emit_textured_world_quad(
-    buf: &mut [u8],
-    mut depth_out: Option<&mut [Fixed]>,
-    wcam: &WallCam<'_>,
-    world: [[f64; 3]; 4],
-    uvs: [[f64; 2]; 4],
-    tex: &Tile,
-    shade_256: i32,
-    alpha_scale_256: i32,
-    fog_rgb: (i32, i32, i32),
-    wall_vert_ao: bool,
-    dirty_y0: &mut usize,
-    dirty_y1: &mut usize,
-) {
-    let raw = [
-        wcam.to_cam_vert(world[0], uvs[0][0], uvs[0][1]),
-        wcam.to_cam_vert(world[1], uvs[1][0], uvs[1][1]),
-        wcam.to_cam_vert(world[2], uvs[2][0], uvs[2][1]),
-        wcam.to_cam_vert(world[3], uvs[3][0], uvs[3][1]),
-    ];
-    // Quick far-distance & behind-camera reject.
-    if raw
-        .iter()
-        .all(|v| v.depth < wcam.near_depth || v.depth > 1600.0)
-    {
-        return;
+fn with_scene_buffers(fw: usize, fh: usize, f: impl FnOnce(&mut SceneBuffers) -> bool) -> bool {
+    if fw == 0 || fh == 0 {
+        return false;
     }
-    // Near-plane clip against `depth >= wcam.near_depth` (at most 5 output verts).
-    let mut clipped = [raw[0]; 6];
-    let mut n = 0usize;
-    let mut prev = raw[3];
-    let mut prev_in = prev.depth >= wcam.near_depth;
-    for &cur in &raw {
-        let cur_in = cur.depth >= wcam.near_depth;
-        if cur_in != prev_in {
-            let denom = cur.depth - prev.depth;
-            let t = if denom.abs() > 1e-6 {
-                ((wcam.near_depth - prev.depth) / denom).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            clipped[n] = CamUvVert {
-                cx: prev.cx + (cur.cx - prev.cx) * t,
-                cy: prev.cy + (cur.cy - prev.cy) * t,
-                depth: wcam.near_depth,
-                u: prev.u + (cur.u - prev.u) * t,
-                v: prev.v + (cur.v - prev.v) * t,
-            };
-            n += 1;
+    SCENE_BUFFERS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot
+            .as_ref()
+            .is_none_or(|b| (b.frame.width, b.frame.height) != (fw, fh))
+        {
+            *slot = SceneBuffers::new(fw, fh);
         }
-        if cur_in {
-            clipped[n] = cur;
-            n += 1;
+        let Some(buffers) = slot.as_mut() else {
+            return false;
+        };
+        f(buffers)
+    })
+}
+
+fn store_tile_depth(tile: &SceneCanvas<'_, '_>, dst: &[AtomicI32], fw: usize) {
+    let [_, top, _, bottom] = tile.color.clip;
+    for y in top..bottom {
+        let row_src = tile.color.index(0, y);
+        let row_dst = y as usize * fw;
+        for x in 0..fw {
+            dst[row_dst + x].store(tile.depth[row_src + x].to_bits(), Ordering::Relaxed);
         }
-        prev = cur;
-        prev_in = cur_in;
-    }
-    if n < 3 {
-        return;
-    }
-    let mut screen = [ScreenUvVert {
-        x: 0.0,
-        y: 0.0,
-        inv_w: 1.0,
-        u_w: 0.0,
-        v_w: 0.0,
-        depth: 0.0,
-    }; 6];
-    for i in 0..n {
-        screen[i] = wcam.project(clipped[i]);
-    }
-    for i in 1..(n - 1) {
-        rasterize_uv_tri(
-            buf,
-            depth_out.as_deref_mut(),
-            wcam,
-            screen[0],
-            screen[i],
-            screen[i + 1],
-            tex,
-            shade_256,
-            alpha_scale_256,
-            fog_rgb,
-            wall_vert_ao,
-            dirty_y0,
-            dirty_y1,
-        );
     }
 }
 
 /// The perspective tower already drew its actors in the wall pass. Other
-/// views use the same colour/depth storage, with no second viewport.
+/// views use the same colour/depth storage, with parallel horizontal bands on desktop.
 pub(super) fn paint_actors(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
-    cast: &mut ActorPass<'_>,
+    cast: &ActorPass<'_>,
 ) {
     let (origin, sx, sy, pixels) = placement(view);
     let [w, h] = pixels;
     if w == 0 || h == 0 {
         return;
     }
-    with_scene_canvas(w.into(), h.into(), |tile| {
-        tile.color.bytes.fill(0);
-        tile.depth.fill(Fixed::MAX);
-        cast.draw(tile);
-        let Ok(tex) = Texture::from_ref(tile.color.bytes, w, h, ColorFormat::RGBA8888) else {
-            return false;
-        };
-        let dst = Rect::new(origin.x, origin.y, Fixed::from(w) * sx, Fixed::from(h) * sy);
-        p.blit(dst, &tex);
-        if cam.focal_distance.is_some() {
-            p.write_scene_depth(dst, tile.depth, usize::from(w), usize::from(h));
-        }
-        true
-    });
-}
-
-fn with_scene_canvas(
-    fw: usize,
-    fh: usize,
-    draw: impl FnOnce(&mut SceneCanvas<'_, '_>) -> bool,
-) -> bool {
-    SCENE_FRAME.with(|cell| {
-        let mut frame = cell.borrow_mut();
-        if frame
-            .as_ref()
-            .is_none_or(|(f, _)| (f.width, f.height) != (fw, fh))
-        {
-            let (Ok(output), Ok(depth)) = (VoxelFrame::new(fw, fh), Workspace::new(fw, fh)) else {
+    let (fw, fh) = (usize::from(w), usize::from(h));
+    let record_depth = cam.focal_distance.is_some();
+    let dst = Rect::new(origin.x, origin.y, Fixed::from(w) * sx, Fixed::from(h) * sy);
+    with_scene_buffers(fw, fh, |bufs| {
+        if cast.wants_parallel() && bufs.parallel.worker_count() > 1 {
+            if record_depth {
+                bufs.ensure_depth(fw * fh);
+            }
+            let depth_atomic = &bufs.depth_atomic;
+            if bufs
+                .parallel
+                .render_rows(&mut bufs.frame, &|tile| {
+                    tile.color.bytes.fill(0);
+                    tile.depth.fill(Fixed::MAX);
+                    cast.draw(tile);
+                    if record_depth {
+                        store_tile_depth(tile, depth_atomic, fw);
+                    }
+                    Ok(())
+                })
+                .is_err()
+            {
+                return false;
+            }
+            let Ok(px) = bufs.frame.texture.read_pixels() else {
                 return false;
             };
-            *frame = Some((output, depth));
+            let Ok(tex) = Texture::from_ref(px.bytes(), w, h, ColorFormat::RGBA8888) else {
+                return false;
+            };
+            p.blit(dst, &tex);
+            if record_depth {
+                let depth = bufs.flush_atomic_depth();
+                p.write_scene_depth(dst, depth, fw, fh);
+            }
+            true
+        } else {
+            bufs.work.with_canvas(&mut bufs.frame, |tile| {
+                tile.color.bytes.fill(0);
+                tile.depth.fill(Fixed::MAX);
+                cast.draw(tile);
+                let Ok(tex) = Texture::from_ref(tile.color.bytes, w, h, ColorFormat::RGBA8888)
+                else {
+                    return false;
+                };
+                p.blit(dst, &tex);
+                if record_depth {
+                    p.write_scene_depth(dst, tile.depth, fw, fh);
+                }
+                true
+            })
         }
-        let (output, work) = frame.as_mut().unwrap();
-        work.with_canvas(output, draw)
-    })
+    });
 }
 
 /// Rasterize all visible 3D Tower walls (`WallSolid`, `WallCracked`, `WallGlass`,
@@ -625,7 +413,7 @@ pub(super) fn rasterize_tower_walls_3d(
     view: Rect,
     tower: &crate::sim::TowerState,
     hero: [Fixed; 3],
-    cast: &mut ActorPass<'_>,
+    cast: &ActorPass<'_>,
     r_order: &[usize],
     c_order: &[usize],
     eye_x: Fixed,
@@ -637,56 +425,62 @@ pub(super) fn rasterize_tower_walls_3d(
     let (origin, sx, sy, pixels) = placement(view);
     let fw = usize::from(pixels[0]);
     let fh = usize::from(pixels[1]);
-
-    let ex = f64::from(eye_x.to_f32());
-    let ez = f64::from(eye_z.to_f32());
-    let wh = f64::from(wall_h.to_f32());
+    let Ok(vp) = ViewProjection::from_camera(cam, [fw, fh]) else {
+        return false;
+    };
+    let proj = vp.projection();
     let kit = structures::kit(tower.floor);
     let floor_panel = usize::from(tower.floor.saturating_sub(1)).min(6);
     let fog_rgb = tower_biome_fog(tower.floor);
     let pulse = ((clock_ms / 18) % 60) as i32;
     let gate_alpha = (180 + (30 - (pulse - 30).abs()) * 2).clamp(160, 255);
-    const UV_QUAD: [[f64; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-    const UV_ROOF: [[f64; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let record_depth = cam.focal_distance.is_some();
+    let section = section::Section::new(&vp, tower, hero);
+    let hero_mid = cast.hero_midpoint();
+    let hero_probe = if record_depth {
+        hero_mid.and_then(|mid| section::Section::hero_probe(&vp, mid))
+    } else {
+        None
+    };
 
-    with_scene_canvas(fw, fh, |tile| {
-        let Some(mut wcam) = WallCam::from_cam(cam, fw, fh) else {
-            return false;
-        };
-        tile.color.bytes.fill(0);
-        tile.depth.fill(Fixed::MAX);
-        let section = section::Section::new(&wcam, tower, hero);
-        if cam.focal_distance.is_some() {
-            cast.draw(tile);
-            if section.clip(&wcam, tile) {
-                cast.draw_hero(tile);
-            }
-            wcam.actor_depth = tile.depth;
-        }
-        let buf = &mut *tile.color.bytes;
-        let mut y0 = 0;
-        let mut y1 = fh;
-        let record_depth = cam.focal_distance.is_some();
-        WALL_DEPTH.with(|dcell| {
-            let mut depth_buf = dcell.borrow_mut();
-            if record_depth {
-                if depth_buf.len() != fw * fh {
-                    depth_buf.resize(fw * fh, Fixed::MAX);
+    with_scene_buffers(fw, fh, |bufs| {
+        let closer_count = AtomicU8::new(0);
+        let rendered = crate::materials::wall_mips(|walls| {
+            let draw_tile = |tile: &mut SceneCanvas<'_, '_>| {
+                tile.color.bytes.fill(0);
+                tile.depth.fill(Fixed::MAX);
+                if record_depth {
+                    cast.draw(tile);
+                    if section.clip(cam, &vp, tile) {
+                        cast.draw_hero(tile);
+                    }
+                    if let Some(probe) = hero_probe {
+                        let c = section::Section::count_closer_in_tile(probe, tile);
+                        if c > 0 {
+                            closer_count.fetch_add(c, Ordering::Relaxed);
+                        }
+                    }
                 }
-                depth_buf.copy_from_slice(tile.depth);
-            }
-            let rendered = crate::materials::wall_mips(|walls| {
-                let mut wall_z = if record_depth {
-                    Some(depth_buf.as_mut_slice())
-                } else {
-                    None
+                let height_of = |col, row| -> f64 {
+                    if tower.exposure(col, row) == crate::sim::Exposure::Hidden {
+                        0.0
+                    } else {
+                        section.height(col, row, tower.tile(col, row).opaque_height())
+                    }
                 };
+                // Pass 1: Opaque structural walls & roofs (write depth) + murals (biased depth, no depth write).
                 for &r in r_order {
-                    let wz0 = (r as i32 * TOWER_TILE) as f64;
-                    let wz1 = ((r as i32 + 1) * TOWER_TILE) as f64;
+                    let wz0 = Fixed::from_int(r as i32 * TOWER_TILE);
+                    let wz1 = Fixed::from_int((r as i32 + 1) * TOWER_TILE);
                     for &c in c_order {
                         let tk = tower.tile(c, r);
-                        if matches!(tk, TileKind::Void | TileKind::Floor | TileKind::DoorOpen) {
+                        if !matches!(
+                            tk,
+                            TileKind::WallSolid
+                                | TileKind::WallCracked
+                                | TileKind::Bulkhead
+                                | TileKind::Pillar
+                        ) {
                             continue;
                         }
                         let brightness = i32::from(tower.exposure(c, r).light());
@@ -694,219 +488,241 @@ pub(super) fn rasterize_tower_walls_3d(
                             continue;
                         }
                         let shade = |value: i32| (value * (brightness + 1)) >> 8;
-                        let fog_rgb = (shade(fog_rgb.0), shade(fog_rgb.1), shade(fog_rgb.2));
-                        let wx0 = (c as i32 * TOWER_TILE) as f64;
-                        let wx1 = ((c as i32 + 1) * TOWER_TILE) as f64;
+                        let cell_fog = (shade(fog_rgb.0), shade(fog_rgb.1), shade(fog_rgb.2));
+                        let wx0 = Fixed::from_int(c as i32 * TOWER_TILE);
+                        let wx1 = Fixed::from_int((c as i32 + 1) * TOWER_TILE);
+                        let (tex, roof_tex) = match tk {
+                            TileKind::Pillar => (&kit.pier.mip, &kit.cap.mip),
+                            TileKind::Bulkhead => (&kit.brace.mip, &kit.cap.mip),
+                            TileKind::WallCracked => (
+                                &walls[crate::materials::WALL_CRACKED],
+                                &walls[crate::materials::WALL_ROOF],
+                            ),
+                            _ => (&walls[floor_panel], &walls[crate::materials::WALL_ROOF]),
+                        };
+                        let wh_f = height_of(c, r);
+                        let wh = Fixed::from_f32(wh_f as f32);
+                        let is_solid = |col, row| height_of(col, row) >= wh_f;
+                        let south_open = r == 0 || !is_solid(c, r - 1);
+                        let north_open = r + 1 >= TOWER_ROWS || !is_solid(c, r + 1);
+                        let west_open = c == 0 || !is_solid(c - 1, r);
+                        let east_open = c + 1 >= TOWER_COLS || !is_solid(c + 1, r);
+                        let decal_for = |face: u8| {
+                            if tk == TileKind::WallSolid {
+                                murals::tower_wall_decal(tower, c, r, face)
+                            } else if tk == TileKind::Pillar {
+                                murals::tower_pillar_decal(tower, c, r, face)
+                            } else {
+                                None
+                            }
+                        };
+                        let mut emit_face =
+                            |quad: [[Fixed; 3]; 4], face_shade: i32, face_id: u8| {
+                                emit_textured_world_quad(
+                                    tile,
+                                    &vp,
+                                    &proj,
+                                    quad,
+                                    UV_QUAD,
+                                    tex,
+                                    shade(face_shade),
+                                    256,
+                                    cell_fog,
+                                    true,
+                                    true,
+                                    Fixed::ZERO,
+                                );
+                                if let Some(decal) = decal_for(face_id) {
+                                    emit_textured_world_quad(
+                                        tile,
+                                        &vp,
+                                        &proj,
+                                        quad,
+                                        UV_QUAD,
+                                        &decal.mip,
+                                        shade(face_shade),
+                                        256,
+                                        cell_fog,
+                                        true,
+                                        false,
+                                        DECAL_DEPTH_BIAS,
+                                    );
+                                }
+                            };
+                        if south_open && eye_z < wz0 {
+                            emit_face(
+                                [
+                                    [wx0, Fixed::ZERO, wz0],
+                                    [wx1, Fixed::ZERO, wz0],
+                                    [wx1, wh, wz0],
+                                    [wx0, wh, wz0],
+                                ],
+                                256,
+                                0,
+                            );
+                        }
+                        if north_open && eye_z > wz1 {
+                            emit_face(
+                                [
+                                    [wx1, Fixed::ZERO, wz1],
+                                    [wx0, Fixed::ZERO, wz1],
+                                    [wx0, wh, wz1],
+                                    [wx1, wh, wz1],
+                                ],
+                                226,
+                                1,
+                            );
+                        }
+                        if west_open && eye_x < wx0 {
+                            emit_face(
+                                [
+                                    [wx0, Fixed::ZERO, wz1],
+                                    [wx0, Fixed::ZERO, wz0],
+                                    [wx0, wh, wz0],
+                                    [wx0, wh, wz1],
+                                ],
+                                272,
+                                2,
+                            );
+                        }
+                        if east_open && eye_x > wx1 {
+                            emit_face(
+                                [
+                                    [wx1, Fixed::ZERO, wz0],
+                                    [wx1, Fixed::ZERO, wz1],
+                                    [wx1, wh, wz1],
+                                    [wx1, wh, wz0],
+                                ],
+                                206,
+                                3,
+                            );
+                        }
+                        let exposed_edges = i32::from(south_open)
+                            + i32::from(north_open)
+                            + i32::from(west_open)
+                            + i32::from(east_open);
+                        let roof_shade = 236 + exposed_edges * 7;
+                        emit_textured_world_quad(
+                            tile,
+                            &vp,
+                            &proj,
+                            [
+                                [wx0, wh, wz0],
+                                [wx1, wh, wz0],
+                                [wx1, wh, wz1],
+                                [wx0, wh, wz1],
+                            ],
+                            UV_ROOF,
+                            roof_tex,
+                            shade(roof_shade),
+                            256,
+                            cell_fog,
+                            false,
+                            true,
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+                // Pass 2: Translucent glass panes & energy gates in back-to-front order (no depth write).
+                for &r in r_order {
+                    let wz0 = Fixed::from_int(r as i32 * TOWER_TILE);
+                    let wz1 = Fixed::from_int((r as i32 + 1) * TOWER_TILE);
+                    for &c in c_order {
+                        let tk = tower.tile(c, r);
+                        if !matches!(
+                            tk,
+                            TileKind::ArmoredGlass
+                                | TileKind::WallGlass
+                                | TileKind::DoorVault
+                                | TileKind::DoorLaser
+                        ) {
+                            continue;
+                        }
+                        let brightness = i32::from(tower.exposure(c, r).light());
+                        if brightness == 0 {
+                            continue;
+                        }
+                        let shade = |value: i32| (value * (brightness + 1)) >> 8;
+                        let cell_fog = (shade(fog_rgb.0), shade(fog_rgb.1), shade(fog_rgb.2));
+                        let wx0 = Fixed::from_int(c as i32 * TOWER_TILE);
+                        let wx1 = Fixed::from_int((c as i32 + 1) * TOWER_TILE);
                         match tk {
-                            TileKind::WallSolid
-                            | TileKind::WallCracked
-                            | TileKind::Bulkhead
-                            | TileKind::Pillar
-                            | TileKind::ArmoredGlass => {
-                                let (tex, roof_tex) = match tk {
-                                    TileKind::Pillar => (&kit.pier.mip, &kit.cap.mip),
-                                    TileKind::Bulkhead => (&kit.brace.mip, &kit.cap.mip),
-                                    TileKind::ArmoredGlass => (&kit.glass.mip, &kit.window.mip),
-                                    TileKind::WallCracked => (
-                                        &walls[crate::materials::WALL_CRACKED],
-                                        &walls[crate::materials::WALL_ROOF],
-                                    ),
-                                    _ => (&walls[floor_panel], &walls[crate::materials::WALL_ROOF]),
-                                };
-                                let height = |col, row| {
-                                    if tower.exposure(col, row) == crate::sim::Exposure::Hidden {
-                                        0.0
-                                    } else {
-                                        section.height(
-                                            col,
-                                            row,
-                                            tower.tile(col, row).opaque_height(),
-                                        )
-                                    }
-                                };
-                                let wh = if tk == TileKind::ArmoredGlass {
-                                    62.
-                                } else {
-                                    height(c, r)
-                                };
-                                let is_solid = |col, row| height(col, row) >= wh;
+                            TileKind::ArmoredGlass => {
+                                let wh_f = 62.0;
+                                let wh = Fixed::from_int(62);
+                                let is_solid = |col, row| height_of(col, row) >= wh_f;
                                 let south_open = r == 0 || !is_solid(c, r - 1);
                                 let north_open = r + 1 >= TOWER_ROWS || !is_solid(c, r + 1);
                                 let west_open = c == 0 || !is_solid(c - 1, r);
                                 let east_open = c + 1 >= TOWER_COLS || !is_solid(c + 1, r);
-
-                                let decal_for = |face: u8| {
-                                    if tk == TileKind::WallSolid {
-                                        murals::tower_wall_decal(tower, c, r, face)
-                                    } else if tk == TileKind::Pillar {
-                                        murals::tower_pillar_decal(tower, c, r, face)
-                                    } else {
-                                        None
-                                    }
+                                let mut emit_glass = |quad: [[Fixed; 3]; 4], s: i32| {
+                                    emit_textured_world_quad(
+                                        tile,
+                                        &vp,
+                                        &proj,
+                                        quad,
+                                        UV_QUAD,
+                                        &kit.glass.mip,
+                                        shade(s),
+                                        256,
+                                        cell_fog,
+                                        true,
+                                        false,
+                                        Fixed::ZERO,
+                                    );
                                 };
-
-                                if south_open && ez < wz0 {
-                                    let quad = [
-                                        [wx0, 0.0, wz0],
-                                        [wx1, 0.0, wz0],
-                                        [wx1, wh, wz0],
-                                        [wx0, wh, wz0],
-                                    ];
-                                    emit_textured_world_quad(
-                                        buf,
-                                        wall_z.as_deref_mut(),
-                                        &wcam,
-                                        quad,
-                                        UV_QUAD,
-                                        tex,
-                                        shade(256),
+                                if south_open && eye_z < wz0 {
+                                    emit_glass(
+                                        [
+                                            [wx0, Fixed::ZERO, wz0],
+                                            [wx1, Fixed::ZERO, wz0],
+                                            [wx1, wh, wz0],
+                                            [wx0, wh, wz0],
+                                        ],
                                         256,
-                                        fog_rgb,
-                                        true,
-                                        &mut y0,
-                                        &mut y1,
                                     );
-                                    if let Some(decal) = decal_for(0) {
-                                        emit_textured_world_quad(
-                                            buf,
-                                            None,
-                                            &wcam,
-                                            quad,
-                                            UV_QUAD,
-                                            &decal.mip,
-                                            shade(256),
-                                            256,
-                                            fog_rgb,
-                                            true,
-                                            &mut y0,
-                                            &mut y1,
-                                        );
-                                    }
                                 }
-                                if north_open && ez > wz1 {
-                                    let quad = [
-                                        [wx1, 0.0, wz1],
-                                        [wx0, 0.0, wz1],
-                                        [wx0, wh, wz1],
-                                        [wx1, wh, wz1],
-                                    ];
-                                    emit_textured_world_quad(
-                                        buf,
-                                        wall_z.as_deref_mut(),
-                                        &wcam,
-                                        quad,
-                                        UV_QUAD,
-                                        tex,
-                                        shade(226),
-                                        256,
-                                        fog_rgb,
-                                        true,
-                                        &mut y0,
-                                        &mut y1,
+                                if north_open && eye_z > wz1 {
+                                    emit_glass(
+                                        [
+                                            [wx1, Fixed::ZERO, wz1],
+                                            [wx0, Fixed::ZERO, wz1],
+                                            [wx0, wh, wz1],
+                                            [wx1, wh, wz1],
+                                        ],
+                                        226,
                                     );
-                                    if let Some(decal) = decal_for(1) {
-                                        emit_textured_world_quad(
-                                            buf,
-                                            None,
-                                            &wcam,
-                                            quad,
-                                            UV_QUAD,
-                                            &decal.mip,
-                                            shade(226),
-                                            256,
-                                            fog_rgb,
-                                            true,
-                                            &mut y0,
-                                            &mut y1,
-                                        );
-                                    }
                                 }
-                                if west_open && ex < wx0 {
-                                    let quad = [
-                                        [wx0, 0.0, wz1],
-                                        [wx0, 0.0, wz0],
-                                        [wx0, wh, wz0],
-                                        [wx0, wh, wz1],
-                                    ];
-                                    emit_textured_world_quad(
-                                        buf,
-                                        wall_z.as_deref_mut(),
-                                        &wcam,
-                                        quad,
-                                        UV_QUAD,
-                                        tex,
-                                        shade(272),
-                                        256,
-                                        fog_rgb,
-                                        true,
-                                        &mut y0,
-                                        &mut y1,
+                                if west_open && eye_x < wx0 {
+                                    emit_glass(
+                                        [
+                                            [wx0, Fixed::ZERO, wz1],
+                                            [wx0, Fixed::ZERO, wz0],
+                                            [wx0, wh, wz0],
+                                            [wx0, wh, wz1],
+                                        ],
+                                        272,
                                     );
-                                    if let Some(decal) = decal_for(2) {
-                                        emit_textured_world_quad(
-                                            buf,
-                                            None,
-                                            &wcam,
-                                            quad,
-                                            UV_QUAD,
-                                            &decal.mip,
-                                            shade(272),
-                                            256,
-                                            fog_rgb,
-                                            true,
-                                            &mut y0,
-                                            &mut y1,
-                                        );
-                                    }
                                 }
-                                if east_open && ex > wx1 {
-                                    let quad = [
-                                        [wx1, 0.0, wz0],
-                                        [wx1, 0.0, wz1],
-                                        [wx1, wh, wz1],
-                                        [wx1, wh, wz0],
-                                    ];
-                                    emit_textured_world_quad(
-                                        buf,
-                                        wall_z.as_deref_mut(),
-                                        &wcam,
-                                        quad,
-                                        UV_QUAD,
-                                        tex,
-                                        shade(206),
-                                        256,
-                                        fog_rgb,
-                                        true,
-                                        &mut y0,
-                                        &mut y1,
+                                if east_open && eye_x > wx1 {
+                                    emit_glass(
+                                        [
+                                            [wx1, Fixed::ZERO, wz0],
+                                            [wx1, Fixed::ZERO, wz1],
+                                            [wx1, wh, wz1],
+                                            [wx1, wh, wz0],
+                                        ],
+                                        206,
                                     );
-                                    if let Some(decal) = decal_for(3) {
-                                        emit_textured_world_quad(
-                                            buf,
-                                            None,
-                                            &wcam,
-                                            quad,
-                                            UV_QUAD,
-                                            &decal.mip,
-                                            shade(206),
-                                            256,
-                                            fog_rgb,
-                                            true,
-                                            &mut y0,
-                                            &mut y1,
-                                        );
-                                    }
                                 }
-                                // Riveted industrial steel roof deck cap (slightly brighter on exposed parapet corners).
                                 let exposed_edges = i32::from(south_open)
                                     + i32::from(north_open)
                                     + i32::from(west_open)
                                     + i32::from(east_open);
-                                let roof_shade = 236 + exposed_edges * 7;
                                 emit_textured_world_quad(
-                                    buf,
-                                    wall_z.as_deref_mut(),
-                                    &wcam,
+                                    tile,
+                                    &vp,
+                                    &proj,
                                     [
                                         [wx0, wh, wz0],
                                         [wx1, wh, wz0],
@@ -914,115 +730,179 @@ pub(super) fn rasterize_tower_walls_3d(
                                         [wx0, wh, wz1],
                                     ],
                                     UV_ROOF,
-                                    roof_tex,
-                                    shade(roof_shade),
+                                    &kit.window.mip,
+                                    shade(236 + exposed_edges * 7),
                                     256,
-                                    fog_rgb,
+                                    cell_fog,
                                     false,
-                                    &mut y0,
-                                    &mut y1,
+                                    false,
+                                    Fixed::ZERO,
                                 );
                             }
                             TileKind::WallGlass => {
-                                let tex = &walls[crate::materials::WALL_GLASS];
-                                let zm = (wz0 + wz1) * 0.5;
-                                let xm = (wx0 + wx1) * 0.5;
+                                let zm = (wz0 + wz1) / 2;
+                                let xm = (wx0 + wx1) / 2;
                                 let horiz = (c > 0 && !tower.tile(c - 1, r).walkable())
                                     || (c + 1 < TOWER_COLS && !tower.tile(c + 1, r).walkable());
                                 let quad = if horiz {
-                                    [[wx0, 0.0, zm], [wx1, 0.0, zm], [wx1, wh, zm], [wx0, wh, zm]]
+                                    [
+                                        [wx0, Fixed::ZERO, zm],
+                                        [wx1, Fixed::ZERO, zm],
+                                        [wx1, wall_h, zm],
+                                        [wx0, wall_h, zm],
+                                    ]
                                 } else {
-                                    [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
+                                    [
+                                        [xm, Fixed::ZERO, wz0],
+                                        [xm, Fixed::ZERO, wz1],
+                                        [xm, wall_h, wz1],
+                                        [xm, wall_h, wz0],
+                                    ]
                                 };
                                 emit_textured_world_quad(
-                                    buf,
-                                    None,
-                                    &wcam,
+                                    tile,
+                                    &vp,
+                                    &proj,
                                     quad,
                                     UV_QUAD,
-                                    tex,
+                                    &walls[crate::materials::WALL_GLASS],
                                     shade(256),
                                     220,
-                                    fog_rgb,
+                                    cell_fog,
                                     false,
-                                    &mut y0,
-                                    &mut y1,
+                                    false,
+                                    Fixed::ZERO,
                                 );
                             }
                             TileKind::DoorVault | TileKind::DoorLaser => {
-                                let tex = &walls[crate::materials::WALL_VAULT_GATE];
-                                let zm = (wz0 + wz1) * 0.5;
-                                let xm = (wx0 + wx1) * 0.5;
+                                let zm = (wz0 + wz1) / 2;
+                                let xm = (wx0 + wx1) / 2;
                                 let horiz = tower.horizontal_gate(c, r);
                                 let quad = if horiz {
-                                    [[wx0, 0.0, zm], [wx1, 0.0, zm], [wx1, wh, zm], [wx0, wh, zm]]
+                                    [
+                                        [wx0, Fixed::ZERO, zm],
+                                        [wx1, Fixed::ZERO, zm],
+                                        [wx1, wall_h, zm],
+                                        [wx0, wall_h, zm],
+                                    ]
                                 } else {
-                                    [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
+                                    [
+                                        [xm, Fixed::ZERO, wz0],
+                                        [xm, Fixed::ZERO, wz1],
+                                        [xm, wall_h, wz1],
+                                        [xm, wall_h, wz0],
+                                    ]
                                 };
                                 emit_textured_world_quad(
-                                    buf,
-                                    None,
-                                    &wcam,
+                                    tile,
+                                    &vp,
+                                    &proj,
                                     quad,
                                     UV_QUAD,
-                                    tex,
+                                    &walls[crate::materials::WALL_VAULT_GATE],
                                     shade(if tk == TileKind::DoorVault { 256 } else { 220 }),
                                     gate_alpha,
-                                    fog_rgb,
+                                    cell_fog,
                                     false,
-                                    &mut y0,
-                                    &mut y1,
+                                    false,
+                                    Fixed::ZERO,
                                 );
                             }
                             _ => {}
                         }
                     }
                 }
-            });
-            if rendered.is_none() {
-                return false;
-            }
-            let Ok(tex) = Texture::from_ref(buf, pixels[0], pixels[1], ColorFormat::RGBA8888)
-            else {
-                return false;
             };
+
             let dst = Rect::new(
                 origin.x,
                 origin.y,
                 Fixed::from(pixels[0]) * sx,
                 Fixed::from(pixels[1]) * sy,
             );
-            p.blit(dst, &tex);
-            if record_depth {
-                p.write_scene_depth(dst, &depth_buf, fw, fh);
-            }
-            // A small hollow chevron gives the player their bearings. Never
-            // repaint the covered body, weapons or another actor over the wall.
-            if let Some(sight) = p.sight
-                && cam.focal_distance.is_some()
-                && let Some(mid) = cast.hero_midpoint()
-                && section.covers_hero(&wcam, sight, mid)
-                && let Some(at) = super::camera::project(cam, view, mid)
-            {
-                let f = Fixed::from_int;
-                for (ink, w) in [(Color::rgb(9, 22, 41), 6), (Color::rgb(87, 255, 214), 2)] {
-                    for sign in [-1, 1] {
-                        p.line(
-                            Point::new(at.x + f(8 * sign), at.y - f(10)),
-                            Point::new(at.x, at.y - f(3)),
-                            ink,
-                            f(w),
-                        );
-                    }
+            if cast.wants_parallel() && bufs.parallel.worker_count() > 1 {
+                if record_depth {
+                    bufs.ensure_depth(fw * fh);
                 }
-                p.fill(
-                    Rect::new(at.x - f(2), at.y + f(2), f(4), f(4)),
-                    Color::rgb(87, 255, 214),
-                    Fixed::ZERO,
-                );
+                let depth_atomic = &bufs.depth_atomic;
+                if bufs
+                    .parallel
+                    .render_rows(&mut bufs.frame, &|tile| {
+                        draw_tile(tile);
+                        if record_depth {
+                            store_tile_depth(tile, depth_atomic, fw);
+                        }
+                        Ok(())
+                    })
+                    .is_err()
+                {
+                    return false;
+                }
+                let Ok(px) = bufs.frame.texture.read_pixels() else {
+                    return false;
+                };
+                let Ok(tex) =
+                    Texture::from_ref(px.bytes(), pixels[0], pixels[1], ColorFormat::RGBA8888)
+                else {
+                    return false;
+                };
+                p.blit(dst, &tex);
+                if record_depth {
+                    let depth = bufs.flush_atomic_depth();
+                    p.write_scene_depth(dst, depth, fw, fh);
+                }
+            } else {
+                let ok = bufs.work.with_canvas(&mut bufs.frame, |tile| {
+                    draw_tile(tile);
+                    let Ok(tex) = Texture::from_ref(
+                        tile.color.bytes,
+                        pixels[0],
+                        pixels[1],
+                        ColorFormat::RGBA8888,
+                    ) else {
+                        return false;
+                    };
+                    p.blit(dst, &tex);
+                    if record_depth {
+                        p.write_scene_depth(dst, tile.depth, fw, fh);
+                    }
+                    true
+                });
+                if !ok {
+                    return false;
+                }
             }
             true
-        })
+        });
+        if rendered != Some(true) {
+            return false;
+        }
+        // A small hollow chevron gives the player their bearings. Never
+        // repaint the covered body, weapons or another actor over the wall.
+        if let Some(sight) = p.sight
+            && record_depth
+            && let Some(mid) = hero_mid
+            && section.covers_hero(sight, mid, closer_count.load(Ordering::Relaxed))
+            && let Some(at) = super::camera::project(cam, view, mid)
+        {
+            let f = Fixed::from_int;
+            for (ink, w) in [(Color::rgb(9, 22, 41), 6), (Color::rgb(87, 255, 214), 2)] {
+                for sign in [-1, 1] {
+                    p.line(
+                        Point::new(at.x + f(8 * sign), at.y - f(10)),
+                        Point::new(at.x, at.y - f(3)),
+                        ink,
+                        f(w),
+                    );
+                }
+            }
+            p.fill(
+                Rect::new(at.x - f(2), at.y + f(2), f(4), f(4)),
+                Color::rgb(87, 255, 214),
+                Fixed::ZERO,
+            );
+        }
+        true
     })
 }
 
@@ -1038,131 +918,147 @@ fn rasterize_classic_walls_3d(
     ah: Fixed,
     wave: u32,
 ) -> bool {
-    let Some(distance) = cam.focal_distance else {
-        return true;
-    };
-    if height < Fixed::ONE {
+    if cam.focal_distance.is_none() || height < Fixed::ONE {
         return true;
     }
     let (origin, sx, sy, pixels) = placement(view);
     let fw = usize::from(pixels[0]);
     let fh = usize::from(pixels[1]);
-    let Some(wcam) = WallCam::from_cam(cam, fw, fh) else {
+    let Ok(vp) = ViewProjection::from_camera(cam, [fw, fh]) else {
         return false;
     };
-    let reach = f64::from((distance * Fixed::cos_deg(cam.pitch_deg)).to_f32());
-    let eye_x = wcam.cx - wcam.syaw * reach;
-    let eye_z = wcam.cz - wcam.cyaw * reach;
-    let wh = f64::from(height.to_f32());
-    let w = f64::from(aw.to_f32());
-    let h = f64::from(ah.to_f32());
-    let seg = f64::from(TILE);
+    let Some([eye_x, _, eye_z]) = vp.eye_position() else {
+        return true;
+    };
+    let proj = vp.projection();
+    let seg = Fixed::from_int(TILE);
     let x_bays = (aw.to_int() / TILE).max(1) as usize;
     let z_bays = (ah.to_int() / TILE).max(1) as usize;
+    let th_void = theme().void;
+    let fog_rgb = (
+        i32::from(th_void.r),
+        i32::from(th_void.g),
+        i32::from(th_void.b),
+    );
 
     crate::materials::wall_mips(|walls| {
         let brick = &walls[crate::materials::WALL_CLASSIC_BRICK];
-        WALL_BUF.with(|cell| {
-            let mut buf = cell.borrow_mut();
-            let needed = fw * fh * 4;
-            if buf.len() != needed {
-                buf.resize(needed, 0);
-            } else {
-                buf.fill(0);
-            }
-            let mut y0 = fh;
-            let mut y1 = 0usize;
-            const UV_BAY: [[f64; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-
-            let th_void = theme().void;
-            let fog_rgb = (
-                i32::from(th_void.r),
-                i32::from(th_void.g),
-                i32::from(th_void.b),
-            );
-            for col in 0..x_bays {
-                let x = col as f64 * seg;
-                let x2 = (x + seg).min(w);
-                if eye_z > 0.0 {
-                    // South perimeter wall (viewed looking -Z: left-to-right is x2 -> x)
-                    let quad = [[x2, 0.0, 0.0], [x, 0.0, 0.0], [x, wh, 0.0], [x2, wh, 0.0]];
-                    emit_textured_world_quad(
-                        &mut buf, None, &wcam, quad, UV_BAY, brick, 220, 256, fog_rgb, true,
-                        &mut y0, &mut y1,
-                    );
-                    if let Some(decal) =
-                        murals::classic_wall_decal(wave, 1, x_bays, x_bays - 1 - col)
-                    {
+        with_scene_buffers(fw, fh, |bufs| {
+            bufs.work.with_canvas(&mut bufs.frame, |tile| {
+                tile.color.bytes.fill(0);
+                tile.depth.fill(Fixed::MAX);
+                let mut emit_wall_bay =
+                    |quad: [[Fixed; 3]; 4], bay_shade: i32, decal: Option<&Tile>| {
                         emit_textured_world_quad(
-                            &mut buf, None, &wcam, quad, UV_BAY, &decal.mip, 220, 256, fog_rgb,
-                            true, &mut y0, &mut y1,
+                            tile,
+                            &vp,
+                            &proj,
+                            quad,
+                            UV_QUAD,
+                            brick,
+                            bay_shade,
+                            256,
+                            fog_rgb,
+                            true,
+                            true,
+                            Fixed::ZERO,
+                        );
+                        if let Some(decal_mip) = decal {
+                            emit_textured_world_quad(
+                                tile,
+                                &vp,
+                                &proj,
+                                quad,
+                                UV_QUAD,
+                                decal_mip,
+                                bay_shade,
+                                256,
+                                fog_rgb,
+                                true,
+                                false,
+                                DECAL_DEPTH_BIAS,
+                            );
+                        }
+                    };
+                for col in 0..x_bays {
+                    let x = Fixed::from_int(col as i32 * TILE);
+                    let x2 = (x + seg).min(aw);
+                    if eye_z > Fixed::ZERO {
+                        let quad = [
+                            [x2, Fixed::ZERO, Fixed::ZERO],
+                            [x, Fixed::ZERO, Fixed::ZERO],
+                            [x, height, Fixed::ZERO],
+                            [x2, height, Fixed::ZERO],
+                        ];
+                        emit_wall_bay(
+                            quad,
+                            220,
+                            murals::classic_wall_decal(wave, 1, x_bays, x_bays - 1 - col)
+                                .map(|d| &d.mip),
+                        );
+                    }
+                    if eye_z < ah {
+                        let quad = [
+                            [x, Fixed::ZERO, ah],
+                            [x2, Fixed::ZERO, ah],
+                            [x2, height, ah],
+                            [x, height, ah],
+                        ];
+                        emit_wall_bay(
+                            quad,
+                            244,
+                            murals::classic_wall_decal(wave, 0, x_bays, col).map(|d| &d.mip),
                         );
                     }
                 }
-                if eye_z < h {
-                    // North perimeter wall (viewed looking +Z: left-to-right is x -> x2)
-                    let quad = [[x, 0.0, h], [x2, 0.0, h], [x2, wh, h], [x, wh, h]];
-                    emit_textured_world_quad(
-                        &mut buf, None, &wcam, quad, UV_BAY, brick, 244, 256, fog_rgb, true,
-                        &mut y0, &mut y1,
-                    );
-                    if let Some(decal) = murals::classic_wall_decal(wave, 0, x_bays, col) {
-                        emit_textured_world_quad(
-                            &mut buf, None, &wcam, quad, UV_BAY, &decal.mip, 244, 256, fog_rgb,
-                            true, &mut y0, &mut y1,
+                for row in 0..z_bays {
+                    let z = Fixed::from_int(row as i32 * TILE);
+                    let z2 = (z + seg).min(ah);
+                    if eye_x > Fixed::ZERO {
+                        let quad = [
+                            [Fixed::ZERO, Fixed::ZERO, z],
+                            [Fixed::ZERO, Fixed::ZERO, z2],
+                            [Fixed::ZERO, height, z2],
+                            [Fixed::ZERO, height, z],
+                        ];
+                        emit_wall_bay(
+                            quad,
+                            256,
+                            murals::classic_wall_decal(wave, 2, z_bays, row).map(|d| &d.mip),
+                        );
+                    }
+                    if eye_x < aw {
+                        let quad = [
+                            [aw, Fixed::ZERO, z2],
+                            [aw, Fixed::ZERO, z],
+                            [aw, height, z],
+                            [aw, height, z2],
+                        ];
+                        emit_wall_bay(
+                            quad,
+                            206,
+                            murals::classic_wall_decal(wave, 3, z_bays, z_bays - 1 - row)
+                                .map(|d| &d.mip),
                         );
                     }
                 }
-            }
-            for row in 0..z_bays {
-                let z = row as f64 * seg;
-                let z2 = (z + seg).min(h);
-                if eye_x > 0.0 {
-                    // West perimeter wall (viewed looking -X: left-to-right is z -> z2)
-                    let quad = [[0.0, 0.0, z], [0.0, 0.0, z2], [0.0, wh, z2], [0.0, wh, z]];
-                    emit_textured_world_quad(
-                        &mut buf, None, &wcam, quad, UV_BAY, brick, 256, 256, fog_rgb, true,
-                        &mut y0, &mut y1,
-                    );
-                    if let Some(decal) = murals::classic_wall_decal(wave, 2, z_bays, row) {
-                        emit_textured_world_quad(
-                            &mut buf, None, &wcam, quad, UV_BAY, &decal.mip, 256, 256, fog_rgb,
-                            true, &mut y0, &mut y1,
-                        );
-                    }
-                }
-                if eye_x < w {
-                    // East perimeter wall (viewed looking +X: left-to-right is z2 -> z)
-                    let quad = [[w, 0.0, z2], [w, 0.0, z], [w, wh, z], [w, wh, z2]];
-                    emit_textured_world_quad(
-                        &mut buf, None, &wcam, quad, UV_BAY, brick, 206, 256, fog_rgb, true,
-                        &mut y0, &mut y1,
-                    );
-                    if let Some(decal) =
-                        murals::classic_wall_decal(wave, 3, z_bays, z_bays - 1 - row)
-                    {
-                        emit_textured_world_quad(
-                            &mut buf, None, &wcam, quad, UV_BAY, &decal.mip, 206, 256, fog_rgb,
-                            true, &mut y0, &mut y1,
-                        );
-                    }
-                }
-            }
-            if y0 < y1 {
-                let slice = &buf[y0 * fw * 4..y1 * fw * 4];
-                if let Ok(tex) =
-                    Texture::from_ref(slice, fw as u16, (y1 - y0) as u16, ColorFormat::RGBA8888)
-                {
-                    let dst = Rect::new(
-                        origin.x,
-                        origin.y + Fixed::from_int(y0 as i32) * sy,
-                        Fixed::from_int(fw as i32) * sx,
-                        Fixed::from_int((y1 - y0) as i32) * sy,
-                    );
-                    p.blit(dst, &tex);
-                }
-            }
-            true
+                let Ok(tex) = Texture::from_ref(
+                    tile.color.bytes,
+                    pixels[0],
+                    pixels[1],
+                    ColorFormat::RGBA8888,
+                ) else {
+                    return false;
+                };
+                let dst = Rect::new(
+                    origin.x,
+                    origin.y,
+                    Fixed::from(pixels[0]) * sx,
+                    Fixed::from(pixels[1]) * sy,
+                );
+                p.blit(dst, &tex);
+                true
+            })
         })
     })
     .unwrap_or(false)
@@ -1234,25 +1130,15 @@ pub fn projected_floor(
     if rasterize_textured_floor(p, cam, view, aw, ah, map, zones, wave, clock, optics) {
         if tower.is_none() {
             let wall_h = Fixed::from_int(WALL_H) * blend.max(Fixed::ZERO);
-            if !rasterize_classic_walls_3d(p, cam, view, wall_h, aw, ah, wave)
-                && let Some(f) = Frame::new(p, cam, view)
-            {
+            if !rasterize_classic_walls_3d(p, cam, view, wall_h, aw, ah, wave) {
+                let f = Frame::new(cam, view);
                 walls(p, f, wall_h, aw, ah);
             }
         }
         return;
     }
 
-    let Some(f) = Frame::new(p, cam, view) else {
-        // Past 4K no quad is safe: the floor goes flat rather than wrong.
-        let flat = if tower.is_some() {
-            Color::rgb(10, 12, 22)
-        } else {
-            theme().flat
-        };
-        p.fill(view, flat, Fixed::ZERO);
-        return;
-    };
+    let f = Frame::new(cam, view);
     let tile = Fixed::from_int(TILE);
     // Clip projected slab loop to the camera's local horizon so large Tower floors stay < 8ms/frame.
     let reach = Fixed::from_int(1120);
@@ -1906,7 +1792,7 @@ fn apron(p: &mut ArenaPainter<'_, '_>, f: Frame, aw: Fixed, ah: Fixed) {
                 2 => ground_quad(-reach, aw + reach, -d1, -d0),
                 _ => ground_quad(-reach, aw + reach, ah + d0, ah + d1),
             };
-            emit(p, f, quad, color, 0);
+            emit(p, f, quad, color);
         }
     }
 }
@@ -2253,7 +2139,6 @@ fn tower_slab(
         f,
         ground_quad(x0, x1 + overlap, z0, z1 + overlap),
         fill,
-        0,
     ) {
         return;
     }
@@ -2302,7 +2187,6 @@ fn slab(
         f,
         ground_quad(x0, x1 + overlap, z0, z1 + overlap),
         slab_color(ix, iz),
-        0,
     ) {
         return;
     }
@@ -2314,13 +2198,12 @@ fn slab(
         return;
     }
     let rim = Fixed::from_int(RIM_WORLD);
-    emit(p, f, ground_quad(x0, x1, z1 - rim, z1), theme().rim, 0);
+    emit(p, f, ground_quad(x0, x1, z1 - rim, z1), theme().rim);
     emit(
         p,
         f,
         ground_quad(x1 - rim, x1, z0, z1 - rim),
         theme().rim,
-        0,
     );
     flecks(p, f, ix, iz, x0, x1, z0, z1);
     if cell_hash(ix, iz).is_multiple_of(8) {
@@ -2328,16 +2211,9 @@ fn slab(
     }
 }
 
-/// Project a world quad, cut it to the view, quarter it while it is too long
-/// for the winding test, and fill it. Returns `true` when at least one quad
-/// landed inside the view.
-fn emit(
-    p: &mut ArenaPainter<'_, '_>,
-    f: Frame,
-    world: [[Fixed; 3]; 4],
-    color: Color,
-    level: u32,
-) -> bool {
+/// Project a world quad, cut it to the view, and fill it. Returns `true` when
+/// at least one quad landed inside the view.
+fn emit(p: &mut ArenaPainter<'_, '_>, f: Frame, world: [[Fixed; 3]; 4], color: Color) -> bool {
     let Some(mut poly) = project_quad(f, world) else {
         return false;
     };
@@ -2349,21 +2225,6 @@ fn emit(
     let bounds = poly.bounds();
     if bounds.w < Fixed::from_ratio(1, 2) || bounds.h < Fixed::from_ratio(1, 2) {
         return false;
-    }
-    if bounds.w.max(bounds.h) * f.scale > Fixed::from_int(MAX_EDGE_PX) && level < MAX_SPLITS {
-        // Quarter in world space: a planar quad stays exact under bilinear
-        // subdivision of its corners, perspective included.
-        let mid = |a: [Fixed; 3], b: [Fixed; 3]| {
-            [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]
-        };
-        let (w0, w1, w2, w3) = (world[0], world[1], world[2], world[3]);
-        let (m01, m12, m23, m30) = (mid(w0, w1), mid(w1, w2), mid(w2, w3), mid(w3, w0));
-        let c = mid(m01, m23);
-        let a = emit(p, f, [w0, m01, c, m30], color, level + 1);
-        let b = emit(p, f, [m01, w1, m12, c], color, level + 1);
-        let d = emit(p, f, [c, m12, w2, m23], color, level + 1);
-        let e = emit(p, f, [m30, c, m23, w3], color, level + 1);
-        return a || b || d || e;
     }
     let mut drawn = false;
     let mut i = 1;
@@ -2711,7 +2572,6 @@ fn wall(p: &mut ArenaPainter<'_, '_>, f: Frame, a: [Fixed; 2], b: [Fixed; 2], he
             [a[0], height, a[1]],
         ],
         theme().wall,
-        0,
     );
     // Lit cap along the top edge.
     if let Some((p0, p1)) = world_segment(f, [a[0], height, a[1]], [b[0], height, b[1]]) {

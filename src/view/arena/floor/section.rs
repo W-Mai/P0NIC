@@ -1,7 +1,9 @@
 //! Cut a tall support down to its footing only when it crosses the line
 //! between the follow camera and the hero. The uncut volume still hides
 //! enemies, props and their labels. No extra viewport or depth allocation.
-use super::{Fixed, SceneCanvas, WallCam};
+use mirui::types::Fixed;
+use mirui_sprite_stack::{Camera, ViewProjection, raster::SceneCanvas};
+
 use crate::sim::{TOWER_COLS, TOWER_ROWS, TOWER_TILE, TowerState};
 use crate::view::arena::visibility::WALL_HEIGHT;
 
@@ -11,15 +13,6 @@ type Cell = (usize, usize, i32);
 pub(super) struct Section {
     cells: [(Cell, f64); 12],
     count: usize,
-}
-
-fn camera_eye(cam: &WallCam<'_>) -> [f64; 3] {
-    let focal = 1. / cam.persp;
-    [
-        cam.cx - focal * cam.cp * cam.syaw,
-        cam.cy + focal * cam.sp,
-        cam.cz - focal * cam.cp * cam.cyaw,
-    ]
 }
 
 const CLEARANCE: f64 = 26.;
@@ -56,12 +49,12 @@ fn shown_height((c, r, height): Cell, [x, y, z]: [f64; 3], eye: [f64; 3]) -> f64
 }
 
 impl Section {
-    pub fn new(cam: &WallCam<'_>, tower: &TowerState, hero: [Fixed; 3]) -> Self {
+    pub fn new(vp: &ViewProjection, tower: &TowerState, hero: [Fixed; 3]) -> Self {
         let mut section = Self::default();
-        if cam.persp <= 0. {
+        let Some(eye) = vp.eye_position() else {
             return section;
-        }
-        let eye = camera_eye(cam);
+        };
+        let eye = eye.map(|v| f64::from(v.to_f32()));
         let target = hero.map(|p| f64::from(p.to_f32()));
         let span = |axis: usize, limit: usize| {
             let tile = f64::from(TOWER_TILE);
@@ -93,76 +86,109 @@ impl Section {
             .unwrap_or(f64::from(full))
     }
 
+    /// Screen-space 3×3 probe neighborhood around the hero's projected midpoint,
+    /// used to detect foreground furniture occluding the hero across stripe bands.
+    pub(super) fn hero_probe(
+        vp: &ViewProjection,
+        hero: [Fixed; 3],
+    ) -> Option<(i32, i32, i32, Fixed)> {
+        let proj = vp.project_world(hero)?;
+        let step = (proj.scale * Fixed::from_int(6))
+            .max(Fixed::ONE)
+            .round()
+            .to_int();
+        Some((
+            proj.point.x.floor().to_int(),
+            proj.point.y.floor().to_int(),
+            step,
+            proj.depth,
+        ))
+    }
+
+    /// Count how many of the 9 foreground occlusion probes inside `tile` are
+    /// well in front of the hero's depth.
+    pub(super) fn count_closer_in_tile(
+        (hx, hy, step, hero_depth): (i32, i32, i32, Fixed),
+        tile: &SceneCanvas<'_, '_>,
+    ) -> u8 {
+        let mut closer = 0u8;
+        let threshold = hero_depth - Fixed::from_int(26);
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let x = hx + dx * step;
+                let y = hy + dy * step;
+                if tile.color.contains(x, y) {
+                    let z = tile.depth[tile.color.index(x, y)];
+                    if z < threshold {
+                        closer += 1;
+                    }
+                }
+            }
+        }
+        closer
+    }
+
     /// Use the existing voxel depth for foreground furniture. A few central
     /// samples have to be well in front of the body, so orbiting parts or a
     /// single thin upright crossing the character don't flash the marker.
     pub(super) fn covers_hero(
         &self,
-        cam: &WallCam<'_>,
         sight: crate::view::arena::visibility::Sight<'_>,
         hero: [Fixed; 3],
+        closer_samples: u8,
     ) -> bool {
-        if sight.blocked_at_height(hero, |c, r, h| self.height(c, r, h) as f32) {
-            return true;
-        }
-        let at = cam.to_cam_vert(hero.map(|v| f64::from(v.to_f32())), 0., 0.);
-        if at.depth < cam.near_depth {
-            return false;
-        }
-        let pixel = cam.project(at);
-        let step = (pixel.inv_w * cam.sc * 6.).max(1.).round() as i32;
-        let mut closer = 0;
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                let x = pixel.x.floor() as i32 + dx * step;
-                let y = pixel.y.floor() as i32 + dy * step;
-                if (0..cam.fw as i32).contains(&x)
-                    && (0..cam.fh as i32).contains(&y)
-                    && cam
-                        .actor_depth
-                        .get(y as usize * cam.fw + x as usize)
-                        .is_some_and(|z| f64::from(z.to_f32()) + 26. < at.depth)
-                {
-                    closer += 1;
-                }
-            }
-        }
-        closer >= 6
+        sight.blocked_at_height(hero, |c, r, h| self.height(c, r, h) as f32) || closer_samples >= 6
     }
 
-    /// Reconstruct the eye ray at each occupied sample. Depth is measured
-    /// from the focal plane, so the end of the ray is depth + eye distance.
+    /// Reconstruct the eye ray at each occupied sample inside `tile.color.clip`.
     /// Clip before the wall pass to leave the actual floor and back walls
     /// visible through the opening without ever revealing a covered enemy.
-    pub fn clip(&self, cam: &WallCam<'_>, tile: &mut SceneCanvas<'_, '_>) -> bool {
-        if self.count == 0 || cam.persp <= 0. {
+    pub fn clip(&self, cam: Camera, vp: &ViewProjection, tile: &mut SceneCanvas<'_, '_>) -> bool {
+        if self.count == 0 {
             return false;
         }
-        let focal = 1. / cam.persp;
-        let eye = camera_eye(cam);
-        let unit = cam.persp / cam.sc;
-        let pixels = tile.color.bytes.as_chunks_mut::<4>().0;
-        for (py, row) in tile.depth.chunks_exact_mut(cam.fw).enumerate() {
-            let rise = (cam.half_h - py as f64 - 0.5) * unit;
-            let fwd = cam.cp + rise * cam.sp;
-            let up = -cam.sp + rise * cam.cp;
-            for (px, depth) in row.iter_mut().enumerate() {
-                if *depth == Fixed::MAX {
+        let Some(eye) = vp.eye_position() else {
+            return false;
+        };
+        let proj = vp.projection();
+        let persp = proj.perspective.to_bits() as f64 / 65536.0;
+        let sc = f64::from(proj.scale.to_f32());
+        if persp <= 0.0 || sc <= 1e-4 {
+            return false;
+        }
+        let focal = 1.0 / persp;
+        let eye = eye.map(|v| f64::from(v.to_f32()));
+        let unit = persp / sc;
+        let half_w = f64::from(proj.center[0].to_f32());
+        let half_h = f64::from(proj.center[1].to_f32());
+        let syaw = f64::from(Fixed::sin_deg(cam.yaw_deg).to_f32());
+        let cyaw = f64::from(Fixed::cos_deg(cam.yaw_deg).to_f32());
+        let sp = f64::from(Fixed::sin_deg(cam.pitch_deg).to_f32());
+        let cp = f64::from(Fixed::cos_deg(cam.pitch_deg).to_f32());
+        let [left, top, right, bottom] = tile.color.clip;
+        for py in top..bottom {
+            let rise = (half_h - py as f64 - 0.5) * unit;
+            let fwd = cp + rise * sp;
+            let up = -sp + rise * cp;
+            for px in left..right {
+                let at = tile.color.index(px, py);
+                let depth = tile.depth[at];
+                if depth == Fixed::MAX {
                     continue;
                 }
-                let side = (px as f64 + 0.5 - cam.half_w) * unit;
+                let side = (px as f64 + 0.5 - half_w) * unit;
                 let dir = [
-                    fwd * cam.syaw + side * cam.cyaw,
+                    fwd * syaw + side * cyaw,
                     up,
-                    fwd * cam.cyaw - side * cam.syaw,
+                    fwd * cyaw - side * syaw,
                 ];
                 let distance = focal + f64::from(depth.to_f32());
                 if self.cells[..self.count]
                     .iter()
                     .any(|&(cell, _)| intersects(cell, eye, dir, distance))
                 {
-                    *depth = Fixed::MAX;
-                    pixels[py * cam.fw + px] = [0; 4];
+                    tile.depth[at] = Fixed::MAX;
+                    tile.put(at, 0);
                 }
             }
         }

@@ -270,45 +270,46 @@ fn a_crowded_arena_with_a_mutated_hero_stays_inside_the_member_cap() {
 #[test]
 fn a_boss_draws_one_and_a_half_times_its_base_model() {
     use p0nic::data::EnemyId;
-    use p0nic::view::arena::stage::enemy_stack;
+    use p0nic::sim::BossRole;
+    use p0nic::view::arena::stage::enemy_visual;
     use p0nic::view::models::{self, BOSS_SCALE, ModelKind};
 
     for id in [EnemyId::Butcher, EnemyId::Golem, EnemyId::ProdOutage] {
         let base = models::model(ModelKind::Enemy(id)).stack;
-        let big = enemy_stack(id, BOSS_SCALE, false);
-        let [w, d, h] = base.extent();
-        let [bw, bd, bh] = big.extent();
-        for (small, large, axis) in [(w, bw, "x"), (d, bd, "y"), (h, bh, "z")] {
-            let ratio = f32::from(large) / f32::from(small);
-            assert!(
-                (1.4..=1.6).contains(&ratio),
-                "{id:?} {axis} extent {small} -> {large} ({ratio:.2})"
-            );
+        let big = enemy_visual(id, BossRole::Standard, BOSS_SCALE, false);
+        assert_eq!(big.pose().scale, [BOSS_SCALE; 3]);
+        match big.geometry() {
+            mirui_sprite_stack::Geometry::Sampled(stack) => {
+                assert!(
+                    std::ptr::eq(*stack, base),
+                    "{id:?} should reuse base stack without cloning voxels"
+                );
+            }
+            _ => panic!("expected sampled geometry for {id:?}"),
         }
     }
 }
 
 #[test]
-fn squash_and_flash_variants_are_built_once_and_reused() {
+fn squash_and_flash_visuals_reuse_base_stack_with_zero_clones() {
     use p0nic::data::EnemyId;
-    use p0nic::view::arena::stage::enemy_stack;
+    use p0nic::sim::BossRole;
+    use p0nic::view::arena::stage::enemy_visual;
     use p0nic::view::models::{self, ModelKind};
 
     let id = EnemyId::Chaser;
     let base = models::model(ModelKind::Enemy(id)).stack;
-    // Its own size with no flash is the model's own stack.
-    assert!(std::ptr::eq(enemy_stack(id, Fixed::ONE, false), base));
-    // A squashed and a flashing copy are each built once and then handed back.
-    let squashed = enemy_stack(id, Fixed::from_ratio(85, 100), false);
-    assert!(std::ptr::eq(
-        enemy_stack(id, Fixed::from_ratio(85, 100), false),
-        squashed
-    ));
-    assert!(!std::ptr::eq(squashed, base));
-    let flashing = enemy_stack(id, Fixed::ONE, true);
-    assert!(std::ptr::eq(enemy_stack(id, Fixed::ONE, true), flashing));
-    assert!(!std::ptr::eq(flashing, base));
-    assert!(!std::ptr::eq(flashing, squashed));
+    let plain = enemy_visual(id, BossRole::Standard, Fixed::ONE, false);
+    let squashed = enemy_visual(id, BossRole::Standard, Fixed::from_ratio(85, 100), false);
+    let flashing = enemy_visual(id, BossRole::Standard, Fixed::ONE, true);
+    assert_eq!(plain.pose().scale, [Fixed::ONE; 3]);
+    assert_eq!(squashed.pose().scale, [Fixed::from_ratio(85, 100); 3]);
+    for vis in [plain, squashed, flashing] {
+        match vis.geometry() {
+            mirui_sprite_stack::Geometry::Sampled(stack) => assert!(std::ptr::eq(*stack, base)),
+            _ => panic!("expected sampled geometry"),
+        }
+    }
 }
 
 #[test]
@@ -413,32 +414,32 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
 static GLOBAL: CountingAlloc = CountingAlloc;
 
 #[test]
-fn a_warm_variant_pool_allocates_nothing() {
+fn enemy_visuals_allocate_nothing_even_cold() {
     use p0nic::data::EnemyId;
-    use p0nic::view::arena::stage::enemy_stack;
-    use p0nic::view::models::BOSS_SCALE;
+    use p0nic::sim::BossRole;
+    use p0nic::view::arena::stage::enemy_visual;
+    use p0nic::view::models::{self, BOSS_SCALE, ModelKind};
 
+    // Ensure static baked base sculpts are initialized once.
+    let _ = models::model(ModelKind::Enemy(EnemyId::Butcher));
+    let _ = models::model(ModelKind::Enemy(EnemyId::Chaser));
     let cases = [
         (EnemyId::Butcher, BOSS_SCALE, false),
         (EnemyId::Butcher, BOSS_SCALE, true),
         (EnemyId::Chaser, Fixed::from_ratio(85, 100), false),
         (EnemyId::Chaser, Fixed::ONE, true),
     ];
-    // Warm every combination up once.
-    for (id, scale, flash) in cases {
-        let _ = enemy_stack(id, scale, flash);
-    }
     let before = ALLOCS.with(std::cell::Cell::get);
     for _ in 0..1000 {
         for (id, scale, flash) in cases {
-            let _ = enemy_stack(id, scale, flash);
+            let _ = enemy_visual(id, BossRole::Standard, scale, flash);
         }
     }
     let after = ALLOCS.with(std::cell::Cell::get);
     assert_eq!(
         after,
         before,
-        "a warm pool allocated {} times",
+        "native Pose.scale + flash_preserving allocated {} times",
         after - before
     );
 }

@@ -4,15 +4,13 @@
 //! retained stage, sharing the same poses, tints and rescaled variants.
 
 use core::cell::Cell;
-use std::sync::OnceLock;
 
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::surface::DisplayInfo;
 use mirui::ui::ComputedRect;
 use mirui_sprite_stack::{
-    Camera, Geometry, Pose, PreparedSpriteStack, SparseLevel, StackSample, StackStageCommands,
-    StackStageHandle, StackVisual,
+    Camera, Geometry, Pose, PreparedSpriteStack, StackStageCommands, StackStageHandle, StackVisual,
 };
 
 use crate::data::CharacterId;
@@ -22,7 +20,7 @@ use crate::sim::props::{MAX_PEDESTALS, MAX_PROPS, PropKind};
 use crate::view::arena::camera::{self, project, visible_half};
 use crate::view::arena::ground::ArenaGround;
 use crate::view::models::{self, ModelKind};
-use crate::view::mutations::{self, Gait, Look, TINTS};
+use crate::view::mutations::{self, Gait, Look};
 
 /// Sentinel uid for the player (enemy uids start at 1).
 pub const PLAYER_UID: u32 = u32::MAX;
@@ -70,37 +68,10 @@ const PART_SLOTS: u8 = PART_SPARK + SPARKS;
 
 /// How long the morph pop lasts, in milliseconds.
 const POP_MS: u64 = 260;
-
-/// Model slots the variant pool keeps: the heroes first, then the hero's parts,
-/// then the enemies.
-const HERO_SLOTS: usize = 18;
-const PART_MODEL_SLOTS: usize = ACCESSORY_COUNT + AURA_COUNT + 2;
-const ENEMY_SLOTS: usize = crate::data::EnemyId::COUNT;
-const SPECIAL_BOSS_SLOTS: usize = 4;
-const TINT_SLOTS: usize = TINTS.len() + 1;
-/// The enemies only ever take two palettes: their own and the hit flash.
-const ENEMY_TINTS: usize = 2;
-/// Scale buckets, in Q8 steps of `SCALE_STEP` between `SCALE_MIN_Q` and
-/// `SCALE_MAX_Q`.
-const SCALE_MIN_Q: i32 = 128;
-const SCALE_MAX_Q: i32 = 384;
-const SCALE_STEP: i32 = 8;
-const SCALE_BUCKETS: usize = ((SCALE_MAX_Q - SCALE_MIN_Q) / SCALE_STEP) as usize;
-/// The scales an enemy member is drawn at, in Q8: its own size, the hit squash,
-/// the bounces, the boss enlargement and the products of the two.
-const ENEMY_SCALES: [i32; 7] = [256, 218, 320, 327, 333, 384, 480];
-const ENEMY_BUCKETS: usize = ENEMY_SCALES.len();
-/// The white a flashing enemy is repainted toward, and how hard.
-const FLASH_TINT: [u8; 3] = [255, 255, 255];
-const FLASH_STRENGTH: i32 = 128;
-/// How far a tint pulls a palette, in 256ths.
-const TINT_STRENGTH: i32 = 116;
-
-const HERO_REGION: usize = HERO_SLOTS * TINT_SLOTS * SCALE_BUCKETS;
-const PART_REGION: usize = PART_MODEL_SLOTS * SCALE_BUCKETS;
-const ENEMY_REGION: usize = ENEMY_SLOTS * ENEMY_TINTS * ENEMY_BUCKETS;
-const SPECIAL_BOSS_REGION: usize = SPECIAL_BOSS_SLOTS * ENEMY_TINTS * ENEMY_BUCKETS;
-const POOL: usize = HERO_REGION + PART_REGION + ENEMY_REGION + SPECIAL_BOSS_REGION;
+/// How hard enemy hit-flash mixes toward white (`128 / 256 = 0.5`).
+const FLASH_STRENGTH: Fixed = Fixed::HALF;
+/// How far a mutation tint pulls a hero palette (`116 / 256`).
+const TINT_STRENGTH: Fixed = Fixed::from_ratio(116, 256);
 
 /// The shadow disc's own radius, in world units.
 const SHADOW_RADIUS: Fixed = Fixed::from_int(20);
@@ -609,10 +580,8 @@ fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bo
 }
 
 mod cast;
-mod flat;
-mod perspective;
 mod rig;
-mod shell;
+use cast::OUTLINE_PRESERVE_FROM;
 pub(super) use cast::{Actor, ActorPass};
 
 fn actor_visual(game: &Game, uid: u32) -> Actor {
@@ -1120,7 +1089,9 @@ pub(crate) fn hero_crown_height(game: &Game) -> Fixed {
 /// The hero itself: its model at the look's scale, in the look's tint, moving
 /// the look's gait with 2-frame marching strides & dynamic pitch/yaw-twist.
 fn body_stack(frame: &HeroFrame) -> Actor {
-    let stack = rig::hero_body_stack(frame, hero_slot(frame.character));
+    let stack = rig::hero_body_stack(frame);
+    let scale = (frame.look.scale * frame.motion.squash)
+        .clamp(Fixed::from_ratio(1, 2), Fixed::from_ratio(3, 2));
     Actor::new(
         stack,
         Pose {
@@ -1128,10 +1099,11 @@ fn body_stack(frame: &HeroFrame) -> Actor {
             yaw: facing_yaw(frame.facing) + frame.yaw_twist,
             pitch: frame.pitch,
             roll: frame.motion.roll,
-            scale: [Fixed::ONE; 3],
+            scale: [scale; 3],
         },
     )
     .with_hero_body()
+    .with_tint(frame.look.tint, TINT_STRENGTH)
     .with_flash(frame.flash)
     .with_hidden(frame.blink_hidden)
 }
@@ -1149,12 +1121,11 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
     let spin = frame.spin;
 
     let mut part_flash = Fixed::ZERO;
-    let (model, model_slot, pose, scale) = if slot == PART_SHADOW {
+    let (model, pose, scale) = if slot == PART_SHADOW {
         // The shadow shrinks as the hero leaves the ground.
         let lift = (motion.hover / Fixed::from_int(16)).clamp(Fixed::ZERO, Fixed::from_ratio(1, 2));
         (
             models::shadow_model(),
-            HERO_SLOTS + SHADOW_SLOT,
             Pose {
                 position: [x, Fixed::ZERO, z],
                 yaw: Fixed::ZERO,
@@ -1242,7 +1213,6 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
         };
         (
             models::accessory_model(part),
-            HERO_SLOTS + usize::from(part as u8),
             Pose {
                 position: [px, py, pz],
                 yaw: pyaw,
@@ -1291,7 +1261,6 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
         };
         (
             models::accessory_model(part),
-            HERO_SLOTS + usize::from(part as u8),
             Pose {
                 position: [
                     x + c * ring,
@@ -1327,7 +1296,6 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
         let aura_scale = (look.scale * Fixed::from_ratio(72, 100)).min(Fixed::from_ratio(88, 100));
         (
             models::aura_model(aura),
-            HERO_SLOTS + ACCESSORY_COUNT + usize::from(aura as u8),
             Pose {
                 position: [x + c * ring, Fixed::from_int(4), z + s * ring],
                 yaw: phase,
@@ -1346,7 +1314,6 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
         let out = radius + Fixed::from_int(4) + (Fixed::ONE - left) * Fixed::from_int(18);
         (
             models::sparkle_model(),
-            HERO_SLOTS + SHADOW_SLOT + 1,
             Pose {
                 position: [
                     x + c * out,
@@ -1365,7 +1332,8 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
     if sync_blink {
         part_flash = part_flash.max(frame.invuln_flash);
     }
-    Actor::new(variant(model, model_slot, scale, None), pose)
+    let scale = scale.clamp(Fixed::from_ratio(1, 2), Fixed::from_ratio(3, 2));
+    Actor::new(model.stack, pose.scaled(scale))
         .with_hero_part(true)
         .with_flash(part_flash.clamp(Fixed::ZERO, Fixed::ONE))
         .with_hidden(sync_blink && frame.blink_hidden)
@@ -1390,263 +1358,21 @@ fn retired_part_visual(_slot: u8) -> Actor {
     )
 }
 
-/// How many accessory and aura models the part slots cover.
-const ACCESSORY_COUNT: usize = mutations::Accessory::COUNT;
-const AURA_COUNT: usize = 4;
-/// Part-slot offset of the shadow and the sparkle inside the part models.
-const SHADOW_SLOT: usize = ACCESSORY_COUNT + AURA_COUNT;
-
-/// Rescaled, retinted copies of the stage's stacks, one per model, tint and
-/// scale bucket, built on first use and kept for the rest of the run.
-static VARIANTS: OnceLock<Box<[OnceLock<&'static PreparedSpriteStack<'static>>]>> = OnceLock::new();
-
-/// The stack a mutated member is drawn from: `model` at `scale`, in `tint`.
-fn variant(
-    model: &'static models::VoxelModel,
-    slot: usize,
-    scale: Fixed,
-    tint: Option<[u8; 3]>,
-) -> &'static PreparedSpriteStack<'static> {
-    let bucket =
-        ((scale.to_bits() - SCALE_MIN_Q) / SCALE_STEP).clamp(0, SCALE_BUCKETS as i32 - 1) as usize;
-    let scale_q = SCALE_MIN_Q + bucket as i32 * SCALE_STEP;
-    let tint_slot = tint
-        .and_then(|tint| TINTS.iter().position(|known| *known == tint))
-        .map_or(0, |index| index + 1);
-    let index = if slot < HERO_SLOTS {
-        (slot * TINT_SLOTS + tint_slot) * SCALE_BUCKETS + bucket
-    } else {
-        HERO_REGION + (slot - HERO_SLOTS) * SCALE_BUCKETS + bucket
-    };
-    pooled(index, model, scale_q, tint, TINT_STRENGTH)
-}
-
-/// The stack an enemy member is drawn from, honoring special/hidden boss
-/// sculptures (`DebtCollector`, `NasdaqBehemoth`, `Undefined404`).
-pub fn enemy_role_stack(
+/// Build an enemy [`StackVisual`] directly from its base baked stack using native
+/// `Pose::scale` and `StackVisual::flash_preserving` (zero heap allocation, zero
+/// variant cloning).
+pub fn enemy_visual(
     kind: crate::data::EnemyId,
     role: crate::sim::BossRole,
     scale: Fixed,
     flash: bool,
-) -> &'static PreparedSpriteStack<'static> {
-    let Some(special_slot) = models::special_boss_slot(role) else {
-        return enemy_stack(kind, scale, flash);
-    };
-    let model = models::enemy_model(kind, role);
-    let wanted = scale.to_bits();
-    let bucket = ENEMY_SCALES
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, scale_q)| (*scale_q - wanted).abs())
-        .map_or(0, |(bucket, _)| bucket);
-    let scale_q = ENEMY_SCALES[bucket];
-    let tint = if flash { Some(FLASH_TINT) } else { None };
-    let index = HERO_REGION
-        + PART_REGION
-        + ENEMY_REGION
-        + (special_slot * ENEMY_TINTS + usize::from(flash)) * ENEMY_BUCKETS
-        + bucket;
-    let strength = if flash { FLASH_STRENGTH } else { TINT_STRENGTH };
-    pooled(index, model, scale_q, tint, strength)
-}
-
-/// The stack an enemy member is drawn from: its own at its own size with no
-/// flash, a resampled copy at any other scale, and a white-tinted copy while it
-/// flashes.
-pub fn enemy_stack(
-    kind: crate::data::EnemyId,
-    scale: Fixed,
-    flash: bool,
-) -> &'static PreparedSpriteStack<'static> {
-    let model = models::model(ModelKind::Enemy(kind));
-    let wanted = scale.to_bits();
-    let bucket = ENEMY_SCALES
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, scale_q)| (*scale_q - wanted).abs())
-        .map_or(0, |(bucket, _)| bucket);
-    let scale_q = ENEMY_SCALES[bucket];
-    let tint = if flash { Some(FLASH_TINT) } else { None };
-    let slot = crate::data::EnemyId::ALL
-        .iter()
-        .position(|id| *id == kind)
-        .unwrap_or(0);
-    let index = HERO_REGION
-        + PART_REGION
-        + (slot * ENEMY_TINTS + usize::from(flash)) * ENEMY_BUCKETS
-        + bucket;
-    let strength = if flash { FLASH_STRENGTH } else { TINT_STRENGTH };
-    pooled(index, model, scale_q, tint, strength)
-}
-
-/// The pool behind both: a model's own stack when nothing about it changed, a
-/// cached copy otherwise.
-fn pooled(
-    index: usize,
-    model: &'static models::VoxelModel,
-    scale_q: i32,
-    tint: Option<[u8; 3]>,
-    strength: i32,
-) -> &'static PreparedSpriteStack<'static> {
-    if scale_q == 256 && tint.is_none() {
-        return model.stack;
+) -> StackVisual {
+    let stack = models::enemy_model(kind, role).stack;
+    let mut actor = Actor::new(stack, Pose::default().scaled(scale));
+    if flash {
+        actor = actor.with_flash_preserving(FLASH_STRENGTH, OUTLINE_PRESERVE_FROM);
     }
-    let pool = VARIANTS.get_or_init(|| {
-        (0..POOL)
-            .map(|_| OnceLock::new())
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
-    });
-    pool[index].get_or_init(|| build_variant(model, scale_q, tint, strength))
-}
-
-/// Cached horizontally-puffed voxel stacks for `MilkFrogKing`'s cheek-inflate vacuum inhale
-/// (`1.06× -> 1.12× -> 1.18× -> 1.24×` horizontal width relative to `BOSS_SCALE = 384`,
-/// keeping height compact so the cheeks visibly balloon sideways before the laugh roar!).
-const FROG_PUFF_XY: [i32; 4] = [407, 430, 453, 476];
-const FROG_PUFF_Z: [i32; 4] = [384, 380, 376, 372];
-static FROG_PUFF_VARIANTS: OnceLock<[OnceLock<&'static PreparedSpriteStack<'static>>; 8]> =
-    OnceLock::new();
-
-fn frog_inhale_stack(progress: Fixed, flash: bool) -> &'static PreparedSpriteStack<'static> {
-    let bucket = ((progress * Fixed::from_int(4)).to_int()).clamp(0, 3) as usize;
-    let index = bucket * 2 + usize::from(flash);
-    let pool = FROG_PUFF_VARIANTS.get_or_init(|| core::array::from_fn(|_| OnceLock::new()));
-    pool[index].get_or_init(|| {
-        let model = models::model(ModelKind::Enemy(crate::data::EnemyId::MilkFrogKing));
-        let tint = if flash { Some(FLASH_TINT) } else { None };
-        let strength = if flash { FLASH_STRENGTH } else { TINT_STRENGTH };
-        build_anisotropic_variant(
-            model,
-            FROG_PUFF_XY[bucket],
-            FROG_PUFF_Z[bucket],
-            tint,
-            strength,
-        )
-    })
-}
-
-/// One rescaled stack. The stage-only viewport draws a member one world unit
-/// per cell, so a bigger member is the same sculpt spread over a bigger grid:
-/// every destination cell takes the colour of the source cell it sits on.
-fn build_variant(
-    model: &'static models::VoxelModel,
-    scale_q: i32,
-    tint: Option<[u8; 3]>,
-    strength: i32,
-) -> &'static PreparedSpriteStack<'static> {
-    build_anisotropic_variant(model, scale_q, scale_q, tint, strength)
-}
-
-fn build_anisotropic_variant(
-    model: &'static models::VoxelModel,
-    scale_xy_q: i32,
-    scale_z_q: i32,
-    tint: Option<[u8; 3]>,
-    strength: i32,
-) -> &'static PreparedSpriteStack<'static> {
-    let src = model.stack;
-    let [w, d, h] = src.extent();
-    let grow_xy = |v: u16| ((i32::from(v) * scale_xy_q + 128) / 256).max(1) as u16;
-    let grow_z = |v: u16| ((i32::from(v) * scale_z_q + 128) / 256).max(1) as u16;
-    let [w2, d2, h2] = [grow_xy(w), grow_xy(d), grow_z(h)];
-    let level = src.levels()[0];
-    let mut scratch = vec![EMPTY; usize::from(w) * usize::from(d)];
-    let mut offsets: Vec<usize> = Vec::with_capacity(usize::from(h2) + 1);
-    let mut samples: Vec<StackSample> = Vec::new();
-    offsets.push(0);
-    for z in 0..h2 {
-        let sz = usize::from(z) * usize::from(h) / usize::from(h2);
-        scratch.fill(EMPTY);
-        if let Some(layer) = level.layer(sz) {
-            for sample in layer {
-                scratch[usize::from(sample.y) * usize::from(w) + usize::from(sample.x)] =
-                    sample.color;
-            }
-        }
-        for y in 0..d2 {
-            let sy = usize::from(y) * usize::from(d) / usize::from(d2);
-            for x in 0..w2 {
-                let sx = usize::from(x) * usize::from(w) / usize::from(w2);
-                let color = scratch[sy * usize::from(w) + sx];
-                if color != EMPTY {
-                    samples.push(StackSample {
-                        x: x as u8,
-                        y: y as u8,
-                        color,
-                    });
-                }
-            }
-        }
-        offsets.push(samples.len());
-    }
-    let palette: &'static [[u8; 4]] = match tint {
-        Some(tint) => {
-            let keep = 256 - strength;
-            let tinted: Vec<[u8; 4]> = src
-                .palette()
-                .iter()
-                .enumerate()
-                .map(|(slot, rgba)| {
-                    // Leave the baked outline and contact AO dark during a hit.
-                    if strength == FLASH_STRENGTH && slot >= 32 {
-                        return *rgba;
-                    }
-                    let mix = |a: u8, b: u8| {
-                        ((u32::from(a) * keep as u32 + u32::from(b) * strength as u32) / 256) as u8
-                    };
-                    [
-                        mix(rgba[0], tint[0]),
-                        mix(rgba[1], tint[1]),
-                        mix(rgba[2], tint[2]),
-                        255,
-                    ]
-                })
-                .collect();
-            Box::leak(tinted.into_boxed_slice())
-        }
-        None => src.palette(),
-    };
-    let offsets: &'static [usize] = Box::leak(offsets.into_boxed_slice());
-    let samples: &'static [StackSample] = Box::leak(samples.into_boxed_slice());
-    let level = SparseLevel::new(1, offsets, samples).expect("a resampled level is still valid");
-    let levels: &'static [SparseLevel<'static>] = Box::leak(vec![level].into_boxed_slice());
-    let src_pivot = src.pivot_q8();
-    let px2 = if src_pivot[0] == i32::from(w) * 128 {
-        i32::from(w2) * 128
-    } else {
-        ((i64::from(src_pivot[0]) * i64::from(scale_xy_q) + 128) / 256) as i32
-    };
-    let py2 = if src_pivot[1] == i32::from(d) * 128 {
-        i32::from(d2) * 128
-    } else {
-        ((i64::from(src_pivot[1]) * i64::from(scale_xy_q) + 128) / 256) as i32
-    };
-    let pz2 = if src_pivot[2] == 0 {
-        0
-    } else {
-        ((i64::from(src_pivot[2]) * i64::from(scale_z_q) + 128) / 256) as i32
-    };
-    let stack = PreparedSpriteStack::new(
-        [w2, d2, h2],
-        [px2, py2, pz2],
-        src.spacing_q8(),
-        palette,
-        levels,
-    )
-    .expect("a rescaled copy of a baked stack is still valid");
-    Box::leak(Box::new(stack))
-}
-
-/// Marks an empty cell in the resample scratch.
-const EMPTY: u8 = 0xff;
-
-/// The pool slot a hero's model takes.
-fn hero_slot(character: CharacterId) -> usize {
-    CharacterId::ALL
-        .iter()
-        .position(|id| *id == character)
-        .unwrap_or(0)
+    actor.visual()
 }
 
 /// The hero's look, folded once per frame and shared by every part that reads it.
@@ -2240,7 +1966,7 @@ mod tests {
     #[test]
     fn elites_match_their_collision_scale_and_keep_a_distinct_palette_on_hit() {
         use crate::data::{EnemyId, WeaponId};
-        use crate::sim::{RunConfig, Sim};
+        use crate::sim::{BossRole, RunConfig, Sim};
         let mut sim = Sim::new(RunConfig {
             character: CharacterId::Allrounder,
             weapon: WeaponId::Missile,
@@ -2253,9 +1979,9 @@ mod tests {
             let e = &sim.enemies[0];
             let scale = models::enemy_scale(e);
             assert_eq!(e.radius, kind.def().radius * scale);
-            let normal = enemy_stack(kind, Fixed::ONE, false);
-            let elite = enemy_stack(kind, scale, false);
-            assert!(elite.extent()[0] > normal.extent()[0], "{kind:?}");
+            let normal = models::model(ModelKind::Enemy(kind)).stack;
+            let elite = enemy_visual(kind, BossRole::Standard, scale, false);
+            assert!(elite.pose().scale[0] > Fixed::ONE, "{kind:?}");
             for colors in &models::ELITE_COLORS {
                 assert_eq!(normal.palette().len(), colors.len(), "{kind:?}");
                 assert_ne!(normal.palette(), colors, "{kind:?}");
@@ -2274,12 +2000,27 @@ mod tests {
             BossRole::Undefined404,
             BossRole::LegacyMonolith,
         ] {
-            let base = enemy_role_stack(EnemyId::TheBurnout, role, Fixed::ONE, false);
-            let boss = enemy_role_stack(EnemyId::TheBurnout, role, models::BOSS_SCALE, false);
-            let flash = enemy_role_stack(EnemyId::TheBurnout, role, models::BOSS_SCALE, true);
-            assert!(boss.extent()[0] > base.extent()[0]);
-            assert_eq!(flash.extent(), boss.extent());
-            assert!(!std::ptr::eq(boss, flash));
+            let base = enemy_visual(EnemyId::TheBurnout, role, Fixed::ONE, false);
+            let boss = enemy_visual(EnemyId::TheBurnout, role, models::BOSS_SCALE, false);
+            let flash_actor = Actor::new(
+                models::enemy_model(EnemyId::TheBurnout, role).stack,
+                Pose::default().scaled(models::BOSS_SCALE),
+            )
+            .with_flash_preserving(FLASH_STRENGTH, OUTLINE_PRESERVE_FROM);
+            assert!(boss.pose().scale[0] > base.pose().scale[0]);
+            // Dark outline slots (>= 32) stay untouched during hit-flash while body slots brighten.
+            let body_slot = (0..32)
+                .find(|&i| flash_actor.stack.palette()[i][0] < 240)
+                .unwrap();
+            let base_actor = Actor::new(
+                models::enemy_model(EnemyId::TheBurnout, role).stack,
+                Pose::default().scaled(models::BOSS_SCALE),
+            );
+            assert_ne!(flash_actor.shade(body_slot), base_actor.shade(body_slot));
+            if flash_actor.stack.palette().len() > usize::from(OUTLINE_PRESERVE_FROM) {
+                let outline = usize::from(OUTLINE_PRESERVE_FROM);
+                assert_eq!(flash_actor.shade(outline), base_actor.shade(outline));
+            }
         }
     }
 
@@ -2289,8 +2030,8 @@ mod tests {
             assert_eq!(usize::from(part as u8), i);
             let model = models::accessory_model(part);
             assert!(model.layers > 0, "accessory {part:?} must have voxels");
-            let scaled = variant(model, HERO_SLOTS + i, Fixed::from_ratio(120, 100), None);
-            assert!(scaled.extent()[0] > 0);
+            let scaled = Actor::new(model.stack, Pose::default().scaled(Fixed::from_ratio(120, 100)));
+            assert_eq!(scaled.pose.scale, [Fixed::from_ratio(120, 100); 3]);
         }
         for tag in crate::data::TransformTag::ALL {
             let look = mutations::look_for_hero(&[], &[], tag.bit(), false);
@@ -2305,20 +2046,17 @@ mod tests {
 
     #[test]
     fn milk_frog_inhale_puffs_horizontally_to_1_24x() {
-        use crate::data::EnemyId;
-        let base = enemy_stack(EnemyId::MilkFrogKing, models::BOSS_SCALE, false);
-        let mid = frog_inhale_stack(Fixed::from_ratio(4, 10), false);
-        let peak = frog_inhale_stack(Fixed::from_ratio(95, 100), false);
-        assert!(mid.extent()[0] > base.extent()[0]);
-        assert!(peak.extent()[0] > mid.extent()[0]);
+        let base = models::BOSS_SCALE;
+        let mid = rig::frog_inhale_scale(base, Fixed::from_ratio(4, 10));
+        let peak = rig::frog_inhale_scale(base, Fixed::from_ratio(95, 100));
+        assert!(mid[0] > base && mid[2] == mid[0]);
+        assert!(peak[0] > mid[0] && peak[2] == peak[0]);
         // Peak horizontal width should be ~1.24× normal boss width while vertical height stays compact.
-        let ratio_pct = i32::from(peak.extent()[0]) * 100 / i32::from(base.extent()[0]);
+        let ratio_pct = (peak[0] * Fixed::from_int(100) / base).to_int();
         assert!(
-            (120..=128).contains(&ratio_pct),
-            "expected ~124% horizontal cheek puff, got {ratio_pct}% ({:?} vs {:?})",
-            peak.extent(),
-            base.extent()
+            (120..=126).contains(&ratio_pct),
+            "expected ~124% horizontal cheek puff, got {ratio_pct}% ({peak:?} vs {base:?})",
         );
-        assert!(peak.extent()[2] <= base.extent()[2]);
+        assert!(peak[1] <= base);
     }
 }

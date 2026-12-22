@@ -1,16 +1,11 @@
-//! Shared arena camera and the world → widget projection.
-//!
-//! There is no public world→widget projector, so the mapping is reproduced here
-//! once and used by the ground view, the fx view and the `StackViewport` alike.
-//! It mirrors `mirui_sprite_stack`'s `ViewProjection` exactly: world→camera via
-//! the yaw/pitch basis, camera→frame pixels via the public `Projection`, then
-//! frame pixels→widget logical pixels via the integer-resolution placement.
+//! Shared arena camera and world → widget projection backed by
+//! `mirui_sprite_stack::ViewProjection`.
 
 use core::num::NonZeroU16;
 
 use mirui::types::{Fixed, Fixed64, Point, Rect};
 use mirui_sprite_stack::raster::Projection;
-use mirui_sprite_stack::{Camera, CameraPoint, Resolution};
+use mirui_sprite_stack::{Camera, CameraPoint, Resolution, ViewProjection};
 
 use crate::model::fixed;
 
@@ -777,28 +772,43 @@ pub(super) fn placement(viewport: Rect) -> (Point, Fixed, Fixed, [u16; 2]) {
 /// The crate's camera-space projection for a frame: the perspective is the
 /// reciprocal of the eye-to-target distance, zero for the orthographic pose.
 pub(super) fn projection(camera: Camera, pixels: [u16; 2]) -> Projection {
-    let perspective = match camera.focal_distance {
-        Some(distance) if distance.is_positive() => Fixed64::ONE / Fixed64::from(distance),
-        _ => Fixed64::ZERO,
-    };
-    Projection {
-        perspective,
-        slope: Fixed::ZERO,
-        scale: camera.scale,
-        center: [Fixed::from(pixels[0]) / 2, Fixed::from(pixels[1]) / 2],
-    }
+    ViewProjection::from_camera(camera, pixels.map(usize::from))
+        .map(|vp| vp.projection())
+        .unwrap_or(Projection {
+            perspective: Fixed64::ZERO,
+            slope: Fixed::ZERO,
+            scale: camera.scale,
+            center: [Fixed::from(pixels[0]) / 2, Fixed::from(pixels[1]) / 2],
+        })
+}
+
+/// World-space eye position for perspective cameras, or `None` for orthographic views.
+pub(super) fn eye_position(camera: Camera) -> Option<[Fixed; 3]> {
+    ViewProjection::from_camera(
+        Camera {
+            scale: Fixed::ONE,
+            ..camera
+        },
+        [1, 1],
+    )
+    .ok()?
+    .eye_position()
 }
 
 /// World point → camera space: right, up and depth, the basis the crate's
 /// projection takes. Depth is 0 on the plane through `camera.center`.
 pub fn to_camera(camera: Camera, world: [Fixed; 3]) -> [Fixed; 3] {
-    let x = world[0] - camera.center[0];
-    let y = world[1] - camera.center[1];
-    let z = world[2] - camera.center[2];
-    let (s, c) = (Fixed::sin_deg(camera.yaw_deg), Fixed::cos_deg(camera.yaw_deg));
-    let (sp, cp) = (Fixed::sin_deg(camera.pitch_deg), Fixed::cos_deg(camera.pitch_deg));
-    let forward = x * s + z * c;
-    [x * c - z * s, y * cp + forward * sp, forward * cp - y * sp]
+    let vp = ViewProjection::from_camera(
+        Camera {
+            scale: Fixed::ONE,
+            focal_distance: None,
+            ..camera
+        },
+        [1, 1],
+    )
+    .expect("unit orthographic camera is always valid");
+    let p = vp.world_to_camera(world);
+    [p.right, p.up, p.depth]
 }
 
 /// Shallowest depth the projection accepts: `project_camera` rejects a
@@ -834,8 +844,15 @@ pub fn project_camera_space(
 /// Project a stage point (world x/y mapped to x/z, height y) to widget logical
 /// pixels. `None` when the point is behind the camera or the viewport is empty.
 pub fn project(camera: Camera, viewport: Rect, world: [Fixed; 3]) -> Option<Point> {
-    let [right, up, depth] = to_camera(camera, world);
-    project_camera_space(camera, viewport, right, up, depth).map(|(point, _)| point)
+    let frame = resolution().fit(viewport_pixels(viewport));
+    let pixels = frame.pixels();
+    if pixels.contains(&0) {
+        return None;
+    }
+    ViewProjection::from_camera(camera, pixels.map(usize::from))
+        .ok()?
+        .project_to_viewport(world, viewport, frame)
+        .map(|p| p.point)
 }
 
 /// Project a world segment, cutting through the near plane before dividing.
@@ -846,35 +863,24 @@ pub(super) fn project_segment(
     a: [Fixed; 3],
     b: [Fixed; 3],
 ) -> Option<(Point, Point)> {
-    let near = near_depth(cam);
-    let (mut ca, mut cb) = (to_camera(cam, a), to_camera(cam, b));
-    if ca[2] < near || cb[2] < near {
-        if ca[2] < near && cb[2] < near {
-            return None;
-        }
-        let t = (near - ca[2]) / (cb[2] - ca[2]);
-        let cut = [
-            ca[0] + (cb[0] - ca[0]) * t,
-            ca[1] + (cb[1] - ca[1]) * t,
-            near,
-        ];
-        if ca[2] < near {
-            ca = cut;
-        } else {
-            cb = cut;
-        }
+    let (origin, sx, sy, pixels) = placement(view);
+    if pixels.contains(&0) {
+        return None;
     }
-    let (pa, _) = project_camera_space(cam, view, ca[0], ca[1], ca[2])?;
-    let (pb, _) = project_camera_space(cam, view, cb[0], cb[1], cb[2])?;
-    Some((pa, pb))
+    let [pa, pb] = ViewProjection::from_camera(cam, pixels.map(usize::from))
+        .ok()?
+        .project_segment(a, b)?;
+    Some((
+        Point::new(origin.x + pa.point.x * sx, origin.y + pa.point.y * sy),
+        Point::new(origin.x + pb.point.x * sx, origin.y + pb.point.y * sy),
+    ))
 }
 
 /// Height of the combat reticle above the floor, shared by picking and display.
 pub(crate) const AIM_HEIGHT: Fixed = Fixed::from_int(8);
 
-/// Intersect a pointer ray with the reticle plane. Use the full rendered
-/// viewport, not the inset HUD or the centre of the player. As in the floor
-/// renderer, keep the division wide near the horizon.
+/// Intersect a pointer ray with the reticle plane via `ViewProjection::unproject_viewport_ray`.
+/// At or above the horizon the ray keeps its bearing and ends at the world boundary.
 pub(crate) fn pointer_aim(
     cam: Camera,
     view: Rect,
@@ -882,41 +888,34 @@ pub(crate) fn pointer_aim(
     player: [Fixed; 2],
     bounds: [Fixed; 2],
 ) -> Option<[Fixed; 2]> {
-    if !view.w.is_positive() || !view.h.is_positive() {
+    if !view.w.is_positive() || !view.h.is_positive() || !cam.scale.is_positive() {
         return None;
     }
-    let (origin, sx, sy, pixels) = placement(view);
-    if pixels.contains(&0) || !sx.is_positive() || !sy.is_positive() || !cam.scale.is_positive() {
+    let frame = resolution().fit(viewport_pixels(view));
+    let pixels = frame.pixels();
+    if pixels.contains(&0) {
         return None;
     }
-    let wide = |v: Fixed| f64::from(v.to_f32());
-    let p = projection(cam, pixels);
-    let u = (wide(pointer[0]) - wide(origin.x)) / wide(sx) - wide(p.center[0]);
-    let v = wide(p.center[1]) - (wide(pointer[1]) - wide(origin.y)) / wide(sy);
-    let (s, c) = (
-        wide(Fixed::sin_deg(cam.yaw_deg)),
-        wide(Fixed::cos_deg(cam.yaw_deg)),
-    );
-    let (sp, cp) = (
-        wide(Fixed::sin_deg(cam.pitch_deg)),
-        wide(Fixed::cos_deg(cam.pitch_deg)),
-    );
-    let scale = wide(cam.scale);
-    let perspective = f64::from(p.perspective.to_f32());
-    let height = wide(cam.center[1] - AIM_HEIGHT);
-    // Invert to_camera and the perspective divide. At or above the
-    // horizon the ray keeps its bearing and ends at the world boundary.
-    let divisor = (scale * sp - v * cp * perspective).max(1e-8);
-    let forward = (v * (1.0 + height * sp * perspective) + scale * height * cp) / divisor;
-    let right = u * (1.0 + (forward * cp + height * sp) * perspective) / scale;
-    // Fixed-point sine and cosine are not quite an orthonormal basis.
-    let norm = c * c + s * s;
-    let target = [
-        wide(cam.center[0]) + (right * c + forward * s) / norm,
-        wide(cam.center[2]) + (forward * c - right * s) / norm,
-    ];
-    let ray = [target[0] - wide(player[0]), target[1] - wide(player[1])];
-    Some(clip_aim(player, ray, bounds))
+    let vp = ViewProjection::from_camera(cam, pixels.map(usize::from)).ok()?;
+    let ray = vp.unproject_viewport_ray(Point::new(pointer[0], pointer[1]), view, frame)?;
+    let wide64 = |v: Fixed64| v.to_bits() as f64 / 65536.0;
+    let [ox, oy, oz] = ray.origin.map(wide64);
+    let [dx, dy, dz] = ray.direction.map(wide64);
+    let px = f64::from(player[0].to_f32());
+    let pz = f64::from(player[1].to_f32());
+    let plane_y = f64::from(AIM_HEIGHT.to_f32());
+    let persp = wide64(vp.projection().perspective);
+    let aim_ray = if dy < -1e-8 {
+        let t = (plane_y - oy) / dy;
+        if persp == 0.0 || 1.0 + t * persp >= 0.12 {
+            [ox + t * dx - px, oz + t * dz - pz]
+        } else {
+            [dx * 1e6, dz * 1e6]
+        }
+    } else {
+        [dx * 1e6, dz * 1e6]
+    };
+    Some(clip_aim(player, aim_ray, bounds))
 }
 
 /// Clip the entire ray. Independently clamping each coordinate would bend
@@ -943,16 +942,16 @@ pub fn is_flat(camera: Camera) -> bool {
 /// Widget y of the horizon: where the ground plane runs off to depth infinity.
 /// `None` without perspective, or when the camera looks level or up.
 pub fn horizon_y(camera: Camera, viewport: Rect) -> Option<Fixed> {
-    let distance = camera.focal_distance?;
+    if !camera.pitch_deg.is_positive() {
+        return None;
+    }
     let (origin, _, sy, pixels) = placement(viewport);
     if pixels.contains(&0) {
         return None;
     }
-    let tan = Fixed::sin_deg(camera.pitch_deg) / Fixed::cos_deg(camera.pitch_deg);
-    if !tan.is_positive() {
-        return None;
-    }
-    let frame_y = Fixed::from(pixels[1]) / 2 - camera.scale * distance * tan;
+    let frame_y = ViewProjection::from_camera(camera, pixels.map(usize::from))
+        .ok()?
+        .horizon_y()?;
     Some(origin.y + frame_y * sy)
 }
 

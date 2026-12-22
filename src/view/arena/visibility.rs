@@ -19,16 +19,9 @@ impl<'a> Sight<'a> {
         if !tower.active {
             return None;
         }
-        let distance = cam.focal_distance?.to_f32();
-        let reach = distance * Fixed::cos_deg(cam.pitch_deg).to_f32();
-        let [x, y, z] = cam.center.map(Fixed::to_f32);
         Some(Self {
             tower,
-            eye: [
-                x - reach * Fixed::sin_deg(cam.yaw_deg).to_f32(),
-                y + distance * Fixed::sin_deg(cam.pitch_deg).to_f32(),
-                z - reach * Fixed::cos_deg(cam.yaw_deg).to_f32(),
-            ],
+            eye: super::camera::eye_position(cam)?.map(Fixed::to_f32),
         })
     }
 

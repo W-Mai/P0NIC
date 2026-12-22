@@ -21,8 +21,6 @@ pub(super) const TILE: i32 = 80;
 /// it, and so the floor sits in the same family as the interface.
 const SLAB_A: (i32, i32, i32) = (74, 68, 112);
 const SLAB_B: (i32, i32, i32) = (62, 57, 98);
-/// Flat fill used when quads are unsafe (past the 4K ceiling).
-pub(super) const FLOOR_FLAT: Color = Color::rgb(68, 62, 105);
 /// Dark rim left visible around each slab's inset face.
 pub(super) const RIM: Color = Color::rgb(40, 35, 68);
 pub(super) const GRID: Color = Color::rgb(46, 41, 76);
@@ -45,7 +43,7 @@ pub fn paint_ground(
 ) {
     let view = paint.rect();
     let cam = game.fx.camera();
-    let mut cast = ActorPass::new(game, cam, view);
+    let cast = ActorPass::new(game, cam, view);
     set_theme(game.sim.wave, game.sim.boss_uid.is_some(), &theme_res);
     let mut p = ArenaPainter::world(paint);
     p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
@@ -318,7 +316,7 @@ pub fn paint_ground(
     }
 
     let actors_drawn = if game.sim.tower.active {
-        let drawn = tower_floor_overlay(&mut p, cam, view, game, &mut cast);
+        let drawn = tower_floor_overlay(&mut p, cam, view, game, &cast);
         shutter_damage(&mut p, cam, view, &game.sim.tower);
         drawn
     } else {
@@ -390,7 +388,7 @@ pub fn paint_ground(
         inset += thick;
     }
     if !actors_drawn {
-        floor::paint_actors(&mut p, cam, view, &mut cast);
+        floor::paint_actors(&mut p, cam, view, &cast);
     }
     super::effects::paint_airborne(&mut p, cam, view, game);
     p.finish();
@@ -603,7 +601,7 @@ fn tower_floor_overlay(
     cam: Camera,
     view: Rect,
     game: &Game,
-    cast: &mut ActorPass<'_>,
+    cast: &ActorPass<'_>,
 ) -> bool {
     use crate::sim::{RoomKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
     let sim = &game.sim;
@@ -616,10 +614,7 @@ fn tower_floor_overlay(
     let proj_frame = if blueprint_2d {
         None
     } else {
-        match floor::Frame::new(p, cam, view) {
-            Some(f) => Some(f),
-            None => return false,
-        }
+        Some(floor::Frame::new(cam, view))
     };
 
     let half = visible_half(cam, view);
@@ -2568,7 +2563,6 @@ pub(super) struct GroundTheme {
     pub fleck_light: Color,
     pub crack: Color,
     pub edge: Color,
-    pub flat: Color,
     pub void: Color,
     pub sky: [Color; 5],
     pub wall: Color,
@@ -2592,7 +2586,6 @@ const EARTH: GroundTheme = GroundTheme {
     fleck_light: FLECK_LIGHT,
     crack: CRACK,
     edge: EDGE,
-    flat: FLOOR_FLAT,
     void: Color::rgb(20, 17, 20),
     sky: [
         Color::rgb(14, 16, 28),
@@ -2651,7 +2644,6 @@ pub(super) fn set_theme(wave: u32, boss: bool, t: &Theme) {
             fleck_light: mixc(FLECK_LIGHT, accent, pct),
             crack: mixc(CRACK, accent, pct / 3),
             edge: mixc(EDGE, accent, pct + 20),
-            flat: mixc(FLOOR_FLAT, accent, pct),
             void: mixc(EARTH.void, accent, 12),
             sky: [
                 mixc(EARTH.sky[0], accent, 10),
