@@ -576,6 +576,7 @@ pub fn paint_logo_glyph(
             transform,
             quad: None,
             texture: tex,
+            src_rect: None,
             opa: 255,
             radius: Fixed::ZERO,
             composite: CompositeMode::SourceOver,

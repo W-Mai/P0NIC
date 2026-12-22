@@ -1132,10 +1132,10 @@ fn tower_floor_overlay(
     let (eye_x, eye_z) = if blueprint_2d {
         (cam.center[0], Fixed::MIN)
     } else {
-        let reach = cam.focal_distance.unwrap_or(Fixed::from_int(260)) * Fixed::cos_deg(cam.pitch);
+        let reach = cam.focal_distance.unwrap_or(Fixed::from_int(260)) * Fixed::cos_deg(cam.pitch_deg);
         (
-            cam.center[0] - Fixed::sin_deg(cam.yaw) * reach,
-            cam.center[2] - Fixed::cos_deg(cam.yaw) * reach,
+            cam.center[0] - Fixed::sin_deg(cam.yaw_deg) * reach,
+            cam.center[2] - Fixed::cos_deg(cam.yaw_deg) * reach,
         )
     };
     let r_eye = if blueprint_2d {
@@ -2228,7 +2228,7 @@ fn lantern(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, x: Fixed, y: F
     if rx < Fixed::from_int(4) {
         return;
     }
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(3, 10));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(3, 10));
     let ry = (rx * squash).max(Fixed::from_int(2));
     let x0 = (center.x - rx).floor();
     let y0 = (center.y - ry).floor();
@@ -2279,7 +2279,7 @@ fn shadow_alpha(
     }
     // Radii along the camera's right and forward axes, so the disc foreshortens
     // the right way at any heading.
-    let (s, c) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
+    let (s, c) = (Fixed::sin_deg(cam.yaw_deg), Fixed::cos_deg(cam.yaw_deg));
     let rx = project(cam, view, [base[0] + c * r, Fixed::ZERO, base[2] - s * r])
         .map(|q| (q.x - center.x).abs())
         .unwrap_or(r);
@@ -2692,7 +2692,7 @@ fn elemental_surfaces(
     };
     use crate::sim::SurfaceKind;
 
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(28, 100));
     let smooth_deg = ((clock_ms / 6) % 360) as i32;
 
     for patch in &sim.world_props.patches {
@@ -2884,8 +2884,8 @@ fn decals(
 ) {
     use crate::materials::{FX_DECAL_BOLT, FX_DECAL_FROST, FX_DECAL_SCORCH, with_pixel_fx};
 
-    let (sy, cy) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
+    let (sy, cy) = (Fixed::sin_deg(cam.yaw_deg), Fixed::cos_deg(cam.yaw_deg));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(28, 100));
     let glint_deg = ((clock_ms / 5) % 360) as i32;
     for (pos, world_r, kind, life, seed) in fx.decals() {
         let fade = life.clamp(Fixed::ZERO, Fixed::ONE);
@@ -3649,7 +3649,7 @@ fn decor(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect) {
 
 /// Widget-pixel radius of a world radius at a ground point.
 fn radius_px(cam: Camera, view: Rect, base: [Fixed; 3], r: Fixed) -> Fixed {
-    let (s, c) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
+    let (s, c) = (Fixed::sin_deg(cam.yaw_deg), Fixed::cos_deg(cam.yaw_deg));
     let edge = project(cam, view, [base[0] + c * r, Fixed::ZERO, base[2] - s * r]);
     let center = project(cam, view, base);
     match (edge, center) {

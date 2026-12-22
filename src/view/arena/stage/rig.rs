@@ -75,6 +75,7 @@ impl RigRoot {
             yaw: self.yaw + dyaw,
             pitch: self.pitch + dpitch,
             roll: self.roll + droll,
+            scale: [Fixed::ONE; 3],
         }
     }
 
@@ -93,6 +94,7 @@ impl RigRoot {
             yaw,
             pitch,
             roll,
+            scale: [Fixed::ONE; 3],
         }
     }
 }
@@ -398,6 +400,7 @@ pub(super) fn emit_hero_attachments(frame: &HeroFrame, game: &Game, out: &mut Ve
                 yaw: wyaw,
                 pitch: wpitch,
                 roll: wroll,
+                scale: [Fixed::ONE; 3],
             },
         )
         .with_hero_part(true)
@@ -792,6 +795,7 @@ pub(super) fn enemy_body_actor(game: &Game, e: &Enemy) -> Actor {
             yaw: st.root.yaw,
             pitch: st.root.pitch,
             roll: st.root.roll,
+            scale: [Fixed::ONE; 3],
         },
     )
     .with_enemy(e.kind);

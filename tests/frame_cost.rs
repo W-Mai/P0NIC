@@ -15,12 +15,7 @@ fn measure(scale: u16, third_person: bool) -> std::time::Duration {
     let _clock = mock::install();
     mock::set_ms(0);
     let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
-    let mut app = App::new(FramebufSurface::with_scale(
-        1280 * scale,
-        720 * scale,
-        Fixed::from_int(i32::from(scale)),
-        flush,
-    ));
+    let mut app = App::new(FramebufSurface::builder(1280 * scale, 720 * scale, flush).scale(Fixed::from_int(i32::from(scale))).build());
     let game = install(&mut app);
     game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
@@ -111,12 +106,7 @@ fn measure_danmaku(scale: u16, bullets: i32, foes: i32, third_person: bool) -> s
     let _clock = mock::install();
     mock::set_ms(0);
     let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
-    let mut app = App::new(FramebufSurface::with_scale(
-        1280 * scale,
-        720 * scale,
-        Fixed::from_int(i32::from(scale)),
-        flush,
-    ));
+    let mut app = App::new(FramebufSurface::builder(1280 * scale, 720 * scale, flush).scale(Fixed::from_int(i32::from(scale))).build());
     let game = install(&mut app);
     game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
@@ -261,7 +251,7 @@ fn frame_cost_tower_and_bosses_1x() {
         let _clock = mock::install();
         mock::set_ms(0);
         let flush: fn(&[u8], PhysicalRect) = |_, _| {};
-        let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, flush));
+        let mut app = App::new(FramebufSurface::builder(1280, 720, flush).scale(Fixed::ONE).build());
         let game = install(&mut app);
         game.set_mode(if boss.is_some() {
             RunMode::Classic
@@ -459,8 +449,8 @@ fn frame_cost_mobile_profiles() {
         let _clock = mock::install();
         mock::set_ms(0);
         let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
-        let mut app = App::builder(FramebufSurface::with_scale(pw, ph, scale, flush))
-            .with_config(resolution::app_config())
+        let mut app = App::builder(FramebufSurface::builder(pw, ph, flush).scale(scale).build())
+            .config(resolution::app_config())
             .build();
         if use_offscreen {
             resolution::enable(&mut app);
@@ -596,8 +586,8 @@ fn frame_cost_desktop_dpi_profiles() {
         let _clock = mock::install();
         mock::set_ms(0);
         let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
-        let mut app = App::builder(FramebufSurface::with_scale(pw, ph, scale, flush))
-            .with_config(resolution::app_config())
+        let mut app = App::builder(FramebufSurface::builder(pw, ph, flush).scale(scale).build())
+            .config(resolution::app_config())
             .build();
         resolution::enable(&mut app);
         let game = install(&mut app);
@@ -646,10 +636,10 @@ fn frame_cost_desktop_dpi_profiles() {
         let _clock = mock::install();
         mock::set_ms(0);
         let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
-        let inner = FramebufSurface::with_scale(pw, ph, scale, flush);
+        let inner = FramebufSurface::builder(pw, ph, flush).scale(scale).build();
         let surface = ScaledSurface::for_ui(inner, None);
         let mut app = App::builder(surface)
-            .with_config(resolution::app_config())
+            .config(resolution::app_config())
             .build();
         resolution::enable(&mut app);
         let game = install(&mut app);

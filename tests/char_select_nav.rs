@@ -61,7 +61,7 @@ fn index(game: &GameHandle) -> usize {
 
 #[test]
 fn arrows_and_digits_reach_every_character() {
-    let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
+    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);
@@ -123,7 +123,7 @@ fn arrows_and_digits_reach_every_character() {
 
 #[test]
 fn locked_heroes_cannot_be_selected() {
-    let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
+    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);

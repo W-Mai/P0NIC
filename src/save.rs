@@ -7,11 +7,10 @@ pub(crate) mod run;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
-use mirui::core::i18n::I18n;
 use mirui::core::model::ModelHandle;
 use mirui::core::persistence::PersistencePlugin;
 #[cfg(not(target_arch = "wasm32"))]
-use mirui::core::storage::{FileStorage, StorageError};
+use mirui::core::storage::{FileStorage, FileStorageOptions, StorageError};
 use mirui::core::storage::{Storage, StorageHandle};
 use mirui::prelude::*;
 
@@ -29,9 +28,6 @@ const SAVE_FILE: &str = "save.bin";
 /// Prefix of the browser local-storage keys.
 #[cfg(target_arch = "wasm32")]
 const WEB_PREFIX: &str = "p0nic";
-/// How many `save.bin.corrupt-<n>` files may pile up before giving up.
-#[cfg(not(target_arch = "wasm32"))]
-const QUARANTINE_LIMIT: u32 = 1_000;
 
 #[model(persistence(key = "potato_bro_save"))]
 pub struct Save {
@@ -238,44 +234,36 @@ fn lang_of(lang: u8) -> Lang {
 /// The native save file: `<user data dir>/p0nic/save.bin`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn data_path() -> Option<PathBuf> {
-    let base = if cfg!(any(target_os = "macos", target_os = "ios")) {
-        env_path("HOME")?
-            .join("Library")
-            .join("Application Support")
-    } else if cfg!(target_os = "windows") {
-        env_path("APPDATA")?
-    } else {
-        env_path("XDG_DATA_HOME")
-            .filter(|path| path.is_absolute())
-            .or_else(|| env_path("HOME").map(|home| home.join(".local").join("share")))?
-    };
-    Some(base.join(SAVE_DIR).join(SAVE_FILE))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+    FileStorage::app_data_dir(SAVE_DIR).map(|dir| dir.join(SAVE_FILE))
 }
 
 /// Opens the platform save file. Desktop uses the user's data directory, wasm
 /// uses local storage; `None` keeps the session in memory.
 pub fn open_storage() -> Option<StorageHandle> {
     #[cfg(not(target_arch = "wasm32"))]
-    let opened = data_path().map(|path| open_file(&path));
+    let opened = FileStorage::open_app_data_with(
+        SAVE_DIR,
+        SAVE_FILE,
+        FileStorageOptions::new().with_quarantine_corrupt(true),
+    )
+    .map(|open| {
+        if let Some(aside) = open.quarantined {
+            mirui::warn!(
+                "p0nic save was unreadable; moved it to {} and started a new one",
+                aside.path().display()
+            );
+        }
+        open.storage.into_handle()
+    });
     #[cfg(target_arch = "wasm32")]
-    let opened = Some(
-        mirui::core::storage::LocalStorageStorage::with_prefix(WEB_PREFIX)
-            .map(Storage::into_handle),
-    );
+    let opened = mirui::core::storage::LocalStorageStorage::with_prefix(WEB_PREFIX)
+        .map(Storage::into_handle);
     match opened {
-        Some(Ok(storage)) => Some(storage),
-        Some(Err(error)) => {
+        Ok(storage) => Some(storage),
+        Err(error) => {
             mirui::warn!("p0nic save unavailable, keeping records in memory: {error}");
             None
         }
-        None => None,
     }
 }
 
@@ -302,37 +290,18 @@ pub fn open_storage_in(dir: &Path) -> Option<StorageHandle> {
 /// saving for good.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_file(path: &Path) -> Result<StorageHandle, StorageError> {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let open = FileStorage::open_with(
+        path,
+        FileStorageOptions::new().with_quarantine_corrupt(true),
+    )?;
+    if let Some(aside) = open.quarantined {
+        mirui::warn!(
+            "p0nic save {} is unreadable; moved it to {} and started a new one",
+            path.display(),
+            aside.path().display()
+        );
     }
-    match FileStorage::open(path) {
-        Ok(storage) => Ok(storage.into_handle()),
-        Err(error) => {
-            let aside = set_aside(path)?;
-            mirui::warn!(
-                "p0nic save {} is unreadable ({error}); moved it to {} and started a new one",
-                path.display(),
-                aside.display()
-            );
-            FileStorage::open(path).map(Storage::into_handle)
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn set_aside(path: &Path) -> Result<PathBuf, StorageError> {
-    for index in 0..QUARANTINE_LIMIT {
-        let mut name = path.as_os_str().to_owned();
-        name.push(format!(".corrupt-{index}"));
-        let aside = PathBuf::from(name);
-        if aside.exists() {
-            continue;
-        }
-        return std::fs::rename(path, &aside)
-            .map(|()| aside)
-            .map_err(|_| StorageError::Io);
-    }
-    Err(StorageError::Capacity)
+    Ok(open.storage.into_handle())
 }
 
 /// Installs persistence (when a storage backend is given) and registers the
@@ -365,8 +334,8 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     });
     // The game model reads its language from the installed `I18n`, so a
     // restored setting has to reach the resource before the model is added.
-    if restored && let Some(i18n) = app.world.resource::<I18n>() {
-        i18n.set_locale(lang_of(save.lang()).locale());
+    if restored {
+        app.set_locale(lang_of(save.lang()).locale());
     }
     crate::settings::apply_values(
         save.music(),

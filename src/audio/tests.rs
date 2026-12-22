@@ -36,7 +36,12 @@ fn mixer() -> AudioMixer<8> {
 
 fn play(mixer: &mut AudioMixer<8>, cue: CueId, gain: u8) {
     mixer
-        .apply(AudioCommand::Play { cue, gain })
+        .apply(AudioCommand::Play {
+            cue,
+            bus: mirui::audio::MixBus::SFX,
+            gain,
+            priority: mirui::audio::DEFAULT_VOICE_PRIORITY,
+        })
         .expect("cue is in the bank");
 }
 
@@ -1053,7 +1058,7 @@ fn render_tones(layer: &ToneLayer, gain: u16, ms: u64) -> Vec<i16> {
         let now = (start as u64 * 1000) / u64::from(RATE);
         let count = schedule(layer, &mut cursor, now, gain, &mut out);
         for tone in &out[..count] {
-            mixer.apply(AudioCommand::Tone(*tone)).expect("tone");
+            mixer.apply(AudioCommand::tone(*tone)).expect("tone");
         }
         let end = (start + frame).min(pcm.len());
         mixer.render_mono(&mut pcm[start..end]);
@@ -1086,7 +1091,7 @@ fn render_battle(intensity: u16, ms: u64) -> Vec<i16> {
                 &mut out,
             );
             for tone in &out[..count] {
-                mixer.apply(AudioCommand::Tone(*tone)).expect("tone");
+                mixer.apply(AudioCommand::tone(*tone)).expect("tone");
             }
         }
         let end = (start + frame).min(pcm.len());
@@ -1453,7 +1458,7 @@ fn the_mixer_keeps_the_music_when_effects_pile_up() {
             &mut out,
         );
         for tone in &out[..count] {
-            mixer.apply(AudioCommand::Tone(*tone)).expect("tone");
+            mixer.apply(AudioCommand::tone(*tone)).expect("tone");
         }
     }
     let alone = render_battle(255, 4_000);
@@ -1571,7 +1576,7 @@ fn tone_gains(commands: &[AudioCommand], waveform: Waveform) -> Vec<u8> {
     commands
         .iter()
         .filter_map(|command| match command {
-            AudioCommand::Tone(tone) if tone.waveform == waveform => Some(tone.gain),
+            AudioCommand::Tone { tone, .. } if tone.waveform == waveform => Some(tone.gain),
             _ => None,
         })
         .collect()
@@ -1903,7 +1908,7 @@ fn the_director_ramps_the_battle_layers() {
     assert!(
         commands
             .iter()
-            .all(|command| !matches!(command, AudioCommand::Tone(_)))
+            .all(|command| !matches!(command, AudioCommand::Tone { .. }))
     );
     assert!(loop_ids(&commands, true).is_empty());
 }
@@ -1916,7 +1921,7 @@ fn the_heartbeat_fades_in_at_low_health() {
         commands
             .iter()
             .filter_map(|command| match command {
-                AudioCommand::Tone(tone) if tone.pitch < 50 => Some(tone.gain),
+                AudioCommand::Tone { tone, .. } if tone.pitch < 50 => Some(tone.gain),
                 _ => None,
             })
             .collect()
@@ -2134,7 +2139,7 @@ fn gains_of(commands: &[AudioCommand]) -> Vec<(CueId, u8)> {
     commands
         .iter()
         .filter_map(|command| match command {
-            AudioCommand::Play { cue, gain } => Some((*cue, *gain)),
+            AudioCommand::Play { cue, gain, .. } => Some((*cue, *gain)),
             _ => None,
         })
         .collect()
@@ -2392,7 +2397,7 @@ fn a_boss_death_silences_the_music_and_brings_it_back() {
                 .0
                 .borrow()
                 .iter()
-                .all(|command| !matches!(command, AudioCommand::Tone(_))),
+                .all(|command| !matches!(command, AudioCommand::Tone { .. })),
             "the sequenced layers should be silent"
         );
     }

@@ -23,49 +23,46 @@ pub mod mobile;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+use std::cell::{Cell, RefCell};
+
+thread_local! {
+    static HOST_MOBILE: Cell<bool> = const { Cell::new(cfg!(any(target_os = "android", target_os = "ios"))) };
+    static BUDGET_REDUCED: Cell<bool> = const { Cell::new(false) };
+    static MOBILE_BUDGET: RefCell<settings::MobileBudget> = RefCell::new(settings::MobileBudget::default());
+}
+
 /// Whether the active host is a touch-first mobile form factor (native
 /// Android / iOS, or a coarse-pointer mobile browser).
 pub(crate) fn is_mobile_host() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        web::touch_host()
-    }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    {
-        true
-    }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-    {
-        false
-    }
+    HOST_MOBILE.with(Cell::get)
+}
+
+/// Update mobile-host capability from `mirui`'s `HostCapabilities` resource.
+pub(crate) fn set_mobile_host(mobile: bool) {
+    HOST_MOBILE.with(|flag| flag.set(mobile || cfg!(any(target_os = "android", target_os = "ios"))));
 }
 
 /// Whether a mobile host is currently throttling the internal world render
 /// budget due to sustained frame pressure.
 pub(crate) fn is_reduced_mobile_budget() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        web::reduced()
-    }
-    #[cfg(all(feature = "mobile", any(target_os = "android", target_os = "ios")))]
-    {
-        mobile::reduced()
-    }
-    #[cfg(not(any(
-        target_arch = "wasm32",
-        all(feature = "mobile", any(target_os = "android", target_os = "ios"))
-    )))]
-    {
-        false
-    }
+    BUDGET_REDUCED.with(Cell::get)
 }
 
-use mirui::app::plugins::StdInstantClockPlugin;
+/// Record one pure CPU frame (Layout + Render, excluding VSync Flush) into the
+/// adaptive mobile render-budget tracker.
+pub(crate) fn record_mobile_work_ms(work_ms: f64) {
+    MOBILE_BUDGET.with(|budget| {
+        let mut b = budget.borrow_mut();
+        b.record(work_ms);
+        BUDGET_REDUCED.with(|flag| flag.set(b.reduced));
+    });
+}
+
 use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale};
 use mirui::core::storage::StorageHandle;
 use mirui::input::event::input::Key;
-use mirui::input::event::lifecycle::{HostFocusChanged, HostVisibilityChanged};
+use mirui::input::event::lifecycle::{HostFocusChanged, HostVisibilityChanged, Quit, Suspended};
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui_sprite_stack::SpriteStackPlugin;
@@ -113,27 +110,27 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
 ) -> GameHandle {
     let (vp_w, vp_h) = app.viewport().logical_size();
     ui::widgets::publish_viewport_size(vp_w, vp_h);
+    if app.world.resource::<MonoClock>().is_none() {
+        app.add_resource(MonoClock::from_time_source());
+    }
+    app.request_timings(true);
 
     app.with_theme(theme::arena());
-    app.with_default_systems();
 
     // Ark Pixel 12px (Han + ASCII) primary; the patch face backs the glyphs it lacks.
-    let limits = &mirx::reader::PayloadLimits::HOST;
-    let ui_font =
-        Font::from_mirx("ArkPixel", 12, ui_font_bytes(), limits).expect("decode UI atlas");
-    let patch = Font::from_mirx("ArkPixelPatch", 12, patch_font_bytes(), limits)
-        .expect("decode patch atlas");
+    let ui_font = Font::from_mirx("ArkPixel", 12, ui_font_bytes()).expect("decode UI atlas");
+    let patch =
+        Font::from_mirx("ArkPixelPatch", 12, patch_font_bytes()).expect("decode patch atlas");
     let fonts = FontManager::new(MaxSize::Unbound, ui_font.clone())
         .with_static(FontToken::Default, ui_font)
         .with_static(FontToken::FALLBACK, patch);
     app.set_fonts(fonts);
 
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(SpriteStackPlugin);
 
     let i18n = I18n::new(Locale::ZhCn);
     let locale = i18n.locale_signal();
-    app.add_resource(i18n);
+    app.with_i18n(i18n);
 
     // Persistence and the save model come before the game model.
     let (storage, runs) = save::run::split(storage);
@@ -161,6 +158,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::widgets::paint_tech_icon::view());
 
     // Aim and hover must see the pointer from this input frame.
+    app.add_system(systems::sync_host_state::system(game.clone()));
     app.add_system(systems::track_pointer::system(game.clone()));
     app.add_system(systems::step_game::system(game.clone()));
     app.add_system(ui::title::sync_title_hover::system(game.clone()));
@@ -174,6 +172,8 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
         HostVisibilityChanged::EVENT,
         input::visibility::callback(game.clone()),
     );
+    app.on_event(Suspended::EVENT, input::suspended::callback(game.clone()));
+    app.on_event(Quit::EVENT, input::quit::callback(game.clone()));
 
     // Keep the root edge-to-edge so the 3D arena and backdrops fill behind phone
     // cutouts and gesture bars; every UI screen applies `ui::safe_area::current()`

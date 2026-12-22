@@ -660,7 +660,7 @@ fn tower_edge_cases_git_revert_hazards_and_sudo_rm_rf() {
 
 #[test]
 fn game_model_tower_workbench_six_ring_and_unsafe_cast_flow() {
-    let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
+    let mut app = App::new(FramebufSurface::builder(1280, 720, FLUSH).scale(Fixed::ONE).build());
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);

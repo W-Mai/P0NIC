@@ -549,7 +549,7 @@ fn world_props_ground_fx(
 
     let pulse = ((clock_ms / 24) % 40) as i32;
     let bob = Fixed::from_int(20 - (pulse - 20).abs()) * Fixed::from_ratio(1, 4);
-    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let pad_squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
 
     for prop in &sim.world_props.props {
         if !prop.active || !sim.tower.live_at(prop.x, prop.y) {
@@ -1063,7 +1063,7 @@ fn boss_arena_ground_fx(
     clock_ms: u64,
 ) {
     use crate::sim::{BossNodeKind, BossRole, RouteForkKind};
-    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let pad_squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
 
     // 0. Classic Mode PantryIncident 4.0s center coffee-machine capture circle!
     if !sim.tower.active
@@ -2356,7 +2356,7 @@ fn boss_arena_airborne_fx(
             }
             BossNodeKind::DbShard => {
                 // 3D-projected faceted emerald DB Shard pylon + glowing data stream to LegacyMonolith!
-                let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
+                let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(28, 100));
                 let ry = (r * squash).max(Fixed::from_int(3));
                 p.ellipse(
                     c,
@@ -3818,7 +3818,7 @@ fn boss_arena_airborne_fx(
     // 4. Elevated Boss FX (entrance rubble, 404 chromatic scanlines, Mechanic-Shell
     //    orbiting armor pips, BSOD stagger lightning, and 3D weakpoint antenna).
     //    (Floor-plane Boss role rings now live strictly BELOW actors in `boss_arena_ground_fx`.)
-    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let pad_squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     for (idx, e) in sim.enemies.iter().enumerate() {
         if !sim.tower.live_at(e.x, e.y) {
             continue;
@@ -7667,7 +7667,7 @@ fn blueprint_graze_ring(
         dx.abs() <= alert_r && dy.abs() <= alert_r && dx * dx + dy * dy <= alert_r * alert_r
     });
     let r = radius_px(cam, view, base, fixed(world_r));
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     let color = if hot {
         Color::rgba(255, 224, 96, 195)
     } else {
@@ -7691,7 +7691,7 @@ fn synergy_ground_fx(
     sim: &crate::sim::Sim,
     clock_ms: u64,
 ) {
-    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let pad_squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     // 1. Panic Dash golden pixel speed-ring + directional velocity chevron afterimages!
     let p_screen = project(
         cam,
@@ -8274,7 +8274,7 @@ fn hazards_ground(
 ) {
     let mut drawn = 0;
     let spin = (clock_ms as f64) * 0.0028;
-    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let pad_squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     let golem_active = sim.enemies.iter().any(|e| {
         e.alive
             && e.boss_role == crate::sim::BossRole::Standard
@@ -8712,7 +8712,7 @@ fn hazards_airborne(
     sim: &crate::sim::Sim,
     clock_ms: u64,
 ) {
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     let mut drawn = 0;
     for hazard in &sim.hazards {
         if !sim.tower.live_at(hazard.x, hazard.y) {
@@ -8997,7 +8997,7 @@ fn pickups(
 ) {
     use crate::materials::{FX_PICKUP_CRATE, FX_PICKUP_HEAL, FX_PICKUP_MAT, with_pixel_fx};
 
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     let sparkle_tick = (clock_ms / 16) as i32;
     for pickup in &sim.pickups {
         if !sim.tower.live_at(pickup.x, pickup.y) {
@@ -11661,7 +11661,7 @@ fn bits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view:
 
 /// Death collapse: alpha-faded pixel scorch footprint beneath the rising 8-frame poof.
 fn deaths(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     let mut drawn = 0;
     for (pos, radius, _color, t, _seed) in fx.deaths() {
         if drawn >= 24 {
@@ -11765,7 +11765,7 @@ fn spawns(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
     use crate::materials::{
         FX_DECAL_SCORCH, FX_POOF_FRAMES, PoofPalette, with_pixel_fx, with_poof_fx,
     };
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     let mut drawn = 0;
     for (pos, burrow, color, t) in fx.spawns() {
         if drawn >= 24 {
@@ -11836,7 +11836,7 @@ fn hero_invuln_ground_fx(
     if !on_screen(view, center) {
         return;
     }
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(30, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(30, 100));
     let ending = invuln <= Fixed::from_ratio(25, 100);
     let fast_on = if ending {
         ((clock_ms / 48) & 1) == 0
@@ -11878,7 +11878,7 @@ fn tower_spawning_ground_fx(
     if !sim.tower.active {
         return;
     }
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(30, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(30, 100));
     let pulse = ((clock_ms / 80) & 1) == 0;
     let mut drawn = 0usize;
     for e in &sim.enemies {
@@ -11958,7 +11958,7 @@ fn statuses_ground(
     clock_ms: u64,
 ) {
     let mut drawn = 0;
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(30, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(30, 100));
     let pulse_deg = ((clock_ms / 5) % 360) as i32;
     for &uid in &fx.visible[..fx.visible_count] {
         if drawn >= 24 {
@@ -12280,7 +12280,7 @@ fn ctrl_f_lock(
         {
             let r = radius_px(cam, view, base, spot.radius + Fixed::from_int(10))
                 .clamp(Fixed::from_int(16), Fixed::from_int(80));
-            let ry = r * Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(35, 100));
+            let ry = r * Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(35, 100));
             pixel_floor_pad(p, c, r, ry, Color::rgb(75, 251, 225), 3);
             for side in [-1, 1] {
                 let tip = Point::new(c.x + r * side, c.y);
@@ -12324,7 +12324,7 @@ fn ctrl_f_lock(
     if !on_screen(view, center) {
         return;
     }
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(30, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(30, 100));
     let r = radius_px(cam, view, base, fixed(26.0)).clamp(Fixed::from_int(14), Fixed::from_int(44));
     let ry = (r * squash).max(Fixed::from_int(8));
     pixel_floor_pad(p, center, r, ry, Color::rgba(255, 220, 112, 205), 2);
@@ -12341,7 +12341,7 @@ fn route_bearing(cam: Camera, dx: Fixed, dz: Fixed) -> Option<(Fixed, Fixed)> {
     if length < Fixed::ONE {
         return None;
     }
-    let (s, c) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
+    let (s, c) = (Fixed::sin_deg(cam.yaw_deg), Fixed::cos_deg(cam.yaw_deg));
     Some(((dx * c - dz * s) / length, -(dx * s + dz * c) / length))
 }
 
@@ -13378,7 +13378,7 @@ fn rings_ground(
     sim: &crate::sim::Sim,
     fx: &crate::view::arena::Fx,
 ) {
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     for (pos, radius, t, color, kind) in fx.rings() {
         let base = [pos.x, Fixed::ZERO, pos.y];
         if p.occluded(base) {
@@ -14113,7 +14113,7 @@ fn cap_hits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::v
 
 /// The occasional big Enter key: falls, slams, rings. Pure presentation.
 fn enters(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     for (pos, t) in fx.enters() {
         let base = [pos.x, Fixed::ZERO, pos.y];
         if p.occluded(base) {
@@ -14306,8 +14306,9 @@ mod tests {
     fn third_person(yaw: i32) -> Camera {
         Camera {
             center: [Fixed::ZERO, Fixed::from_int(60), Fixed::ZERO],
-            yaw: Fixed::from_int(yaw),
-            pitch: Fixed::from_int(40),
+            yaw_deg: Fixed::from_int(yaw),
+            pitch_deg: Fixed::from_int(40),
+            roll_deg: Fixed::ZERO,
             scale: Fixed::from_int(2),
             focal_distance: Some(Fixed::from_int(400)),
             range: Fixed::from_int(460),

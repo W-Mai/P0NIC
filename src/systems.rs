@@ -4,10 +4,11 @@
 //! the animation band, after input settles and before render. No per-frame
 //! allocation.
 
-use mirui::app::RenderViewport;
+use mirui::app::{FpsLimit, RenderViewport};
 use mirui::audio::AudioHandle;
 use mirui::core::model::ModelHandle;
 use mirui::core::time::clock_now_ns;
+use mirui::ecs::FrameTimings;
 use mirui::input::event::{PointerCursor, input::PointerKind};
 use mirui::prelude::*;
 use mirui::ui::{ComputedRect, Hidden, Parent};
@@ -20,6 +21,44 @@ fn now_ms() -> u64 {
     clock_now_ns() / 1_000_000
 }
 
+/// Syncs host capabilities, pure-CPU frame budget timings, safe-area insets,
+/// live FPS cap, and quit requests with `mirui`'s native ECS resources.
+#[system(order = Animation)]
+pub fn sync_host_state(
+    game: model!(Game),
+    viewport: res!(RenderViewport),
+    caps: res!(optional HostCapabilities),
+    timings: res!(optional FrameTimings),
+    safe_area: res!(optional SafeAreaInsets),
+    fps_limit: res!(mut FpsLimit),
+    commands: commands!(),
+) {
+    if let Some(caps) = caps.as_deref() {
+        crate::set_mobile_host(caps.coarse_pointer || (caps.touch_capable && !caps.headless));
+    }
+    if crate::is_mobile_host()
+        && let Some(t) = timings.as_deref()
+        && t.clock_valid()
+    {
+        let cpu_ns = t.layout_ns().unwrap_or(0) + t.render_ns().unwrap_or(0);
+        if cpu_ns > 0 {
+            crate::record_mobile_work_ms(cpu_ns as f64 / 1_000_000.0);
+        }
+    }
+    let desired = FpsLimit::capped(crate::settings::effective_fps_cap());
+    if *fps_limit != desired {
+        *fps_limit = desired;
+    }
+    let (vp_w, vp_h) = viewport.0.logical_size();
+    if let Some(insets) = safe_area.as_deref() {
+        crate::ui::safe_area::sync_from_host((vp_w, vp_h), *insets);
+    }
+    if game.quit_requested() {
+        game.save_progress();
+        commands.request_exit();
+    }
+}
+
 #[system(order = Animation)]
 pub fn step_game(
     game: model!(Game),
@@ -29,11 +68,11 @@ pub fn step_game(
     parents: query!(Parent),
     hidden: query!(Hidden),
 ) {
+    let (vp_w, vp_h) = viewport.0.logical_size();
     let now = now_ms();
     game.update(|state| {
-        let (w, h) = viewport.0.logical_size();
-        crate::ui::widgets::publish_viewport_size(w, h);
-        state.input.viewport = [Fixed::from(w), Fixed::from(h)];
+        crate::ui::widgets::publish_viewport_size(vp_w, vp_h);
+        state.input.viewport = [Fixed::from(vp_w), Fixed::from(vp_h)];
         // Use the actual last frame, including rotation, cutouts and any
         // missing action slots. Never approximate the arc by a dead corner.
         state.input.touch_buttons.fill(Rect::ZERO);

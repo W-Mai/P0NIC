@@ -121,7 +121,7 @@ impl Mix {
 
     pub(super) fn apply(&mut self, command: AudioCommand) -> Result<(), MixerError> {
         match command {
-            AudioCommand::Play { cue, gain } => {
+            AudioCommand::Play { cue, gain, .. } => {
                 let sound = self.bank.cue(cue).ok_or(MixerError::UnknownCue(cue))?;
                 let bus = bus(sound);
                 if bus == Bus::Music {
@@ -164,7 +164,12 @@ impl Mix {
             }
             AudioCommand::SetMasterGain(gain) => self.master = gain,
             AudioCommand::SetMuted(muted) => self.muted = muted,
-            AudioCommand::Tone(_) => {}
+            AudioCommand::Tone { .. }
+            | AudioCommand::StopBus { .. }
+            | AudioCommand::SetBusGain { .. }
+            | AudioCommand::SetCueGain { .. }
+            | AudioCommand::SetDucking(_)
+            | AudioCommand::ClearDucking { .. } => {}
         }
         if matches!(
             command,
@@ -285,10 +290,16 @@ mod tests {
             } else {
                 audio::sfx::volume_variant(id, 20)
             };
-            mix.apply(AudioCommand::Play { cue, gain }).unwrap();
+            mix.apply(AudioCommand::Play {
+                cue,
+                bus: mirui::audio::MixBus::SFX,
+                gain,
+                priority: mirui::audio::DEFAULT_VOICE_PRIORITY,
+            })
+            .unwrap();
         }
         for m in [&mut mix, &mut dry] {
-            m.apply(AudioCommand::Play { cue: id, gain: 255 }).unwrap();
+            m.apply(AudioCommand::play(id)).unwrap();
         }
         let mut a = [0; 4096];
         let mut b = [0; 4096];
@@ -305,7 +316,7 @@ mod tests {
         let bank = &KIT[usize::from(cue.get())];
         for (rate, channels) in [(22_050, 1), (44_100, 2), (48_000, 2)] {
             let mut m = Mix::new(synth_bank(), rate);
-            let play = AudioCommand::Play { cue, gain: 255 };
+            let play = AudioCommand::play(cue);
             let attack = |m: &mut Mix, expected| {
                 m.apply(play).unwrap();
                 let v = m.effects.0[0].as_ref().unwrap();
@@ -320,12 +331,15 @@ mod tests {
             attack(&mut m, 0);
             m.apply(play).unwrap();
             gap(&mut m, 600);
-            m.apply(AudioCommand::Play { cue, gain: 0 }).unwrap();
             m.apply(AudioCommand::Play {
-                cue: audio::sfx::volume_variant(cue, 20),
-                gain: 255,
+                cue,
+                bus: mirui::audio::MixBus::SFX,
+                gain: 0,
+                priority: mirui::audio::DEFAULT_VOICE_PRIORITY,
             })
             .unwrap();
+            m.apply(AudioCommand::play(audio::sfx::volume_variant(cue, 20)))
+                .unwrap();
             gap(&mut m, 490);
             attack(&mut m, 1);
             gap(&mut m, 1100);

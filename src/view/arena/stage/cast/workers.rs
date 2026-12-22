@@ -189,6 +189,7 @@ mod tests {
                         yaw: Fixed::from_int(n * 13),
                         pitch: Fixed::ZERO,
                         roll: Fixed::from_int(n % 5),
+                        scale: [Fixed::ONE; 3],
                     },
                 )
                 .with_flash(Fixed::from_ratio(i / 18, 3))
@@ -198,7 +199,7 @@ mod tests {
             let pixels = [width as u16, height as u16];
             let mut cam = camera::camera([Fixed::ZERO; 3]);
             if perspective {
-                cam.pitch = Fixed::from_int(22);
+                cam.pitch_deg = Fixed::from_int(22);
                 cam.focal_distance = Some(Fixed::from_int(260));
                 cam.scale = Fixed::from_ratio(3, 2);
             }

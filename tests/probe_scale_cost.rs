@@ -74,10 +74,10 @@ fn probe_frame_cost_matrix() {
         ),
     ] {
         for arena in [false, true] {
-            let app = App::new(FramebufSurface::with_scale(phys.0, phys.1, scale, FLUSH));
+            let app = App::new(FramebufSurface::builder(phys.0, phys.1, FLUSH).scale(scale).build());
             row(label, arena, measure(app, arena, true));
         }
-        let app = App::new(FramebufSurface::with_scale(phys.0, phys.1, scale, FLUSH));
+        let app = App::new(FramebufSurface::builder(phys.0, phys.1, FLUSH).scale(scale).build());
         row(label, false, measure(app, false, false));
     }
     for (label, divisor, logical) in [
@@ -100,7 +100,7 @@ fn probe_frame_cost_matrix() {
         ),
     ] {
         for arena in [false, true] {
-            let inner = FramebufSurface::with_scale(2560, 1440, Fixed::from_int(2), FLUSH);
+            let inner = FramebufSurface::builder(2560, 1440, FLUSH).scale(Fixed::from_int(2)).build();
             let app = App::new(ScaledSurface::new(inner, divisor, logical));
             row(label, arena, measure(app, arena, true));
         }

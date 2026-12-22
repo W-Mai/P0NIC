@@ -802,12 +802,7 @@ fn touch_prompt_blocks_the_title_until_a_choice_is_tapped() {
     let _clock = mock::install();
     mock::set_ms(0);
     let path = temp_save("tap");
-    let mut app = App::new(FramebufSurface::with_scale(
-        548,
-        278,
-        Fixed::ONE,
-        |_: &[u8], _: PhysicalRect| {},
-    ));
+    let mut app = App::new(FramebufSurface::builder(548, 278, |_: &[u8], _: PhysicalRect| {}).scale(Fixed::ONE).build());
     let game = install_with_storage(&mut app, open(&path));
     app.add_system(sim_input_system::system());
     game.set_lang(Lang::En);
@@ -840,8 +835,20 @@ fn touch_prompt_blocks_the_title_until_a_choice_is_tapped() {
         let y = r.y + r.h / 2;
         let kind = PointerKind::Touch;
         for event in [
-            InputEvent::PointerDown { kind, id: 0, x, y },
-            InputEvent::PointerUp { kind, id: 0, x, y },
+            InputEvent::PointerDown {
+                kind,
+                id: 0,
+                button: mirui::input::event::input::PointerButton::Primary,
+                x,
+                y,
+            },
+            InputEvent::PointerUp {
+                kind,
+                id: 0,
+                button: mirui::input::event::input::PointerButton::Primary,
+                x,
+                y,
+            },
         ] {
             app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
             mock::advance_ms(16);

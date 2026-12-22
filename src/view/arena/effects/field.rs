@@ -26,7 +26,7 @@ pub(super) fn paint(
     sim: &Sim,
     clock_ms: u64,
 ) {
-    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let pad_squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     let scroll = ((clock_ms / 26) as i32) % 100_000;
     let tick = (clock_ms / 52) as i32;
 

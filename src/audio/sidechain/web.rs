@@ -331,11 +331,11 @@ impl AudioSink for Output {
     fn submit(&mut self, command: AudioCommand) -> Result {
         let graph = self.graph.as_mut().ok_or("audio locked")?;
         match command {
-            AudioCommand::Play { cue, gain } => graph.play(
+            AudioCommand::Play { cue, gain, .. } => graph.play(
                 self.bank.and_then(|b| b.cue(cue)).ok_or("unknown cue")?,
                 gain,
             ),
-            AudioCommand::Tone(tone) => {
+            AudioCommand::Tone { tone, .. } => {
                 let at = graph.ctx.current_time() + 0.006 + f64::from(tone.delay_ms) / 1000.;
                 graph.note(
                     None,
@@ -361,6 +361,11 @@ impl AudioSink for Output {
                 });
                 Ok(())
             }
+            AudioCommand::StopBus { .. }
+            | AudioCommand::SetBusGain { .. }
+            | AudioCommand::SetCueGain { .. }
+            | AudioCommand::SetDucking(_)
+            | AudioCommand::ClearDucking { .. } => Ok(()),
         }
     }
 

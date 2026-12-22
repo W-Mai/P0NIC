@@ -45,7 +45,7 @@ fn springs_settle_on_both_poses() {
         "third person uses perspective"
     );
     assert!(
-        third.pitch < camera(origin).pitch,
+        third.pitch_deg < camera(origin).pitch_deg,
         "third person looks lower"
     );
 
@@ -1151,7 +1151,7 @@ fn third_person_toggle_and_pitch_adapt_dynamically_to_live_boss() {
         mock::advance_ms(16);
         app.tick();
     }
-    let far_pitch = game.read(|g| g.fx.camera().pitch.to_f32());
+    let far_pitch = game.read(|g| g.fx.camera().pitch_deg.to_f32());
 
     // 2. Close Boss (90u): pitch tilts UP cleanly to frame the towering Boss.
     for _ in 0..90 {
@@ -1188,7 +1188,7 @@ fn third_person_toggle_and_pitch_adapt_dynamically_to_live_boss() {
         )
         .unwrap();
         (
-            cam.pitch.to_f32(),
+            cam.pitch_deg.to_f32(),
             (crown.y / view.h).to_f32(),
             (hero.y / view.h).to_f32(),
         )
@@ -1218,7 +1218,7 @@ fn third_person_toggle_and_pitch_adapt_dynamically_to_live_boss() {
         mock::advance_ms(16);
         app.tick();
     }
-    let leap_pitch = game.read(|g| g.fx.camera().pitch.to_f32());
+    let leap_pitch = game.read(|g| g.fx.camera().pitch_deg.to_f32());
     assert!(
         leap_pitch < close_pitch - 1.2,
         "leaping Boss should tilt camera further up: leap={leap_pitch} close={close_pitch}"
@@ -1234,7 +1234,7 @@ fn third_person_toggle_and_pitch_adapt_dynamically_to_live_boss() {
         mock::advance_ms(16);
         app.tick();
     }
-    let neutral_pitch = game.read(|g| g.fx.camera().pitch.to_f32());
+    let neutral_pitch = game.read(|g| g.fx.camera().pitch_deg.to_f32());
     assert!(
         (neutral_pitch - 22.0).abs() < 0.6,
         "after Boss dies, pitch should ease smoothly back to neutral 22°: {neutral_pitch}"

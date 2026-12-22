@@ -1,10 +1,8 @@
 //! One resumable run per profile. The platform backend is shared with
 //! persistence: opening a second FileStorage would give it a stale cache.
-use std::{cell::RefCell, rc::Rc};
-
 use mirui::core::model::{ModelHandle, PersistModel};
 use mirui::core::persistence::{EncodeOutcome, FieldCodec, ModelCodec};
-use mirui::core::storage::{Storage, StorageError, StorageHandle, WriteOutcome};
+use mirui::core::storage::{SharedStorage, Storage, StorageHandle};
 
 use crate::data::CharacterId;
 use crate::sim::{Phase, RunMode, Sim, checkpoint::MAX_BYTES};
@@ -12,22 +10,10 @@ use crate::sim::{Phase, RunMode, Sim, checkpoint::MAX_BYTES};
 const KEY: &str = "potato_bro_run";
 const PERIOD_MS: u64 = 15_000;
 
-#[derive(Clone)]
-pub(crate) struct Shared(Rc<RefCell<StorageHandle>>);
-impl Storage for Shared {
-    fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
-        self.0.borrow().read(key)
-    }
-    fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
-        self.0.borrow_mut().write(key, value)
-    }
-    fn remove(&mut self, key: &str) -> Result<(), StorageError> {
-        self.0.borrow_mut().remove(key)
-    }
-}
+pub(crate) type Shared = SharedStorage;
 
 pub(crate) fn split(backend: Option<StorageHandle>) -> (Option<StorageHandle>, Option<Shared>) {
-    let shared = backend.map(|s| Shared(Rc::new(RefCell::new(s))));
+    let shared = backend.map(SharedStorage::from_handle);
     (shared.clone().map(Storage::into_handle), shared)
 }
 

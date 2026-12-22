@@ -41,12 +41,7 @@ fn weapon(def: WeaponId) -> WeaponInst {
 fn results_show_the_dressed_hero_and_what_the_run_collected() {
     let _clock = mock::install();
     mock::set_ms(0);
-    let mut app = App::new(FramebufSurface::with_scale(
-        1280,
-        720,
-        Fixed::ONE,
-        flush as fn(&[u8], PhysicalRect),
-    ));
+    let mut app = App::new(FramebufSurface::builder(1280, 720, flush as fn(&[u8], PhysicalRect)).scale(Fixed::ONE).build());
     let game = install(&mut app);
     game.select_weapon(WeaponId::Missile);
     game.set_mode(p0nic::sim::RunMode::Classic);
@@ -163,12 +158,7 @@ fn small_results_keep_revival_and_notifications_separate_and_inspect_the_last_it
     let _clock = mock::install();
     for (w, h) in [(320, 240), (400, 225), (540, 278), (390, 844), (800, 540)] {
         mock::set_ms(0);
-        let mut app = App::new(FramebufSurface::with_scale(
-            w,
-            h,
-            Fixed::ONE,
-            flush as fn(&[u8], PhysicalRect),
-        ));
+        let mut app = App::new(FramebufSurface::builder(w, h, flush as fn(&[u8], PhysicalRect)).scale(Fixed::ONE).build());
         let game = install(&mut app);
         app.add_system(sim_input_system::system());
         game.set_mode(RunMode::Classic);
@@ -207,8 +197,8 @@ fn small_results_keep_revival_and_notifications_separate_and_inspect_the_last_it
             let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
             let kind = PointerKind::Touch;
             for event in [
-                InputEvent::PointerDown { kind, id: 0, x, y },
-                InputEvent::PointerUp { kind, id: 0, x, y },
+                InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
+                InputEvent::PointerUp {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
             ] {
                 app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
                 mock::advance_ms(16);

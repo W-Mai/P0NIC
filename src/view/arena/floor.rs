@@ -234,10 +234,10 @@ impl WallCam<'_> {
             cx: f64::from(cam.center[0].to_f32()),
             cy: f64::from(cam.center[1].to_f32()),
             cz: f64::from(cam.center[2].to_f32()),
-            syaw: f64::from(Fixed::sin_deg(cam.yaw).to_f32()),
-            cyaw: f64::from(Fixed::cos_deg(cam.yaw).to_f32()),
-            sp: f64::from(Fixed::sin_deg(cam.pitch).to_f32()),
-            cp: f64::from(Fixed::cos_deg(cam.pitch).to_f32()),
+            syaw: f64::from(Fixed::sin_deg(cam.yaw_deg).to_f32()),
+            cyaw: f64::from(Fixed::cos_deg(cam.yaw_deg).to_f32()),
+            sp: f64::from(Fixed::sin_deg(cam.pitch_deg).to_f32()),
+            cp: f64::from(Fixed::cos_deg(cam.pitch_deg).to_f32()),
             sc,
             persp,
             focal,
@@ -1050,7 +1050,7 @@ fn rasterize_classic_walls_3d(
     let Some(wcam) = WallCam::from_cam(cam, fw, fh) else {
         return false;
     };
-    let reach = f64::from((distance * Fixed::cos_deg(cam.pitch)).to_f32());
+    let reach = f64::from((distance * Fixed::cos_deg(cam.pitch_deg)).to_f32());
     let eye_x = wcam.cx - wcam.syaw * reach;
     let eye_z = wcam.cz - wcam.cyaw * reach;
     let wh = f64::from(height.to_f32());
@@ -1340,10 +1340,10 @@ pub(super) fn rasterize_textured_floor(
     let cx = f64::from(cam.center[0].to_f32());
     let cy = f64::from(cam.center[1].to_f32());
     let cz = f64::from(cam.center[2].to_f32());
-    let syaw = f64::from(Fixed::sin_deg(cam.yaw).to_f32());
-    let cyaw = f64::from(Fixed::cos_deg(cam.yaw).to_f32());
-    let sp = f64::from(Fixed::sin_deg(cam.pitch).to_f32());
-    let cp = f64::from(Fixed::cos_deg(cam.pitch).to_f32());
+    let syaw = f64::from(Fixed::sin_deg(cam.yaw_deg).to_f32());
+    let cyaw = f64::from(Fixed::cos_deg(cam.yaw_deg).to_f32());
+    let sp = f64::from(Fixed::sin_deg(cam.pitch_deg).to_f32());
+    let cp = f64::from(Fixed::cos_deg(cam.pitch_deg).to_f32());
     let sc = f64::from(cam.scale.to_f32());
     if sc <= 1e-4 {
         return false;
@@ -1986,7 +1986,7 @@ fn backdrop(
         let star_tick = (clock_ms / 420) as u32;
         let vw_star = view.w.to_int().max(64);
         let hh_star = height.to_int().max(16);
-        let yaw_star = ((cam.yaw.to_f32() / 360.0) * (vw_star as f32) * 0.7).round() as i32;
+        let yaw_star = ((cam.yaw_deg.to_f32() / 360.0) * (vw_star as f32) * 0.7).round() as i32;
         for s in 0..22i32 {
             let sh = cell_hash(s * 17 + i32::from(fl) * 11, 59);
             let sx =
@@ -2034,7 +2034,7 @@ fn backdrop(
         );
         let vw_i = view.w.to_int().max(64);
         let hh_i = height.to_int().max(16);
-        let yaw_shift = ((cam.yaw.to_f32() / 360.0) * (vw_i as f32) * 1.4).round() as i32;
+        let yaw_shift = ((cam.yaw_deg.to_f32() / 360.0) * (vw_i as f32) * 1.4).round() as i32;
         let span = vw_i + 128;
         let blink_phase = (clock_ms / 900) as u32;
         for b in 0..14i32 {
@@ -2129,7 +2129,7 @@ fn backdrop(
     let star_tick = (clock_ms / 480) as u32;
     let vw_star = view.w.to_int().max(64);
     let hh_star = height.to_int().max(16);
-    let yaw_star = ((cam.yaw.to_f32() / 360.0) * (vw_star as f32) * 0.65).round() as i32;
+    let yaw_star = ((cam.yaw_deg.to_f32() / 360.0) * (vw_star as f32) * 0.65).round() as i32;
     for s in 0..20i32 {
         let sh = cell_hash(s * 23, 83);
         let sx = (((sh.wrapping_mul(41) as i32).wrapping_sub(yaw_star)).rem_euclid(vw_star)) & !1;
@@ -2681,10 +2681,10 @@ fn walls(p: &mut ArenaPainter<'_, '_>, f: Frame, height: Fixed, aw: Fixed, ah: F
     if height <= Fixed::ONE {
         return;
     }
-    let reach = distance * Fixed::cos_deg(f.cam.pitch);
+    let reach = distance * Fixed::cos_deg(f.cam.pitch_deg);
     let eye = [
-        f.cam.center[0] - Fixed::sin_deg(f.cam.yaw) * reach,
-        f.cam.center[2] - Fixed::cos_deg(f.cam.yaw) * reach,
+        f.cam.center[0] - Fixed::sin_deg(f.cam.yaw_deg) * reach,
+        f.cam.center[2] - Fixed::cos_deg(f.cam.yaw_deg) * reach,
     ];
     if eye[1] > Fixed::ZERO {
         wall(p, f, [Fixed::ZERO, Fixed::ZERO], [aw, Fixed::ZERO], height);

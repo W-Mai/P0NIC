@@ -965,9 +965,9 @@ impl Fx {
             cam.center[0] = cam.center[0] + (base_center[0] - cam.center[0]) * tb;
             cam.center[1] = cam.center[1] + (target_y - cam.center[1]) * tb;
             cam.center[2] = cam.center[2] + (base_center[2] - cam.center[2]) * tb;
-            cam.yaw += self.cine_orbit_deg * tb;
+            cam.yaw_deg += self.cine_orbit_deg * tb;
             let showcase_pitch = Fixed::from_int(28);
-            cam.pitch = cam.pitch + (showcase_pitch - cam.pitch) * tb;
+            cam.pitch_deg = cam.pitch_deg + (showcase_pitch - cam.pitch_deg) * tb;
             // Blend perspective continuously from current mode (ortho or 3D) to showcase 3D.
             let base_persp = cam
                 .focal_distance

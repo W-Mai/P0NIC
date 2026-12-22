@@ -13,7 +13,7 @@ pub(crate) mod mip;
 use std::cell::RefCell;
 
 use mirui::render::texture::{ColorFormat, Texture};
-use mirx::image::ImageRef;
+use mirx::image::ImageView;
 
 const TITLE_LOGO_MIRX: &[u8] = include_bytes!("../assets/materials/title_logo.mirx");
 const FLOOR_TILES_MIRX: &[u8] = include_bytes!("../assets/materials/floor_tiles.mirx");
@@ -122,8 +122,8 @@ struct IndexedSlice {
 }
 
 impl IndexedSlice {
-    fn from_image(image: ImageRef<'static>) -> Option<Self> {
-        let ImageRef::Raw(surface) = image else {
+    fn from_image(image: ImageView<'static>) -> Option<Self> {
+        let ImageView::Raw(surface) = image else {
             return None;
         };
         let width = u16::try_from(surface.surface().width()).ok()?;
@@ -594,7 +594,7 @@ impl ParsedAssets {
 
         let floor = mirx::Reader::open(FLOOR_TILES_MIRX)
             .ok()
-            .and_then(|r| r.primary().ok().flatten())
+            .and_then(|r| r.primary())
             .and_then(|c| c.image().ok().flatten())
             .and_then(IndexedSlice::from_image);
 
@@ -827,7 +827,7 @@ impl ParsedAssets {
 
         let ui_metal = mirx::Reader::open(UI_METAL_MIRX)
             .ok()
-            .and_then(|r| r.primary().ok().flatten())
+            .and_then(|r| r.primary())
             .and_then(|c| c.image().ok().flatten())
             .and_then(IndexedSlice::from_image)
             .and_then(IndexedSlice::to_rgba_texture);

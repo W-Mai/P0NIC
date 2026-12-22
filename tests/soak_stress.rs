@@ -158,7 +158,7 @@ fn classic_and_tower_camera_soak() {
             // Trigger near-plane 3D explosion/ring directly near the camera eye!
             game.update(|g| {
                 let cam = g.fx.camera();
-                let (sy, cy) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
+                let (sy, cy) = (Fixed::sin_deg(cam.yaw_deg), Fixed::cos_deg(cam.yaw_deg));
                 let near_x = cam.center[0] - sy * Fixed::from_int(215);
                 let near_z = cam.center[2] - cy * Fixed::from_int(215);
                 g.fx.ingest(&SimEvent::Explosion {

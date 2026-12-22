@@ -502,8 +502,8 @@ fn touch_interaction_stays_below_skills_and_is_tappable() {
         assert!(!game.read(|g| p0nic::touch::should_capture_combat_touch(g, x, y)));
         let kind = PointerKind::Touch;
         for event in [
-            InputEvent::PointerDown { kind, id: 0, x, y },
-            InputEvent::PointerUp { kind, id: 0, x, y },
+            InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
+            InputEvent::PointerUp {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
         ] {
             app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
             tick(&mut app, 1);
@@ -587,8 +587,8 @@ fn a_vault_touch_never_switches_payment_when_credit_runs_out() {
             assert!(!game.read(|g| p0nic::touch::should_capture_combat_touch(g, x, y)));
             let kind = PointerKind::Touch;
             for event in [
-                InputEvent::PointerDown { kind, id: 0, x, y },
-                InputEvent::PointerUp { kind, id: 0, x, y },
+                InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
+                InputEvent::PointerUp {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
             ] {
                 app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
                 tick(&mut app, 1);

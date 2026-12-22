@@ -10,7 +10,7 @@ use core::num::NonZeroU16;
 
 use mirui::types::{Fixed, Fixed64, Point, Rect};
 use mirui_sprite_stack::raster::Projection;
-use mirui_sprite_stack::{Camera, Resolution};
+use mirui_sprite_stack::{Camera, CameraPoint, Resolution};
 
 use crate::model::fixed;
 
@@ -700,8 +700,9 @@ impl CameraRig {
 pub fn camera(center: [Fixed; 3]) -> Camera {
     Camera {
         center,
-        yaw: Fixed::ZERO,
-        pitch: Fixed::from_int(PITCH_DEG),
+        yaw_deg: Fixed::ZERO,
+        pitch_deg: Fixed::from_int(PITCH_DEG),
+        roll_deg: Fixed::ZERO,
         scale: ZOOM,
         focal_distance: None,
         range: Fixed::from_int(460),
@@ -730,8 +731,9 @@ pub fn rig_camera(center: [Fixed; 3], rig: &CameraRig) -> Camera {
             center[1] + up,
             center[2] + Fixed::cos_deg(yaw) * ahead,
         ],
-        yaw,
-        pitch: lerp(Fixed::from_int(PITCH_DEG), rig.third_pitch(), blend),
+        yaw_deg: yaw,
+        pitch_deg: lerp(Fixed::from_int(PITCH_DEG), rig.third_pitch(), blend),
+        roll_deg: Fixed::ZERO,
         scale: lerp(ZOOM, THIRD_ZOOM * rig.third_boss_zoom(), blend) * rig.zoom(),
         focal_distance,
         range: Fixed::from_int(460),
@@ -793,8 +795,8 @@ pub fn to_camera(camera: Camera, world: [Fixed; 3]) -> [Fixed; 3] {
     let x = world[0] - camera.center[0];
     let y = world[1] - camera.center[1];
     let z = world[2] - camera.center[2];
-    let (s, c) = (Fixed::sin_deg(camera.yaw), Fixed::cos_deg(camera.yaw));
-    let (sp, cp) = (Fixed::sin_deg(camera.pitch), Fixed::cos_deg(camera.pitch));
+    let (s, c) = (Fixed::sin_deg(camera.yaw_deg), Fixed::cos_deg(camera.yaw_deg));
+    let (sp, cp) = (Fixed::sin_deg(camera.pitch_deg), Fixed::cos_deg(camera.pitch_deg));
     let forward = x * s + z * c;
     [x * c - z * s, y * cp + forward * sp, forward * cp - y * sp]
 }
@@ -821,7 +823,8 @@ pub fn project_camera_space(
     if pixels.contains(&0) {
         return None;
     }
-    let [fx, fy, scale, _] = projection(camera, pixels).project_camera(right, up, depth)?;
+    let [fx, fy, scale, _] =
+        projection(camera, pixels).project_camera(CameraPoint::new(right, up, depth))?;
     Some((
         Point::new(origin.x + fx * sx, origin.y + fy * sy),
         scale * sx,
@@ -890,10 +893,13 @@ pub(crate) fn pointer_aim(
     let p = projection(cam, pixels);
     let u = (wide(pointer[0]) - wide(origin.x)) / wide(sx) - wide(p.center[0]);
     let v = wide(p.center[1]) - (wide(pointer[1]) - wide(origin.y)) / wide(sy);
-    let (s, c) = (wide(Fixed::sin_deg(cam.yaw)), wide(Fixed::cos_deg(cam.yaw)));
+    let (s, c) = (
+        wide(Fixed::sin_deg(cam.yaw_deg)),
+        wide(Fixed::cos_deg(cam.yaw_deg)),
+    );
     let (sp, cp) = (
-        wide(Fixed::sin_deg(cam.pitch)),
-        wide(Fixed::cos_deg(cam.pitch)),
+        wide(Fixed::sin_deg(cam.pitch_deg)),
+        wide(Fixed::cos_deg(cam.pitch_deg)),
     );
     let scale = wide(cam.scale);
     let perspective = f64::from(p.perspective.to_f32());
@@ -931,7 +937,7 @@ pub(crate) fn clip_aim(player: [Fixed; 2], ray: [f64; 2], bounds: [Fixed; 2]) ->
 /// True while the camera is the plain top-down pose, where world axes map to
 /// screen axes and a floor cell projects to an axis-aligned rectangle.
 pub fn is_flat(camera: Camera) -> bool {
-    camera.yaw.is_zero() && camera.focal_distance.is_none()
+    camera.yaw_deg.is_zero() && camera.focal_distance.is_none()
 }
 
 /// Widget y of the horizon: where the ground plane runs off to depth infinity.
@@ -942,7 +948,7 @@ pub fn horizon_y(camera: Camera, viewport: Rect) -> Option<Fixed> {
     if pixels.contains(&0) {
         return None;
     }
-    let tan = Fixed::sin_deg(camera.pitch) / Fixed::cos_deg(camera.pitch);
+    let tan = Fixed::sin_deg(camera.pitch_deg) / Fixed::cos_deg(camera.pitch_deg);
     if !tan.is_positive() {
         return None;
     }
@@ -954,7 +960,7 @@ pub fn horizon_y(camera: Camera, viewport: Rect) -> Option<Fixed> {
 /// for clamping the follow camera and culling off-screen actors.
 pub fn visible_half(camera: Camera, viewport: Rect) -> [Fixed; 2] {
     let (_, _, _, pixels) = placement(viewport);
-    let sp = Fixed::sin_deg(camera.pitch).max(Fixed::from_ratio(1, 4));
+    let sp = Fixed::sin_deg(camera.pitch_deg).max(Fixed::from_ratio(1, 4));
     let scale = camera.scale.max(Fixed::from_ratio(1, 64));
     [
         Fixed::from(pixels[0]) / (scale * 2),
@@ -1192,7 +1198,7 @@ mod tests {
         };
         rig.snap_boss_framing(Some(far));
         let cam_far = rig_camera([Fixed::ZERO; 3], &rig);
-        let far_pitch = cam_far.pitch.to_f32();
+        let far_pitch = cam_far.pitch_deg.to_f32();
         let far_crown = project(cam_far, view, [Fixed::ZERO, f(90), f(340)]).unwrap();
         let far_hero = project(cam_far, view, [Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]).unwrap();
         let far_crown_frac = (far_crown.y / view.h).to_f32();
@@ -1217,7 +1223,7 @@ mod tests {
         };
         rig.snap_boss_framing(Some(close));
         let cam_close = rig_camera([Fixed::ZERO; 3], &rig);
-        let close_pitch = cam_close.pitch.to_f32();
+        let close_pitch = cam_close.pitch_deg.to_f32();
         let close_crown = project(cam_close, view, [Fixed::ZERO, f(90), f(90)]).unwrap();
         let close_hero = project(cam_close, view, [Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]).unwrap();
         let close_crown_frac = (close_crown.y / view.h).to_f32();
@@ -1242,7 +1248,7 @@ mod tests {
         };
         rig.snap_boss_framing(Some(leap));
         let cam_leap = rig_camera([Fixed::ZERO; 3], &rig);
-        let leap_pitch = cam_leap.pitch.to_f32();
+        let leap_pitch = cam_leap.pitch_deg.to_f32();
         let leap_crown = project(cam_leap, view, [Fixed::ZERO, f(134), f(90)]).unwrap();
         let leap_crown_frac = (leap_crown.y / view.h).to_f32();
         assert!(

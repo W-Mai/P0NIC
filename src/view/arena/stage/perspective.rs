@@ -82,7 +82,9 @@ pub(super) fn draw(
     if !reverse && plane <= height(level.layer_count() - 1) {
         return false;
     }
-    let Some([_, _, reference, _]) = p.project_camera(u, v, d) else {
+    let Some([_, _, reference, _]) =
+        p.project_camera(mirui_sprite_stack::CameraPoint::new(u, v, d))
+    else {
         return false;
     };
     if !reference.is_positive() {

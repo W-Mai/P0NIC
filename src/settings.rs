@@ -102,6 +102,7 @@ thread_local! {
     static TRANSFORM_CINE: Cell<bool> = const { Cell::new(true) };
     static FULLSCREEN_TOGGLE: Cell<bool> = const { Cell::new(false) };
     static FPS: Cell<u8> = const { Cell::new(0) };
+    static FPS_LOCK: Cell<Option<u32>> = const { Cell::new(None) };
     static RES: Cell<u8> = const { Cell::new(0) };
     static SINK: RefCell<Option<RenderSink>> = const { RefCell::new(None) };
 }
@@ -166,6 +167,16 @@ pub fn fps_cap() -> u8 {
     FPS.with(Cell::get)
 }
 
+/// Optional host CLI frame-rate override that takes precedence over saved settings.
+pub fn lock_fps_cap(fps: Option<u32>) {
+    FPS_LOCK.with(|slot| slot.set(fps));
+}
+
+/// Effective frame-rate cap (`0` = uncapped), honoring any CLI lock.
+pub(crate) fn effective_fps_cap() -> u32 {
+    FPS_LOCK.with(Cell::get).unwrap_or_else(|| u32::from(fps_cap()))
+}
+
 /// The saved render-resolution index; 0 selects automatic sizing.
 pub fn render_res() -> u8 {
     RES.with(Cell::get)
@@ -207,22 +218,12 @@ pub fn take_fullscreen_toggle() -> bool {
 
 /// Use sustained game work, not RAF spacing (a 30 Hz display can be idle
 /// between frames). Recovery requires much more headroom than downshifting.
-#[cfg(any(
-    target_arch = "wasm32",
-    all(feature = "mobile", any(target_os = "android", target_os = "ios")),
-    test
-))]
 #[derive(Default)]
 pub(crate) struct MobileBudget {
     pub reduced: bool,
     pressure: u16,
 }
 
-#[cfg(any(
-    target_arch = "wasm32",
-    all(feature = "mobile", any(target_os = "android", target_os = "ios")),
-    test
-))]
 impl MobileBudget {
     pub fn record(&mut self, work_ms: f64) {
         let switch = if self.reduced {

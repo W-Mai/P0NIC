@@ -90,17 +90,12 @@ fn main() {
     let sink = Rc::clone(&last);
     let phys_w = width * scale;
     let phys_h = height * scale;
-    let surface = FramebufSurface::with_scale(
-        phys_w,
-        phys_h,
-        Fixed::from_int(i32::from(scale)),
-        move |buf: &[u8], _area: PhysicalRect| {
+    let surface = FramebufSurface::builder(phys_w, phys_h, move |buf: &[u8], _area: PhysicalRect| {
             if let Ok(mut slot) = sink.try_borrow_mut() {
                 slot.clear();
                 slot.extend_from_slice(buf);
             }
-        },
-    );
+        }).scale(Fixed::from_int(i32::from(scale))).build();
     let mut app = App::new(surface);
     let game = install(&mut app);
     game.set_lang(lang);

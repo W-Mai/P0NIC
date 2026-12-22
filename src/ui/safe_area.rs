@@ -14,10 +14,48 @@ pub(crate) struct SafeArea {
 
 thread_local! {
     static AREA: Signal<SafeArea> = Signal::new(SafeArea::new((1280, 720), [0; 4]));
+    static LAST_HOST_INSETS: std::cell::Cell<SafeAreaInsets> = const { std::cell::Cell::new(SafeAreaInsets {
+        top: Fixed::ZERO,
+        right: Fixed::ZERO,
+        bottom: Fixed::ZERO,
+        left: Fixed::ZERO,
+    }) };
 }
 
 pub(crate) fn current() -> SafeArea {
     AREA.with(Signal::get)
+}
+
+/// Sync host-reported `SafeAreaInsets` from `mirui` into the reactive `SafeArea`
+/// signal, merging any native Android edge-to-edge `WindowInsets` on Android.
+/// When host insets stay zero on desktop/headless, preserves synthetic test insets.
+pub(crate) fn sync_from_host(logical: (u16, u16), insets: SafeAreaInsets) {
+    if logical.0 == 0 || logical.1 == 0 {
+        return;
+    }
+    #[cfg(all(feature = "mobile", any(target_os = "android", target_os = "ios")))]
+    let android_edges = crate::mobile::android_logical_edges(logical);
+    #[cfg(not(all(feature = "mobile", any(target_os = "android", target_os = "ios"))))]
+    let android_edges = [0i32; 4];
+
+    let max_v = i32::from(logical.1) / 4;
+    let max_h = i32::from(logical.0) / 4;
+    let mirui_edges = [
+        insets.top.ceil().to_int(),
+        insets.right.ceil().to_int(),
+        insets.bottom.ceil().to_int(),
+        insets.left.ceil().to_int(),
+    ];
+    let edges = [
+        mirui_edges[0].max(android_edges[0]).clamp(0, max_v),
+        mirui_edges[1].max(android_edges[1]).clamp(0, max_h),
+        mirui_edges[2].max(android_edges[2]).clamp(0, max_v),
+        mirui_edges[3].max(android_edges[3]).clamp(0, max_h),
+    ];
+    let prev = LAST_HOST_INSETS.with(|slot| slot.replace(insets));
+    if edges != [0; 4] || insets != prev {
+        publish(logical, edges);
+    }
 }
 
 pub fn publish(size: (u16, u16), edges: [i32; 4]) {

@@ -728,6 +728,7 @@ fn world_prop_visual(game: &Game, slot: usize) -> Actor {
             yaw,
             pitch: Fixed::ZERO,
             roll: Fixed::ZERO,
+            scale: [Fixed::ONE; 3],
         },
     )
     .with_flash(flash)
@@ -751,6 +752,7 @@ fn pedestal_plinth_visual(game: &Game, slot: usize) -> Actor {
             yaw: Fixed::ZERO,
             pitch: Fixed::ZERO,
             roll: Fixed::ZERO,
+            scale: [Fixed::ONE; 3],
         },
     )
 }
@@ -845,6 +847,7 @@ fn boss_node_visual(game: &Game, slot: usize) -> Actor {
             yaw: Fixed::ZERO,
             pitch: Fixed::ZERO,
             roll,
+            scale: [Fixed::ONE; 3],
         },
     )
     .with_flash(flash)
@@ -871,6 +874,7 @@ fn pedestal_reward_visual(game: &Game, slot: usize) -> Actor {
             yaw: Fixed::from_int(phase),
             pitch: Fixed::ZERO,
             roll: Fixed::ZERO,
+            scale: [Fixed::ONE; 3],
         },
     );
     if let Some(palette) = prop.palette {
@@ -1124,6 +1128,7 @@ fn body_stack(frame: &HeroFrame) -> Actor {
             yaw: facing_yaw(frame.facing) + frame.yaw_twist,
             pitch: frame.pitch,
             roll: frame.motion.roll,
+            scale: [Fixed::ONE; 3],
         },
     )
     .with_hero_body()
@@ -1155,6 +1160,7 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
                 yaw: Fixed::ZERO,
                 pitch: Fixed::ZERO,
                 roll: Fixed::ZERO,
+                scale: [Fixed::ONE; 3],
             },
             look.scale * hero.radius / SHADOW_RADIUS * (Fixed::ONE - lift),
         )
@@ -1242,6 +1248,7 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
                 yaw: pyaw,
                 pitch: Fixed::ZERO,
                 roll: motion.roll,
+                scale: [Fixed::ONE; 3],
             },
             armor_scale,
         )
@@ -1294,6 +1301,7 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
                 yaw: phase,
                 pitch: Fixed::ZERO,
                 roll: Fixed::ZERO,
+                scale: [Fixed::ONE; 3],
             },
             orbit_scale,
         )
@@ -1325,6 +1333,7 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
                 yaw: phase,
                 pitch: Fixed::ZERO,
                 roll: Fixed::ZERO,
+                scale: [Fixed::ONE; 3],
             },
             aura_scale,
         )
@@ -1347,6 +1356,7 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
                 yaw: phase,
                 pitch: Fixed::ZERO,
                 roll: Fixed::ZERO,
+                scale: [Fixed::ONE; 3],
             },
             Fixed::ONE + left * Fixed::from_ratio(40, 100),
         )
@@ -1375,6 +1385,7 @@ fn retired_part_visual(_slot: u8) -> Actor {
             yaw: Fixed::ZERO,
             pitch: Fixed::ZERO,
             roll: Fixed::ZERO,
+            scale: [Fixed::ONE; 3],
         },
     )
 }
@@ -2068,8 +2079,9 @@ pub fn portrait_camera(game: &GameHandle, size: i32) -> Camera {
             .max(height / 2 + Fixed::from_int(12) + extra);
         Camera {
             center: [Fixed::ZERO, center_y, Fixed::ZERO],
-            yaw: Fixed::ZERO,
-            pitch: Fixed::from_int(PORTRAIT_PITCH_DEG),
+            yaw_deg: Fixed::ZERO,
+            pitch_deg: Fixed::from_int(PORTRAIT_PITCH_DEG),
+            roll_deg: Fixed::ZERO,
             scale: Fixed::from_int(size.max(1)) / (reach * 2),
             focal_distance: None,
             range: Fixed::from_int(128),

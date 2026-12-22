@@ -1121,6 +1121,7 @@ pub fn paint_tech_icon(
             transform,
             quad: None,
             texture: tex,
+            src_rect: None,
             opa: 255,
             radius: Fixed::ZERO,
             composite: mirui::render::command::CompositeMode::SourceOver,

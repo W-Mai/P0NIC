@@ -39,8 +39,8 @@ impl Buttons {
 
     pub(crate) fn translate(&self, event: InputEvent) -> InputEvent {
         let (down, kind, id, x, y) = match event {
-            InputEvent::PointerDown { kind, id, x, y } => (true, kind, id, x, y),
-            InputEvent::PointerUp { kind, id, x, y } => (false, kind, id, x, y),
+            InputEvent::PointerDown { kind, id, x, y, .. } => (true, kind, id, x, y),
+            InputEvent::PointerUp { kind, id, x, y, .. } => (false, kind, id, x, y),
             _ => return event,
         };
         if kind != PointerKind::Mouse {
@@ -88,6 +88,7 @@ pub(crate) fn observe(event: &InputEvent) {
                 id,
                 x,
                 y,
+                ..
             } => tap = Some(Tap::begin(i32::from(id), x, y, now())),
             InputEvent::PointerMove {
                 kind: Mouse | Pen,
@@ -100,6 +101,7 @@ pub(crate) fn observe(event: &InputEvent) {
                 id,
                 x,
                 y,
+                ..
             } => CLICK.with(|click| click.set(Tap::end(&mut tap, i32::from(id), x, y, now()))),
             InputEvent::PointerCancel {
                 kind: Mouse | Pen, ..
@@ -201,9 +203,21 @@ mod tests {
         let x = Fixed::from_int(400);
         let y = Fixed::from_int(250);
         if down {
-            InputEvent::PointerDown { kind, id: 0, x, y }
+            InputEvent::PointerDown {
+                kind,
+                id: 0,
+                button: mirui::input::event::input::PointerButton::Primary,
+                x,
+                y,
+            }
         } else {
-            InputEvent::PointerUp { kind, id: 0, x, y }
+            InputEvent::PointerUp {
+                kind,
+                id: 0,
+                button: mirui::input::event::input::PointerButton::Primary,
+                x,
+                y,
+            }
         }
     }
 

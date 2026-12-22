@@ -268,9 +268,16 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
         let rx = Fixed::from_ratio(i32::from(lw), i32::from(iw.max(1)));
         let ry = Fixed::from_ratio(i32::from(lh), i32::from(ih.max(1)));
         match event {
-            InputEvent::PointerDown { kind, id, x, y } => InputEvent::PointerDown {
+            InputEvent::PointerDown {
                 kind,
                 id,
+                button,
+                x,
+                y,
+            } => InputEvent::PointerDown {
+                kind,
+                id,
+                button,
                 x: x * rx,
                 y: y * ry,
             },
@@ -280,9 +287,16 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
                 x: x * rx,
                 y: y * ry,
             },
-            InputEvent::PointerUp { kind, id, x, y } => InputEvent::PointerUp {
+            InputEvent::PointerUp {
                 kind,
                 id,
+                button,
+                x,
+                y,
+            } => InputEvent::PointerUp {
+                kind,
+                id,
+                button,
                 x: x * rx,
                 y: y * ry,
             },
@@ -431,6 +445,7 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
                 id,
                 x,
                 y,
+                ..
             } => crate::touch::push_touch(crate::touch::TouchPhase::Down, i32::from(id), x, y),
             InputEvent::PointerMove {
                 kind: mirui::surface::PointerKind::Touch,
@@ -443,6 +458,7 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
                 id,
                 x,
                 y,
+                ..
             } => crate::touch::push_touch(crate::touch::TouchPhase::Up, i32::from(id), x, y),
             InputEvent::PointerCancel {
                 kind: mirui::surface::PointerKind::Touch,
@@ -491,6 +507,14 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
         request: mirui::ui::clipboard::ClipboardRead,
     ) -> mirui::ui::clipboard::ClipboardDispatch {
         self.inner.read_clipboard(request)
+    }
+}
+
+impl<S: FramebufferAccess> mirui::render::factory::DefaultRenderer for ScaledSurface<S> {
+    type Factory = mirui::render::factory::SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        mirui::render::factory::SwRendererFactory::default()
     }
 }
 
@@ -563,9 +587,11 @@ mod tests {
         scale: Fixed,
         seen: Seen,
     ) -> FramebufSurface<impl FnMut(&[u8], PhysicalRect)> {
-        FramebufSurface::with_scale(width, height, scale, move |buf, _area| {
+        FramebufSurface::builder(width, height, move |buf, _area| {
             *seen.borrow_mut() = buf.to_vec();
         })
+        .scale(scale)
+        .build()
     }
 
     fn paint_internal<S: FramebufferAccess>(
@@ -658,6 +684,7 @@ mod tests {
         let event = InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::input::event::input::PointerButton::Primary,
             x: Fixed::from_int(1280),
             y: Fixed::from_int(720),
         };

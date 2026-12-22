@@ -140,13 +140,6 @@
         width: 100vw;
         height: 100vh;
       }
-      /* Measurement only. WASM uses this rect for UI layout and touch zones. */
-      #safe-area {
-        position: absolute;
-        visibility: hidden;
-        pointer-events: none;
-        inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
-      }
       #mirui[hidden] { display: none; }
       #mirui {
         display: block;
@@ -333,7 +326,6 @@
     -->
     <div id="playfield">
       <canvas id="mirui" tabindex="0"></canvas>
-      <div id="safe-area" aria-hidden="true"></div>
     </div>
 
     <!--
@@ -432,41 +424,6 @@
         if (text) statusEl.textContent = text;
       }
 
-      // WebCanvas queues input events and flushes them inside the next
-      // requestAnimationFrame tick, which Chrome no longer counts as a live
-      // user-gesture stack for AudioContext. Track created contexts and resume
-      // them directly inside the synchronous pointerdown / keydown gesture.
-      const NativeAudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (NativeAudioCtx) {
-        const contexts = new Set();
-        let gestureUnlocked = false;
-        const unlockAll = () => {
-          gestureUnlocked = true;
-          for (const ctx of contexts) {
-            if (ctx.state === "suspended") {
-              ctx.resume().catch(() => {});
-            }
-          }
-        };
-        window.addEventListener("pointerdown", unlockAll, { passive: true });
-        window.addEventListener("touchstart", unlockAll, { passive: true });
-        window.addEventListener("keydown", unlockAll, { passive: true });
-        const WrappedAudioCtx = function (...args) {
-          const ctx = new NativeAudioCtx(...args);
-          contexts.add(ctx);
-          const origResume = ctx.resume.bind(ctx);
-          ctx.resume = () =>
-            gestureUnlocked ? origResume() : Promise.resolve();
-          return ctx;
-        };
-        WrappedAudioCtx.prototype = NativeAudioCtx.prototype;
-        Object.setPrototypeOf(WrappedAudioCtx, NativeAudioCtx);
-        window.AudioContext = WrappedAudioCtx;
-        if (window.webkitAudioContext) {
-          window.webkitAudioContext = WrappedAudioCtx;
-        }
-      }
-
       // Live full-viewport canvas fitting: tracks visualViewport across desktop
       // resizes and rotations. Only CSS owns presentation. WASM sizes the buffer.
       const playfield = document.getElementById("playfield");
@@ -518,30 +475,6 @@
         }
       })();
       canvas.addEventListener("pointerdown", () => canvas.focus());
-      // Tab switches in-game panels. Let the canvas receive the key without
-      // moving focus to browser chrome. Shift+Tab still leaves the game.
-      canvas.addEventListener("keydown", (event) => {
-        if (event.code === "Tab" && !event.isComposing &&
-            !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-          event.preventDefault();
-        }
-      });
-      // When embedded in an itch.io or third-party iframe, prevent Space and
-      // Arrow keys from scrolling the host page while playing.
-      if (inIframe) {
-        window.addEventListener("keydown", (event) => {
-          if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-          if (
-            event.code === "Space" ||
-            event.code === "ArrowUp" ||
-            event.code === "ArrowDown" ||
-            event.code === "ArrowLeft" ||
-            event.code === "ArrowRight"
-          ) {
-            event.preventDefault();
-          }
-        });
-      }
 
       async function fetchWasmWithProgress(url, cacheMode) {
         const resp = await fetch(url, { cache: cacheMode });

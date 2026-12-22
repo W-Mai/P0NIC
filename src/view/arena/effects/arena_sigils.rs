@@ -3391,7 +3391,7 @@ pub(super) fn paint_spell_mandala(
     fx: &crate::view::arena::Fx,
     clock_ms: u64,
 ) {
-    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let pad_squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     let vf = ((clock_ms / 34) as usize) % FX_VORTEX_FRAMES;
     for (kind, phase, t) in fx.spells() {
         let Some(boss) = sim.enemies.iter().find(|e| e.alive && e.kind == kind) else {

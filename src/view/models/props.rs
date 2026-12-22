@@ -898,11 +898,11 @@ pub fn visual(prop: Prop, pose: Pose, zoom: Fixed, flash: Fixed) -> SampledVisua
     };
     let mut visual = StackVisual::new(Geometry::Sampled(prop.model.stack)).at(pose);
     if let Some(palette) = prop.palette {
-        visual = visual.with_palette(palette);
+        visual = visual.palette(palette);
     }
     visual
-        .with_flash(flash.clamp(Fixed::ZERO, Fixed::ONE))
-        .with_sampled_style(style)
+        .flash(flash.clamp(Fixed::ZERO, Fixed::ONE))
+        .sampled_style(style)
 }
 
 // --- Shapes ---------------------------------------------------------------

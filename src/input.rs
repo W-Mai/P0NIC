@@ -6,7 +6,7 @@
 
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
-use mirui::input::event::lifecycle::{HostFocusChanged, HostVisibilityChanged};
+use mirui::input::event::lifecycle::{HostFocusChanged, HostVisibilityChanged, Quit, Suspended};
 use mirui::prelude::*;
 
 use crate::model::{Game, Screen};
@@ -374,20 +374,31 @@ impl InputState {
 }
 
 #[event]
-pub fn key(event: event!(Key), game: model!(Game)) -> bool {
+pub fn key(
+    event: event!(Key),
+    game: model!(Game),
+    window_mode: res!(optional WindowModeControl),
+) -> bool {
     let Some(key) = event.physical else {
         return false;
     };
-    #[cfg(feature = "desktop")]
+    #[cfg(any(feature = "desktop", target_arch = "wasm32"))]
     if key == PhysicalKey::F11
         || (matches!(key, PhysicalKey::Enter | PhysicalKey::NumpadEnter)
             && event.modifiers.is_some_and(|mods| mods.alt))
     {
         if event.pressed && event.repeat != Some(true) {
-            crate::settings::toggle_fullscreen();
+            if let Some(ctrl) = window_mode.as_deref() {
+                let _ = ctrl.toggle_fullscreen();
+            } else {
+                #[cfg(feature = "desktop")]
+                crate::settings::toggle_fullscreen();
+            }
         }
         return true;
     }
+    #[cfg(not(any(feature = "desktop", target_arch = "wasm32")))]
+    let _ = window_mode;
     let mut handled = false;
     game.update(|game| {
         if event.pressed {
@@ -423,7 +434,20 @@ pub fn focus(event: event!(HostFocusChanged), game: model!(Game)) {
 
 #[event]
 pub fn visibility(event: event!(HostVisibilityChanged), game: model!(Game)) {
+    if !event.visible {
+        game.save_progress();
+    }
     game.set_visible(event.visible);
+}
+
+#[event]
+pub fn suspended(_event: event!(Suspended), game: model!(Game)) {
+    game.save_progress();
+}
+
+#[event]
+pub fn quit(_event: event!(Quit), game: model!(Game)) {
+    game.save_progress();
 }
 
 /// Map a physical key to a movement control, if it is one.

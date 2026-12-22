@@ -20,14 +20,14 @@ impl<'a> Sight<'a> {
             return None;
         }
         let distance = cam.focal_distance?.to_f32();
-        let reach = distance * Fixed::cos_deg(cam.pitch).to_f32();
+        let reach = distance * Fixed::cos_deg(cam.pitch_deg).to_f32();
         let [x, y, z] = cam.center.map(Fixed::to_f32);
         Some(Self {
             tower,
             eye: [
-                x - reach * Fixed::sin_deg(cam.yaw).to_f32(),
-                y + distance * Fixed::sin_deg(cam.pitch).to_f32(),
-                z - reach * Fixed::cos_deg(cam.yaw).to_f32(),
+                x - reach * Fixed::sin_deg(cam.yaw_deg).to_f32(),
+                y + distance * Fixed::sin_deg(cam.pitch_deg).to_f32(),
+                z - reach * Fixed::cos_deg(cam.yaw_deg).to_f32(),
             ],
         })
     }
@@ -177,9 +177,9 @@ mod tests {
         let mut camera = super::super::camera::camera(target);
         assert!(Sight::new(camera, &tower).is_none());
         camera.focal_distance = Some(Fixed::from_int(260));
-        camera.pitch = Fixed::from_int(22);
+        camera.pitch_deg = Fixed::from_int(22);
         assert!(!Sight::new(camera, &tower).unwrap().blocked(target));
-        camera.yaw = Fixed::from_int(90);
+        camera.yaw_deg = Fixed::from_int(90);
         assert!(Sight::new(camera, &tower).unwrap().blocked(target));
         tower.active = false;
         assert!(Sight::new(camera, &tower).is_none());

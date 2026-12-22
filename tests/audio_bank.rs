@@ -102,6 +102,8 @@ fn the_mixer_renders_every_cue_and_releases_finished_voices() {
             .apply(AudioCommand::Play {
                 cue: cue.id,
                 gain: u8::MAX,
+                bus: mirui::audio::MixBus::SFX,
+                priority: mirui::audio::DEFAULT_VOICE_PRIORITY,
             })
             .expect("cue is in the bank");
         let samples = (u64::from(score.length_ticks) * u64::from(SAMPLE_RATE)
@@ -138,6 +140,8 @@ fn the_music_loop_keeps_one_voice() {
     let play = AudioCommand::Play {
         cue: audio::MUSIC,
         gain: u8::MAX,
+        bus: mirui::audio::MixBus::SFX,
+        priority: mirui::audio::DEFAULT_VOICE_PRIORITY,
     };
     mixer.apply(play).expect("music is in the bank");
     mixer

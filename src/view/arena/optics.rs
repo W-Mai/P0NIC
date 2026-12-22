@@ -196,7 +196,7 @@ impl OpticsField {
         if fw < 2 || fh < 2 || sx <= Fixed::ZERO || sy <= Fixed::ZERO {
             return out;
         }
-        let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+        let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
         let sim = &game.sim;
         let fx = &game.fx;
         let clock = game.clock_ms;
@@ -2094,7 +2094,7 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
     let sim = &game.sim;
     let fx = &game.fx;
     let clock = game.clock_ms;
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
 
     // 1. Prismatic aerodynamic shockwave glint arcs riding above large blasts!
     for (pos, radius, t, color, kind) in fx.rings() {

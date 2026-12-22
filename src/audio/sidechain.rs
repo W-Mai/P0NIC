@@ -78,7 +78,13 @@ mod tests {
     use mirui::audio::AudioCommand;
 
     fn play(mix: &mut Mix, cue: CueId, gain: u8) {
-        mix.apply(AudioCommand::Play { cue, gain }).unwrap();
+        mix.apply(AudioCommand::Play {
+            cue,
+            bus: mirui::audio::MixBus::SFX,
+            gain,
+            priority: mirui::audio::DEFAULT_VOICE_PRIORITY,
+        })
+        .unwrap();
     }
 
     #[test]

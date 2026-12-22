@@ -352,6 +352,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             transform: self.transform,
             quad: None,
             texture,
+            src_rect: None,
             opa,
             radius: Fixed::ZERO,
             composite: CompositeMode::SourceOver,

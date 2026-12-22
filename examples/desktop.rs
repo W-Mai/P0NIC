@@ -1,19 +1,15 @@
-// Desktop entry: SDL surface + the shared install() + run loop.
+// Desktop entry: SDL surface + the shared install() + App::run().
 //
 // `--res` / `--res-preset` pick the internal render resolution; the frame is
 // upscaled to the window with nearest-neighbour sampling. `--scale` does the
 // same thing as a divisor of the window size, and `--logical` only changes
 // how compact the UI is.
 
-use std::time::{Duration, Instant};
-
-use mirui::core::model::ModelHandle;
-use mirui::prelude::{App, RendererFactory};
-use mirui::surface::Surface;
+use mirui::prelude::*;
 use mirui::surface::sdl::SdlSurface;
 use p0nic::data::WeaponId;
 use p0nic::install_with_storage;
-use p0nic::model::{Autoplay, GameHandle};
+use p0nic::model::Autoplay;
 use p0nic::save;
 use p0nic::settings;
 use p0nic::sim::RunMode;
@@ -175,53 +171,106 @@ fn internal_size(options: &Options, window: (u16, u16)) -> Option<(u16, u16)> {
 
 fn main() {
     let options = parse_options();
-    let sdl = SdlSurface::new_with_vsync("p0nic", options.size.0, options.size.1, options.vsync);
-    let (window_width, window_height) = sdl.physical_size();
-    let window = (
-        u16::try_from(window_width).unwrap_or(u16::MAX),
-        u16::try_from(window_height).unwrap_or(u16::MAX),
-    );
-    let divisor = if options.res_preset.as_deref() == Some("native") {
-        1
+    let mode = if options.fullscreen {
+        WindowMode::FullscreenDesktop
     } else {
-        options.scale
+        WindowMode::Windowed
     };
-    // Explicit CLI sizing wins over the saved render resolution.
     let explicit = options.res.is_some() || options.res_preset.is_some() || options.scale != 0;
-    let surface = if explicit {
-        ScaledSurface::new(sdl, divisor, options.logical)
-    } else {
-        ScaledSurface::for_ui(sdl, options.logical)
-    };
-    let surface = match internal_size(&options, window) {
-        Some((width, height)) => surface.with_internal_size(width, height),
-        None => surface,
-    };
-    let ((in_w, in_h), (out_w, out_h)) = surface.sizes();
-    let (upscale_x, upscale_y) = surface.upscale();
-    println!(
-        "p0nic: window {out_w}x{out_h} physical, rendering {in_w}x{in_h} (x{:.2} by x{:.2} upscale{}), vsync {}, fps cap {:?}",
-        upscale_x.to_f32(),
-        upscale_y.to_f32(),
-        if surface.is_passthrough() {
-            ", direct"
+    let use_scaled_wrapper = options.scale != 0 || options.logical.is_some();
+
+    if let Some(fps) = options.fps {
+        settings::lock_fps_cap(Some(fps));
+    }
+
+    if use_scaled_wrapper {
+        let sdl = SdlSurface::builder()
+            .title("p0nic")
+            .size(options.size.0, options.size.1)
+            .vsync(options.vsync)
+            .window_mode(mode)
+            .keep_screen_on(true)
+            .present_filter(PresentFilter::Nearest)
+            .build()
+            .expect("create SDL surface");
+        let (window_width, window_height) = sdl.physical_size();
+        let window = (
+            u16::try_from(window_width).unwrap_or(u16::MAX),
+            u16::try_from(window_height).unwrap_or(u16::MAX),
+        );
+        let divisor = if options.res_preset.as_deref() == Some("native") {
+            1
         } else {
-            ""
-        },
-        options.vsync,
-        options.fps
-    );
-    let mut app = if explicit {
-        App::new(surface.with_combat_mouse())
+            options.scale
+        };
+        let surface = if explicit {
+            ScaledSurface::new(sdl, divisor, options.logical)
+        } else {
+            ScaledSurface::for_ui(sdl, options.logical)
+        };
+        let surface = match internal_size(&options, window) {
+            Some((width, height)) => surface.with_internal_size(width, height),
+            None => surface,
+        };
+        let mut app = if explicit {
+            App::new(surface.with_combat_mouse())
+        } else {
+            App::builder(surface.with_combat_mouse())
+                .config(p0nic::view::arena::resolution::app_config())
+                .build()
+        };
+        run_desktop(&mut app, &options, explicit);
+        return;
+    }
+
+    let policy = if let Some((w, h)) = options.res {
+        ScalePolicy::virtual_stretch(w.max(1), h.max(1))
+    } else if let Some(preset) = options.res_preset.as_deref() {
+        if preset == "native" {
+            ScalePolicy::Native
+        } else {
+            let (w, h) = internal_size(&options, options.size).unwrap_or(options.size);
+            ScalePolicy::virtual_stretch(w, h)
+        }
     } else {
-        App::builder(surface.with_combat_mouse())
-            .with_config(p0nic::view::arena::resolution::app_config())
+        ScalePolicy::integer_capped(2, 2560 * 1440)
+    };
+
+    let sdl = SdlSurface::builder()
+        .title("p0nic")
+        .size(options.size.0, options.size.1)
+        .vsync(options.vsync)
+        .window_mode(mode)
+        .keep_screen_on(true)
+        .scale_policy(policy)
+        .present_filter(PresentFilter::Nearest)
+        .build()
+        .expect("create SDL surface");
+
+    let mut app = if explicit {
+        App::new(sdl)
+    } else {
+        App::builder(sdl)
+            .config(p0nic::view::arena::resolution::app_config())
             .build()
     };
+    run_desktop(&mut app, &options, explicit);
+}
+
+fn run_desktop<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    options: &Options,
+    explicit: bool,
+) {
     if !explicit {
-        p0nic::view::arena::resolution::enable(&mut app);
+        p0nic::view::arena::resolution::enable(app);
     }
-    let game = install_with_storage(&mut app, save::open_storage());
+    let game = install_with_storage(app, save::open_storage());
+    if let Some(fps) = options.fps {
+        app.set_max_fps(fps);
+    } else {
+        app.set_max_fps(u32::from(settings::fps_cap()));
+    }
     if options.auto {
         // The default starter cannot carry the bot past wave 3.
         game.set_mode(RunMode::Classic);
@@ -231,68 +280,5 @@ fn main() {
     } else {
         game.enter_splash();
     }
-    run_loop(&mut app, &game, options.fps, options.fullscreen);
-}
-
-/// SdlSurface owns the only SDL window and doesn't expose a window handle.
-/// Borrow the focused window only for this main-thread call. SDL queues the
-/// resize for SdlSurface, which in turn updates the scaled framebuffer.
-fn apply_fullscreen(start: bool) -> bool {
-    use sdl2::sys::{
-        SDL_GetKeyboardFocus, SDL_GetWindowFlags, SDL_SetWindowFullscreen, SDL_WindowFlags,
-    };
-    // SAFETY: called on the SDL video thread, with the app and window alive.
-    // No pointer is retained across event pumping or converted to an owner.
-    unsafe {
-        let window = SDL_GetKeyboardFocus();
-        if window.is_null() {
-            return false;
-        }
-        let full = SDL_GetWindowFlags(window) & SDL_WindowFlags::SDL_WINDOW_FULLSCREEN as u32 != 0;
-        let mode = if start || !full {
-            SDL_WindowFlags::SDL_WINDOW_FULLSCREEN_DESKTOP as u32
-        } else {
-            0
-        };
-        if SDL_SetWindowFullscreen(window, mode) != 0 {
-            eprintln!("p0nic: fullscreen change failed: {}", sdl2::get_error());
-        }
-    }
-    true
-}
-
-/// The frame loop. `FrameRateCapPlugin` cannot change its target at runtime, so
-/// the host paces itself from the live cap; vsync still blocks inside the
-/// surface, so the cap only ever lowers the rate.
-fn run_loop<B: Surface, F: RendererFactory<B>>(
-    app: &mut App<B, F>,
-    game: &GameHandle,
-    cli_fps: Option<u32>,
-    mut start_fullscreen: bool,
-) {
-    let mut next = Instant::now();
-    loop {
-        let toggle = settings::take_fullscreen_toggle();
-        if (start_fullscreen || toggle) && apply_fullscreen(start_fullscreen) {
-            start_fullscreen = false;
-        }
-        let cap = cli_fps.unwrap_or_else(|| u32::from(settings::fps_cap()));
-        if app.step() || game.quit_requested() {
-            game.save_progress();
-            let save = game.read(|state| state.save.clone());
-            let _ = app.persistence().save(&save);
-            return;
-        }
-        if cap == 0 {
-            next = Instant::now();
-            continue;
-        }
-        next += Duration::from_nanos(1_000_000_000 / u64::from(cap));
-        let now = Instant::now();
-        if next > now {
-            std::thread::sleep(next - now);
-        } else {
-            next = now;
-        }
-    }
+    app.run();
 }

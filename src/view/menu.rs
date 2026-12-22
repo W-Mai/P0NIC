@@ -282,8 +282,9 @@ impl Cast {
         Self {
             camera: Camera {
                 center: [Fixed::ZERO; 3],
-                yaw: Fixed::ZERO,
-                pitch: Fixed::from_int(PITCH_DEG),
+                yaw_deg: Fixed::ZERO,
+                pitch_deg: Fixed::from_int(PITCH_DEG),
+                roll_deg: Fixed::ZERO,
                 scale: Fixed::ONE,
                 focal_distance: None,
                 range: Fixed::from_int(460),
@@ -329,7 +330,7 @@ impl Cast {
         );
         self.camera = camera_for(visible.0, clock_ms, self.compact, self.portrait);
         self.depth_fit = (visible.1
-            / (self.camera.scale * 2 * Fixed::sin_deg(self.camera.pitch))
+            / (self.camera.scale * 2 * Fixed::sin_deg(self.camera.pitch_deg))
             / Fixed::from_int(LAYOUT_DEPTH))
         .min(Fixed::ONE);
         let ground = present.then(|| pointer_ground(self.camera, rect, frame_scale, pointer));
@@ -686,7 +687,7 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
         )
     });
     let px_per_unit = camera.scale * frame_scale;
-    let squash = Fixed::sin_deg(camera.pitch);
+    let squash = Fixed::sin_deg(camera.pitch_deg);
     let clock_ms = stage_tick(game.clock_ms);
     let tower = game.selected_mode == RunMode::Tower;
     let tainted = game.selected_tainted;
@@ -999,6 +1000,7 @@ fn member_visual(game: &Game, slot: usize) -> SampledVisual {
             yaw,
             pitch: Fixed::ZERO,
             roll: Fixed::ZERO,
+            scale: [Fixed::ONE; 3],
         },
         zoom,
         flash,
@@ -1055,13 +1057,14 @@ fn project_title(cam: Camera, rect: Rect, world: [Fixed; 3]) -> Option<Point> {
     let x = world[0] - cam.center[0];
     let y = world[1] - cam.center[1];
     let z = world[2] - cam.center[2];
-    let (s, c) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
-    let (sp, cp) = (Fixed::sin_deg(cam.pitch), Fixed::cos_deg(cam.pitch));
+    let (s, c) = (Fixed::sin_deg(cam.yaw_deg), Fixed::cos_deg(cam.yaw_deg));
+    let (sp, cp) = (Fixed::sin_deg(cam.pitch_deg), Fixed::cos_deg(cam.pitch_deg));
     let forward = x * s + z * c;
     let right = x * c - z * s;
     let depth = forward * cp - y * sp;
     let up = y * cp + forward * sp;
-    let [fx, fy, _, _] = projection.project_camera(right, up, depth)?;
+    let [fx, fy, _, _] =
+        projection.project_camera(mirui_sprite_stack::CameraPoint::new(right, up, depth))?;
     Some(Point::new(origin.x + fx * sx, origin.y + fy * sy))
 }
 
@@ -1159,9 +1162,10 @@ fn camera_for(visible_width: Fixed, clock_ms: u64, compact: bool, portrait: bool
             Fixed::ZERO,
             Fixed::from_int(shift_z),
         ],
-        yaw: Fixed::sin_deg(Fixed::from_ratio(phase, SWAY_PERIOD_MS as i32))
+        yaw_deg: Fixed::sin_deg(Fixed::from_ratio(phase, SWAY_PERIOD_MS as i32))
             * Fixed::from_int(sway),
-        pitch: Fixed::from_int(PITCH_DEG),
+        pitch_deg: Fixed::from_int(PITCH_DEG),
+        roll_deg: Fixed::ZERO,
         scale: visible_width / Fixed::from_int(world_w),
         focal_distance: None,
         range: Fixed::from_int(460),
@@ -1191,8 +1195,11 @@ fn pointer_ground(
     let px_per_unit = camera.scale * frame_scale;
     let right = (pointer[0] - rect.x - rect.w / 2) / px_per_unit;
     let forward =
-        -(pointer[1] - rect.y - rect.h / 2) / (px_per_unit * Fixed::sin_deg(camera.pitch));
-    let (sin, cos) = (Fixed::sin_deg(camera.yaw), Fixed::cos_deg(camera.yaw));
+        -(pointer[1] - rect.y - rect.h / 2) / (px_per_unit * Fixed::sin_deg(camera.pitch_deg));
+    let (sin, cos) = (
+        Fixed::sin_deg(camera.yaw_deg),
+        Fixed::cos_deg(camera.yaw_deg),
+    );
     [
         camera.center[0] + right * cos + forward * sin,
         camera.center[2] - right * sin + forward * cos,
@@ -1593,8 +1600,9 @@ pub fn card_camera_entry(
         let zoom = cards.zoom.get(index).copied().unwrap_or(Fixed::ONE);
         Camera {
             center: [Fixed::ZERO, Fixed::from_int(layers / 2), Fixed::ZERO],
-            yaw: Fixed::ZERO,
-            pitch: Fixed::from_int(CARD_PITCH_DEG),
+            yaw_deg: Fixed::ZERO,
+            pitch_deg: Fixed::from_int(CARD_PITCH_DEG),
+            roll_deg: Fixed::ZERO,
             scale: Fixed::from_int(size.max(1)) / Fixed::from_int(extent + 4) * zoom,
             focal_distance: None,
             range: Fixed::from_int(64),
@@ -1830,6 +1838,7 @@ fn card_visual(game: &GameHandle, slot: usize, resolve: Option<SlotEntry>) -> Sa
             yaw,
             pitch: tilt[0],
             roll: tilt[1],
+            scale: [Fixed::ONE; 3],
         },
         Fixed::ONE,
         glow * Fixed::from_ratio(FLASH_HOVER, 100),

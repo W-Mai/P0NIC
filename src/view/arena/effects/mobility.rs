@@ -26,7 +26,7 @@ pub(super) fn paint_ground(
     sim: &Sim,
     clock_ms: u64,
 ) {
-    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let pad_squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     for e in &sim.enemies {
         if !e.alive
             || e.hp <= Fixed::ZERO
@@ -1655,7 +1655,7 @@ fn paint_frog_leap_dash_ground(
     let leap_p =
         (e.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION).clamp(Fixed::ZERO, Fixed::ONE);
     let arc = Fixed::sin_rad(leap_p * Fixed::PI);
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     if let Some(c) = project(cam, view, [fixed(e.x), Fixed::from_int(2), fixed(e.y)])
         && on_screen(view, c)
     {

@@ -78,11 +78,11 @@ impl Actor {
     pub(super) fn visual(self) -> StackVisual {
         let visual = StackVisual::new(Geometry::Sampled(self.stack))
             .at(self.pose)
-            .with_flash(self.flash);
+            .flash(self.flash);
         if core::ptr::eq(self.palette, self.stack.palette()) {
             visual
         } else {
-            visual.with_palette(self.palette)
+            visual.palette(self.palette)
         }
     }
 
@@ -359,7 +359,7 @@ mod tests {
         let mut frame = Frame::new(103, 71).unwrap();
         let mut work = Workspace::new(103, 71).unwrap();
         let mut cam = camera::camera([Fixed::ZERO; 3]);
-        cam.pitch = Fixed::from_int(30);
+        cam.pitch_deg = Fixed::from_int(30);
         cam.focal_distance = Some(Fixed::from_int(220));
         cam.scale = Fixed::from_int(4);
         let p = camera::projection(cam, [103, 71]);
@@ -376,6 +376,7 @@ mod tests {
                             yaw: Fixed::from_int(yaw),
                             pitch: Fixed::ZERO,
                             roll: Fixed::from_int(7),
+                            scale: [Fixed::ONE; 3],
                         },
                     );
                     let mut t = actor.transform(cam);
@@ -400,8 +401,8 @@ mod tests {
         let mut cam = camera::camera([Fixed::ZERO; 3]);
         work.with_canvas(&mut frame, |tile| {
             for third in [false, true] {
-                cam.pitch = Fixed::from_int(if third { 22 } else { 55 });
-                cam.yaw = Fixed::from_int(if third { 31 } else { 0 });
+                cam.pitch_deg = Fixed::from_int(if third { 22 } else { 55 });
+                cam.yaw_deg = Fixed::from_int(if third { 31 } else { 0 });
                 cam.focal_distance = third.then_some(Fixed::from_int(260));
                 cam.scale = Fixed::from_ratio(if third { 165 } else { 110 }, 256);
                 let p = camera::projection(cam, [80, 64]);
@@ -413,6 +414,7 @@ mod tests {
                             yaw: Fixed::from_int(id as i32 * 113 % 360),
                             pitch: Fixed::ZERO,
                             roll: Fixed::from_int(3),
+                            scale: [Fixed::ONE; 3],
                         },
                     )
                     .with_enemy(id);
@@ -439,7 +441,7 @@ mod tests {
         let mut frame = Frame::new(320, 147).unwrap();
         let mut work = Workspace::new(320, 147).unwrap();
         let mut cam = camera::camera([Fixed::ZERO; 3]);
-        cam.pitch = Fixed::from_int(22);
+        cam.pitch_deg = Fixed::from_int(22);
         cam.scale = Fixed::from_bits(165);
         cam.focal_distance = Some(Fixed::from_int(260));
         let p = camera::projection(cam, [320, 147]);
@@ -453,6 +455,7 @@ mod tests {
                             yaw: Fixed::ZERO,
                             pitch: Fixed::ZERO,
                             roll: Fixed::ZERO,
+                            scale: [Fixed::ONE; 3],
                         },
                     )
                     .with_enemy(id);
@@ -550,7 +553,7 @@ mod tests {
         let mut frame = Frame::new(180, 389).unwrap();
         let mut work = Workspace::new(180, 389).unwrap();
         let mut cam = camera::camera([Fixed::ZERO; 3]);
-        cam.pitch = Fixed::from_int(22);
+        cam.pitch_deg = Fixed::from_int(22);
         cam.scale = scale;
         cam.focal_distance = Some(Fixed::from_int(260));
         let p = camera::projection(cam, [180, 389]);
@@ -564,6 +567,7 @@ mod tests {
                         yaw: Fixed::from_int(yaw),
                         pitch: Fixed::ZERO,
                         roll: Fixed::ZERO,
+                        scale: [Fixed::ONE; 3],
                     },
                 );
                 let t = actor.transform(cam);
@@ -583,7 +587,9 @@ mod tests {
                                 + (t.axes[0][k] * x - t.axes[1][k] * row + t.axes[2][k] * height)
                                     / 2
                         });
-                        let [sx, sy, ..] = p.project_camera(u, v, d).unwrap();
+                        let [sx, sy, ..] = p
+                            .project_camera(mirui_sprite_stack::CameraPoint::new(u, v, d))
+                            .unwrap();
                         let i = (sy.round().to_int() * 180 + sx.round().to_int()) as usize;
                         let color = &tile.color.bytes[i * 4..i * 4 + 4];
                         if i.is_multiple_of(7) {
@@ -609,7 +615,7 @@ mod tests {
         let mut cam = camera::camera([Fixed::ZERO; 3]);
         work.with_canvas(&mut frame, |tile| {
             for perspective in [false, true] {
-                cam.pitch = Fixed::from_int(if perspective { 22 } else { 55 });
+                cam.pitch_deg = Fixed::from_int(if perspective { 22 } else { 55 });
                 cam.focal_distance = perspective.then_some(Fixed::from_int(260));
                 for scale in [
                     Fixed::ONE,
@@ -638,6 +644,7 @@ mod tests {
                                     yaw: Fixed::from_int(yaw),
                                     pitch: Fixed::ZERO,
                                     roll: Fixed::from_int(k as i32 * 3),
+                                    scale: [Fixed::ONE; 3],
                                 },
                             )
                             .with_enemy(id)
