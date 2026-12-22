@@ -6,23 +6,24 @@
 //! the frequent pickups, shop cues and menu ticks lowest, so that the music,
 //! which plays at about a fifth of full gain, stays underneath all of them.
 
-use mirui::audio::{AudioCue, CueId, NoteEvent, Score, Waveform};
+#[cfg(any(target_arch = "wasm32", test))]
+use mirui::audio::CueId;
+use mirui::audio::{AudioCue, NoteEvent, Score, Waveform};
 
 use super::score::{MS, note};
 use super::{
     ABILITY, ACHIEVEMENT, BEAM, BIG_BLAST, BLAST, BOSS_ALARM, BOSS_BASKET, BOSS_BOING, BOSS_DEATH,
-    BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, BOSS_DOME_CHIME, BOSS_INTRO, BOSS_INTRO_LOUD,
-    BOSS_LASER_CLICK, BOSS_MONOLITH_HUM, BOSS_PHASE, BOSS_PIE_CHARGE, BOSS_QUENCH_SIZZLE,
-    BOSS_SPAWN, BOSS_TICK, BOSS_WARN, BOW, CLEAR, CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT,
-    CRATE, CRIT, DASH, ENEMY_DEATH, FLAME, FROST, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E, GRAZE_G,
-    HEAL, HEAVY_HIT, HURT_ALLROUNDER, HURT_ASSASSIN, HURT_BURNOUT, HURT_ENGINEER,
-    HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER, HURT_INTERN, HURT_MAGE,
-    HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER, HURT_RUBBER_DUCK,
-    HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, KEYCAP, LEVEL_UP, LOW_HP, MEDAL,
-    MELEE_HIT, ORB, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH, PLAYER_HURT,
-    RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK, SHIELD_HIT, SHOP_BUY, SHOP_ENTER,
-    SHOP_REROLL, SHOP_SELL, SLASH, SPARK, STAGGER, STAMP, SWING, UI_CONFIRM, UI_MOVE, VAULT_ENTER,
-    VICTORY, VOLLEY, WAVE_START, WEAKPOINT,
+    BOSS_DEATH_CINE, BOSS_DOME_CHIME, BOSS_INTRO, BOSS_LASER_CLICK, BOSS_MONOLITH_HUM, BOSS_PHASE,
+    BOSS_PIE_CHARGE, BOSS_QUENCH_SIZZLE, BOSS_SPAWN, BOSS_TICK, BOSS_WARN, BOW, CLEAR,
+    CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRATE, CRIT, DASH, ENEMY_DEATH, FLAME, FROST,
+    GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E, GRAZE_G, HEAL, HEAVY_HIT, HURT_ALLROUNDER, HURT_ASSASSIN,
+    HURT_BURNOUT, HURT_ENGINEER, HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER,
+    HURT_INTERN, HURT_MAGE, HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER,
+    HURT_RUBBER_DUCK, HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, KEYCAP, LEVEL_UP,
+    LOW_HP, MEDAL, MELEE_HIT, ORB, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH,
+    PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK, SHIELD_HIT,
+    SHOP_BUY, SHOP_ENTER, SHOP_REROLL, SHOP_SELL, SLASH, SPARK, STAGGER, STAMP, SWING, UI_CONFIRM,
+    UI_MOVE, VAULT_ENTER, VICTORY, VOLLEY, WAVE_START, WEAKPOINT,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -442,30 +443,6 @@ static MEDAL_NOTES: [NoteEvent; 4] = [
     note(70, 103, 93, 38, Waveform::Sine),
     note(173, 107, 81, 18, Waveform::Triangle),
 ];
-
-/// The same line with every velocity raised by the inverse of the duck, so
-/// it sounds at its normal level while the host is ducked to 35%.
-const fn louder<const N: usize>(notes: &[NoteEvent; N]) -> [NoteEvent; N] {
-    let mut out = [note(0, 1, 60, 1, Waveform::Sine); N];
-    let mut i = 0;
-    while i < N {
-        let n = notes[i];
-        let velocity = n.velocity as u16 * 20 / 7;
-        let velocity = if velocity > 255 { 255 } else { velocity as u8 };
-        out[i] = note(
-            n.start_ticks,
-            n.duration_ticks,
-            n.pitch,
-            velocity,
-            n.waveform,
-        );
-        i += 1;
-    }
-    out
-}
-
-static BOSS_INTRO_LOUD_NOTES: [NoteEvent; 6] = louder(&BOSS_INTRO_NOTES);
-static BOSS_DEATH_CINE_LOUD_NOTES: [NoteEvent; 11] = louder(&BOSS_DEATH_CINE_NOTES);
 
 // ------------------------------------------------ Distinct per-hero hurt voices
 
@@ -888,10 +865,6 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(BOSS_WARN, Score::new(MS, 900, false, &BOSS_WARN_NOTES)),
     AudioCue::new(BOSS_INTRO, Score::new(MS, 1170, false, &BOSS_INTRO_NOTES)),
     AudioCue::new(
-        BOSS_INTRO_LOUD,
-        Score::new(MS, 1170, false, &BOSS_INTRO_LOUD_NOTES),
-    ),
-    AudioCue::new(
         PHASE_BEAT_2,
         Score::new(MS, 720, false, &PHASE_BEAT_2_NOTES),
     ),
@@ -902,10 +875,6 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(
         BOSS_DEATH_CINE,
         Score::new(MS, 1760, false, &BOSS_DEATH_CINE_NOTES),
-    ),
-    AudioCue::new(
-        BOSS_DEATH_CINE_LOUD,
-        Score::new(MS, 1760, false, &BOSS_DEATH_CINE_LOUD_NOTES),
     ),
     AudioCue::new(
         HURT_ALLROUNDER,
@@ -991,14 +960,8 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
         Score::new(MS, 235, false, &BOSS_PIE_CHARGE_NOTES),
     ),
 ];
-/// The effect volume is cut into this many steps below full.
-pub(super) const VOLUME_STEPS: u16 = 20;
 
-/// The cue id of `cue` at effect volume step `step`; step 0 is `cue` itself.
-pub(super) const fn volume_variant(cue: CueId, step: u16) -> CueId {
-    CueId::new(cue.get() + 256 * step)
-}
-
+#[cfg(any(target_arch = "wasm32", test))]
 pub(super) const fn find_cue(id: CueId) -> AudioCue {
     let mut i = 0;
     while i < SFX_CUES.len() {
@@ -1008,197 +971,4 @@ pub(super) const fn find_cue(id: CueId) -> AudioCue {
         i += 1;
     }
     panic!("find_cue: no such effect");
-}
-
-/// `notes` with every velocity cut to the level of volume step `step`.
-const fn quieter_line<const N: usize>(notes: &[NoteEvent; N], step: u16) -> [NoteEvent; N] {
-    let mut out = [note(0, 1, 60, 1, Waveform::Sine); N];
-    let mut i = 0;
-    while i < N {
-        let n = notes[i];
-        let velocity = (n.velocity as u16 * (VOLUME_STEPS - step) / VOLUME_STEPS) as u8;
-        out[i] = note(
-            n.start_ticks,
-            n.duration_ticks,
-            n.pitch,
-            velocity,
-            n.waveform,
-        );
-        i += 1;
-    }
-    out
-}
-
-/// One effect's line at each of the twenty quieter steps, and the cues that
-/// play them. The cue keeps the base line's length and looping.
-macro_rules! variant_steps {
-    ($cue:ident, $notes:ident) => {
-        const BASE: AudioCue = find_cue($cue);
-        const fn score(notes: &'static [NoteEvent]) -> Score {
-            Score::new(
-                BASE.score.ticks_per_second,
-                BASE.score.length_ticks,
-                BASE.score.looping,
-                notes,
-            )
-        }
-        pub(super) static V1: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 1);
-        pub(super) static V2: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 2);
-        pub(super) static V3: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 3);
-        pub(super) static V4: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 4);
-        pub(super) static V5: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 5);
-        pub(super) static V6: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 6);
-        pub(super) static V7: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 7);
-        pub(super) static V8: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 8);
-        pub(super) static V9: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 9);
-        pub(super) static V10: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 10);
-        pub(super) static V11: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 11);
-        pub(super) static V12: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 12);
-        pub(super) static V13: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 13);
-        pub(super) static V14: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 14);
-        pub(super) static V15: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 15);
-        pub(super) static V16: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 16);
-        pub(super) static V17: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 17);
-        pub(super) static V18: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 18);
-        pub(super) static V19: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 19);
-        pub(super) static V20: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 20);
-        pub(super) static CUES: [AudioCue; VOLUME_STEPS as usize] = [
-            AudioCue::new(volume_variant($cue, 1), score(&V1)),
-            AudioCue::new(volume_variant($cue, 2), score(&V2)),
-            AudioCue::new(volume_variant($cue, 3), score(&V3)),
-            AudioCue::new(volume_variant($cue, 4), score(&V4)),
-            AudioCue::new(volume_variant($cue, 5), score(&V5)),
-            AudioCue::new(volume_variant($cue, 6), score(&V6)),
-            AudioCue::new(volume_variant($cue, 7), score(&V7)),
-            AudioCue::new(volume_variant($cue, 8), score(&V8)),
-            AudioCue::new(volume_variant($cue, 9), score(&V9)),
-            AudioCue::new(volume_variant($cue, 10), score(&V10)),
-            AudioCue::new(volume_variant($cue, 11), score(&V11)),
-            AudioCue::new(volume_variant($cue, 12), score(&V12)),
-            AudioCue::new(volume_variant($cue, 13), score(&V13)),
-            AudioCue::new(volume_variant($cue, 14), score(&V14)),
-            AudioCue::new(volume_variant($cue, 15), score(&V15)),
-            AudioCue::new(volume_variant($cue, 16), score(&V16)),
-            AudioCue::new(volume_variant($cue, 17), score(&V17)),
-            AudioCue::new(volume_variant($cue, 18), score(&V18)),
-            AudioCue::new(volume_variant($cue, 19), score(&V19)),
-            AudioCue::new(volume_variant($cue, 20), score(&V20)),
-        ];
-    };
-}
-
-/// A module per effect and the whole table of quieter copies. The host has a
-/// single gain for everything, so an effect's level is baked into the notes
-/// it is made of and the volume picks the copy.
-macro_rules! variant_bank {
-    ($($module:ident: $cue:ident, $notes:ident;)*) => {
-        $(
-            mod $module {
-                use super::*;
-                variant_steps!($cue, $notes);
-            }
-        )*
-        pub(super) static SFX_VARIANT_CUES: [AudioCue; SFX_CUES.len() * VOLUME_STEPS as usize] = {
-            let mut all = [SFX_CUES[0]; SFX_CUES.len() * VOLUME_STEPS as usize];
-            let mut at = 0;
-            $( at = super::append(&mut all, at, &$module::CUES); )*
-            all
-        };
-    };
-}
-
-variant_bank! {
-    bow: BOW, BOW_NOTES;
-    volley: VOLLEY, VOLLEY_NOTES;
-    flame: FLAME, FLAME_NOTES;
-    frost: FROST, FROST_NOTES;
-    spark: SPARK, SPARK_NOTES;
-    orb: ORB, ORB_NOTES;
-    keycap: KEYCAP, KEYCAP_NOTES;
-    beam: BEAM, BEAM_NOTES;
-    slash: SLASH, SLASH_NOTES;
-    heavy_hit: HEAVY_HIT, HEAVY_HIT_NOTES;
-    blast: BLAST, BLAST_NOTES;
-    big_blast: BIG_BLAST, BIG_BLAST_NOTES;
-    dash: DASH, DASH_NOTES;
-    ability: ABILITY, ABILITY_NOTES;
-    heal: HEAL, HEAL_NOTES;
-    crate_pickup: CRATE, CRATE_NOTES;
-    ui_move: UI_MOVE, UI_MOVE_NOTES;
-    ui_confirm: UI_CONFIRM, UI_CONFIRM_NOTES;
-    wave_start: WAVE_START, WAVE_START_NOTES;
-    swing: SWING, SWING_NOTES;
-    contact_soft: CONTACT_SOFT, CONTACT_SOFT_NOTES;
-    contact_metal: CONTACT_METAL, CONTACT_METAL_NOTES;
-    contact_crystal: CONTACT_CRYSTAL, CONTACT_CRYSTAL_NOTES;
-    just_dodge: JUST_DODGE, JUST_DODGE_NOTES;
-    weakpoint: WEAKPOINT, WEAKPOINT_NOTES;
-    stagger: STAGGER, STAGGER_NOTES;
-    stamp: STAMP, STAMP_NOTES;
-    clear: CLEAR, CLEAR_NOTES;
-    vault_enter: VAULT_ENTER, VAULT_ENTER_NOTES;
-    melee_hit: MELEE_HIT, MELEE_HIT_NOTES;
-    ranged_shot: RANGED_SHOT, RANGED_SHOT_NOTES;
-    enemy_death: ENEMY_DEATH, ENEMY_DEATH_NOTES;
-    pickup: PICKUP, PICKUP_NOTES;
-    level_up: LEVEL_UP, LEVEL_UP_NOTES;
-    shop_buy: SHOP_BUY, SHOP_BUY_NOTES;
-    shop_sell: SHOP_SELL, SHOP_SELL_NOTES;
-    shop_reroll: SHOP_REROLL, SHOP_REROLL_NOTES;
-    player_hurt: PLAYER_HURT, PLAYER_HURT_NOTES;
-    player_death: PLAYER_DEATH, PLAYER_DEATH_NOTES;
-    boss_spawn: BOSS_SPAWN, BOSS_SPAWN_NOTES;
-    boss_death: BOSS_DEATH, BOSS_DEATH_NOTES;
-    victory: VICTORY, VICTORY_NOTES;
-    low_hp: LOW_HP, LOW_HP_NOTES;
-    crit: CRIT, CRIT_NOTES;
-    results_win: RESULTS_WIN, RESULTS_WIN_NOTES;
-    results_lose: RESULTS_LOSE, RESULTS_LOSE_NOTES;
-    achievement: ACHIEVEMENT, ACHIEVEMENT_NOTES;
-    graze_d: GRAZE_D, GRAZE_D_NOTES;
-    graze_e: GRAZE_E, GRAZE_E_NOTES;
-    graze_g: GRAZE_G, GRAZE_G_NOTES;
-    graze_a: GRAZE_A, GRAZE_A_NOTES;
-    graze_b: GRAZE_B, GRAZE_B_NOTES;
-    pause: PAUSE, PAUSE_NOTES;
-    resume: RESUME, RESUME_NOTES;
-    shop_enter: SHOP_ENTER, SHOP_ENTER_NOTES;
-    boss_phase: BOSS_PHASE, BOSS_PHASE_NOTES;
-    medal: MEDAL, MEDAL_NOTES;
-    boss_warn: BOSS_WARN, BOSS_WARN_NOTES;
-    boss_intro: BOSS_INTRO, BOSS_INTRO_NOTES;
-    boss_intro_loud: BOSS_INTRO_LOUD, BOSS_INTRO_LOUD_NOTES;
-    phase_beat_2: PHASE_BEAT_2, PHASE_BEAT_2_NOTES;
-    phase_beat_3: PHASE_BEAT_3, PHASE_BEAT_3_NOTES;
-    boss_death_cine: BOSS_DEATH_CINE, BOSS_DEATH_CINE_NOTES;
-    boss_death_cine_loud: BOSS_DEATH_CINE_LOUD, BOSS_DEATH_CINE_LOUD_NOTES;
-    hurt_allrounder: HURT_ALLROUNDER, HURT_ALLROUNDER_NOTES;
-    hurt_warrior: HURT_WARRIOR, HURT_WARRIOR_NOTES;
-    hurt_mage: HURT_MAGE, HURT_MAGE_NOTES;
-    hurt_ranger: HURT_RANGER, HURT_RANGER_NOTES;
-    hurt_tank: HURT_TANK, HURT_TANK_NOTES;
-    hurt_assassin: HURT_ASSASSIN, HURT_ASSASSIN_NOTES;
-    hurt_guardian: HURT_GUARDIAN, HURT_GUARDIAN_NOTES;
-    hurt_healer: HURT_HEALER, HURT_HEALER_NOTES;
-    hurt_engineer: HURT_ENGINEER, HURT_ENGINEER_NOTES;
-    hurt_hunter: HURT_HUNTER, HURT_HUNTER_NOTES;
-    hurt_intern: HURT_INTERN, HURT_INTERN_NOTES;
-    hurt_overtime_monk: HURT_OVERTIME_MONK, HURT_OVERTIME_MONK_NOTES;
-    hurt_burnout: HURT_BURNOUT, HURT_BURNOUT_NOTES;
-    hurt_night_owl: HURT_NIGHT_OWL, HURT_NIGHT_OWL_NOTES;
-    hurt_rubber_duck: HURT_RUBBER_DUCK, HURT_RUBBER_DUCK_NOTES;
-    hurt_stack_frame: HURT_STACK_FRAME, HURT_STACK_FRAME_NOTES;
-    hurt_null_pointer: HURT_NULL_POINTER, HURT_NULL_POINTER_NOTES;
-    hurt_garbage_collector: HURT_GARBAGE_COLLECTOR, HURT_GARBAGE_COLLECTOR_NOTES;
-    shield_hit: SHIELD_HIT, SHIELD_HIT_NOTES;
-    shield_break: SHIELD_BREAK, SHIELD_BREAK_NOTES;
-    boss_tick: BOSS_TICK, BOSS_TICK_NOTES;
-    boss_alarm: BOSS_ALARM, BOSS_ALARM_NOTES;
-    boss_basket: BOSS_BASKET, BOSS_BASKET_NOTES;
-    boss_boing: BOSS_BOING, BOSS_BOING_NOTES;
-    boss_laser_click: BOSS_LASER_CLICK, BOSS_LASER_CLICK_NOTES;
-    boss_monolith_hum: BOSS_MONOLITH_HUM, BOSS_MONOLITH_HUM_NOTES;
-    boss_dome_chime: BOSS_DOME_CHIME, BOSS_DOME_CHIME_NOTES;
-    boss_quench_sizzle: BOSS_QUENCH_SIZZLE, BOSS_QUENCH_SIZZLE_NOTES;
-    boss_pie_charge: BOSS_PIE_CHARGE, BOSS_PIE_CHARGE_NOTES;
 }

@@ -2,7 +2,7 @@
 //! device thread. Music continues through mirui's sequencer at device rate.
 use super::{ATTACK, AudioCommand, Bus, CueId, FLOOR, RELEASE, bus, effect_gain, kit};
 use crate::audio::{is_achievement_cue, sfx::SFX_CUES};
-use mirui::audio::{AudioBank, AudioMixer, MixerError};
+use mirui::audio::{AudioBank, AudioMixer, MIX_BUS_COUNT, MixBus, MixerError};
 use std::sync::LazyLock;
 
 static KIT: LazyLock<[Vec<kit::Clip>; 256]> = LazyLock::new(|| {
@@ -88,6 +88,7 @@ pub(super) struct Mix {
     rate: u32,
     step: f64,
     master: u8,
+    bus_gains: [u8; MIX_BUS_COUNT],
     muted: bool,
     gain: f32,
     attack: f32,
@@ -110,6 +111,7 @@ impl Mix {
             rate,
             step: f64::from(kit::RATE) / f64::from(rate),
             master: 220,
+            bus_gains: [u8::MAX; MIX_BUS_COUNT],
             muted: false,
             gain: 1.,
             attack: coefficient(ATTACK),
@@ -127,8 +129,13 @@ impl Mix {
                 if bus == Bus::Music {
                     return self.music.apply(command);
                 }
-                let gain = effect_gain(cue, gain);
-                if gain > 0. {
+                let bus_level = if bus == Bus::Hurt {
+                    self.bus_gains[MixBus::VOICE.index()]
+                } else {
+                    self.bus_gains[MixBus::SFX.index()]
+                };
+                let gain = effect_gain(gain);
+                if gain > 0. && bus_level > 0 {
                     let pending = if bus == Bus::Hurt {
                         self.hurt.pending(cue)
                     } else {
@@ -157,16 +164,26 @@ impl Mix {
                 self.effects.stop(Some(cue));
                 self.hurt.stop(Some(cue));
             }
+            AudioCommand::StopBus { bus } => {
+                if bus == MixBus::SFX {
+                    self.effects.stop(None);
+                } else if bus == MixBus::VOICE {
+                    self.hurt.stop(None);
+                    self.gain = 1.;
+                    self.hold = 0;
+                }
+            }
             AudioCommand::StopAll => {
                 self.rotation = kit::Rotation::new();
                 self.effects.stop(None);
                 self.hurt.stop(None);
             }
             AudioCommand::SetMasterGain(gain) => self.master = gain,
+            AudioCommand::SetBusGain { bus, gain } => {
+                self.bus_gains[bus.index()] = gain;
+            }
             AudioCommand::SetMuted(muted) => self.muted = muted,
             AudioCommand::Tone { .. }
-            | AudioCommand::StopBus { .. }
-            | AudioCommand::SetBusGain { .. }
             | AudioCommand::SetCueGain { .. }
             | AudioCommand::SetDucking(_)
             | AudioCommand::ClearDucking { .. } => {}
@@ -190,6 +207,8 @@ impl Mix {
         } else {
             f32::from(self.master) * (32767. / 255.)
         };
+        let sfx_bus = f32::from(self.bus_gains[MixBus::SFX.index()]) / 255.;
+        let voice_bus = f32::from(self.bus_gains[MixBus::VOICE.index()]) / 255.;
         for chunk in output.chunks_mut(BLOCK * channels) {
             let n = chunk.len().div_ceil(channels);
             let mut effects = [[0.; 2]; BLOCK];
@@ -198,7 +217,7 @@ impl Mix {
             self.effects.mix(&mut effects[..n], self.step);
             self.hurt.mix(&mut hurt[..n], self.step);
             for (i, frame) in chunk.chunks_mut(channels).enumerate() {
-                if master > 0. && hurt[i] != [0.; 2] {
+                if master > 0. && voice_bus > 0. && hurt[i] != [0.; 2] {
                     self.hold = self.hold_samples;
                 }
                 if self.hold > 0 {
@@ -211,7 +230,9 @@ impl Mix {
                     }
                 }
                 let sum = |ch: usize| {
-                    f32::from(music[i]) + master * (hurt[i][ch] + self.gain * effects[i][ch])
+                    f32::from(music[i])
+                        + master
+                            * (voice_bus * hurt[i][ch] + sfx_bus * self.gain * effects[i][ch])
                 };
                 let (left, right) = (sum(0), sum(1));
                 if frame.len() != 2 {
@@ -272,32 +293,33 @@ mod tests {
     }
 
     #[test]
-    fn variants_cycle_across_gain_changes_and_silence_does_not_consume_a_take() {
+    fn takes_cycle_across_gain_changes_and_silence_does_not_consume_a_take() {
         let mut rotation = kit::Rotation::new();
         let id = audio::RANGED_SHOT;
-        for (i, step) in [0, 4, 6, 10, 12, 19].into_iter().enumerate() {
-            let variant = audio::sfx::volume_variant(id, step);
-            assert_eq!(
-                rotation.next(variant, 0),
-                (usize::from(id.get()), i % 3, 1.)
-            );
+        for i in 0..6 {
+            assert_eq!(rotation.next(id, 0), (usize::from(id.get()), i % 3, 1.));
         }
         let mut mix = Mix::new(synth_bank(), 44_100);
         let mut dry = Mix::new(synth_bank(), 44_100);
-        for gain in [255, 0] {
-            let cue = if gain == 0 {
-                id
-            } else {
-                audio::sfx::volume_variant(id, 20)
-            };
-            mix.apply(AudioCommand::Play {
-                cue,
-                bus: mirui::audio::MixBus::SFX,
-                gain,
-                priority: mirui::audio::DEFAULT_VOICE_PRIORITY,
-            })
-            .unwrap();
-        }
+        // Zero cue gain and zero SFX bus gain must both skip advancing the take.
+        mix.apply(AudioCommand::Play {
+            cue: id,
+            bus: MixBus::SFX,
+            gain: 0,
+            priority: mirui::audio::DEFAULT_VOICE_PRIORITY,
+        })
+        .unwrap();
+        mix.apply(AudioCommand::SetBusGain {
+            bus: MixBus::SFX,
+            gain: 0,
+        })
+        .unwrap();
+        mix.apply(AudioCommand::play(id)).unwrap();
+        mix.apply(AudioCommand::SetBusGain {
+            bus: MixBus::SFX,
+            gain: u8::MAX,
+        })
+        .unwrap();
         for m in [&mut mix, &mut dry] {
             m.apply(AudioCommand::play(id)).unwrap();
         }
@@ -333,13 +355,22 @@ mod tests {
             gap(&mut m, 600);
             m.apply(AudioCommand::Play {
                 cue,
-                bus: mirui::audio::MixBus::SFX,
+                bus: MixBus::SFX,
                 gain: 0,
                 priority: mirui::audio::DEFAULT_VOICE_PRIORITY,
             })
             .unwrap();
-            m.apply(AudioCommand::play(audio::sfx::volume_variant(cue, 20)))
-                .unwrap();
+            m.apply(AudioCommand::SetBusGain {
+                bus: MixBus::SFX,
+                gain: 0,
+            })
+            .unwrap();
+            m.apply(play).unwrap();
+            m.apply(AudioCommand::SetBusGain {
+                bus: MixBus::SFX,
+                gain: u8::MAX,
+            })
+            .unwrap();
             gap(&mut m, 490);
             attack(&mut m, 1);
             gap(&mut m, 1100);

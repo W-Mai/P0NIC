@@ -481,7 +481,7 @@ fn unlocked_doors_do_not_interrupt_movement_or_the_boss_camera() {
 
 #[test]
 fn automatic_shop_and_terminal_shots_run_on_presentation_time() {
-    use p0nic::audio::{CLEAR, PLAYER_DEATH, VICTORY, scaled_sfx};
+    use p0nic::audio::{CLEAR, PLAYER_DEATH, VICTORY};
     use p0nic::model::Outcome;
     use p0nic::sim::{Phase, RunMode};
     let _clock = mock::install();
@@ -519,7 +519,7 @@ fn automatic_shop_and_terminal_shots_run_on_presentation_time() {
             };
             let heard = || {
                 let mut hit = false;
-                game.update(|g| hit = g.take_cues().contains(&Some(scaled_sfx(sound))));
+                game.update(|g| hit = g.take_cues().contains(&Some(sound)));
                 hit
             };
             assert!(!heard(), "don't bury the resolution in the last impact");

@@ -13,7 +13,7 @@
 
 use std::cell::RefCell;
 
-use mirui::audio::{AudioHandle, AudioTone, Waveform};
+use mirui::audio::{AudioHandle, AudioTone, DEFAULT_VOICE_PRIORITY, MixBus, Waveform};
 use mirui::prelude::*;
 
 use super::music::{
@@ -78,13 +78,13 @@ struct Director {
     boss_phase: u8,
     /// The host, for the camera beats that start between two frames.
     audio: Option<AudioHandle>,
-    /// The music level the playing set was started with, 0..=100.
-    applied_volume: u8,
+    /// Last `MixBus::MUSIC` gain sent to the host (`0..=255`).
+    music_bus: u8,
+    /// Last `MixBus::SFX` / `MixBus::VOICE` gain sent to the host (`0..=255`).
+    sfx_bus: u8,
     /// A camera beat's duck: when it started, how long it holds and how long
     /// it takes to swell back.
     duck: Option<(u64, u64, u64)>,
-    /// The master gain last sent to the host.
-    master: u8,
     /// When a boss death beat ends and the music may return; 0 when none.
     death_until: u64,
     /// When a camera beat last announced a Boss phase, and which.
@@ -108,9 +108,9 @@ impl Director {
             started: false,
             boss_phase: 0,
             audio: None,
-            applied_volume: 100,
+            music_bus: u8::MAX,
+            sfx_bus: u8::MAX,
             duck: None,
-            master: MASTER_UNITY,
             death_until: 0,
             cine_phase: (0, 0),
             gain: [0; 3],
@@ -144,18 +144,25 @@ pub(super) fn attach(game: &GameHandle) {
 pub(super) fn start(audio: &AudioHandle, set: Set, now_ms: u64) {
     DIRECTOR.with(|director| {
         let mut director = director.borrow_mut();
+        let music_bus = ducked_music_bus(super::volumes().0, None, now_ms);
+        let sfx_bus = super::sfx_gain();
+        audio.set_bus_gain(MixBus::MUSIC, music_bus);
+        audio.set_bus_gain(MixBus::SFX, sfx_bus);
+        audio.set_bus_gain(MixBus::VOICE, sfx_bus);
+        director.music_bus = music_bus;
+        director.sfx_bus = sfx_bus;
         switch(audio, &mut director, set, now_ms);
         director.started = true;
         director.audio = Some(audio.clone());
-        director.applied_volume = super::volumes().0;
         director.last_ms = now_ms;
     });
 }
 
-/// The host's master gain at full level.
-const MASTER_UNITY: u8 = 220;
-/// What a camera beat ducks the host to: 35% of full.
-pub(super) const DUCK_MASTER: u8 = 77;
+/// Share of user music level during a cinematic duck (`35%`).
+pub(super) const DUCK_PERCENT: u8 = 35;
+/// Expected `MixBus::MUSIC` gain during a full-volume duck (`35%` of `255`).
+#[cfg(test)]
+pub(super) const DUCK_MUSIC_GAIN: u8 = (255_u32 * DUCK_PERCENT as u32 / 100) as u8;
 /// BossIntro: the duck holds through the name card, then swells back.
 pub(super) const INTRO_HOLD_MS: u64 = 1_200;
 pub(super) const INTRO_SWELL_MS: u64 = 800;
@@ -167,11 +174,8 @@ pub(super) const DEATH_BEAT_MS: u64 = 2_300;
 /// How long a camera phase beat stands in for the director's own stinger.
 const CINE_PHASE_MS: u64 = 1_000;
 
-/// A camera beat starts. Returns true when the director is running and
-/// ducks the host for it, so the caller plays the louder copy of the cue.
-///
-/// The duck is the host's one master gain: it takes the music and every
-/// other effect down with it for the length of the beat.
+/// A camera beat starts. Ducks `MixBus::MUSIC` while leaving `MixBus::SFX`
+/// and `MixBus::VOICE` at full clarity.
 pub(super) fn beat(beat: Beat, now_ms: u64) -> bool {
     DIRECTOR.with(|director| {
         let mut director = director.borrow_mut();
@@ -197,8 +201,9 @@ pub(super) fn beat(beat: Beat, now_ms: u64) -> bool {
 fn duck(director: &mut Director, now_ms: u64, hold: u64, swell: u64) {
     director.duck = Some((now_ms, hold, swell));
     if let Some(audio) = &director.audio {
-        audio.set_master_gain(DUCK_MASTER);
-        director.master = DUCK_MASTER;
+        let target = ducked_music_bus(super::volumes().0, director.duck, now_ms);
+        audio.set_bus_gain(MixBus::MUSIC, target);
+        director.music_bus = target;
     }
 }
 
@@ -212,21 +217,23 @@ pub(super) fn end_duck(now_ms: u64) {
     });
 }
 
-/// The master gain a duck asks for at `now_ms`: held low, then swelling
-/// back to full.
-fn duck_master(duck: Option<(u64, u64, u64)>, now_ms: u64) -> u8 {
+/// Live `MixBus::MUSIC` gain combining the user's music setting (`0..=100`)
+/// and any active cinematic duck envelope (`35%` -> `100%`).
+fn ducked_music_bus(music_vol: u8, duck: Option<(u64, u64, u64)>, now_ms: u64) -> u8 {
+    let base = u32::from(music_vol) * 255 / 100;
     let Some((start, hold, swell)) = duck else {
-        return MASTER_UNITY;
+        return base as u8;
     };
     let held = now_ms.saturating_sub(start);
-    if held < hold {
-        DUCK_MASTER
+    let pct = if held < hold {
+        u32::from(DUCK_PERCENT)
     } else if held < hold + swell {
         let rise = held - hold;
-        DUCK_MASTER + ((MASTER_UNITY - DUCK_MASTER) as u64 * rise / swell) as u8
+        u32::from(DUCK_PERCENT) + ((100 - u64::from(DUCK_PERCENT)) * rise / swell) as u32
     } else {
-        MASTER_UNITY
-    }
+        100
+    };
+    (base * pct / 100) as u8
 }
 
 pub(super) fn follow(game: &GameHandle, audio: &AudioHandle) {
@@ -254,11 +261,19 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
             director.death_until = 0;
         }
 
-        // A camera beat ducks the whole host for a moment.
-        let master = duck_master(director.duck, now_ms);
-        if master != director.master {
-            audio.set_master_gain(master);
-            director.master = master;
+        // Live per-bus volume + cinematic music ducking: takes effect
+        // immediately on playing loops and effects without waiting for a bar line.
+        let (music_vol, _) = super::volumes();
+        let music_bus = ducked_music_bus(music_vol, director.duck, now_ms);
+        if music_bus != director.music_bus {
+            audio.set_bus_gain(MixBus::MUSIC, music_bus);
+            director.music_bus = music_bus;
+        }
+        let sfx_bus = super::sfx_gain();
+        if sfx_bus != director.sfx_bus {
+            audio.set_bus_gain(MixBus::SFX, sfx_bus);
+            audio.set_bus_gain(MixBus::VOICE, sfx_bus);
+            director.sfx_bus = sfx_bus;
         }
 
         // A boss death beat: the music falls silent on its next bar line and
@@ -275,20 +290,6 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
             && (fallen || at_bar_line(now_ms, director.set_start, director.set))
         {
             switch(audio, &mut director, Set::NONE, now_ms);
-        }
-
-        // The music level. A playing loop cannot change gain, so the set
-        // restarts on its next bar line at the new level; the sequenced
-        // layers follow with their next note.
-        let music = super::volumes().0;
-        if !dying
-            && music != director.applied_volume
-            && (director.set.kind == SetKind::None
-                || at_bar_line(now_ms, director.set_start, director.set))
-        {
-            let set = director.set;
-            switch(audio, &mut director, set, now_ms);
-            director.applied_volume = music;
         }
 
         // A set swap waits for a bar line, so no layer is cut mid-note and
@@ -311,14 +312,11 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
                 game.summary().is_some_and(|summary| summary.victory),
             )
         {
-            audio.play(super::scaled(cue));
+            audio.play_on_bus(cue, MixBus::SFX);
         }
         let entered_title = screen == Screen::Title && director.last_screen != Screen::Title;
-        if entered_title && let Some(cue) = super::take_active_achievement() {
-            audio.stop(cue);
-            if cue != ACHIEVEMENT {
-                audio.stop(ACHIEVEMENT);
-            }
+        if entered_title && super::take_active_achievement() {
+            audio.stop(ACHIEVEMENT);
         }
         director.last_screen = screen;
 
@@ -337,7 +335,7 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
             let (raised, for_phase) = director.cine_phase;
             let camera = for_phase == phase && now_ms.saturating_sub(raised) < CINE_PHASE_MS;
             if !camera {
-                audio.play(super::scaled(BOSS_PHASE));
+                audio.play_on_bus(BOSS_PHASE, MixBus::SFX);
             }
         }
         director.boss_phase = phase;
@@ -345,11 +343,11 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
         // Transitions the game does not announce with a cue of its own.
         if paused != director.paused {
             director.paused = paused;
-            audio.play(super::scaled(if paused { PAUSE } else { RESUME }));
+            audio.play_on_bus(if paused { PAUSE } else { RESUME }, MixBus::SFX);
         }
         let in_shop = screen == Screen::Arena && hud.phase == Phase::Shop;
         if in_shop && !director.in_shop {
-            audio.play(super::scaled(SHOP_ENTER));
+            audio.play_on_bus(SHOP_ENTER, MixBus::SFX);
         }
         director.in_shop = in_shop;
 
@@ -357,7 +355,6 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
             let level_up = hud.phase == Phase::LevelUp;
             let low = low_hp(&hud);
             let goals = layer_goals(intensity_target(&hud), low, level_up);
-            let scale = u16::from(music);
             let mut tones = [AudioTone::new(60, Waveform::Sine, 1, 0); MAX_TONES];
             for slot in 0..BATTLE_TONE_LAYERS.len() {
                 let gain = approach(director.gain[slot], goals[slot], step * 255 / GAIN_RAMP_MS);
@@ -366,11 +363,11 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
                     &BATTLE_TONE_LAYERS[slot],
                     &mut director.cursors[slot],
                     now_ms,
-                    gain * scale / 100,
+                    gain,
                     &mut tones,
                 );
                 for tone in &tones[..count] {
-                    audio.tone(*tone);
+                    audio.tone_on_bus(*tone, MixBus::MUSIC);
                 }
             }
             let beat = if low && !level_up {
@@ -384,19 +381,16 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
                 &HEARTBEAT,
                 &mut director.cursors[3],
                 now_ms,
-                pulse * scale / 100,
+                pulse,
                 &mut tones,
             );
             for tone in &tones[..count] {
-                audio.tone(*tone);
+                audio.tone_on_bus(*tone, MixBus::MUSIC);
             }
         }
     });
-    if let Some(cue) = super::achievement_due_cue(now_ms) {
-        audio.stop(cue);
-        if cue != ACHIEVEMENT {
-            audio.stop(ACHIEVEMENT);
-        }
+    if super::achievement_due(now_ms) {
+        audio.stop(ACHIEVEMENT);
     }
 }
 
@@ -409,11 +403,9 @@ fn switch(audio: &AudioHandle, director: &mut Director, next: Set, now_ms: u64) 
         audio.stop(layer.cue);
     }
     count = set_layers(next, &mut layers);
-    let music = u16::from(super::volumes().0);
     for layer in &layers[..count] {
-        let gain = u16::from(layer.gain) * music / 100;
-        if gain > 0 {
-            audio.play_with_gain(layer.cue, gain as u8);
+        if layer.gain > 0 {
+            audio.play_on(layer.cue, MixBus::MUSIC, layer.gain, DEFAULT_VOICE_PRIORITY);
         }
     }
     director.set = next;

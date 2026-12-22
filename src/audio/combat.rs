@@ -2,7 +2,7 @@
 //! Timers use wall time so 2x combat and high refresh rates do not double the mix.
 use super::CueId;
 use super::{
-    CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRIT, JUST_DODGE, STAGGER, WEAKPOINT, scaled,
+    CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRIT, JUST_DODGE, STAGGER, WEAKPOINT,
 };
 use crate::data::{WeaponId, WeaponLook, WeaponTag};
 use crate::model::CueQueue;
@@ -146,28 +146,28 @@ impl CombatAudio {
     pub fn flush(&mut self, now: u64, cues: &mut CueQueue) {
         // Spend any spare slots on the player's action before incidental sounds.
         if core::mem::take(&mut self.dash) && !self.dodge {
-            cues.push(scaled(super::DASH));
+            cues.push(super::DASH);
         }
         if let Some((slot, cue)) = self.attack.take()
             && now >= self.next_attack
         {
             self.first_slot = slot.wrapping_add(1);
             self.next_attack = now.saturating_add(45);
-            cues.push(scaled(cue));
+            cues.push(cue);
         }
         if core::mem::take(&mut self.kill) && now >= self.next_kill {
             self.next_kill = now.saturating_add(105);
-            cues.push(scaled(super::ENEMY_DEATH));
+            cues.push(super::ENEMY_DEATH);
         }
         if core::mem::take(&mut self.material) && now >= self.next_material {
             self.next_material = now.saturating_add(85);
-            cues.push(scaled(super::PICKUP));
+            cues.push(super::PICKUP);
         }
         if let Some(cue) = blast(core::mem::take(&mut self.explosion))
             && now >= self.next_explosion
         {
             self.next_explosion = now.saturating_add(105);
-            cues.push_front(scaled(cue));
+            cues.push_front(cue);
         }
         let impact = self
             .contact
@@ -183,24 +183,24 @@ impl CombatAudio {
             && now >= self.next_contact
         {
             self.next_contact = now.saturating_add(50);
-            cues.push_front(scaled(cue));
+            cues.push_front(cue);
         }
         if self.stagger || self.dodge {
             if self.dodge {
-                cues.push_front(scaled(JUST_DODGE));
+                cues.push_front(JUST_DODGE);
             }
             if self.stagger {
-                cues.push_front(scaled(STAGGER));
+                cues.push_front(STAGGER);
             }
         } else if self.weak && now >= self.next_weak {
             self.next_weak = now.saturating_add(120);
-            cues.push_front(scaled(WEAKPOINT));
+            cues.push_front(WEAKPOINT);
         } else if self.crit && now >= self.next_crit {
             self.next_crit = now.saturating_add(100);
-            cues.push_front(scaled(CRIT));
+            cues.push_front(CRIT);
         }
         if core::mem::take(&mut self.stamp) {
-            cues.push_front(scaled(super::STAMP));
+            cues.push_front(super::STAMP);
         }
         self.dodge = false;
         self.stagger = false;

@@ -1,7 +1,10 @@
 //! A single Web Audio graph. Native AudioParam automation affects notes
 //! already in flight and keeps running between animation frames.
 use super::{ATTACK, AudioCommand, Bus, FLOOR, RELEASE, bus, effect_gain, kit};
-use mirui::audio::{AudioBank, AudioOutputState, AudioSink, CueId, NoteEvent, Score, Waveform};
+use mirui::audio::{
+    AudioBank, AudioOutputState, AudioSink, CueId, MIX_BUS_COUNT, MixBus, NoteEvent, Score,
+    Waveform,
+};
 use wasm_bindgen::JsValue;
 use web_sys::{
     AudioBuffer, AudioContext, AudioContextState, AudioScheduledSourceNode, GainNode,
@@ -31,6 +34,9 @@ struct Repeat {
 struct Graph {
     ctx: AudioContext,
     master: GainNode,
+    music_bus: GainNode,
+    sfx_bus: GainNode,
+    voice_bus: GainNode,
     noise: AudioBuffer,
     clips: [Vec<AudioBuffer>; 256],
     rotation: kit::Rotation,
@@ -46,8 +52,14 @@ impl Graph {
         let noise = ctx.create_buffer(1, samples.len() as u32, kit::RATE as f32)?;
         noise.copy_to_channel(&samples, 0)?;
         let master = ctx.create_gain()?;
+        let music_bus = ctx.create_gain()?;
+        let sfx_bus = ctx.create_gain()?;
+        let voice_bus = ctx.create_gain()?;
         let effects = ctx.create_gain()?;
-        effects.connect_with_audio_node(&master)?;
+        music_bus.connect_with_audio_node(&master)?;
+        effects.connect_with_audio_node(&sfx_bus)?;
+        sfx_bus.connect_with_audio_node(&master)?;
+        voice_bus.connect_with_audio_node(&master)?;
         let limiter = ctx.create_dynamics_compressor()?;
         limiter.threshold().set_value(-6.);
         limiter.knee().set_value(6.);
@@ -62,10 +74,24 @@ impl Graph {
             clips: std::array::from_fn(|_| Vec::new()),
             rotation: kit::Rotation::new(),
             master,
+            music_bus,
+            sfx_bus,
+            voice_bus,
             effects,
             notes: Vec::with_capacity(MAX_NOTES),
             loops: Vec::with_capacity(8),
         })
+    }
+
+    fn set_bus_gain(&self, bus: MixBus, gain: u8) {
+        let level = f32::from(gain) / 255.;
+        if bus == MixBus::MUSIC {
+            self.music_bus.gain().set_value(level);
+        } else if bus == MixBus::SFX {
+            self.sfx_bus.gain().set_value(level);
+        } else if bus == MixBus::VOICE {
+            self.voice_bus.gain().set_value(level);
+        }
     }
 
     fn note(
@@ -118,7 +144,7 @@ impl Graph {
         }
         level.linear_ramp_to_value_at_time(0., end)?;
         source.connect_with_audio_node(&voice)?;
-        voice.connect_with_audio_node(&self.master)?;
+        voice.connect_with_audio_node(&self.music_bus)?;
         source.start_with_when(start)?;
         source.stop_with_when(end + 0.01)?;
         self.notes.push(Note {
@@ -149,7 +175,7 @@ impl Graph {
         Ok(())
     }
 
-    fn play(&mut self, sound: &'static super::AudioCue, gain: u8) -> Result {
+    fn play(&mut self, sound: &'static super::AudioCue, gain: u8, bus_gains: &[u8; MIX_BUS_COUNT]) -> Result {
         let cue = sound.id;
         let score = &sound.score;
         let bus = bus(sound);
@@ -166,13 +192,18 @@ impl Graph {
             }
             return Ok(());
         }
-        let gain = effect_gain(cue, gain);
+        let bus_level = if bus == Bus::Hurt {
+            bus_gains[MixBus::VOICE.index()]
+        } else {
+            bus_gains[MixBus::SFX.index()]
+        };
+        let gain = effect_gain(gain);
         let limit = if bus == Bus::Hurt {
             MAX_NOTES
         } else {
             MAX_NOTES - HURT_RESERVE
         };
-        if gain <= 0. || self.notes.len() >= limit {
+        if gain <= 0. || bus_level == 0 || self.notes.len() >= limit {
             return Ok(());
         }
 
@@ -209,7 +240,7 @@ impl Graph {
         volume.gain().set_value(gain * trim);
         source.connect_with_audio_node(&volume)?;
         volume.connect_with_audio_node(if bus == Bus::Hurt {
-            &self.master
+            &self.voice_bus
         } else {
             &self.effects
         })?;
@@ -290,15 +321,53 @@ impl Graph {
         }
         Ok(())
     }
+    fn stop_bus(&mut self, target: MixBus) -> Result {
+        let match_bus = if target == MixBus::MUSIC {
+            self.loops.clear();
+            Bus::Music
+        } else if target == MixBus::VOICE {
+            Bus::Hurt
+        } else if target == MixBus::SFX {
+            Bus::Effects
+        } else {
+            return Ok(());
+        };
+        let mut key_stopped = false;
+        self.notes.retain(|n| {
+            if n.bus != match_bus {
+                return true;
+            }
+            key_stopped |= n.bus == Bus::Hurt;
+            let _ = n.source.stop();
+            false
+        });
+        if key_stopped {
+            self.key(self.ctx.current_time())?;
+        }
+        Ok(())
+    }
 }
 
-#[derive(Default)]
 pub(crate) struct Output {
     graph: Option<Graph>,
     bank: Option<&'static AudioBank>,
     master: u8,
+    bus_gains: [u8; MIX_BUS_COUNT],
     muted: bool,
     state: AudioOutputState,
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self {
+            graph: None,
+            bank: None,
+            master: 220,
+            bus_gains: [u8::MAX; MIX_BUS_COUNT],
+            muted: false,
+            state: AudioOutputState::default(),
+        }
+    }
 }
 
 impl AudioSink for Output {
@@ -307,13 +376,18 @@ impl AudioSink for Output {
     fn start(&mut self, bank: &'static AudioBank) -> Result {
         self.bank = Some(bank);
         self.master = 220;
+        self.bus_gains = [u8::MAX; MIX_BUS_COUNT];
         self.state = AudioOutputState::Locked;
         Ok(())
     }
 
     fn unlock(&mut self) -> Result {
         if self.graph.is_none() {
-            self.graph = Some(Graph::new()?);
+            let graph = Graph::new()?;
+            for bus in [MixBus::MUSIC, MixBus::SFX, MixBus::VOICE] {
+                graph.set_bus_gain(bus, self.bus_gains[bus.index()]);
+            }
+            self.graph = Some(graph);
             self.submit(AudioCommand::SetMasterGain(self.master))?;
         }
         self.resume()
@@ -329,11 +403,19 @@ impl AudioSink for Output {
     }
 
     fn submit(&mut self, command: AudioCommand) -> Result {
+        if let AudioCommand::SetBusGain { bus, gain } = command {
+            self.bus_gains[bus.index()] = gain;
+            if let Some(graph) = &self.graph {
+                graph.set_bus_gain(bus, gain);
+            }
+            return Ok(());
+        }
         let graph = self.graph.as_mut().ok_or("audio locked")?;
         match command {
             AudioCommand::Play { cue, gain, .. } => graph.play(
                 self.bank.and_then(|b| b.cue(cue)).ok_or("unknown cue")?,
                 gain,
+                &self.bus_gains,
             ),
             AudioCommand::Tone { tone, .. } => {
                 let at = graph.ctx.current_time() + 0.006 + f64::from(tone.delay_ms) / 1000.;
@@ -346,6 +428,7 @@ impl AudioSink for Output {
                 )
             }
             AudioCommand::Stop { cue } => graph.stop(Some(cue)),
+            AudioCommand::StopBus { bus } => graph.stop_bus(bus),
             AudioCommand::StopAll => graph.stop(None),
             AudioCommand::SetMasterGain(_) | AudioCommand::SetMuted(_) => {
                 if let AudioCommand::SetMasterGain(gain) = command {
@@ -361,8 +444,7 @@ impl AudioSink for Output {
                 });
                 Ok(())
             }
-            AudioCommand::StopBus { .. }
-            | AudioCommand::SetBusGain { .. }
+            AudioCommand::SetBusGain { .. }
             | AudioCommand::SetCueGain { .. }
             | AudioCommand::SetDucking(_)
             | AudioCommand::ClearDucking { .. } => Ok(()),

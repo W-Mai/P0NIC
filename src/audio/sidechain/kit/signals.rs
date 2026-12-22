@@ -109,11 +109,10 @@ pub(super) fn play(s: &mut Sound, cue: &AudioCue) -> f32 {
             melody(s, cue, 0.62);
             0.254
         }
-        BOSS_SPAWN | BOSS_INTRO | BOSS_INTRO_LOUD => {
+        BOSS_SPAWN | BOSS_INTRO => {
             impact::blast(s, 0, true);
             melody(s, cue, 0.68);
             match id {
-                BOSS_INTRO_LOUD => 0.97,
                 BOSS_INTRO => 0.34,
                 _ => 0.41,
             }
@@ -126,7 +125,7 @@ pub(super) fn play(s: &mut Sound, cue: &AudioCue) -> f32 {
             melody(s, cue, 0.66);
             0.35
         }
-        BOSS_DEATH | BOSS_DEATH_CINE | BOSS_DEATH_CINE_LOUD => {
+        BOSS_DEATH | BOSS_DEATH_CINE => {
             impact::blast(s, 0, true);
             if id != BOSS_DEATH {
                 impact::blast(s, 257, false);
@@ -135,7 +134,6 @@ pub(super) fn play(s: &mut Sound, cue: &AudioCue) -> f32 {
             }
             melody(s, cue, 0.66);
             match id {
-                BOSS_DEATH_CINE_LOUD => 0.98,
                 BOSS_DEATH_CINE => 0.343,
                 _ => 0.49,
             }

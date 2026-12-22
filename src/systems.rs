@@ -81,7 +81,7 @@ pub fn step_game(
     // Leave room for tails between ticks. Damage and counters are queued first.
     for cue in cues.into_iter().flatten().take(3) {
         crate::audio::arm_achievement_stop(cue, now);
-        audio.play(cue);
+        audio.play_on_bus(cue, crate::audio::cue_bus(cue));
     }
 }
 

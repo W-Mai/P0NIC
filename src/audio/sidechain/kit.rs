@@ -71,8 +71,8 @@ impl Rotation {
     }
 
     pub fn next(&mut self, cue: CueId, now_ms: u64) -> (usize, usize, f32) {
-        let index = usize::from(cue.get() % 256);
-        let id = CueId::new(index as u16);
+        let index = usize::from(cue.get());
+        let id = cue;
         let cursor = &mut self.cursors[index];
         let mut take = usize::from(*cursor);
         let since =
@@ -133,8 +133,7 @@ fn chip(id: CueId) -> Chip {
     match id {
         CONTACT_SOFT | CONTACT_METAL | CONTACT_CRYSTAL | HEAVY_HIT | MELEE_HIT | CRIT
         | WEAKPOINT | SHIELD_BREAK | SHIELD_HIT | ENEMY_DEATH | BLAST | BIG_BLAST | STAGGER
-        | BOSS_SPAWN | BOSS_INTRO | BOSS_INTRO_LOUD | BOSS_DEATH | BOSS_DEATH_CINE
-        | BOSS_DEATH_CINE_LOUD => Chip::Arcade,
+        | BOSS_SPAWN | BOSS_INTRO | BOSS_DEATH | BOSS_DEATH_CINE => Chip::Arcade,
         _ if voice_rate(id).is_some() => Chip::Arcade,
         _ => Chip::Handheld,
     }
@@ -197,7 +196,7 @@ pub(super) fn noise() -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::sfx::{find_cue, volume_variant};
+    use crate::audio::sfx::find_cue;
 
     #[test]
     fn only_successive_kills_advance_the_phrase_and_the_last_note_holds() {
@@ -205,8 +204,7 @@ mod tests {
         for (i, expected) in [0, 1, 2, 3, 4, 5, 6, 7, 8, 6, 7].into_iter().enumerate() {
             let time = i as u64 * 1099;
             r.next(CONTACT_SOFT, time);
-            let kill = volume_variant(ENEMY_DEATH, i as u16);
-            assert_eq!(r.next(kill, time).1, expected);
+            assert_eq!(r.next(ENEMY_DEATH, time).1, expected);
         }
         // Even a fresh critical hit cannot bridge a gap between kills.
         r.next(CRIT, 12_089);

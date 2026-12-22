@@ -147,7 +147,7 @@ impl Game {
                 if before < Aftermath::FALL_MS && !a.falling() {
                     self.fx.hero_fell(x, y);
                     self.cues
-                        .push_front(crate::audio::scaled_sfx(crate::audio::PLAYER_DEATH));
+                        .push_front(crate::audio::PLAYER_DEATH);
                 }
             } else if before < 160 && a.elapsed_ms >= 160 {
                 if matches!(a.outcome, Outcome::Room | Outcome::Wave | Outcome::Victory) {
@@ -159,7 +159,7 @@ impl Game {
                     _ => None,
                 };
                 if let Some(cue) = cue {
-                    self.cues.push(crate::audio::scaled_sfx(cue));
+                    self.cues.push(cue);
                 }
             }
             if self.save.read(|s| s.shake) {
@@ -193,7 +193,7 @@ impl Game {
                     self.focus_index = 0;
                     if a.achievement {
                         self.cues
-                            .push_front(crate::audio::scaled_sfx(crate::audio::MEDAL));
+                            .push_front(crate::audio::MEDAL);
                     }
                 }
             }
@@ -224,7 +224,7 @@ mod tests {
             let mut cues = g.take_cues().into_iter().flatten();
             assert_eq!(
                 cues.next(),
-                Some(crate::audio::scaled_sfx(crate::audio::MEDAL))
+                Some(crate::audio::MEDAL)
             );
             assert!(cues.next().is_none());
         });

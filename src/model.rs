@@ -1456,7 +1456,7 @@ impl Game {
                                 }
                                 if regular_n < CUE_SLOTS {
                                     regular_cues[regular_n] =
-                                        Some(crate::audio::scaled_sfx(crate::audio::SHOP_BUY));
+                                    Some(crate::audio::SHOP_BUY);
                                     regular_n += 1;
                                 }
                             }
@@ -1474,7 +1474,7 @@ impl Game {
                                 }
                                 if regular_n < CUE_SLOTS {
                                     regular_cues[regular_n] =
-                                        Some(crate::audio::scaled_sfx(crate::audio::SHOP_BUY));
+                                    Some(crate::audio::SHOP_BUY);
                                     regular_n += 1;
                                 }
                             }
@@ -2037,7 +2037,7 @@ impl Game {
         let mut unique = [None; CUE_SLOTS];
         let mut count = 0;
         for id in self.cues.take().into_iter().flatten() {
-            let cue = Some(crate::audio::scaled_sfx(id));
+            let cue = Some(id);
             if !unique[..count].contains(&cue) {
                 unique[count] = cue;
                 count += 1;
@@ -5096,7 +5096,7 @@ impl Game {
                 self.aftermath.achievement = unlocked_any;
             } else if unlocked_any {
                 self.cues
-                    .push_front(crate::audio::scaled_sfx(crate::audio::MEDAL));
+                    .push_front(crate::audio::MEDAL);
             }
             let meta_bytes = self.sim.meta.encode();
             self.save.update(|s| s.meta_bytes = meta_bytes);

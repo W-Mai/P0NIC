@@ -20,7 +20,7 @@ mod tests;
 
 use std::cell::Cell;
 
-use mirui::audio::{AudioBank, AudioCue};
+use mirui::audio::{AudioBank, AudioCue, MixBus};
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 
@@ -117,16 +117,12 @@ pub const BOSS_PIE_CHARGE: CueId = CueId::new(243);
 pub const BOSS_WARN: CueId = CueId::new(75);
 /// A boss lands: a deep impact and the name-card chord.
 pub const BOSS_INTRO: CueId = CueId::new(76);
-/// The same beat with every note louder, for playing under the music duck.
-pub const BOSS_INTRO_LOUD: CueId = CueId::new(80);
 /// A boss enters its second phase.
 pub const PHASE_BEAT_2: CueId = CueId::new(77);
 /// A boss enters its third phase.
 pub const PHASE_BEAT_3: CueId = CueId::new(78);
 /// A boss dies: a big boom and a descending shatter.
 pub const BOSS_DEATH_CINE: CueId = CueId::new(79);
-/// The same beat with every note louder, for playing under the music duck.
-pub const BOSS_DEATH_CINE_LOUD: CueId = CueId::new(81);
 
 /// Distinct per-hero player hurt voices (`82..=99`, one per `CharacterId`).
 pub const HURT_ALLROUNDER: CueId = CueId::new(82);
@@ -206,9 +202,8 @@ const fn pick<const N: usize>(cues: &[AudioCue], ids: &[u16]) -> [AudioCue; N] {
 
 /// Every cue the game plays: the effects, the result phrases, the looping
 /// layers of the menu, battle and shop, and the layers of the nine Boss
-/// theme variants.
+/// theme variants. Volume and ducking are handled live via `MixBus` gains.
 const ALL_COUNT: usize = SFX_CUES.len()
-    + sfx::SFX_VARIANT_CUES.len()
     + BASE_CUES.len()
     + music::m0::CUES.len()
     + music::m1::CUES.len()
@@ -223,7 +218,6 @@ static ALL: [AudioCue; ALL_COUNT] = {
     let mut all = [SFX_CUES[0]; ALL_COUNT];
     let mut at = 0;
     at = append(&mut all, at, SFX_CUES);
-    at = append(&mut all, at, &sfx::SFX_VARIANT_CUES);
     at = append(&mut all, at, BASE_CUES);
     at = append(&mut all, at, music::m0::CUES);
     at = append(&mut all, at, music::m1::CUES);
@@ -256,18 +250,17 @@ pub fn synth_bank() -> &'static AudioBank {
 /// Maps a simulation event to the cue it should play, if any.
 pub fn cue_for(event: &SimEvent) -> Option<CueId> {
     let now = now_ms();
-    let cue = scaled(cue_at(event, now)?);
+    let cue = cue_at(event, now)?;
     if is_achievement_cue(cue) {
         arm_achievement_stop(cue, now);
     }
     Some(cue)
 }
 
-/// The volume-scaled `ACHIEVEMENT` fanfare cue, arming its loop-stop timer.
+/// The `ACHIEVEMENT` fanfare cue, arming its loop-stop timer.
 pub fn achievement_cue() -> CueId {
-    let cue = scaled(ACHIEVEMENT);
-    arm_achievement_stop(cue, now_ms());
-    cue
+    arm_achievement_stop(ACHIEVEMENT, now_ms());
+    ACHIEVEMENT
 }
 
 /// Base (unscaled) distinct hurt voice for `character`.
@@ -294,25 +287,40 @@ pub const fn hero_hurt_base(character: CharacterId) -> CueId {
     }
 }
 
-/// Volume-scaled player hurt cue: crisp blue-shield deflect when `shield_only`
-/// is true, otherwise the active hero's distinct voice.
+/// Player hurt cue: crisp blue-shield deflect when `shield_only` is true,
+/// otherwise the active hero's distinct voice.
 pub fn player_hurt_cue(character: CharacterId, shield_only: bool) -> CueId {
     if shield_only {
-        scaled(SHIELD_HIT)
+        SHIELD_HIT
     } else {
-        scaled(hero_hurt_base(character))
+        hero_hurt_base(character)
     }
 }
 
-/// Volume-scaled shield shatter cue.
+/// Shield shatter cue.
 pub fn shield_break_cue() -> CueId {
-    scaled(SHIELD_BREAK)
+    SHIELD_BREAK
 }
 
-/// Public volume-scaled lookup for gameplay feedback cues queued directly by
-/// the model (e.g. merges, crate reveals, elemental reactions).
-pub fn scaled_sfx(cue: CueId) -> CueId {
-    scaled(cue)
+/// Which `MixBus` a cue routes through (`VOICE` for player hurt/shield hits,
+/// `MUSIC` for looping music layers, `SFX` for all other effects).
+pub fn cue_bus(cue: CueId) -> MixBus {
+    let id = cue.get();
+    if id == PLAYER_HURT.get()
+        || (HURT_ALLROUNDER.get()..=HURT_GARBAGE_COLLECTOR.get()).contains(&id)
+        || id == SHIELD_HIT.get()
+        || id == SHIELD_BREAK.get()
+    {
+        MixBus::VOICE
+    } else if cue != ACHIEVEMENT
+        && synth_bank()
+            .cue(cue)
+            .is_some_and(|entry| entry.score.looping)
+    {
+        MixBus::MUSIC
+    } else {
+        MixBus::SFX
+    }
 }
 
 /// `cue_for` at an explicit time, for the throttled cues.
@@ -426,27 +434,19 @@ thread_local! {
     static VOLUMES: Cell<(u8, u8)> = const { Cell::new((100, 100)) };
 }
 
-/// The current levels: music, effects.
+/// The current levels: music, effects (each `0..=100`).
 pub(super) fn volumes() -> (u8, u8) {
     VOLUMES.get()
 }
 
-/// How far below full the effect level is, in steps: 0 is full, 20 is silent.
-fn sfx_step() -> u16 {
-    (100 - u16::from(volumes().1) + 2) / 5
+/// Current SFX / Voice bus gain (`0..=255`).
+pub fn sfx_gain() -> u8 {
+    (u16::from(volumes().1) * 255 / 100) as u8
 }
 
-/// `cue` at the current effect level. The host has one gain for everything,
-/// so every effect carries a quieter copy of itself per step in the bank and
-/// the level picks the copy. Cues that are not effects pass through.
-pub(super) fn scaled(cue: CueId) -> CueId {
-    if !matches!(cue.get(), 1..=17 | 19 | 34..=49 | 54..=99 | 243..=255) {
-        return cue;
-    }
-    match sfx_step() {
-        0 => cue,
-        step => sfx::volume_variant(cue, step),
-    }
+/// Current un-ducked music bus gain (`0..=255`).
+pub fn music_gain() -> u8 {
+    (u16::from(volumes().0) * 255 / 100) as u8
 }
 
 // When a camera beat last raised its own sound for the boss landing (0) or
@@ -474,7 +474,6 @@ const ACHIEVEMENT_STOP_MS: u64 = ACHIEVEMENT_MS - 30;
 
 thread_local! {
     static ACHIEVEMENT_STOP_AT: Cell<u64> = const { Cell::new(0) };
-    static ACHIEVEMENT_ACTIVE_CUE: Cell<u16> = const { Cell::new(0) };
     static LAST_BOSS_ACCENT_MS: Cell<u64> = const { Cell::new(0) };
     static LAST_BALL_BOUNCE_MS: Cell<u64> = const { Cell::new(0) };
 }
@@ -504,18 +503,16 @@ fn boss_accent_cue(kind: crate::data::EnemyId, now_ms: u64) -> Option<CueId> {
     })
 }
 
-/// True if `cue` is `ACHIEVEMENT` or any of its volume-scaled variants.
+/// True if `cue` is `ACHIEVEMENT`.
 pub fn is_achievement_cue(cue: CueId) -> bool {
-    cue.get() % 256 == ACHIEVEMENT.get()
+    cue == ACHIEVEMENT
 }
 
-/// Arm the loop-stop deadline whenever `ACHIEVEMENT` (at any volume step)
-/// begins playing, guaranteeing the protected looping voice can never loop
-/// indefinitely across rooms or screens.
+/// Arm the loop-stop deadline whenever `ACHIEVEMENT` begins playing,
+/// guaranteeing the protected looping voice can never loop indefinitely.
 pub fn arm_achievement_stop(cue: CueId, now_ms: u64) {
     if is_achievement_cue(cue) {
         ACHIEVEMENT_STOP_AT.set(now_ms + ACHIEVEMENT_STOP_MS);
-        ACHIEVEMENT_ACTIVE_CUE.set(cue.get());
     }
 }
 
@@ -530,26 +527,9 @@ pub(super) fn achievement_due(now_ms: u64) -> bool {
     })
 }
 
-/// The exact `CueId` (base or volume-scaled) to stop once the achievement
-/// fanfare finishes, if due.
-pub(super) fn achievement_due_cue(now_ms: u64) -> Option<CueId> {
-    if achievement_due(now_ms) {
-        let active = ACHIEVEMENT_ACTIVE_CUE.replace(0);
-        Some(if active != 0 {
-            CueId::new(active)
-        } else {
-            ACHIEVEMENT
-        })
-    } else {
-        None
-    }
-}
-
 /// Immediately cancel any active achievement fanfare (e.g., returning to Title).
-pub(super) fn take_active_achievement() -> Option<CueId> {
-    ACHIEVEMENT_STOP_AT.set(0);
-    let active = ACHIEVEMENT_ACTIVE_CUE.replace(0);
-    (active != 0).then(|| CueId::new(active))
+pub(super) fn take_active_achievement() -> bool {
+    ACHIEVEMENT_STOP_AT.replace(0) != 0
 }
 
 /// The graze cues, in the order the gate picks from.
@@ -629,7 +609,7 @@ pub fn queue_ui(game: &GameHandle, cue: CueId) {
         id == cue.get() && now.saturating_sub(at) < UI_REPEAT_MS
     });
     if !repeated {
-        game.update(|state| state.cues.push(scaled(cue)));
+        game.update(|state| state.cues.push(cue));
     }
 }
 
@@ -643,25 +623,23 @@ pub const LOW_HP_PERIOD: u32 = 45;
 /// counter; the caller pushes the cue onto the game's queue.
 pub fn low_hp_warning(hp: i32, max_hp: i32, frame: u32) -> Option<CueId> {
     let low = hp > 0 && hp.saturating_mul(LOW_HP_QUARTER) <= max_hp;
-    (low && frame.is_multiple_of(LOW_HP_PERIOD)).then(|| scaled(LOW_HP))
+    (low && frame.is_multiple_of(LOW_HP_PERIOD)).then_some(LOW_HP)
 }
 
-/// The cue a camera beat raises when it starts, if any, at the current
-/// effect level. A beat that ducks the music hands back the louder copy of
-/// its cue, which sounds at its normal level under the duck.
-///
+/// The cue a camera beat raises when it starts, if any. Cinematic ducking
+/// lowers only `MixBus::MUSIC`, leaving `MixBus::SFX` at full clarity.
 pub fn cine_cue(cine: Cine) -> Option<CueId> {
     // The last arm keeps the match compiling when `Cine` gains a variant.
     #[allow(unreachable_patterns)]
-    let (cue, loud, beat) = match cine {
+    let (cue, beat) = match cine {
         Cine::None => return None,
-        Cine::BossWarn { .. } => (BOSS_WARN, BOSS_WARN, Beat::Warn),
-        Cine::BossIntro { .. } => (BOSS_INTRO, BOSS_INTRO_LOUD, Beat::Intro),
-        Cine::Transform { .. } => (PHASE_BEAT_2, PHASE_BEAT_2, Beat::Intro),
-        Cine::PhaseBeat { phase: 2, .. } => (PHASE_BEAT_2, PHASE_BEAT_2, Beat::Phase(2)),
-        Cine::PhaseBeat { phase: 3, .. } => (PHASE_BEAT_3, PHASE_BEAT_3, Beat::Phase(3)),
+        Cine::BossWarn { .. } => (BOSS_WARN, Beat::Warn),
+        Cine::BossIntro { .. } => (BOSS_INTRO, Beat::Intro),
+        Cine::Transform { .. } => (PHASE_BEAT_2, Beat::Intro),
+        Cine::PhaseBeat { phase: 2, .. } => (PHASE_BEAT_2, Beat::Phase(2)),
+        Cine::PhaseBeat { phase: 3, .. } => (PHASE_BEAT_3, Beat::Phase(3)),
         Cine::PhaseBeat { .. } => return None,
-        Cine::BossDeath { .. } => (BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, Beat::Death),
+        Cine::BossDeath { .. } => (BOSS_DEATH_CINE, Beat::Death),
         _ => return None,
     };
     let now = now_ms().max(1);
@@ -673,8 +651,8 @@ pub fn cine_cue(cine: Cine) -> Option<CueId> {
             _ => (intro, death),
         });
     });
-    let ducked = director::beat(beat, now);
-    Some(scaled(if ducked { loud } else { cue }))
+    let _ = director::beat(beat, now);
+    Some(cue)
 }
 
 /// Smoothly lift any active cinematic audio duck (called when skipping a beat
@@ -683,17 +661,15 @@ pub fn end_cine_duck() {
     director::end_duck(now_ms());
 }
 
-/// Set the music and sound-effect levels, each 0..=100. Hosts call it whenever
-/// the settings change. Effects change with the next cue. The music's
-/// sequenced layers change with their next note and its looping layers on
-/// their next bar line, because a playing loop cannot change gain.
+/// Set the music and sound-effect levels, each 0..=100. Applied immediately
+/// via `MixBus::MUSIC`, `MixBus::SFX`, and `MixBus::VOICE`.
 pub fn set_volumes(music: u8, sfx: u8) {
     VOLUMES.set((music.min(100), sfx.min(100)));
 }
 
 /// Installs the audio plugin for the current target and the music director.
-/// Desktop uses the SDL sink, wasm the Web Audio sink; headless framebuffer
-/// hosts (tests, snapshot tools) and `P0NIC_SILENT=1` stay completely silent so
+/// Desktop uses the SDL sink, mobile uses cpal, wasm uses Web Audio; headless
+/// hosts (`HostCapabilities.headless`) and `P0NIC_SILENT=1` stay silent so
 /// automated runs never open the user's speakers.
 pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     director::reset();
@@ -702,7 +678,10 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
         any(feature = "sdl-audio", feature = "mobile-audio"),
         not(target_arch = "wasm32")
     ))]
-    let host_silent = core::any::type_name::<B>().contains("FramebufSurface")
+    let host_silent = app
+        .world
+        .resource::<HostCapabilities>()
+        .is_some_and(|caps| caps.headless)
         || std::env::var_os("P0NIC_SILENT").is_some()
         || std::env::var_os("SDL_AUDIODRIVER").is_some_and(|v| v == "dummy");
     #[cfg(all(feature = "sdl-audio", not(target_arch = "wasm32")))]
