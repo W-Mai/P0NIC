@@ -46,29 +46,17 @@ pub const COMPACT_WIDTH: i32 = 560;
 /// mobile landscape 844×390 where width is wide but vertical room is short).
 pub const COMPACT_HEIGHT: i32 = 540;
 
-thread_local! {
-    static VIEWPORT_HEIGHT: std::cell::Cell<i32> = const { std::cell::Cell::new(720) };
-}
-
 /// Publish the live logical viewport size so responsive compact checks adapt
 /// immediately to mobile portrait <-> landscape rotations.
 pub fn publish_viewport_size(width: u16, height: u16) {
-    // Desktop and headless surfaces have no cutout, but responsive controls
-    // still need the actual height on first layout and after every resize.
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     if width != 0 && height != 0 {
         super::safe_area::publish_viewport((width, height));
-    }
-    #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
-    let _ = width;
-    if height > 0 {
-        VIEWPORT_HEIGHT.with(|h| h.set(i32::from(height)));
     }
 }
 
 /// `true` while the live viewport is vertically short (landscape phones).
 pub fn viewport_is_short() -> bool {
-    VIEWPORT_HEIGHT.with(|h| h.get() < COMPACT_HEIGHT)
+    super::safe_area::current().viewport_height() < COMPACT_HEIGHT
 }
 
 /// Gap between cards in a wrapping grid.
@@ -153,28 +141,6 @@ pub fn gap(width: Fixed, compact: i32, wide: i32) -> Dimension {
 /// Width of one card in a wrapping grid of `per_row` cards.
 pub fn card_width(available: Fixed, per_row: i32) -> Fixed {
     (available - Fixed::from_int(GRID_GAP * (per_row - 1))) / per_row
-}
-
-/// Height of a wrapping grid: `rows` rows of `card_height` plus the gaps. The
-/// flex pass measures a wrapping container as one line, so a multi-row grid
-/// has to declare its own height.
-pub fn grid_height(rows: i32, card_height: i32) -> Dimension {
-    Dimension::px(rows * card_height + GRID_GAP * (rows - 1))
-}
-
-/// Grid height for a grid that only wraps at the compact size: the compact
-/// layout pins the height, a single-line grid sizes itself.
-pub fn grid_height_when_compact(width: Fixed, rows: i32, card_height: i32) -> Dimension {
-    if is_compact(width) {
-        grid_height(rows, card_height)
-    } else {
-        Dimension::Auto
-    }
-}
-
-/// Card height for a grid that only wraps at the compact size.
-pub fn card_height_when_compact(width: Fixed, card_height: i32) -> Dimension {
-    pick(width, Dimension::px(card_height), Dimension::Auto)
 }
 
 /// Standard control height at the current size.
@@ -566,41 +532,6 @@ pub const HINT_LABEL: StylePreset<Text> = style! {
 };
 
 // ------------------------------------------------------------------ controls
-
-/// Primary action: the one button a screen wants pressed.
-pub const BTN_PRIMARY: StylePreset<Button> = style! {
-    height: Dimension::px(theme::CONTROL_H),
-    padding: (Dimension::px(theme::GAP_MD), Dimension::px(0)),
-    border_radius: Fixed::from_int(theme::RADIUS_CONTROL),
-    font_size: FontSize::pixels(theme::TEXT_BODY),
-    normal_color: ColorToken::Primary,
-    pressed_color: ColorToken::Secondary,
-    text_color: ColorToken::OnPrimary,
-};
-
-/// Secondary action.
-pub const BTN_NEUTRAL: StylePreset<Button> = style! {
-    height: Dimension::px(theme::CONTROL_H),
-    padding: (Dimension::px(theme::GAP_MD), Dimension::px(0)),
-    border_radius: Fixed::from_int(theme::RADIUS_CONTROL),
-    font_size: FontSize::pixels(theme::TEXT_BODY),
-    normal_color: ThemedColor::Token(theme::CARD),
-    pressed_color: ColorToken::Outline,
-    text_color: ColorToken::OnSurface,
-    border: (ThemedColor::Token(theme::EDGE), 1),
-};
-
-/// Compact in-card action (lock, sell, danger step).
-pub const BTN_QUIET: StylePreset<Button> = style! {
-    height: Dimension::px(theme::CONTROL_H_QUIET),
-    padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
-    border_radius: Fixed::from_int(theme::RADIUS_CHIP),
-    font_size: FontSize::pixels(theme::TEXT_CAPTION),
-    normal_color: ThemedColor::Token(theme::CARD_MUTED),
-    pressed_color: ColorToken::Outline,
-    text_color: ColorToken::OnSurfaceVariant,
-    border: (ThemedColor::Token(theme::EDGE_SOFT), 1),
-};
 
 /// Tappable card: a `Button` that fills its grid cell.
 pub const CARD_BUTTON: StylePreset<Button> = style! {
@@ -1109,24 +1040,13 @@ pub fn paint_tech_icon(
     if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
         return;
     }
-    let transform = paint.transform();
-    let bx = rect.x.round();
-    let by = rect.y.round();
-    let bw = rect.w.round().max(Fixed::ONE);
-    let bh = rect.h.round().max(Fixed::ONE);
-    let _ = crate::materials::with_tech_icon(idx, |tex| {
-        paint.draw(&mirui::render::command::DrawCommand::Blit {
-            pos: Point::new(bx, by),
-            size: Point::new(bw, bh),
-            transform,
-            quad: None,
-            texture: tex,
-            src_rect: None,
-            opa: 255,
-            radius: Fixed::ZERO,
-            composite: mirui::render::command::CompositeMode::SourceOver,
-        });
-    });
+    let dst = Rect::new(
+        rect.x.round(),
+        rect.y.round(),
+        rect.w.round().max(Fixed::ONE),
+        rect.h.round().max(Fixed::ONE),
+    );
+    let _ = crate::materials::with_tech_icon(idx, |tex| paint.blit(tex, dst, 255));
 }
 
 #[cfg(test)]

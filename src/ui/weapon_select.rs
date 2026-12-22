@@ -18,8 +18,8 @@ use crate::ui::live::Pulse;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CARD_NAME, CARD_NOTE, STAT_LABEL, STAT_VALUE, SUBTITLE, TITLE, card_width, digit_cap, gap,
-    grid_height, is_compact, is_portrait, line_box, pad, pick, swatch, tier_pips, title_size,
-    weapon_damage, weapon_range,
+    is_compact, is_portrait, line_box, pad, pick, swatch, tier_pips, title_size, weapon_damage,
+    weapon_range,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_fitted};
 use crate::view::models::EntryKind;
@@ -30,8 +30,6 @@ const STARTER_TIER: u8 = 1;
 /// at the headless size.
 const PER_ROW_WIDE: i32 = 4;
 const PER_ROW_COMPACT: i32 = 2;
-/// Rows the compact grid needs for the largest starting pool.
-const ROWS_COMPACT: i32 = 2;
 /// Card height at each size: head, name, two-line note and the two stat rows
 /// at the wide size; head, name and the damage row at the compact size.
 const CARD_H_COMPACT: i32 = 64;
@@ -190,13 +188,6 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
                     padding: @width { Padding::hv_px(pick(width, HALO_INSET, 0), 0) },
                     align: AlignItems::Stretch,
                     justify: JustifyContent::Center,
-                    height: @width {
-                        if is_compact(width) {
-                            grid_height(ROWS_COMPACT, weapon_card_h(width))
-                        } else {
-                            Dimension::Auto
-                        }
-                    },
                     translate_x: ${ parallax(&game, PARALLAX_GRID).0 },
                     translate_y: ${ parallax(&game, PARALLAX_GRID).1 },
                     container: true
@@ -232,31 +223,35 @@ fn weapon_card(game: model!(Game), slot: usize) -> Entity {
                 resolve: starter_slot,
             },
         ] {
+            Surface (
+                skin: ${
+                    if game.selected_weapon() == slot_weapon(&game, slot) {
+                        Skin::CardSelected
+                    } else {
+                        Skin::Card
+                    }
+                },
+                accent: ColorToken::Primary,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: @width { card_padding(width) },
+                align: AlignItems::Stretch
+            ) [
+                InteractionFeedback,
+            ] on Tap { game.select_weapon(slot_weapon(&game, slot)); } {
+                weapon_card_body (game.clone(), slot)
+            }
             View (
                 visible: ${ game.selected_weapon() == slot_weapon(&game, slot) },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
                 width: Dimension::FULL,
-                height: Dimension::FULL,
-                padding: @width { card_padding(width) },
-                align: AlignItems::Stretch
+                height: Dimension::FULL
             ) [
-                Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
                 Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
-                InteractionFeedback,
-            ] on Tap { game.select_weapon(slot_weapon(&game, slot)); } {
-                weapon_card_body (game.clone(), slot)
-            }
-            View (
-                visible: ${ game.selected_weapon() != slot_weapon(&game, slot) },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                padding: @width { card_padding(width) },
-                align: AlignItems::Stretch
-            ) [
-                Surface { skin: Skin::Card, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap { game.select_weapon(slot_weapon(&game, slot)); } {
-                weapon_card_body (game.clone(), slot)
-            }
+                IgnoreHitTest,
+            ]
             // The skins above paint over earlier children, so the model slot
             // comes last and sits on top of whichever variant is showing.
             card_model_fitted (

@@ -171,10 +171,8 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::surface::paint_backdrop::view());
     app.with_widget(ui::live::paint_pulse::view());
     app.with_widget(ui::live::paint_glint::view());
-    app.with_widget(ui::aftermath::paint_curtain::view());
     app.with_widget(ui::splash::paint_splash_stage::view());
     app.with_widget(ui::title::paint_title_scrim::view());
-    app.with_widget(ui::title::paint_panic_mark::view());
     app.with_widget(ui::title::paint_logo_glyph::view());
     app.with_widget(ui::touch_hud::paint_virtual_joystick::view());
     app.with_widget(ui::minimap::paint_minimap::view());
@@ -184,6 +182,8 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.add_system(systems::sync_host_state::system(game.clone()));
     app.add_system(systems::track_pointer::system(game.clone()));
     app.add_system(systems::step_game::system(game.clone()));
+    app.add_system(ui::arena::sync_combat_feedback::system(game.clone()));
+    app.add_system(ui::achievements::sync_achievement_banner::system(game.clone()));
     app.add_system(ui::title::sync_title_hover::system(game.clone()));
     app.add_system(ui::shop::sync_shop_hover::system(game.clone()));
     app.on_event(Key::EVENT, input::key::callback(game.clone()));

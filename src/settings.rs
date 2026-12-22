@@ -48,7 +48,7 @@ pub(crate) fn fit_size((w, h): (u16, u16), max_long: u16, max_short: u16) -> (u1
 
 /// The UI gets a stable display-density canvas. Prefer integer multiples of
 /// the logical bitmap fonts and bound large monitors and high-DPI tablets.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(test)]
 pub(crate) fn ui_pixels(css: (u16, u16), logical: (u16, u16), dpr: f64) -> (u16, u16) {
     let pixels = |n| (f64::from(n) * dpr).round().clamp(1., f64::from(u16::MAX)) as u16;
     let (w, h) = fit_size((pixels(css.0), pixels(css.1)), 2560, 1440);

@@ -227,14 +227,13 @@ fn pop_pending(banner: &mut Banner) -> Option<u16> {
     Some(id)
 }
 
-/// The achievement the banner should be showing right now, if any. The first
-/// look only records what is already done, so a loaded save does not fire a
-/// banner for everything it has ever earned.
-fn banner_id(game: &GameHandle) -> Option<u16> {
+/// Advances the achievement unlock banner state machine once per animation
+/// step so UI `visible:` / `text:` bindings stay pure reads with zero side effects.
+#[system(order = Animation)]
+pub(crate) fn sync_achievement_banner(game: model!(Game)) {
     if game.aftermath().holding() {
-        return None;
+        return;
     }
-    let _ = game.revision();
     let (ach, now, screen) = game.read(|game| (game.sim.meta.ach, game.clock_ms, game.screen));
     // Comparing the saved bytes costs nothing per frame; decoding them only
     // happens when the save actually changed.
@@ -268,24 +267,22 @@ fn banner_id(game: &GameHandle) -> Option<u16> {
                     .read(|save| MetaState::decode(&save.meta_bytes).map(|meta| meta.ach))
             });
             copy_words(&mut banner.seen, saved.as_ref().unwrap_or(&ach));
-            if let Some((id, until)) = banner.current
-                && now < until
-            {
-                return Some(id);
+            if banner.current.is_some_and(|(_, until)| now < until) {
+                return;
             }
             if let Some(next) = pop_pending(&mut banner) {
                 banner.current = Some((next, now + BANNER_MS));
-                return Some(next);
+                return;
             }
             banner.current = None;
-            return None;
+            return;
         }
         if banner.current.is_some_and(|(_, until)| now < until) {
-            return banner.current.map(|(id, _)| id);
+            return;
         }
         if let Some(next) = pop_pending(&mut banner) {
             banner.current = Some((next, now + BANNER_MS));
-            return Some(next);
+            return;
         }
         let mut fresh = None;
         for (index, word) in ach.iter().enumerate() {
@@ -297,7 +294,21 @@ fn banner_id(game: &GameHandle) -> Option<u16> {
         }
         copy_words(&mut banner.seen, &ach);
         banner.current = fresh.map(|id| (id, now + BANNER_MS));
-        fresh
+    });
+}
+
+/// The achievement the banner is showing right now, if any (pure read).
+fn banner_id(game: &GameHandle) -> Option<u16> {
+    if game.aftermath().holding() {
+        return None;
+    }
+    let _ = game.revision();
+    let now = game.clock_ms();
+    BANNER.with(|cell| {
+        cell.borrow()
+            .current
+            .filter(|&(_, until)| now < until)
+            .map(|(id, _)| id)
     })
 }
 

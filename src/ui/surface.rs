@@ -12,7 +12,7 @@
 use std::cell::RefCell;
 
 use mirui::prelude::*;
-use mirui::render::command::{CompositeMode, DrawCommand};
+use mirui::render::command::DrawCommand;
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::types::{Transform, TransformClass};
 use mirui::ui::Theme;
@@ -327,8 +327,10 @@ const fn look(skin: Skin) -> Look {
 #[component]
 #[derive(Clone, Copy)]
 pub struct Surface {
+    #[property]
     pub skin: Skin,
     /// Edge and glow colour for the skins that take one.
+    #[property]
     pub accent: ColorToken,
 }
 
@@ -358,26 +360,6 @@ pub(super) fn fill(
     color: Color,
     radius: Fixed,
 ) {
-    paint.draw(&DrawCommand::Fill {
-        area,
-        transform,
-        quad: None,
-        color,
-        radius,
-        opa: color.a,
-    });
-}
-
-/// Linear-alpha fill: puts `color.a` in `opa` and keeps `color` opaque so every
-/// renderer path (axis-aligned, transformed, rounded, software and web canvas)
-/// applies exact linear alpha without squaring or ignoring `color.a`.
-pub(super) fn fill_linear(
-    paint: &mut PaintCtx<'_>,
-    transform: Transform,
-    area: Rect,
-    color: Color,
-    radius: Fixed,
-) {
     if color.a == 0 {
         return;
     }
@@ -385,14 +367,13 @@ pub(super) fn fill_linear(
         area,
         transform,
         quad: None,
-        color: Color::rgb(color.r, color.g, color.b),
+        color,
         radius,
-        opa: color.a,
+        opa: 255,
     });
 }
 
-/// Linear-alpha border stroke (see [`fill_linear`]).
-pub(super) fn stroke_linear(
+pub(super) fn stroke(
     paint: &mut PaintCtx<'_>,
     transform: Transform,
     area: Rect,
@@ -407,14 +388,13 @@ pub(super) fn stroke_linear(
         area,
         transform,
         quad: None,
-        color: Color::rgb(color.r, color.g, color.b),
+        color,
         width,
         radius,
-        opa: color.a,
+        opa: 255,
     });
 }
 
-/// Linear-alpha stroke for the backdrop grid. See [`fill_linear`].
 fn line_linear(
     paint: &mut PaintCtx<'_>,
     transform: Transform,
@@ -465,27 +445,27 @@ fn pixel_box_fill(
         .min((r.w.to_int() / 3).max(0))
         .min((r.h.to_int() / 3).max(0));
     if n <= 0 {
-        fill_linear(paint, transform, r, color, Fixed::ZERO);
+        fill(paint, transform, r, color, Fixed::ZERO);
         return;
     }
     let nf = Fixed::from_int(n);
     // Top & bottom inset strips + full-width middle body (non-overlapping so translucent
     // plates like `Skin::Plate` never double-blend at the corners!).
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(r.x + nf, r.y, (r.w - nf * 2).max(Fixed::ONE), nf),
         color,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(r.x, r.y + nf, r.w, (r.h - nf * 2).max(Fixed::ONE)),
         color,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(r.x + nf, r.y + r.h - nf, (r.w - nf * 2).max(Fixed::ONE), nf),
@@ -497,28 +477,28 @@ fn pixel_box_fill(
         let s = Fixed::from_int(2);
         let top_y = r.y + s;
         let bot_y = r.y + r.h - nf;
-        fill_linear(
+        fill(
             paint,
             transform,
             Rect::new(r.x + s, top_y, s, s),
             color,
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             paint,
             transform,
             Rect::new(r.x + r.w - nf, top_y, s, s),
             color,
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             paint,
             transform,
             Rect::new(r.x + s, bot_y, s, s),
             color,
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             paint,
             transform,
             Rect::new(r.x + r.w - nf, bot_y, s, s),
@@ -545,35 +525,35 @@ fn pixel_box_border(
         .min((r.w.to_int() / 3).max(0))
         .min((r.h.to_int() / 3).max(0));
     if n <= 0 {
-        stroke_linear(paint, transform, r, color, t, Fixed::ZERO);
+        stroke(paint, transform, r, color, t, Fixed::ZERO);
         return;
     }
     let nf = Fixed::from_int(n);
     let h_span = (r.w - nf * 2).max(Fixed::ONE);
     let v_span = (r.h - nf * 2).max(Fixed::ONE);
     // Top, bottom, left, right straight border segments.
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(r.x + nf, r.y, h_span, t),
         color,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(r.x + nf, r.y + r.h - t, h_span, t),
         color,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(r.x, r.y + nf, t, v_span),
         color,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(r.x + r.w - t, r.y + nf, t, v_span),
@@ -585,28 +565,28 @@ fn pixel_box_border(
     let step = Fixed::from_int(2).min(nf);
     let far_x = r.x + r.w - step - s;
     let far_y = r.y + r.h - step - s;
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(r.x + step, r.y + step, s, s),
         color,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(far_x, r.y + step, s, s),
         color,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(r.x + step, far_y, s, s),
         color,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         paint,
         transform,
         Rect::new(far_x, far_y, s, s),
@@ -616,15 +596,9 @@ fn pixel_box_border(
 }
 
 /// Tile a seamless pixel-art `.mirx` UI chrome pattern inside `body` at crisp
-/// exact integer pixel scale, using zero-copy row slices so short cards (`40..60px`)
-/// and residual panel strips stay 1:1 pixel-crisp from edge to edge with zero squash!
-fn tile_ui_chrome(
-    paint: &mut PaintCtx<'_>,
-    transform: Transform,
-    body: Rect,
-    chrome: ChromeKind,
-    inset: i32,
-) {
+/// exact integer pixel scale via `PaintCtx::blit_tiled`, clipping partial edge
+/// tiles cleanly on both axes with zero heap allocation.
+fn tile_ui_chrome(paint: &mut PaintCtx<'_>, body: Rect, chrome: ChromeKind, inset: i32) {
     let idx = match chrome {
         ChromeKind::None => return,
         ChromeKind::Steel => crate::materials::UI_CHROME_STEEL,
@@ -642,75 +616,32 @@ fn tile_ui_chrome(
     if avail_w < 24 || avail_h < 14 {
         return;
     }
-    let dims =
-        crate::materials::with_ui_chrome(idx, |t| (i32::from(t.width()), i32::from(t.height())));
-    let Some((tw0, th0)) = dims else {
-        return;
-    };
-    if tw0 <= 0 || th0 <= 0 {
-        return;
-    }
-    // Use exact 2x nearest-neighbor pixel scale on large panels so UI grain
-    // matches the 2x voxel world pixel grid; 1x on cards/buttons/slots.
-    let scale = if avail_w >= tw0 * 3 && avail_h >= th0 * 2 {
-        2
-    } else {
-        1
-    };
-    let tw = tw0 * scale;
-    let th = th0 * scale;
-    let cols = (avail_w / tw).clamp(1, 16);
-    let draw_w = avail_w.min(tw);
-    let ox = if avail_w >= tw {
-        x0 + (avail_w - cols * tw) / 2
-    } else {
-        x0
-    };
-    let full_rows = (avail_h / th).min(10);
-    let rem_h = (avail_h - full_rows * th).max(0);
-
-    if full_rows > 0 {
-        crate::materials::with_ui_chrome(idx, |tex| {
-            let size = Point::new(Fixed::from_int(draw_w), Fixed::from_int(th));
-            for row in 0..full_rows {
-                let py = Fixed::from_int(y0 + row * th);
-                for col in 0..cols {
-                    paint.draw(&DrawCommand::Blit {
-                        pos: Point::new(Fixed::from_int(ox + col * tw), py),
-                        size,
-                        transform,
-                        quad: None,
-                        texture: tex,
-                        src_rect: None,
-                        opa: 255,
-                        radius: Fixed::ZERO,
-                        composite: CompositeMode::SourceOver,
-                    });
-                }
-            }
-        });
-    }
-    if rem_h >= 6 {
-        let src_rows = ((rem_h + scale - 1) / scale).clamp(1, th0) as u16;
-        let actual_h = (i32::from(src_rows) * scale).min(rem_h);
-        let py = Fixed::from_int(y0 + full_rows * th);
-        let size = Point::new(Fixed::from_int(draw_w), Fixed::from_int(actual_h));
-        crate::materials::with_ui_chrome_slice(idx, src_rows, |slice_tex| {
-            for col in 0..cols {
-                paint.draw(&DrawCommand::Blit {
-                    pos: Point::new(Fixed::from_int(ox + col * tw), py),
-                    size,
-                    transform,
-                    quad: None,
-                    texture: slice_tex,
-                    src_rect: None,
-                    opa: 255,
-                    radius: Fixed::ZERO,
-                    composite: CompositeMode::SourceOver,
-                });
-            }
-        });
-    }
+    crate::materials::with_ui_chrome(idx, |tex| {
+        let (tw0, th0) = (i32::from(tex.width()), i32::from(tex.height()));
+        if tw0 <= 0 || th0 <= 0 {
+            return;
+        }
+        // Use exact 2x nearest-neighbor pixel scale on large panels so UI grain
+        // matches the 2x voxel world pixel grid; 1x on cards/buttons/slots.
+        let scale = if avail_w >= tw0 * 3 && avail_h >= th0 * 2 {
+            2
+        } else {
+            1
+        };
+        let dst = Rect::new(
+            Fixed::from_int(x0),
+            Fixed::from_int(y0),
+            Fixed::from_int(avail_w),
+            Fixed::from_int(avail_h),
+        );
+        paint.blit_tiled(
+            tex,
+            None,
+            dst,
+            Point::new(Fixed::from_int(tw0 * scale), Fixed::from_int(th0 * scale)),
+            255,
+        );
+    });
 }
 
 #[view(component = Surface, name = "Surface", priority = 60)]
@@ -813,7 +744,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
     pixel_box_fill(&mut *paint, transform, body, notch, tone);
 
     // 5. Crisp 1:1 / 2x tiled pixel-art `.mirx` cyber-steel / PCB / arcade-gold texture.
-    tile_ui_chrome(&mut *paint, transform, body, look.chrome, notch.max(2) + 1);
+    tile_ui_chrome(&mut *paint, body, look.chrome, notch.max(2) + 1);
 
     // 6. Crisp stepped accent header stripe & wash on highlighted/rarity cards & slots.
     let inner_ins = Fixed::from_int(notch.max(2));
@@ -823,7 +754,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
         let wash_h = (body.h * Fixed::from_ratio(28, 100))
             .min(Fixed::from_int(36))
             .round();
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -836,7 +767,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             Fixed::ZERO,
         );
         // Solid 2px crisp pixel accent LED bar across top edge.
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -855,7 +786,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
         let py = body.y + Fixed::from_int(3);
         // Subtle left-side glowing accent wash behind badge/icon.
         let wash_w = (body.w / 4).min(Fixed::from_int(64)).round();
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(body.x + Fixed::from_int(6), py, wash_w, ph),
@@ -863,14 +794,14 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             Fixed::ZERO,
         );
         // Bold 4px vertical glowing LED pillar + bright 1px specular spine.
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(body.x + Fixed::from_int(2), py, Fixed::from_int(4), ph),
             alpha(accent, 240),
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(body.x + Fixed::from_int(2), py, Fixed::ONE, ph),
@@ -879,7 +810,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
         );
         // Matching 2x6 decorative telemetry pip on right edge.
         let pip_h = ph.min(Fixed::from_int(10));
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -901,7 +832,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
         // Carved 4-sided recessed well (or physically depressed arcade button):
         // dark top+left inner shadow and bright bottom+right catchlight rim.
         let top_shadow_h = if pressed { 2 } else { 4 };
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -914,7 +845,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             Fixed::ZERO,
         );
         if body.h >= Fixed::from_int(18) {
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -926,7 +857,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
                 Color::rgba(0, 0, 0, if pressed { 96 } else { 76 }),
                 Fixed::ZERO,
             );
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -939,7 +870,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
                 Fixed::ZERO,
             );
         }
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -958,7 +889,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             _ => (66u8, 72u8, 12u8, 12u8),   // Quiet chips & compact slots
         };
         // Top 2px sunlit catchlight + left 2px vertical directional catchlight.
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -971,7 +902,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             Fixed::ZERO,
         );
         if body.h >= Fixed::from_int(18) {
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -983,7 +914,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
                 Color::rgba(255, 250, 234, ((u16::from(rim_hi) * 65) / 100) as u8),
                 Fixed::ZERO,
             );
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -999,7 +930,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
         // 3-band stepped vertical hardware body shading (upper sheen + lower grounded shade).
         if body.h >= Fixed::from_int(24) {
             let band_h = (body.h / 4).min(Fixed::from_int(16)).round();
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -1011,7 +942,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
                 Color::rgba(255, 250, 236, top_a),
                 Fixed::ZERO,
             );
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -1025,7 +956,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             );
         }
         // Bottom 2px deep undercut shadow.
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -1043,14 +974,14 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             let gw = (body.w - g * 2).max(Fixed::ONE);
             let gh = (body.h - g * 2).max(Fixed::ONE);
             let groove = Color::rgba(6, 5, 16, 86);
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(body.x + g, body.y + g, gw, Fixed::ONE),
                 groove,
                 Fixed::ZERO,
             );
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(body.x + g, body.y + g + gh - Fixed::ONE, gw, Fixed::ONE),
@@ -1063,14 +994,14 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
         if body.w >= Fixed::from_int(20) && body.h >= Fixed::from_int(16) {
             let cx = body.x + b_off;
             let cy = body.y + b_off;
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(cx, cy, Fixed::from_int(2), Fixed::from_int(2)),
                 Color::rgba(255, 254, 238, rim_hi.saturating_add(36)),
                 Fixed::ZERO,
             );
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -1096,7 +1027,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             for s in 0..steps {
                 let gx = glint_x0 + Fixed::from_int(s * 2);
                 let gy = body.y + b_off + Fixed::from_int(2 + s * 4);
-                fill_linear(
+                fill(
                     &mut *paint,
                     transform,
                     Rect::new(gx, gy, Fixed::from_int(6), step_h),
@@ -1119,21 +1050,21 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             (body.x + body.w - pad - pin, body.y + body.h - pad - pin),
         ];
         for (rx, ry) in corners {
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(rx, ry, pin, pin),
                 Color::rgba(6, 5, 16, 210),
                 Fixed::ZERO,
             );
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(rx, ry, Fixed::ONE, Fixed::ONE),
                 Color::rgba(255, 250, 232, 165),
                 Fixed::ZERO,
             );
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(rx + Fixed::ONE, ry, Fixed::from_int(2), Fixed::ONE),
@@ -1164,56 +1095,56 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
         let oy = body.y - Fixed::from_int(2);
         let ex = body.x + body.w + Fixed::from_int(2);
         let ey = body.y + body.h + Fixed::from_int(2);
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ox, oy, arm, t),
             brk_col,
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ox, oy, t, arm),
             brk_col,
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ex - arm, oy, arm, t),
             brk_col,
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ex - t, oy, t, arm),
             brk_col,
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ox, ey - t, arm, t),
             brk_col,
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ox, ey - arm, t, arm),
             brk_col,
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ex - arm, ey - t, arm, t),
             brk_col,
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ex - t, ey - arm, t, arm),
@@ -1250,7 +1181,7 @@ pub fn paint_pixel_progress_bar(pb: component!(), theme: res!(Theme), paint: pai
 
     // 1. Crisp 1px outer obsidian hardware border + carved recessed track body.
     let outer = Rect::new(rx, ry, rw, rh);
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         outer,
@@ -1263,18 +1194,18 @@ pub fn paint_pixel_progress_bar(pb: component!(), theme: res!(Theme), paint: pai
     let iw_i = (rw_i - inset * 2).max(1);
     let ih_i = (rh_i - inset * 2).max(1);
     let inner = Rect::new(ix, iy, Fixed::from_int(iw_i), Fixed::from_int(ih_i));
-    fill_linear(&mut *paint, transform, inner, track_col, Fixed::ZERO);
+    fill(&mut *paint, transform, inner, track_col, Fixed::ZERO);
 
     // Top 1px carved cavity shadow + bottom 1px recessed highlight lip on empty track.
     if ih_i >= 3 {
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ix, iy, Fixed::from_int(iw_i), Fixed::ONE),
             Color::rgba(0, 0, 0, 124),
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -1292,7 +1223,7 @@ pub fn paint_pixel_progress_bar(pb: component!(), theme: res!(Theme), paint: pai
         let step = 20;
         let mut tx = step;
         while tx < iw_i - 4 {
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -1322,20 +1253,20 @@ pub fn paint_pixel_progress_bar(pb: component!(), theme: res!(Theme), paint: pai
     }
     let fill_w = Fixed::from_int(fill_w_i);
     let fill_rect = Rect::new(ix, iy, fill_w, Fixed::from_int(ih_i));
-    fill_linear(&mut *paint, transform, fill_rect, fill_col, Fixed::ZERO);
+    fill(&mut *paint, transform, fill_rect, fill_col, Fixed::ZERO);
 
     // Top sunlit bevel highlight & bottom cool undercut shadow.
     let hi_h = if ih_i >= 8 { 2 } else { 1 };
     let lo_h = if ih_i >= 8 { 2 } else { 1 };
     if ih_i >= 3 {
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ix, iy, fill_w, Fixed::from_int(hi_h)),
             Color::rgba(255, 252, 234, if ih_i >= 6 { 132 } else { 96 }),
             Fixed::ZERO,
         );
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -1361,7 +1292,7 @@ pub fn paint_pixel_progress_bar(pb: component!(), theme: res!(Theme), paint: pai
                 if gw <= 0 {
                     break;
                 }
-                fill_linear(
+                fill(
                     &mut *paint,
                     transform,
                     Rect::new(
@@ -1383,7 +1314,7 @@ pub fn paint_pixel_progress_bar(pb: component!(), theme: res!(Theme), paint: pai
         let step = 20;
         let mut tx = step;
         while tx < fill_w_i - 3 {
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -1402,7 +1333,7 @@ pub fn paint_pixel_progress_bar(pb: component!(), theme: res!(Theme), paint: pai
     // Bright 2px live energy leading-edge cap while partially filled (`0 < value < 1`).
     if fill_w_i >= 4 && fill_w_i < iw_i - 1 {
         let cap_w = if ih_i >= 6 { 2 } else { 1 };
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -1475,7 +1406,7 @@ const SHAFT_WIDTH: i32 = 40;
 const SHAFT_SPAN: i32 = 260;
 
 /// The alpha a wash of `a` actually lands at. The backdrop draws with
-/// [`fill_linear`] / [`line_linear`] (`opa: 255`), so a wash lands at `a`
+/// [`fill`] / [`line_linear`] (`opa: 255`), so a wash lands at `a`
 /// itself. Baking has to use the same number or the cached layers come out
 /// stronger than the live ones they replace.
 fn wash_alpha(a: u8) -> u8 {
@@ -1655,17 +1586,7 @@ fn blit_glow(
             Layer::Blank => return true,
             Layer::Unavailable => return false,
         };
-        paint.draw(&DrawCommand::Blit {
-            pos: Point::new(gx - w / 2, gy - h / 2),
-            size: Point::new(w, h),
-            transform,
-            quad: None,
-            texture: layer,
-            src_rect: None,
-            opa: 255,
-            radius: Fixed::ZERO,
-            composite: CompositeMode::SourceOver,
-        });
+        paint.blit(layer, Rect::new(gx - w / 2, gy - h / 2, w, h), 255);
         true
     })
 }
@@ -1695,17 +1616,11 @@ fn blit_shafts(
             Layer::Blank => return true,
             Layer::Unavailable => return false,
         };
-        paint.draw(&DrawCommand::Blit {
-            pos: Point::new(sx, view.y),
-            size: Point::new(Fixed::from_int(SHAFT_SPAN), view.h),
-            transform,
-            quad: None,
-            texture: layer,
-            src_rect: None,
-            opa: 255,
-            radius: Fixed::ZERO,
-            composite: CompositeMode::SourceOver,
-        });
+        paint.blit(
+            layer,
+            Rect::new(sx, view.y, Fixed::from_int(SHAFT_SPAN), view.h),
+            255,
+        );
         true
     })
 }
@@ -1727,17 +1642,7 @@ fn blit_vignette(paint: &mut PaintCtx<'_>, transform: Transform, view: Rect, war
         let Some(layer) = layers.vignette.as_ref() else {
             return false;
         };
-        paint.draw(&DrawCommand::Blit {
-            pos: Point::new(view.x, view.y),
-            size: Point::new(view.w, view.h),
-            transform,
-            quad: None,
-            texture: layer,
-            src_rect: None,
-            opa: 255,
-            radius: Fixed::ZERO,
-            composite: CompositeMode::SourceOver,
-        });
+        paint.blit(layer, view, 255);
         true
     })
 }
@@ -1828,7 +1733,7 @@ pub fn paint_backdrop(
             for (percent, a) in GLOW_WASHES {
                 let w = scaled(view.w, percent, grow);
                 let h = scaled(view.h, percent, grow);
-                fill_linear(
+                fill(
                     &mut *paint,
                     transform,
                     Rect::new(gx - w / 2, gy - h / 2, w, h),
@@ -1869,7 +1774,7 @@ pub fn paint_backdrop(
         let a = (Fixed::from_int(80) + twinkle * Fixed::from_int(50))
             .to_int()
             .clamp(20, 140) as u8;
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ex.floor(), ey.floor(), size.ceil(), size.ceil()),
@@ -1883,7 +1788,7 @@ pub fn paint_backdrop(
     let sx = view.x - Fixed::from_int(260) + (view.w + Fixed::from_int(520)) * sweep;
     if !blit_shafts(&mut *paint, transform, view, warm, sx) {
         for (offset, a) in SHAFT_BANDS {
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -1904,28 +1809,28 @@ pub fn paint_backdrop(
         for band in 0..VIGNETTE_BANDS {
             let thickness = Fixed::from_int(band * 22 + 14);
             let shade = Color::rgba(0, 0, 0, (10 + band * 7) as u8);
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(view.x, view.y, view.w, thickness),
                 shade,
                 Fixed::ZERO,
             );
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(view.x, view.y + view.h - thickness, view.w, thickness),
                 shade,
                 Fixed::ZERO,
             );
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(view.x, view.y, thickness, view.h),
                 shade,
                 Fixed::ZERO,
             );
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(view.x + view.w - thickness, view.y, thickness, view.h),

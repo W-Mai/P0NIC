@@ -7,7 +7,7 @@ use mirui::prelude::*;
 use mirui::ui::Theme;
 
 use crate::model::Game;
-use crate::ui::surface::{alpha, fill_linear, stroke_linear};
+use crate::ui::surface::{alpha, fill, stroke};
 
 /// Breathing halo behind a surface: the call to action's pulse, a selected
 /// card's glow, or a focused menu control's accent rim.
@@ -45,7 +45,7 @@ pub fn paint_pulse(
     let y = rect.y.round();
     let w = rect.w.round();
     let h = rect.h.round();
-    stroke_linear(
+    stroke(
         &mut *paint,
         transform,
         Rect::new(
@@ -58,7 +58,7 @@ pub fn paint_pulse(
         Fixed::from_int(2),
         Fixed::ZERO,
     );
-    stroke_linear(
+    stroke(
         &mut *paint,
         transform,
         Rect::new(
@@ -83,14 +83,14 @@ pub fn paint_pulse(
     let ty = y - step;
     let by = y + h + step;
     // Top-left
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         Rect::new(lx, ty, arm, t),
         col_b,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         Rect::new(lx, ty, t, arm),
@@ -98,14 +98,14 @@ pub fn paint_pulse(
         Fixed::ZERO,
     );
     // Top-right
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         Rect::new(rx - arm, ty, arm, t),
         col_b,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         Rect::new(rx - t, ty, t, arm),
@@ -113,14 +113,14 @@ pub fn paint_pulse(
         Fixed::ZERO,
     );
     // Bottom-left
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         Rect::new(lx, by - t, arm, t),
         col_b,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         Rect::new(lx, by - arm, t, arm),
@@ -128,14 +128,14 @@ pub fn paint_pulse(
         Fixed::ZERO,
     );
     // Bottom-right
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         Rect::new(rx - arm, by - t, arm, t),
         col_b,
         Fixed::ZERO,
     );
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         Rect::new(rx - t, by - arm, t, arm),
@@ -180,7 +180,7 @@ pub fn paint_glint(
         if to <= from {
             continue;
         }
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(

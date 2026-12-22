@@ -6,7 +6,6 @@ use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
 
 use super::safe_area::current;
-use super::surface::fill_linear;
 use super::widgets::{LABEL, line_box};
 use crate::model::{Aftermath, Game, Outcome};
 use crate::theme;
@@ -85,35 +84,6 @@ fn wing(a: Aftermath) -> i32 {
     width * i32::from(lettering(a)) / 255
 }
 
-// View background fills don't inherit the opacity of their own element.
-// Feed the actual alpha to the renderer at native resolution.
-#[component]
-pub struct Curtain {
-    pub game: model!(Game),
-}
-
-#[view(component = Curtain, name = "Curtain", priority = 59)]
-pub fn paint_curtain(
-    _curtain: component!(),
-    game: model!(component.game, watch(aftermath)),
-    paint: paint!(),
-) {
-    let a = game.aftermath;
-    let alpha = shade(a);
-    if alpha == 0 {
-        return;
-    }
-    let area = paint.rect();
-    let transform = paint.transform();
-    fill_linear(
-        &mut *paint,
-        transform,
-        area,
-        Color::rgba(10, 9, 20, alpha),
-        Fixed::ZERO,
-    );
-}
-
 #[compose]
 pub(super) fn aftermath(game: model!(Game)) -> Entity {
     ui! {
@@ -128,13 +98,15 @@ pub(super) fn aftermath(game: model!(Game)) -> Entity {
             IgnoreHitTest,
         ] {
             View (
+                visible: ${ shade(game.aftermath()) > 0 },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
                 width: Dimension::FULL,
-                height: Dimension::FULL
+                height: Dimension::FULL,
+                bg_color: Color::rgb(10, 9, 20),
+                opacity: ${ shade(game.aftermath()) }
             ) [
-                Curtain { game: game.clone() },
                 IgnoreHitTest,
             ]
             Row (

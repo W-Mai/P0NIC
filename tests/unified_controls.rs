@@ -644,39 +644,37 @@ fn mirx_materials_load_and_swap_palettes() {
         assert!(seen, "logo glyph {i} failed to load from .mirx");
     }
 
-    // Palette pulse shifts the crimson badge and decodes to packed RGBA8888 for
-    // SwRenderer's fast blit paths.
+    // Logo glyphs are borrowed zero-copy as native I4 indexed textures, and
+    // pulsing repalettes on the stack without decoding to RGBA8888.
     let mut base_r = 0u64;
     let mut pulsed_r = 0u64;
+    let sum_opaque_red = |px: &mirui::render::texture::TexturePixels<'_>| -> u64 {
+        let mut sum = 0u64;
+        for y in 0..i32::from(px.height()) {
+            for x in 0..i32::from(px.width()) {
+                let c = px.get_pixel(x, y);
+                if c.a > 0 {
+                    sum += u64::from(c.r);
+                }
+            }
+        }
+        sum
+    };
     materials::with_logo_glyph(1, |tex| {
-        let px = tex.read_pixels().unwrap();
         assert_eq!(
-            px.direct_format(),
-            Some(mirui::render::texture::ColorFormat::RGBA8888)
+            tex.indexed_format(),
+            Some(mirui::render::texture::IndexedFormat::I4)
         );
-        base_r = px
-            .bytes()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|c| c[3] > 0)
-            .map(|c| u64::from(c[0]))
-            .sum();
+        let px = tex.read_pixels().unwrap();
+        base_r = sum_opaque_red(&px);
     });
     materials::with_logo_glyph_pulsed(1, 100, |tex| {
-        let px = tex.read_pixels().unwrap();
         assert_eq!(
-            px.direct_format(),
-            Some(mirui::render::texture::ColorFormat::RGBA8888)
+            tex.indexed_format(),
+            Some(mirui::render::texture::IndexedFormat::I4)
         );
-        pulsed_r = px
-            .bytes()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|c| c[3] > 0)
-            .map(|c| u64::from(c[0]))
-            .sum();
+        let px = tex.read_pixels().unwrap();
+        pulsed_r = sum_opaque_red(&px);
     });
     assert!(
         pulsed_r > base_r,
@@ -705,13 +703,14 @@ fn mirx_materials_load_and_swap_palettes() {
         "floor tile palette swap should change tinted colors"
     );
 
-    // UI brushed gunmetal and radial lantern glow load as packed RGBA8888.
+    // UI brushed gunmetal borrows zero-copy I4 indexed samples; procedural radial
+    // lantern glow stays packed RGBA8888.
     let mut metal_ok = false;
     materials::with_ui_metal(|tex| {
         assert_eq!((tex.width(), tex.height()), (128, 64));
         assert_eq!(
-            tex.read_pixels().unwrap().direct_format(),
-            Some(mirui::render::texture::ColorFormat::RGBA8888)
+            tex.indexed_format(),
+            Some(mirui::render::texture::IndexedFormat::I4)
         );
         metal_ok = true;
     });

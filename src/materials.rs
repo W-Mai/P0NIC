@@ -4,15 +4,17 @@
 //! in `I4` 4-bit indexed format and embedded via `include_bytes!`, matching
 //! `assets/fonts/play_ui.mirx`.
 //!
-//! At runtime, each `.mirx` `I4` asset is decoded into a cached `RGBA8888`
-//! texture once on load (or once per wave-theme palette swap) so `SwRenderer`
-//! always hits its packed `RGBA8888` fast blit & scanline-reuse paths with
-//! zero per-frame heap allocation and zero per-pixel palette lookups.
+//! At runtime, non-relieved `.mirx` `I4` UI assets (`title_logo`, `tech_icons`,
+//! `ui_metal`) are borrowed zero-copy as native indexed `Texture::from_indexed`
+//! views (with zero-alloc `Texture::repaletted` for logo pulsing), hitting
+//! `SwRenderer`'s fast stack-LUT indexed blit paths with 8× lower RAM usage.
+//! Relief-shaded floors/walls/chrome and arena `Grid` FX keep cached `RGBA8888`
+//! buffers for direct pixel compositing and mipmap generation.
 
 pub(crate) mod mip;
 use std::cell::RefCell;
 
-use mirui::render::texture::{ColorFormat, Texture};
+use mirui::render::texture::{ColorFormat, IndexedFormat, IndexedPalette, Texture};
 use mirx::image::ImageView;
 
 const TITLE_LOGO_MIRX: &[u8] = include_bytes!("../assets/materials/title_logo.mirx");
@@ -184,6 +186,17 @@ impl IndexedSlice {
             }
         }
         Texture::from_vec(rgba, self.width, self.height, ColorFormat::RGBA8888).ok()
+    }
+
+    fn to_indexed_texture(self) -> Option<Texture<'static>> {
+        Texture::from_indexed(
+            self.samples,
+            self.width,
+            self.height,
+            IndexedFormat::I4,
+            self.palette,
+        )
+        .ok()
     }
 
     fn to_rgba_texture(self) -> Option<Texture<'static>> {
@@ -554,7 +567,6 @@ const POOF_CYBER_PAL: [u8; 16 * 4] = flatten_pal([
 struct ParsedAssets {
     floor_mips: [[mip::Tile; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
     wall_mips: [mip::Tile; WALL_TILE_COUNT],
-    logo: [Option<IndexedSlice>; LOGO_GLYPH_COUNT],
     logo_tex: [Option<Texture<'static>>; LOGO_GLYPH_COUNT],
     floor: Option<IndexedSlice>,
     tower_floors: [[Option<Texture<'static>>; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
@@ -563,7 +575,6 @@ struct ParsedAssets {
     tower_wall_rgba: [Vec<u8>; WALL_TILE_COUNT],
     tech_icons: [Option<Texture<'static>>; TECH_ICON_COUNT],
     ui_chrome: [Option<Texture<'static>>; UI_CHROME_COUNT],
-    ui_chrome_rgba: [(u16, u16, Vec<u8>); UI_CHROME_COUNT],
     pixel_fx: [Option<Texture<'static>>; PIXEL_FX_COUNT],
     explosion_fx: [[Option<Texture<'static>>; FX_EXPLOSION_FRAMES]; 4],
     impact_fx: [[Option<Texture<'static>>; FX_IMPACT_FRAMES]; 2],
@@ -574,7 +585,6 @@ struct ParsedAssets {
 
 impl ParsedAssets {
     fn open() -> Self {
-        let mut logo = [None; LOGO_GLYPH_COUNT];
         let mut logo_tex: [Option<Texture<'static>>; LOGO_GLYPH_COUNT] =
             core::array::from_fn(|_| None);
         if let Ok(reader) = mirx::Reader::open(TITLE_LOGO_MIRX) {
@@ -584,9 +594,8 @@ impl ParsedAssets {
                     break;
                 }
                 if let Ok(Some(img)) = entry.image() {
-                    let parsed = IndexedSlice::from_image(img);
-                    logo_tex[slot] = parsed.and_then(IndexedSlice::to_rgba_texture);
-                    logo[slot] = parsed;
+                    logo_tex[slot] =
+                        IndexedSlice::from_image(img).and_then(IndexedSlice::to_indexed_texture);
                     slot += 1;
                 }
             }
@@ -722,8 +731,6 @@ impl ParsedAssets {
 
         let mut ui_chrome: [Option<Texture<'static>>; UI_CHROME_COUNT] =
             core::array::from_fn(|_| None);
-        let mut ui_chrome_rgba: [(u16, u16, Vec<u8>); UI_CHROME_COUNT] =
-            core::array::from_fn(|_| (0, 0, Vec::new()));
         if let Ok(reader) = mirx::Reader::open(UI_CHROME_MIRX) {
             let mut idx = 0usize;
             for entry in reader.chunks() {
@@ -742,7 +749,6 @@ impl ParsedAssets {
                         usize::from(slice.width),
                         usize::from(slice.height),
                     );
-                    ui_chrome_rgba[idx] = (slice.width, slice.height, rgba.clone());
                     ui_chrome[idx] =
                         Texture::from_vec(rgba, slice.width, slice.height, ColorFormat::RGBA8888)
                             .ok();
@@ -819,7 +825,7 @@ impl ParsedAssets {
                 }
                 if let Ok(Some(img)) = entry.image() {
                     tech_icons[idx] =
-                        IndexedSlice::from_image(img).and_then(IndexedSlice::to_rgba_texture);
+                        IndexedSlice::from_image(img).and_then(IndexedSlice::to_indexed_texture);
                     idx += 1;
                 }
             }
@@ -830,12 +836,11 @@ impl ParsedAssets {
             .and_then(|r| r.primary())
             .and_then(|c| c.image().ok().flatten())
             .and_then(IndexedSlice::from_image)
-            .and_then(IndexedSlice::to_rgba_texture);
+            .and_then(IndexedSlice::to_indexed_texture);
 
         let lantern_glow = bake_lantern_glow();
 
         Self {
-            logo,
             logo_tex,
             floor,
             tower_floors,
@@ -856,7 +861,6 @@ impl ParsedAssets {
             tower_wall_rgba,
             tech_icons,
             ui_chrome,
-            ui_chrome_rgba,
             pixel_fx,
             explosion_fx,
             impact_fx,
@@ -885,28 +889,9 @@ impl FloorRgbaCache {
     };
 }
 
-struct LogoPulseCache {
-    index: usize,
-    boost: i32,
-    width: u16,
-    height: u16,
-    rgba: Vec<u8>,
-}
-
-impl LogoPulseCache {
-    const EMPTY: Self = Self {
-        index: usize::MAX,
-        boost: -1,
-        width: 0,
-        height: 0,
-        rgba: Vec::new(),
-    };
-}
-
 thread_local! {
     static ASSETS: RefCell<Option<ParsedAssets>> = const { RefCell::new(None) };
     static FLOOR_CACHE: RefCell<FloorRgbaCache> = const { RefCell::new(FloorRgbaCache::EMPTY) };
-    static LOGO_PULSE: RefCell<LogoPulseCache> = const { RefCell::new(LogoPulseCache::EMPTY) };
 }
 
 fn with_assets<R>(f: impl FnOnce(&ParsedAssets) -> R) -> R {
@@ -923,13 +908,14 @@ pub fn logo_glyph_size(index: usize) -> (u16, u16) {
         return (44, 56);
     }
     with_assets(|assets| {
-        assets.logo[index]
-            .map(|g| (g.width, g.height))
+        assets.logo_tex[index]
+            .as_ref()
+            .map(|t| (t.width(), t.height()))
             .unwrap_or((44, 56))
     })
 }
 
-/// Borrow the cached `RGBA8888` texture for title logo glyph `index` (`0..5`).
+/// Borrow the zero-copy `I4` indexed texture for title logo glyph `index` (`0..5`).
 pub fn with_logo_glyph<R>(index: usize, f: impl FnOnce(&Texture<'_>) -> R) -> Option<R> {
     if index >= LOGO_GLYPH_COUNT {
         return None;
@@ -937,9 +923,9 @@ pub fn with_logo_glyph<R>(index: usize, f: impl FnOnce(&Texture<'_>) -> R) -> Op
     with_assets(|assets| assets.logo_tex[index].as_ref().map(f))
 }
 
-/// Borrow title logo glyph `index` with a palette-space boost (`boost` in
-/// `0..=100`) decoded into a reusable `RGBA8888` scratch buffer — used to pulse
-/// the crimson `⊗` alarm emblem at full software-blitter speed.
+/// Borrow title logo glyph `index` with a zero-alloc palette-space boost
+/// (`boost` in `0..=100`) via `Texture::repaletted` — pulses the crimson `⊗`
+/// alarm emblem directly on `SwRenderer`'s indexed blit fast path.
 pub fn with_logo_glyph_pulsed<R>(
     index: usize,
     boost: i32,
@@ -952,37 +938,32 @@ pub fn with_logo_glyph_pulsed<R>(
     if b <= 0 {
         return with_logo_glyph(index, f);
     }
-    let slice = with_assets(|assets| assets.logo[index])?;
-    LOGO_PULSE.with(|cell| {
-        let mut cache = cell.borrow_mut();
-        if cache.index != index || cache.boost != b {
-            let mut pal = [0u8; 16 * 4];
-            pal.copy_from_slice(slice.palette);
-            for chunk in pal.as_chunks_mut::<4>().0.iter_mut().skip(1) {
-                if chunk[3] == 0 {
-                    continue;
-                }
-                // Brighten warm crimson/amber tones strongly while keeping dark iron rim crisp.
-                let r = i32::from(chunk[0]);
-                let g = i32::from(chunk[1]);
-                let bl = i32::from(chunk[2]);
-                let warmth = (r - bl).max(0);
-                if warmth > 28 {
-                    chunk[0] = (r + (255 - r) * b * 45 / 10_000).clamp(0, 255) as u8;
-                    chunk[1] = (g + (235 - g) * b * 32 / 10_000).clamp(0, 255) as u8;
-                    chunk[2] = (bl + (190 - bl) * b * 22 / 10_000).clamp(0, 255) as u8;
-                }
-            }
-            slice.decode_rgba(&pal, &mut cache.rgba);
-            cache.index = index;
-            cache.boost = b;
-            cache.width = slice.width;
-            cache.height = slice.height;
+    with_assets(|assets| {
+        let base = assets.logo_tex[index].as_ref()?;
+        let base_pal = base.indexed_palette()?.as_bytes();
+        if base_pal.len() != 16 * 4 {
+            return None;
         }
-        let w = cache.width;
-        let h = cache.height;
-        let tex = Texture::new(&mut cache.rgba, w, h, ColorFormat::RGBA8888).ok()?;
-        Some(f(&tex))
+        let mut pal = [0u8; 16 * 4];
+        pal.copy_from_slice(base_pal);
+        for chunk in pal.as_chunks_mut::<4>().0.iter_mut().skip(1) {
+            if chunk[3] == 0 {
+                continue;
+            }
+            // Brighten warm crimson/amber tones strongly while keeping dark iron rim crisp.
+            let r = i32::from(chunk[0]);
+            let g = i32::from(chunk[1]);
+            let bl = i32::from(chunk[2]);
+            let warmth = (r - bl).max(0);
+            if warmth > 28 {
+                chunk[0] = (r + (255 - r) * b * 45 / 10_000).clamp(0, 255) as u8;
+                chunk[1] = (g + (235 - g) * b * 32 / 10_000).clamp(0, 255) as u8;
+                chunk[2] = (bl + (190 - bl) * b * 22 / 10_000).clamp(0, 255) as u8;
+            }
+        }
+        let palette = IndexedPalette::from_rgba_bytes(&pal)?;
+        let repaletted = base.repaletted(palette).ok()?;
+        Some(f(&repaletted))
     })
 }
 
@@ -1192,27 +1173,6 @@ pub fn with_ui_chrome<R>(index: usize, f: impl FnOnce(&Texture<'static>) -> R) -
         return None;
     }
     with_assets(|assets| assets.ui_chrome[index].as_ref().map(f))
-}
-
-/// Borrow a zero-copy top-`rows` sub-slice of a cached UI chrome texture so short
-/// cards, buttons and residual bottom tile bands blit at exact 1:1 pixel ratio
-/// without squashing or leaving bare strips.
-pub fn with_ui_chrome_slice<R>(
-    index: usize,
-    max_rows: u16,
-    f: impl FnOnce(&Texture<'_>) -> R,
-) -> Option<R> {
-    if index >= UI_CHROME_COUNT || max_rows == 0 {
-        return None;
-    }
-    with_assets(|assets| {
-        let (w, h, ref bytes) = assets.ui_chrome_rgba[index];
-        let rows = max_rows.min(h);
-        let needed = usize::from(w) * usize::from(rows) * 4;
-        let slice = bytes.get(..needed)?;
-        let tex = Texture::from_ref(slice, w, rows, ColorFormat::RGBA8888).ok()?;
-        Some(f(&tex))
-    })
 }
 
 /// Borrow a cached `32×32` `RGBA8888` architectural wall/roof/glass texture (`tower_walls.mirx`).

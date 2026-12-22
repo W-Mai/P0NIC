@@ -8,7 +8,7 @@ use crate::i18n;
 use crate::model::{Game, Screen};
 use crate::sim::{Phase, RoomKind, TOWER_COLS, TOWER_ROWS, TileKind};
 use crate::theme;
-use crate::ui::surface::{Skin, Surface, fill_linear};
+use crate::ui::surface::{Skin, Surface, fill};
 use crate::ui::widgets::{CAPTION, DIM, LABEL, TITLE, is_compact, line_box, pad, pick};
 
 /// Vector blueprint canvas painting discovered rooms, doors, elevator beacon,
@@ -33,7 +33,7 @@ pub fn paint_minimap(
     let tower = &game.sim.tower;
 
     // Subtle dark blueprint grid backdrop.
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         rect,
@@ -96,7 +96,7 @@ pub fn paint_minimap(
         let rw = (Fixed::from_int(i32::from(rm.w)) * cell).max(Fixed::from_int(4));
         let rh = (Fixed::from_int(i32::from(rm.h)) * cell).max(Fixed::from_int(4));
 
-        let mut fill = match rm.kind {
+        let mut room_fill = match rm.kind {
             RoomKind::Atrium => Color::rgba(76, 152, 236, 225),
             RoomKind::Vault => {
                 if tower.vault_unlocked {
@@ -143,14 +143,14 @@ pub fn paint_minimap(
             }
         };
         if rm.id != tower.current_room {
-            fill.a = 132;
+            room_fill.a = 132;
         }
         let inset = if canvas.full {
             Fixed::from_int(2)
         } else {
             Fixed::ONE
         };
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(
@@ -159,7 +159,7 @@ pub fn paint_minimap(
                 (rw - inset * 2).max(Fixed::from_int(2)),
                 (rh - inset * 2).max(Fixed::from_int(2)),
             ),
-            fill,
+            room_fill,
             Fixed::ZERO,
         );
     }
@@ -205,7 +205,7 @@ pub fn paint_minimap(
             };
             let dx = map_x(c as i32) + (cell - pip) / 2;
             let dy = map_y(r as i32 + 1) + (cell - pip) / 2;
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(dx, dy, pip, pip),
@@ -227,7 +227,7 @@ pub fn paint_minimap(
                 .enumerate()
                 {
                     if on {
-                        fill_linear(
+                        fill(
                             &mut *paint,
                             transform,
                             Rect::new(
@@ -255,7 +255,7 @@ pub fn paint_minimap(
         } else {
             Fixed::from_int(6)
         };
-        fill_linear(
+        fill(
             &mut *paint,
             transform,
             Rect::new(ex - sz / 2, ey - sz / 2, sz, sz),
@@ -273,7 +273,7 @@ pub fn paint_minimap(
     } else {
         Fixed::from_int(6)
     };
-    fill_linear(
+    fill(
         &mut *paint,
         transform,
         Rect::new(px - dot / 2, py - dot / 2, dot, dot),

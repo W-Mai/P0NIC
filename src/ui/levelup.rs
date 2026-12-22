@@ -20,8 +20,8 @@ use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CARD_NAME, CARD_NOTE, DIM, FIGURE, TITLE, card_width, choice_grant, choice_is_stat,
-    choice_note, choice_phrase, digit_cap, digit_hint, gap, grid_height, is_compact, line_box, pad,
-    pick, tier_pips, title_size, weapon_damage,
+    choice_note, choice_phrase, digit_cap, digit_hint, gap, is_compact, line_box, pad, pick,
+    tier_pips, title_size, weapon_damage,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_entry};
 use crate::view::models::EntryKind;
@@ -238,7 +238,6 @@ fn levelup_content(game: model!(Game)) -> Entity {
                     column_gap: theme::GAP_SM,
                     wrap: FlexWrap::Wrap,
                     justify: JustifyContent::Center,
-                    height: ${ grid_height(4 / columns(), card_height()) },
                     container: true
                 ) {
                     walk ${ 0..4usize } with index by index {
@@ -293,48 +292,27 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
                 resolve: choice_slot,
             },
         ] {
-            View (
-                visible: ${ game.choices()[index].tier <= 1 },
+            Surface (
+                skin: Skin::Rarity,
+                accent: ${ theme::TIER[usize::from(game.choices()[index].tier.clamp(1, 4) - 1)] },
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Rarity, accent: theme::TIER[0] },
                 InteractionFeedback,
             ] on Tap { game.choose_upgrade(index); } {
                 choice_body (game.clone(), index)
             }
             View (
-                visible: ${ game.choices()[index].tier == 2 },
+                visible: ${ game.choices()[index].tier >= 3 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Rarity, accent: theme::TIER[1] },
-                InteractionFeedback,
-            ] on Tap { game.choose_upgrade(index); } {
-                choice_body (game.clone(), index)
-            }
-            View (
-                visible: ${ game.choices()[index].tier == 3 },
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Rarity, accent: theme::TIER[2] },
                 Glint { game: game.clone(), period_ms: CARD_GLINT_MS + index as u32 * CARD_GLINT_STEP_MS },
-                InteractionFeedback,
-            ] on Tap { game.choose_upgrade(index); } {
-                choice_body (game.clone(), index)
-            }
-            View (
-                visible: ${ game.choices()[index].tier >= 4 },
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Rarity, accent: theme::TIER[3] },
-                Glint { game: game.clone(), period_ms: CARD_GLINT_MS + index as u32 * CARD_GLINT_STEP_MS },
-                InteractionFeedback,
-            ] on Tap { game.choose_upgrade(index); } {
-                choice_body (game.clone(), index)
-            }
+                IgnoreHitTest,
+            ]
             // Keyboard / gamepad focus halo around the highlighted upgrade card.
             View (
                 position: Position::Absolute,

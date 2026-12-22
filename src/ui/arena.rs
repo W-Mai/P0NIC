@@ -1460,24 +1460,15 @@ fn boss_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
 #[compose]
 fn phase_diamond(game: model!(Game), slot: usize) -> Entity {
     ui! {
-        View (width: Dimension::px(DIAMOND), height: Dimension::px(DIAMOND), shrink: 0) [
+        View (
+            width: Dimension::px(DIAMOND),
+            height: Dimension::px(DIAMOND),
+            shrink: 0,
+            rotate: 45,
+            bg_color: ${ if slot <= active_segment(&game) { theme::METER_BOSS } else { theme::TRACK } }
+        ) [
             IgnoreHitTest,
-        ] {
-            View (
-                visible: ${ slot <= active_segment(&game) },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                rotate: 45,
-                bg_color: theme::METER_BOSS
-            )
-            View (
-                visible: ${ slot > active_segment(&game) },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                rotate: 45,
-                bg_color: theme::TRACK
-            )
-        }
+        ]
     }
 }
 
@@ -3034,8 +3025,13 @@ thread_local! {
     static FEEDBACK: RefCell<Feedback> = RefCell::new(Feedback::default());
 }
 
-/// Folds the simulation's counters into [`Feedback`]. Idempotent within a
-/// frame, so every overlay may call it from its own binding.
+/// Folds the simulation's counters into [`Feedback`] once per animation step,
+/// keeping UI `visible:` / `text:` bindings pure reads with zero side effects.
+#[system(order = Animation)]
+pub(crate) fn sync_combat_feedback(game: model!(Game)) {
+    sync_feedback(&game);
+}
+
 fn sync_feedback(game: &crate::model::GameHandle) {
     let (damage, kills, source, yaw_deg) = game.read(|g| {
         (
@@ -3198,12 +3194,7 @@ fn low_health_vignette(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            visible: ${
-                {
-                    sync_feedback(&game);
-                    low_health(&game)
-                }
-            },
+            visible: ${ low_health(&game) },
             opacity: ${ vignette_alpha(game.clock_ms()) }
         ) [
             IgnoreHitTest,
@@ -3254,12 +3245,7 @@ fn hit_indicator(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            visible: ${
-                {
-                    sync_feedback(&game);
-                    hit_fade(game.clock_ms()) > 0
-                }
-            },
+            visible: ${ hit_fade(game.clock_ms()) > 0 },
             opacity: ${ hit_fade(game.clock_ms()) }
         ) [
             IgnoreHitTest,
@@ -3308,12 +3294,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
                 )
             }
             Text (
-                visible: ${
-                    {
-                        sync_feedback(&game);
-                        combo_now(game.clock_ms()) > 0 && game.hud().combo_tier == 0
-                    }
-                },
+                visible: ${ combo_now(game.clock_ms()) > 0 && game.hud().combo_tier == 0 },
                 style: TITLE,
                 font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                 height: @width {

@@ -67,9 +67,8 @@ pub fn publish(size: (u16, u16), edges: [i32; 4]) {
     });
 }
 
-/// Update the logical viewport size on desktop/headless hosts while preserving
-/// any synthetic safe-area insets published at the same viewport dimensions.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+/// Update the logical viewport size while preserving any safe-area insets
+/// published for the current dimensions.
 pub(crate) fn publish_viewport(size: (u16, u16)) {
     AREA.with(|area| {
         let cur = area.get_untracked();
@@ -78,7 +77,20 @@ pub(crate) fn publish_viewport(size: (u16, u16)) {
             (cur.h + cur.top + cur.bottom).clamp(1, i32::from(u16::MAX)) as u16,
         );
         if cur_size != size {
-            area.set(SafeArea::new(size, [0; 4]));
+            #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+            let edges = {
+                let max_v = i32::from(size.1) / 4;
+                let max_h = i32::from(size.0) / 4;
+                [
+                    cur.top.clamp(0, max_v),
+                    cur.right.clamp(0, max_h),
+                    cur.bottom.clamp(0, max_v),
+                    cur.left.clamp(0, max_h),
+                ]
+            };
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+            let edges = [0; 4];
+            area.set(SafeArea::new(size, edges));
         }
     });
 }
@@ -124,6 +136,10 @@ impl SafeArea {
         self.h
     }
 
+    pub(crate) fn viewport_height(self) -> i32 {
+        self.h + self.top + self.bottom
+    }
+
     pub(crate) fn content_width(self) -> i32 {
         self.w
     }
@@ -139,7 +155,7 @@ impl SafeArea {
 
 /// Round inward to keep even the outermost UI pixel clear of the cutout.
 /// Use CSS-to-logical ratios, independent of DPR and dynamic render scale.
-#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn logical_edges(css: (u16, u16), logical: (u16, u16), edges: [i32; 4]) -> [i32; 4] {
     let scale = |edge: i32, extent: u16, size: u16| {
         let n = edge.clamp(0, i32::from(extent)) as u32 * u32::from(size);

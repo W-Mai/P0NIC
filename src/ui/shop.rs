@@ -49,7 +49,7 @@ use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, PROMPT_CONFIRM,
     PROMPT_REROLL, PromptKind, SECTION_LABEL, STAT_LABEL, STAT_VALUE, TechIcon, card_width,
-    digit_cap, grid_height, item_mod, line_box, offer_grant, offer_grant_stat, offer_grant_value,
+    digit_cap, item_mod, line_box, offer_grant, offer_grant_stat, offer_grant_value,
     offer_note, offer_phrase, offer_tier, prompt_cap, prompt_cap_on_primary, tier_pips,
     weapon_damage, weapon_range,
 };
@@ -1337,26 +1337,15 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                     ) [
                         InteractionFeedback,
                     ] on Tap { game.switch_shop_tab(0); } {
-                        View (
-                            visible: ${ shop_tab_signal().get() == 0 },
+                        Surface (
+                            skin: ${ if shop_tab_signal().get() == 0 { Skin::Secondary } else { Skin::Well } },
+                            accent: ColorToken::Primary,
                             position: Position::Absolute,
                             top: 0,
                             left: 0,
                             width: Dimension::FULL,
                             height: Dimension::FULL
                         ) [
-                            Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
-                            IgnoreHitTest,
-                        ]
-                        View (
-                            visible: ${ shop_tab_signal().get() != 0 },
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL
-                        ) [
-                            Surface { skin: Skin::Well, accent: ColorToken::Primary },
                             IgnoreHitTest,
                         ]
                         View (
@@ -1407,26 +1396,15 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                     ) [
                         InteractionFeedback,
                     ] on Tap { game.switch_shop_tab(1); } {
-                        View (
-                            visible: ${ shop_tab_signal().get() == 1 },
+                        Surface (
+                            skin: ${ if shop_tab_signal().get() == 1 { Skin::Secondary } else { Skin::Well } },
+                            accent: ColorToken::Secondary,
                             position: Position::Absolute,
                             top: 0,
                             left: 0,
                             width: Dimension::FULL,
                             height: Dimension::FULL
                         ) [
-                            Surface { skin: Skin::Secondary, accent: ColorToken::Secondary },
-                            IgnoreHitTest,
-                        ]
-                        View (
-                            visible: ${ shop_tab_signal().get() != 1 },
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL
-                        ) [
-                            Surface { skin: Skin::Well, accent: ColorToken::Secondary },
                             IgnoreHitTest,
                         ]
                         View (
@@ -1672,7 +1650,6 @@ fn shop_content(game: model!(Game)) -> Entity {
                         row_gap: theme::GAP_SM,
                         column_gap: theme::GAP_SM,
                         align: AlignItems::Stretch,
-                        height: ${ grid_height(2, mobile::metrics().card) },
                         container: true
                     ) {
                         walk ${ 0..4usize } with index by index {
@@ -1765,26 +1742,15 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                 ) [
                     InteractionFeedback,
                 ] on Tap { game.switch_shop_tab(0); } {
-                    View (
-                        visible: ${ shop_tab_signal().get() == 0 },
+                    Surface (
+                        skin: ${ if shop_tab_signal().get() == 0 { Skin::Secondary } else { Skin::Well } },
+                        accent: ColorToken::Primary,
                         position: Position::Absolute,
                         top: 0,
                         left: 0,
                         width: Dimension::FULL,
                         height: Dimension::FULL
                     ) [
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
-                        IgnoreHitTest,
-                    ]
-                    View (
-                        visible: ${ shop_tab_signal().get() != 0 },
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::FULL
-                    ) [
-                        Surface { skin: Skin::Well, accent: ColorToken::Primary },
                         IgnoreHitTest,
                     ]
                     View (
@@ -1828,26 +1794,15 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                 ) [
                     InteractionFeedback,
                 ] on Tap { game.switch_shop_tab(1); } {
-                    View (
-                        visible: ${ shop_tab_signal().get() == 1 },
+                    Surface (
+                        skin: ${ if shop_tab_signal().get() == 1 { Skin::Secondary } else { Skin::Well } },
+                        accent: ColorToken::Secondary,
                         position: Position::Absolute,
                         top: 0,
                         left: 0,
                         width: Dimension::FULL,
                         height: Dimension::FULL
                     ) [
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Secondary },
-                        IgnoreHitTest,
-                    ]
-                    View (
-                        visible: ${ shop_tab_signal().get() != 1 },
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::FULL
-                    ) [
-                        Surface { skin: Skin::Well, accent: ColorToken::Secondary },
                         IgnoreHitTest,
                     ]
                     View (
@@ -3485,70 +3440,31 @@ fn offer_card(game: model!(Game), index: usize, small: bool) -> Entity {
             },
         ] {
             // Keep buy and lock in the same positions for every offer.
-            View (
-                visible: ${ game.offers()[index].sold },
+            Surface (
+                skin: ${
+                    let o = game.offers()[index];
+                    if o.sold {
+                        Skin::CardMuted
+                    } else if o.locked {
+                        Skin::Card
+                    } else {
+                        Skin::Rarity
+                    }
+                },
+                accent: ${
+                    let o = game.offers()[index];
+                    if o.sold || o.locked {
+                        ColorToken::Primary
+                    } else {
+                        theme::TIER[usize::from(offer_tier(o).clamp(1, 4) - 1)]
+                    }
+                },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ !game.offers()[index].sold && game.offers()[index].locked },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Card, accent: ColorToken::Primary },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) <= 1 },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Rarity, accent: theme::TIER[0] },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) == 2 },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Rarity, accent: theme::TIER[1] },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) == 3 },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Rarity, accent: theme::TIER[2] },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) >= 4 },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Rarity, accent: theme::TIER[3] },
                 IgnoreHitTest,
             ]
             offer_body (game.clone(), index)
@@ -3763,10 +3679,22 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                 ) [
                     InteractionFeedback,
                 ] {
-                    View (
-                        visible: ${
+                    Surface (
+                        skin: ${
                             let o = game.offers()[index];
-                            !o.sold && (game.hud().materials >= o.price || needs_trade_in(&game, index))
+                            if !o.sold && (game.hud().materials >= o.price || needs_trade_in(&game, index)) {
+                                Skin::Secondary
+                            } else {
+                                Skin::Quiet
+                            }
+                        },
+                        accent: ${
+                            let o = game.offers()[index];
+                            if !o.sold && (game.hud().materials >= o.price || needs_trade_in(&game, index)) {
+                                theme::COIN
+                            } else {
+                                ColorToken::Error
+                            }
                         },
                         position: Position::Absolute,
                         top: 0,
@@ -3774,27 +3702,6 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         width: Dimension::FULL,
                         height: Dimension::FULL
                     ) [
-                        Surface {
-                            skin: Skin::Secondary,
-                            accent: theme::COIN,
-                        },
-                        IgnoreHitTest,
-                    ]
-                    View (
-                        visible: ${
-                            let o = game.offers()[index];
-                            o.sold || (game.hud().materials < o.price && !needs_trade_in(&game, index))
-                        },
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::FULL
-                    ) [
-                        Surface {
-                            skin: Skin::Quiet,
-                            accent: ColorToken::Error,
-                        },
                         IgnoreHitTest,
                     ]
                     Text (
@@ -4059,32 +3966,26 @@ fn reroll_button(game: model!(Game)) -> Entity {
                 },
                 IgnoreHitTest,
             ]
-            View (
-                visible: ${ game.hud().materials >= game.reroll_cost() },
+            Surface (
+                skin: ${
+                    if game.hud().materials >= game.reroll_cost() {
+                        Skin::Secondary
+                    } else {
+                        Skin::Quiet
+                    }
+                },
+                accent: ${
+                    if game.hud().materials >= game.reroll_cost() {
+                        ColorToken::Primary
+                    } else {
+                        ColorToken::Error
+                    }
+                },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface {
-                    skin: Skin::Secondary,
-                    accent: ColorToken::Primary,
-                },
-                InteractionFeedback,
-            ] {
-                reroll_label (game.clone())
-            } on Tap { game.smart_reroll(); }
-            View (
-                visible: ${ game.hud().materials < game.reroll_cost() },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface {
-                    skin: Skin::Quiet,
-                    accent: ColorToken::Error,
-                },
                 InteractionFeedback,
             ] {
                 reroll_label (game.clone())

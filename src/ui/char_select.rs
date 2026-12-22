@@ -21,15 +21,14 @@ use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, PROMPT_BACK, PROMPT_CONFIRM,
     PROMPT_TAB_NEXT, PROMPT_TAB_PREV, PROMPT_TAINTED, TITLE, card_width, character_mod, gap,
-    grid_height, is_compact, is_portrait, line_box, pad, pick, prompt_cap, prompt_cap_on_primary,
-    rgb, swatch, title_size,
+    is_compact, is_portrait, line_box, pad, pick, prompt_cap, prompt_cap_on_primary, rgb, swatch,
+    title_size,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_fitted};
 use crate::view::models::EntryKind;
 
 /// Cards per grid row; eighteen characters fill three rows at either size.
 const PER_ROW: i32 = crate::model::CHAR_SELECT_PER_ROW as i32;
-const ROWS: i32 = 3;
 /// Card height at each size; the grid declares the matching total. A compact
 /// card carries the name alone, so it is short enough for three rows to fit
 /// the headless height.
@@ -384,7 +383,6 @@ pub fn char_select(game: model!(Game)) -> Entity {
                     padding: @width { Padding::hv_px(pick(width, HALO_INSET, 0), 0) },
                     align: AlignItems::Stretch,
                     justify: JustifyContent::Center,
-                    height: @width { grid_height(ROWS, char_card_h(width)) },
                     translate_x: ${ parallax(&game, PARALLAX_GRID).0 },
                     translate_y: ${ parallax(&game, PARALLAX_GRID).1 },
                     container: true
@@ -423,31 +421,36 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
                 resolve: hero_slot,
             },
         ] {
+            Surface (
+                visible: ${ unlocked(&game, character) },
+                skin: ${
+                    if game.selected_character() == character {
+                        Skin::CardSelected
+                    } else {
+                        Skin::Card
+                    }
+                },
+                accent: ColorToken::Primary,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: @width { card_padding(width) },
+                align: AlignItems::Stretch
+            ) [
+                InteractionFeedback,
+            ] on Tap { game.select_character(character); } {
+                character_card_body (game.clone(), character, slot)
+            }
             View (
                 visible: ${ game.selected_character() == character },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
                 width: Dimension::FULL,
-                height: Dimension::FULL,
-                padding: @width { card_padding(width) },
-                align: AlignItems::Stretch
+                height: Dimension::FULL
             ) [
-                Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
                 Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
-                InteractionFeedback,
-            ] on Tap { game.select_character(character); } {
-                character_card_body (game.clone(), character, slot)
-            }
-            View (
-                visible: ${ game.selected_character() != character && unlocked(&game, character) },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                padding: @width { card_padding(width) },
-                align: AlignItems::Stretch
-            ) [
-                Surface { skin: Skin::Card, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap { game.select_character(character); } {
-                character_card_body (game.clone(), character, slot)
-            }
+                IgnoreHitTest,
+            ]
             // A locked card is inert: no tap, no hover feedback, no key cap.
             View (
                 visible: ${ !unlocked(&game, character) },
@@ -1414,18 +1417,21 @@ pub(crate) fn deal_scale(game: &GameHandle, slot: u8) -> Fixed {
 /// clock as well because the pointer is not an observed field.
 pub(crate) fn parallax(game: &GameHandle, depth: i32) -> (Fixed, Fixed) {
     let _ = game.clock_ms();
-    let (x, y, present) = game.read(|state| {
+    let (x, y, vp, present) = game.read(|state| {
         (
             state.input.pointer[0],
             state.input.pointer[1],
+            state.input.viewport,
             state.input.pointer_present,
         )
     });
     if !present {
         return (Fixed::ZERO, Fixed::ZERO);
     }
-    let dx = ((x - Fixed::from_int(640)) / Fixed::from_int(640)).clamp(-Fixed::ONE, Fixed::ONE);
-    let dy = ((y - Fixed::from_int(360)) / Fixed::from_int(360)).clamp(-Fixed::ONE, Fixed::ONE);
+    let half_w = (vp[0] / 2).max(Fixed::ONE);
+    let half_h = (vp[1] / 2).max(Fixed::ONE);
+    let dx = ((x - half_w) / half_w).clamp(-Fixed::ONE, Fixed::ONE);
+    let dy = ((y - half_h) / half_h).clamp(-Fixed::ONE, Fixed::ONE);
     (dx * Fixed::from_int(depth), dy * Fixed::from_int(depth))
 }
 

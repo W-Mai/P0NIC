@@ -13,13 +13,17 @@
 //!   progression stages.
 
 use core::cell::RefCell;
+use std::borrow::Cow;
 
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::PointerCursor;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
-use mirui::render::command::{CompositeMode, DrawCommand};
+use mirui::render::command::DrawCommand;
+use mirui::render::path::Path;
+use mirui::render::{FillRule, GradientStop, GradientUnits, LinearGradient, Paint, SpreadMode};
+use mirui::types::Transform;
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
 use mirui::ui::{ComputedRect, IgnoreHitTest, InteractionFeedback};
 
@@ -39,7 +43,7 @@ use crate::ui::codex::meta_ui;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::records::tower_floor_badge;
 use crate::ui::settings::{settings_key, settings_ui};
-use crate::ui::surface::{Backdrop, Skin, Surface, alpha, fill, fill_linear};
+use crate::ui::surface::{Backdrop, Skin, Surface, fill};
 use crate::ui::widgets::{
     CAPTION, LABEL, PROMPT_CONFIRM, is_compact, is_portrait, line_box, prompt_cap_on_primary,
 };
@@ -376,6 +380,56 @@ pub struct TitleScrim {
     pub game: model!(Game),
 }
 
+static UNIT_RECT: Path = mirui::path!(M 0 0 L 1 0 L 1 1 L 0 1 Z);
+
+const PORTRAIT_TOP_STOPS: &[GradientStop] = &[
+    GradientStop::new(Fixed::ZERO, Color::rgba(7, 8, 16, 176)),
+    GradientStop::new(Fixed::from_ratio(1, 2), Color::rgba(7, 8, 16, 44)),
+    GradientStop::new(Fixed::ONE, Color::rgba(7, 8, 16, 0)),
+];
+const PORTRAIT_BOT_STOPS: &[GradientStop] = &[
+    GradientStop::new(Fixed::ZERO, Color::rgba(7, 8, 16, 0)),
+    GradientStop::new(Fixed::from_ratio(4, 10), Color::rgba(7, 8, 16, 62)),
+    GradientStop::new(Fixed::from_ratio(77, 100), Color::rgba(7, 8, 16, 228)),
+    GradientStop::new(Fixed::ONE, Color::rgba(7, 8, 16, 228)),
+];
+const WIDE_LEFT_STOPS: &[GradientStop] = &[
+    GradientStop::new(Fixed::ZERO, Color::rgba(7, 8, 16, 208)),
+    GradientStop::new(Fixed::from_ratio(35, 100), Color::rgba(7, 8, 16, 88)),
+    GradientStop::new(Fixed::from_ratio(70, 100), Color::rgba(7, 8, 16, 19)),
+    GradientStop::new(Fixed::ONE, Color::rgba(7, 8, 16, 0)),
+];
+
+fn fill_gradient(
+    paint: &mut mirui::ui::view::PaintCtx<'_>,
+    transform: Transform,
+    area: Rect,
+    end: Point,
+    stops: &'static [GradientStop],
+) {
+    if area.w <= Fixed::ZERO || area.h <= Fixed::ZERO {
+        return;
+    }
+    let path_transform = transform
+        .compose(&Transform::translate(area.x, area.y))
+        .compose(&Transform::scale(area.w, area.h));
+    let gradient = Paint::LinearGradient(LinearGradient {
+        start: Point::new(Fixed::ZERO, Fixed::ZERO),
+        end,
+        stops: Cow::Borrowed(stops),
+        spread: SpreadMode::Pad,
+        units: GradientUnits::ObjectBoundingBox,
+        transform: Transform::IDENTITY,
+    });
+    paint.draw(&DrawCommand::FillPath {
+        path: &UNIT_RECT,
+        transform: path_transform,
+        paint: &gradient,
+        opa: 255,
+        fill_rule: FillRule::NonZero,
+    });
+}
+
 #[view(component = TitleScrim, name = "TitleScrim", priority = 58)]
 pub fn paint_title_scrim(
     scrim: component!(),
@@ -398,53 +452,23 @@ pub fn paint_title_scrim(
     if portrait {
         // Top atmospheric header veil behind the centered logo.
         let top_h = Fixed::from_int(148).min(rect.h * Fixed::from_ratio(22, 100));
-        let top_strips = 8i32;
-        let tsh = (top_h / Fixed::from_int(top_strips)).ceil();
-        for i in 0..top_strips {
-            let u = Fixed::from_ratio(i, top_strips);
-            let fade = (Fixed::ONE - u) * (Fixed::ONE - u);
-            let a = (fade * Fixed::from_int(176)).to_int().clamp(0, 255) as u8;
-            if a == 0 {
-                continue;
-            }
-            fill(
-                &mut *paint,
-                transform,
-                Rect::new(
-                    rect.x,
-                    rect.y + tsh * Fixed::from_int(i),
-                    rect.w,
-                    tsh + Fixed::ONE,
-                ),
-                Color::rgba(7, 8, 16, a),
-                Fixed::ZERO,
-            );
-        }
+        fill_gradient(
+            &mut *paint,
+            transform,
+            Rect::new(rect.x, rect.y, rect.w, top_h),
+            Point::new(Fixed::ZERO, Fixed::ONE),
+            PORTRAIT_TOP_STOPS,
+        );
         // Smooth bottom studio gradient scrim behind the thumb-friendly action deck.
         let deck_h = Fixed::from_int(356).min(rect.h * Fixed::from_ratio(48, 100));
         let deck_top = rect.y + rect.h - deck_h;
-        let bot_strips = 12i32;
-        let bsh = (deck_h / Fixed::from_int(bot_strips)).ceil();
-        for i in 0..bot_strips {
-            let u = Fixed::from_ratio(i + 1, bot_strips);
-            let fade = (u * Fixed::from_ratio(13, 10)).min(Fixed::ONE);
-            let a = (fade * fade * Fixed::from_int(228)).to_int().clamp(0, 255) as u8;
-            if a == 0 {
-                continue;
-            }
-            fill(
-                &mut *paint,
-                transform,
-                Rect::new(
-                    rect.x,
-                    deck_top + bsh * Fixed::from_int(i),
-                    rect.w,
-                    bsh + Fixed::ONE,
-                ),
-                Color::rgba(7, 8, 16, a),
-                Fixed::ZERO,
-            );
-        }
+        fill_gradient(
+            &mut *paint,
+            transform,
+            Rect::new(rect.x, deck_top, rect.w, deck_h),
+            Point::new(Fixed::ZERO, Fixed::ONE),
+            PORTRAIT_BOT_STOPS,
+        );
         // Crisp 3px mode accent bar along the top edge.
         fill(
             &mut *paint,
@@ -467,24 +491,13 @@ pub fn paint_title_scrim(
         return;
     }
     let scrim_w = Fixed::from_int(520).min(rect.w * Fixed::from_ratio(52, 100));
-    let strips = 12i32;
-    let sw = (scrim_w / Fixed::from_int(strips)).ceil();
-    for i in 0..strips {
-        let u = Fixed::from_ratio(i, strips);
-        let fade = (Fixed::ONE - u) * (Fixed::ONE - u);
-        let a = (fade * Fixed::from_int(208)).to_int().clamp(0, 255) as u8;
-        if a == 0 {
-            continue;
-        }
-        let x = rect.x + sw * Fixed::from_int(i);
-        fill(
-            &mut *paint,
-            transform,
-            Rect::new(x, rect.y, sw + Fixed::ONE, rect.h),
-            Color::rgba(7, 8, 16, a),
-            Fixed::ZERO,
-        );
-    }
+    fill_gradient(
+        &mut *paint,
+        transform,
+        Rect::new(rect.x, rect.y, scrim_w, rect.h),
+        Point::new(Fixed::ONE, Fixed::ZERO),
+        WIDE_LEFT_STOPS,
+    );
     // Crisp 3px vertical accent rule on the far left edge matching active Mode.
     fill(
         &mut *paint,
@@ -530,7 +543,7 @@ pub fn paint_logo_glyph(
             let a = (Fixed::from_int(lo) + Fixed::from_int(hi - lo) * pulse)
                 .to_int()
                 .clamp(0, 255) as u8;
-            fill_linear(
+            fill(
                 &mut *paint,
                 transform,
                 Rect::new(cx - r, cy - r, r * 2, r * 2),
@@ -554,7 +567,7 @@ pub fn paint_logo_glyph(
                 } else {
                     Color::rgba(255, 86, 98, fade)
                 };
-                fill_linear(
+                fill(
                     &mut *paint,
                     transform,
                     Rect::new(sx, sy, sz, sz),
@@ -565,99 +578,19 @@ pub fn paint_logo_glyph(
         }
     }
 
-    let bx = rect.x.round();
-    let by = rect.y.round();
-    let bw = rect.w.round().max(Fixed::ONE);
-    let bh = rect.h.round().max(Fixed::ONE);
+    let dst = Rect::new(
+        rect.x.round(),
+        rect.y.round(),
+        rect.w.round().max(Fixed::ONE),
+        rect.h.round().max(Fixed::ONE),
+    );
     let blit = |tex: &mirui::render::texture::Texture<'_>| {
-        paint.draw(&DrawCommand::Blit {
-            pos: Point::new(bx, by),
-            size: Point::new(bw, bh),
-            transform,
-            quad: None,
-            texture: tex,
-            src_rect: None,
-            opa: 255,
-            radius: Fixed::ZERO,
-            composite: CompositeMode::SourceOver,
-        });
+        paint.blit(tex, dst, 255);
     };
     if palette_boost > 0 {
         materials::with_logo_glyph_pulsed(glyph.index, palette_boost, blit);
     } else {
         materials::with_logo_glyph(glyph.index, blit);
-    }
-}
-
-/// Legacy exported component kept registered for compatibility.
-#[component]
-pub struct PanicMark {
-    pub game: model!(Game),
-}
-
-const PANIC_GLYPH: [[u8; 8]; 8] = [
-    [0, 1, 1, 1, 1, 1, 1, 0],
-    [1, 1, 3, 3, 3, 3, 1, 1],
-    [1, 3, 2, 3, 3, 2, 3, 1],
-    [1, 3, 3, 2, 2, 3, 3, 1],
-    [1, 3, 3, 2, 2, 3, 3, 1],
-    [1, 3, 2, 3, 3, 2, 3, 1],
-    [1, 1, 3, 3, 3, 3, 1, 1],
-    [0, 1, 1, 1, 1, 1, 1, 0],
-];
-
-#[view(component = PanicMark, name = "PanicMark", priority = 62)]
-pub fn paint_panic_mark(
-    mark: component!(),
-    game: model!(component.game, watch(revision)),
-    paint: paint!(),
-) {
-    let _ = mark;
-    let rect = paint.rect();
-    let transform = paint.transform();
-    let clock = game.clock_ms;
-    let phase = Fixed::from_ratio((clock % 1_100) as i32, 1_100);
-    let pulse = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
-    let wide = rect.h >= Fixed::from_int(40);
-    let cell = if wide {
-        Fixed::from_int(4)
-    } else {
-        Fixed::from_ratio(3, 2)
-    };
-    let span = cell * Fixed::from_int(8);
-    let x0 = rect.x + (rect.w - span) / 2;
-    let y0 = rect.y + (rect.h - span) / 2;
-    let ring = Color::rgb(244, 58, 72);
-    let halo_a = (Fixed::from_int(36) + Fixed::from_int(90) * pulse)
-        .to_int()
-        .clamp(0, 255) as u8;
-    fill(
-        &mut *paint,
-        transform,
-        Rect::new(x0 - cell, y0, span + cell * 2, span),
-        alpha(ring, halo_a),
-        Fixed::ZERO,
-    );
-    for (row_idx, row) in PANIC_GLYPH.iter().enumerate() {
-        let py = y0 + cell * Fixed::from_int(row_idx as i32);
-        for (col_idx, &pixel) in row.iter().enumerate() {
-            if pixel == 0 {
-                continue;
-            }
-            let px = x0 + cell * Fixed::from_int(col_idx as i32);
-            let color = match pixel {
-                1 => ring,
-                2 => Color::rgb(255, 224, 212),
-                _ => Color::rgba(44, 8, 16, 238),
-            };
-            fill(
-                &mut *paint,
-                transform,
-                Rect::new(px, py, cell, cell),
-                color,
-                Fixed::ZERO,
-            );
-        }
     }
 }
 
@@ -915,32 +848,16 @@ fn title_controls(game: model!(Game)) -> Entity {
                         capacity: 48
                     )
                 } on Tap { game.quick_deploy(); }
-                View (
+                Surface (
+                    skin: ${ if returning_player(&game) { Skin::Secondary } else { Skin::Primary } },
+                    accent: ColorToken::Primary,
                     height: Dimension::px(28),
                     padding: (Dimension::px(10), Dimension::px(0)),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface {
-                        skin: Skin::Secondary,
-                        accent: ColorToken::Primary,
-                    },
                     InteractionFeedback,
                 ] {
-                    View (
-                        visible: ${ !returning_player(&game) },
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::FULL
-                    ) [
-                        Surface {
-                            skin: Skin::Primary,
-                            accent: ColorToken::Primary,
-                        },
-                        IgnoreHitTest,
-                    ]
                     View (
                         position: Position::Absolute,
                         top: 0,
@@ -1199,7 +1116,9 @@ fn title_controls(game: model!(Game)) -> Entity {
                     }
 
                     // Primary Start Game (fresh save) or New Loadout (returning save).
-                    View (
+                    Surface (
+                        skin: ${ if returning_player(&game) { Skin::Secondary } else { Skin::Primary } },
+                        accent: ColorToken::Primary,
                         width: Dimension::FULL,
                         height: ${
                             if returning_player(&game) {
@@ -1212,7 +1131,6 @@ fn title_controls(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
                         InteractionFeedback,
                     ] on Tap {
                         audio::queue_ui(&game, audio::UI_CONFIRM);
@@ -1226,7 +1144,6 @@ fn title_controls(game: model!(Game)) -> Entity {
                             width: Dimension::FULL,
                             height: Dimension::FULL
                         ) [
-                            Surface { skin: Skin::Primary, accent: ColorToken::Primary },
                             Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2200 },
                             Glint { game: game.clone(), period_ms: 3400 },
                             IgnoreHitTest,
@@ -1579,38 +1496,25 @@ fn mode_card(
             column_gap: 3
         ) [
             TitleModeCard { mode, portrait },
-            Surface {
-                skin: Skin::Quiet,
-                accent,
-            },
             InteractionFeedback,
         ] {
-            View (
-                visible: ${ game.selected_mode() != mode && title_mode_hover() == Some(mode) },
+            Surface (
+                skin: ${
+                    if game.selected_mode() == mode {
+                        Skin::Secondary
+                    } else if title_mode_hover() == Some(mode) {
+                        Skin::Card
+                    } else {
+                        Skin::Quiet
+                    }
+                },
+                accent: accent,
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface {
-                    skin: Skin::Card,
-                    accent,
-                },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ game.selected_mode() == mode },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface {
-                    skin: Skin::Secondary,
-                    accent,
-                },
                 IgnoreHitTest,
             ]
             View (
@@ -1726,7 +1630,9 @@ fn compact_mode_tab(
     accent: ColorToken,
 ) -> Entity {
     ui! {
-        View (
+        Surface (
+            skin: ${ if game.selected_mode() == mode { Skin::Secondary } else { Skin::Quiet } },
+            accent: accent,
             grow: 1,
             min_width: 0,
             height: ${
@@ -1737,26 +1643,8 @@ fn compact_mode_tab(
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface {
-                skin: Skin::Quiet,
-                accent,
-            },
             InteractionFeedback,
         ] {
-            View (
-                visible: ${ game.selected_mode() == mode },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface {
-                    skin: Skin::Secondary,
-                    accent,
-                },
-                IgnoreHitTest,
-            ]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
@@ -1868,7 +1756,9 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
 #[compose]
 fn start_or_loadout_row(game: model!(Game)) -> Entity {
     ui! {
-        View (
+        Surface (
+            skin: ${ if returning_player(&game) { Skin::Secondary } else { Skin::Primary } },
+            accent: ColorToken::Primary,
             width: Dimension::FULL,
             height: ${
                 if returning_player(&game) {
@@ -1883,13 +1773,12 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
             translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 2, TITLE_FOCUS_START) }
         ) [
             TitleMenuItem { slot: TITLE_FOCUS_START, compact: false },
-            Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
             InteractionFeedback,
         ] on Tap {
             audio::queue_ui(&game, audio::UI_CONFIRM);
             game.confirm();
         } {
-            // Fresh save wears the glowing Primary gold skin directly on Start Game.
+            // Fresh save adds the glowing Pulse + Glint overlay on Start Game.
             View (
                 visible: ${ !returning_player(&game) },
                 position: Position::Absolute,
@@ -1898,7 +1787,6 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
                 Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2200 },
                 Glint { game: game.clone(), period_ms: 3400 },
                 IgnoreHitTest,
