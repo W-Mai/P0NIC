@@ -152,7 +152,10 @@ fn automatic_resolution_ignores_device_pixels_and_caps_both_axes() {
         assert_eq!(auto.render_size(window), expected);
     }
     for scale in [1, 2, 3, 4] {
-        let inner = FramebufSurface::builder(390 * scale, 844 * scale, |_: &[u8], _: PhysicalRect| {}).scale(Fixed::from_int(i32::from(scale))).build();
+        let inner =
+            FramebufSurface::builder(390 * scale, 844 * scale, |_: &[u8], _: PhysicalRect| {})
+                .scale(Fixed::from_int(i32::from(scale)))
+                .build();
         let mut surface = ScaledSurface::new(inner, 0, None);
         surface.resolution_handle().request(auto);
         surface.poll_event();
@@ -222,7 +225,9 @@ fn changing_world_quality_preserves_ui_pixels_and_input_coordinates() {
 
     let _clock = mock::install();
     mock::set_ms(0);
-    let surface = FramebufSurface::builder(1280, 720, |_, _| {}).scale(Fixed::from_int(2)).build();
+    let surface = FramebufSurface::builder(1280, 720, |_, _| {})
+        .scale(Fixed::from_int(2))
+        .build();
     let mut app = App::builder(ScaledSurface::for_ui(surface, None))
         .config(p0nic::view::arena::resolution::app_config())
         .build();

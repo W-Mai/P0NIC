@@ -81,7 +81,11 @@ fn progress_meta() -> MetaState {
 
 #[test]
 fn title_shortcuts_open_and_close_both_screens() {
-    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(400, 225, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let _game = install(&mut app);
@@ -107,7 +111,11 @@ fn title_shortcuts_open_and_close_both_screens() {
 
 #[test]
 fn codex_arrows_turn_pages_and_walk_tabs() {
-    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(400, 225, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let _game = install(&mut app);
@@ -140,7 +148,11 @@ fn codex_filters_and_fast_jumps() {
     use p0nic::ui::codex::{COMPACT_PER_PAGE, slot_entry};
     use p0nic::view::models::EntryKind;
 
-    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(400, 225, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);
@@ -197,7 +209,11 @@ fn codex_filters_and_fast_jumps() {
 
 #[test]
 fn banner_rises_on_unlock_and_falls_again() {
-    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(400, 225, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);
@@ -232,7 +248,11 @@ fn banner_rises_on_unlock_and_falls_again() {
 
 #[test]
 fn a_filter_bounds_the_pages_it_leaves() {
-    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(400, 225, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let _game = install(&mut app);
@@ -324,7 +344,11 @@ fn a_tap_pins_a_card_until_it_is_tapped_again() {
     use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
     use p0nic::view::menu::card_focus;
 
-    let mut app = App::new(FramebufSurface::builder(1280, 720, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let _game = install(&mut app);
@@ -376,7 +400,11 @@ fn codex_tech_tab_lists_all_41_tech_entries_and_pages_cleanly() {
     use p0nic::ui::codex::{COMPACT_PER_PAGE, TABS, TECH_COUNT, slot_entry, tab_len};
     use p0nic::view::models::EntryKind;
 
-    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(400, 225, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);
@@ -444,8 +472,20 @@ fn touch_label<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, name: &st
     let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
     let kind = PointerKind::Touch;
     for event in [
-        InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
-        InputEvent::PointerUp {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
+        InputEvent::PointerDown {
+            kind,
+            id: 0,
+            x,
+            y,
+            button: mirui::input::event::input::PointerButton::Primary,
+        },
+        InputEvent::PointerUp {
+            kind,
+            id: 0,
+            x,
+            y,
+            button: mirui::input::event::input::PointerButton::Primary,
+        },
     ] {
         app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
         tick(app);

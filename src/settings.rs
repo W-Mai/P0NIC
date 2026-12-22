@@ -174,7 +174,9 @@ pub fn lock_fps_cap(fps: Option<u32>) {
 
 /// Effective frame-rate cap (`0` = uncapped), honoring any CLI lock.
 pub(crate) fn effective_fps_cap() -> u32 {
-    FPS_LOCK.with(Cell::get).unwrap_or_else(|| u32::from(fps_cap()))
+    FPS_LOCK
+        .with(Cell::get)
+        .unwrap_or_else(|| u32::from(fps_cap()))
 }
 
 /// The saved render-resolution index; 0 selects automatic sizing.

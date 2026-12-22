@@ -177,11 +177,7 @@ impl Section {
                     continue;
                 }
                 let side = (px as f64 + 0.5 - half_w) * unit;
-                let dir = [
-                    fwd * syaw + side * cyaw,
-                    up,
-                    fwd * cyaw - side * syaw,
-                ];
+                let dir = [fwd * syaw + side * cyaw, up, fwd * cyaw - side * syaw];
                 let distance = focal + f64::from(depth.to_f32());
                 if self.cells[..self.count]
                     .iter()

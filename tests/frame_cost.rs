@@ -15,7 +15,11 @@ fn measure(scale: u16, third_person: bool) -> std::time::Duration {
     let _clock = mock::install();
     mock::set_ms(0);
     let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
-    let mut app = App::new(FramebufSurface::builder(1280 * scale, 720 * scale, flush).scale(Fixed::from_int(i32::from(scale))).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280 * scale, 720 * scale, flush)
+            .scale(Fixed::from_int(i32::from(scale)))
+            .build(),
+    );
     let game = install(&mut app);
     game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
@@ -106,7 +110,11 @@ fn measure_danmaku(scale: u16, bullets: i32, foes: i32, third_person: bool) -> s
     let _clock = mock::install();
     mock::set_ms(0);
     let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
-    let mut app = App::new(FramebufSurface::builder(1280 * scale, 720 * scale, flush).scale(Fixed::from_int(i32::from(scale))).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280 * scale, 720 * scale, flush)
+            .scale(Fixed::from_int(i32::from(scale)))
+            .build(),
+    );
     let game = install(&mut app);
     game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
@@ -251,7 +259,11 @@ fn frame_cost_tower_and_bosses_1x() {
         let _clock = mock::install();
         mock::set_ms(0);
         let flush: fn(&[u8], PhysicalRect) = |_, _| {};
-        let mut app = App::new(FramebufSurface::builder(1280, 720, flush).scale(Fixed::ONE).build());
+        let mut app = App::new(
+            FramebufSurface::builder(1280, 720, flush)
+                .scale(Fixed::ONE)
+                .build(),
+        );
         let game = install(&mut app);
         game.set_mode(if boss.is_some() {
             RunMode::Classic

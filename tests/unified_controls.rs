@@ -48,7 +48,11 @@ fn press<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, key: PhysicalKe
 
 #[test]
 fn unified_keyboard_navigation_works_across_screens_and_overlays() {
-    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(400, 225, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);
@@ -135,7 +139,11 @@ fn compact_shop_keeps_debt_labels_in_four_distinct_cards() {
         (570, 227, Lang::En),
     ] {
         mock::set_ms(0);
-        let mut app = App::new(FramebufSurface::builder(width, height, FLUSH).scale(Fixed::ONE).build());
+        let mut app = App::new(
+            FramebufSurface::builder(width, height, FLUSH)
+                .scale(Fixed::ONE)
+                .build(),
+        );
         let game = install(&mut app);
         game.start_run();
         game.update(|g| {
@@ -268,7 +276,11 @@ fn shop_applies_a_whole_frame_of_shifts_and_buys_in_order() {
 
 #[test]
 fn shop_supports_r_reroll_and_directional_focus() {
-    let mut app = App::new(FramebufSurface::builder(1280, 720, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);
@@ -345,7 +357,11 @@ fn shop_supports_r_reroll_and_directional_focus() {
 
 #[test]
 fn esc_exits_shop_and_overlays_before_opening_pause_menu() {
-    let mut app = App::new(FramebufSurface::builder(1280, 720, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);
@@ -433,7 +449,11 @@ fn esc_exits_shop_and_overlays_before_opening_pause_menu() {
 
 #[test]
 fn enter_always_triggers_primary_button_on_title_and_results() {
-    let mut app = App::new(FramebufSurface::builder(1280, 720, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);
@@ -551,7 +571,11 @@ fn enter_always_triggers_primary_button_on_title_and_results() {
 
 #[test]
 fn gamepad_and_touch_switch_input_mode_and_drive_combat() {
-    let mut app = App::new(FramebufSurface::builder(1280, 720, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);
@@ -755,7 +779,11 @@ fn title_logo_wave_animates_across_frames() {
         });
     }
 
-    let mut app = App::new(FramebufSurface::builder(W as u16, H as u16, capture as Flush).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(W as u16, H as u16, capture as Flush)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(100);
     let _game = install(&mut app);
@@ -821,7 +849,11 @@ fn boss_cine_monotonic_skip_death_focus_and_endings() {
     // 2. BossIntro skip is monotonic & gamepad stick never soft-locks it;
     //    Title gamepad X/Y/Start open Codex/Achievements/Settings;
     //    Pause blocks digit keys behind Shop.
-    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(400, 225, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(0);
     let game = install(&mut app);
@@ -1017,7 +1049,11 @@ fn mobile_fov_and_orientation_layout() {
 
 #[test]
 fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
-    let mut app = App::new(FramebufSurface::builder(1280, 720, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(100);
     let game = install(&mut app);
@@ -1291,7 +1327,11 @@ fn combat_b_dashes_except_while_closing_stats_or_choosing_a_rift() {
 
 #[test]
 fn deterministic_toasts_and_surface_reactions_fire_cleanly() {
-    let mut app = App::new(FramebufSurface::builder(1280, 720, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let _clock = mock::install();
     mock::set_ms(100);
     let game = install(&mut app);
@@ -1332,7 +1372,11 @@ fn fullscreen_keys_toggle_once_without_confirming_the_menu() {
 
     let _clock = mock::install();
     mock::set_ms(0);
-    let mut app = App::new(FramebufSurface::builder(400, 225, FLUSH).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(400, 225, FLUSH)
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let game = install(&mut app);
     app.add_system(sim_input_system::system());
     app.tick();
@@ -1367,7 +1411,11 @@ fn compact_loadout_keeps_six_slots_and_a_separate_inspector_after_paging() {
     let _clock = mock::install();
     for (width, height) in [(548, 278), (360, 680), (570, 227), (400, 225)] {
         mock::set_ms(10);
-        let mut app = App::new(FramebufSurface::builder(width, height, FLUSH).scale(Fixed::ONE).build());
+        let mut app = App::new(
+            FramebufSurface::builder(width, height, FLUSH)
+                .scale(Fixed::ONE)
+                .build(),
+        );
         let game = install(&mut app);
         app.add_system(sim_input_system::system());
         game.start_run();
@@ -1468,7 +1516,13 @@ fn compact_loadout_keeps_six_slots_and_a_separate_inspector_after_paging() {
                 let y = r.y + r.h - Fixed::from_int(6);
                 let kind = PointerKind::Touch;
                 for event in [
-                    InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
+                    InputEvent::PointerDown {
+                        kind,
+                        id: 0,
+                        x,
+                        y,
+                        button: mirui::input::event::input::PointerButton::Primary,
+                    },
                     InputEvent::PointerMove {
                         kind,
                         id: 0,
@@ -1591,7 +1645,11 @@ fn route_cards_fit_in_both_orientations_and_touch_starts_the_tapped_contract() {
         (1280, 720, Lang::En),
     ] {
         mock::set_ms(0);
-        let mut app = App::new(FramebufSurface::builder(width, height, FLUSH).scale(Fixed::ONE).build());
+        let mut app = App::new(
+            FramebufSurface::builder(width, height, FLUSH)
+                .scale(Fixed::ONE)
+                .build(),
+        );
         let game = install(&mut app);
         app.add_system(sim_input_system::system());
         game.set_mode(RunMode::Classic);
@@ -1656,8 +1714,20 @@ fn route_cards_fit_in_both_orientations_and_touch_starts_the_tapped_contract() {
         let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
         let kind = PointerKind::Touch;
         for event in [
-            InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
-            InputEvent::PointerUp {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
+            InputEvent::PointerDown {
+                kind,
+                id: 0,
+                x,
+                y,
+                button: mirui::input::event::input::PointerButton::Primary,
+            },
+            InputEvent::PointerUp {
+                kind,
+                id: 0,
+                x,
+                y,
+                button: mirui::input::event::input::PointerButton::Primary,
+            },
         ] {
             app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
             mock::advance_ms(16);
@@ -1860,7 +1930,11 @@ fn passing_a_level_consumes_one_roll_and_keeps_the_grid_inside_the_screen() {
         (1280, 720, Lang::Zh, 4),
     ] {
         mock::set_ms(0);
-        let mut app = App::new(FramebufSurface::builder(width, height, FLUSH).scale(Fixed::ONE).build());
+        let mut app = App::new(
+            FramebufSurface::builder(width, height, FLUSH)
+                .scale(Fixed::ONE)
+                .build(),
+        );
         let game = install(&mut app);
         app.add_system(sim_input_system::system());
         game.set_mode(RunMode::Classic);
@@ -1923,8 +1997,20 @@ fn passing_a_level_consumes_one_roll_and_keeps_the_grid_inside_the_screen() {
         let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
         let kind = PointerKind::Touch;
         for event in [
-            InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
-            InputEvent::PointerUp {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
+            InputEvent::PointerDown {
+                kind,
+                id: 0,
+                x,
+                y,
+                button: mirui::input::event::input::PointerButton::Primary,
+            },
+            InputEvent::PointerUp {
+                kind,
+                id: 0,
+                x,
+                y,
+                button: mirui::input::event::input::PointerButton::Primary,
+            },
         ] {
             app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
             mock::advance_ms(16);
@@ -2405,14 +2491,29 @@ fn drag_ring_accepts_only_a_mouse_release_on_the_same_visible_board() {
         };
         let drag = |app: &mut App<_, _>, kind: PointerKind, from: usize, to: usize| {
             let (x, y) = coords[from];
-            send(app, InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary });
+            send(
+                app,
+                InputEvent::PointerDown {
+                    kind,
+                    id: 0,
+                    x,
+                    y,
+                    button: mirui::input::event::input::PointerButton::Primary,
+                },
+            );
             let (x, y) = coords[to];
             send(app, InputEvent::PointerMove { kind, id: 0, x, y });
         };
         let kind = PointerKind::Mouse;
         let release = |slot: usize| {
             let (x, y) = coords[slot];
-            InputEvent::PointerUp {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary }
+            InputEvent::PointerUp {
+                kind,
+                id: 0,
+                x,
+                y,
+                button: mirui::input::event::input::PointerButton::Primary,
+            }
         };
         let kinds = || game.ring_slots().map(|s| s.kind);
         let before = kinds();

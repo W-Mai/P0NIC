@@ -48,9 +48,7 @@ fn effect_gain(gain: u8) -> f32 {
 }
 
 fn bus(cue: &AudioCue) -> Bus {
-    if voice_rate(cue.id).is_some()
-        || cue.id == super::SHIELD_HIT
-        || cue.id == super::SHIELD_BREAK
+    if voice_rate(cue.id).is_some() || cue.id == super::SHIELD_HIT || cue.id == super::SHIELD_BREAK
     {
         Bus::Hurt
     } else if cue.score.looping && !super::is_achievement_cue(cue.id) {

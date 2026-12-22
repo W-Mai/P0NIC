@@ -1455,8 +1455,7 @@ impl Game {
                                     pending_toast_n += 1;
                                 }
                                 if regular_n < CUE_SLOTS {
-                                    regular_cues[regular_n] =
-                                    Some(crate::audio::SHOP_BUY);
+                                    regular_cues[regular_n] = Some(crate::audio::SHOP_BUY);
                                     regular_n += 1;
                                 }
                             }
@@ -1473,8 +1472,7 @@ impl Game {
                                     pending_toast_n += 1;
                                 }
                                 if regular_n < CUE_SLOTS {
-                                    regular_cues[regular_n] =
-                                    Some(crate::audio::SHOP_BUY);
+                                    regular_cues[regular_n] = Some(crate::audio::SHOP_BUY);
                                     regular_n += 1;
                                 }
                             }
@@ -5095,8 +5093,7 @@ impl Game {
             if self.aftermath.holding() {
                 self.aftermath.achievement = unlocked_any;
             } else if unlocked_any {
-                self.cues
-                    .push_front(crate::audio::MEDAL);
+                self.cues.push_front(crate::audio::MEDAL);
             }
             let meta_bytes = self.sim.meta.encode();
             self.save.update(|s| s.meta_bytes = meta_bytes);

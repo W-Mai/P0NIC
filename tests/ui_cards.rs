@@ -69,7 +69,11 @@ fn stage_boss(game: &p0nic::model::GameHandle) {
 fn a_card_screen_mounts_one_model_per_card() {
     let _clock = mock::install();
     mock::set_ms(0);
-    let mut app = App::new(FramebufSurface::builder(1280, 720, flush as fn(&[u8], PhysicalRect)).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, flush as fn(&[u8], PhysicalRect))
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let game = install(&mut app);
 
     settle(&mut app);
@@ -103,7 +107,11 @@ fn a_card_screen_mounts_one_model_per_card() {
 fn a_screen_takes_over_a_slot_another_screen_left_a_model_on() {
     let _clock = mock::install();
     mock::set_ms(0);
-    let mut app = App::new(FramebufSurface::builder(1280, 720, flush as fn(&[u8], PhysicalRect)).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, flush as fn(&[u8], PhysicalRect))
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let game = install(&mut app);
 
     // Character select, then weapon select: both fill slot 0, with different
@@ -151,7 +159,11 @@ fn a_screen_takes_over_a_slot_another_screen_left_a_model_on() {
 fn the_boss_plate_borrows_a_stage_only_while_it_shows() {
     let _clock = mock::install();
     mock::set_ms(0);
-    let mut app = App::new(FramebufSurface::builder(1280, 720, flush as fn(&[u8], PhysicalRect)).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, flush as fn(&[u8], PhysicalRect))
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let game = install(&mut app);
     game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);

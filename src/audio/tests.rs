@@ -2328,7 +2328,10 @@ fn a_boss_death_silences_the_music_and_brings_it_back() {
     mock::set_ms(1_000 + director::DEATH_BEAT_MS + 32);
     app.tick();
     assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::BATTLE));
-    assert_eq!(bus_gains(&trace.0.borrow(), MixBus::MUSIC).last(), Some(&255));
+    assert_eq!(
+        bus_gains(&trace.0.borrow(), MixBus::MUSIC).last(),
+        Some(&255)
+    );
 }
 
 #[test]

@@ -175,7 +175,12 @@ impl Graph {
         Ok(())
     }
 
-    fn play(&mut self, sound: &'static super::AudioCue, gain: u8, bus_gains: &[u8; MIX_BUS_COUNT]) -> Result {
+    fn play(
+        &mut self,
+        sound: &'static super::AudioCue,
+        gain: u8,
+        bus_gains: &[u8; MIX_BUS_COUNT],
+    ) -> Result {
         let cue = sound.id;
         let score = &sound.score;
         let bus = bus(sound);

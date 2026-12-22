@@ -39,7 +39,11 @@ fn arena_paints_on_a_hidpi_frame() {
     let _clock = mock::install();
     mock::set_ms(0);
     let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
-    let mut app = App::new(FramebufSurface::builder(2560, 1440, flush).scale(Fixed::from_int(2)).build());
+    let mut app = App::new(
+        FramebufSurface::builder(2560, 1440, flush)
+            .scale(Fixed::from_int(2))
+            .build(),
+    );
     let game = install(&mut app);
     game.select_weapon(WeaponId::Missile);
     game.start_run();

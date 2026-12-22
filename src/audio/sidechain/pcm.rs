@@ -231,8 +231,7 @@ impl Mix {
                 }
                 let sum = |ch: usize| {
                     f32::from(music[i])
-                        + master
-                            * (voice_bus * hurt[i][ch] + sfx_bus * self.gain * effects[i][ch])
+                        + master * (voice_bus * hurt[i][ch] + sfx_bus * self.gain * effects[i][ch])
                 };
                 let (left, right) = (sum(0), sum(1));
                 if frame.len() != 2 {

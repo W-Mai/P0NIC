@@ -1,9 +1,7 @@
 //! Merge repeated contacts and preserve counter cues across both substeps.
 //! Timers use wall time so 2x combat and high refresh rates do not double the mix.
 use super::CueId;
-use super::{
-    CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRIT, JUST_DODGE, STAGGER, WEAKPOINT,
-};
+use super::{CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRIT, JUST_DODGE, STAGGER, WEAKPOINT};
 use crate::data::{WeaponId, WeaponLook, WeaponTag};
 use crate::model::CueQueue;
 use crate::sim::{Contact, SimEvent, Surface};

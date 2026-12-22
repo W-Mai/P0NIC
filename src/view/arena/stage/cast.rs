@@ -248,8 +248,8 @@ impl<'a> ActorPass<'a> {
     ) -> Self {
         let actors = &game.fx.actors;
         let pixels = camera::placement(view).3;
-        let parallel = actors.len() >= 24
-            || (cam.focal_distance.is_some() && game.sim.boss_uid.is_some());
+        let parallel =
+            actors.len() >= 24 || (cam.focal_distance.is_some() && game.sim.boss_uid.is_some());
         Self {
             actors,
             cam,
@@ -313,16 +313,12 @@ fn draw_actor(
     let mut lut = [0u32; 256];
     let colors = actor.shade_lut(&mut lut);
     let use_steep = should_use_steep(&transform, projection)
-        || (projection.perspective.is_positive()
-            && actor.pose.scale[1] > Fixed::ONE
-            && {
-                let den = Fixed::ONE + projection.apply_perspective(transform.origin[1]);
-                den >= Fixed::from_ratio(2, 10)
-                    && transform.axes[2][2].abs()
-                        * transform.layer_spacing
-                        * (projection.scale / den)
-                        > Fixed::from_ratio(9, 10)
-            });
+        || (projection.perspective.is_positive() && actor.pose.scale[1] > Fixed::ONE && {
+            let den = Fixed::ONE + projection.apply_perspective(transform.origin[1]);
+            den >= Fixed::from_ratio(2, 10)
+                && transform.axes[2][2].abs() * transform.layer_spacing * (projection.scale / den)
+                    > Fixed::from_ratio(9, 10)
+        });
     if use_steep
         && draw_steep_faces(actor.stack, transform, projection, tile, scratch, |i| {
             colors[usize::from(i)]
@@ -736,7 +732,8 @@ mod tests {
             });
 
             let mut par_frame = Frame::new(width, height).unwrap();
-            let mut par_work = ParallelWorkspaces::new(width, height.div_ceil(4).max(1), 4).unwrap();
+            let mut par_work =
+                ParallelWorkspaces::new(width, height.div_ceil(4).max(1), 4).unwrap();
             par_work
                 .render_rows(&mut par_frame, &|tile| {
                     tile.depth.fill(Fixed::MAX);

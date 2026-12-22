@@ -10,8 +10,8 @@ use std::cell::RefCell;
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
-use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
+use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{EnemyId, SPELL_CARDS, SpellCard, Stat, TransformTag};
 use crate::i18n::{self, Lang};
@@ -3029,7 +3029,7 @@ thread_local! {
 /// keeping UI `visible:` / `text:` bindings pure reads with zero side effects.
 #[system(order = Animation)]
 pub(crate) fn sync_combat_feedback(game: model!(Game)) {
-    sync_feedback(&game);
+    sync_feedback(game);
 }
 
 fn sync_feedback(game: &crate::model::GameHandle) {

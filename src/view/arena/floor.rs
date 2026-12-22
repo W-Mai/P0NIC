@@ -12,7 +12,9 @@ use mirui::render::texture::{ColorFormat, Texture};
 use mirui::types::Fixed64;
 use mirui_sprite_stack::{
     Camera, ViewProjection,
-    raster::{Frame as VoxelFrame, ParallelWorkspaces, Projection, SceneCanvas, TexturedQuad, Workspace},
+    raster::{
+        Frame as VoxelFrame, ParallelWorkspaces, Projection, SceneCanvas, TexturedQuad, Workspace,
+    },
 };
 
 use crate::materials::mip::{Filter, Tile};
@@ -2134,12 +2136,7 @@ fn tower_slab(
 ) {
     let (fill, seam) = tower_slab_palette(tower, ix, iz);
     let overlap = Fixed::from_ratio(1, 2);
-    if !emit(
-        p,
-        f,
-        ground_quad(x0, x1 + overlap, z0, z1 + overlap),
-        fill,
-    ) {
+    if !emit(p, f, ground_quad(x0, x1 + overlap, z0, z1 + overlap), fill) {
         return;
     }
     let centre = to_camera(f.cam, [(x0 + x1) / 2, Fixed::ZERO, (z0 + z1) / 2]);
@@ -2199,12 +2196,7 @@ fn slab(
     }
     let rim = Fixed::from_int(RIM_WORLD);
     emit(p, f, ground_quad(x0, x1, z1 - rim, z1), theme().rim);
-    emit(
-        p,
-        f,
-        ground_quad(x1 - rim, x1, z0, z1 - rim),
-        theme().rim,
-    );
+    emit(p, f, ground_quad(x1 - rim, x1, z0, z1 - rim), theme().rim);
     flecks(p, f, ix, iz, x0, x1, z0, z1);
     if cell_hash(ix, iz).is_multiple_of(8) {
         crack(p, f, ix, iz, x0, x1, z0, z1);

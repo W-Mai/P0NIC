@@ -49,9 +49,9 @@ use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, PROMPT_CONFIRM,
     PROMPT_REROLL, PromptKind, SECTION_LABEL, STAT_LABEL, STAT_VALUE, TechIcon, card_width,
-    digit_cap, item_mod, line_box, offer_grant, offer_grant_stat, offer_grant_value,
-    offer_note, offer_phrase, offer_tier, prompt_cap, prompt_cap_on_primary, tier_pips,
-    weapon_damage, weapon_range,
+    digit_cap, item_mod, line_box, offer_grant, offer_grant_stat, offer_grant_value, offer_note,
+    offer_phrase, offer_tier, prompt_cap, prompt_cap_on_primary, tier_pips, weapon_damage,
+    weapon_range,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_entry, card_model_fitted};
 use crate::view::models::EntryKind;

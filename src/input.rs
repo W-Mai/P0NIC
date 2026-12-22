@@ -467,7 +467,10 @@ pub fn pointer_down(event: event!(PointerDown), game: model!(Game)) -> bool {
             false
         }
         PointerKind::Mouse | PointerKind::Pen => {
-            if !matches!(event.button, PointerButton::Secondary | PointerButton::Middle) {
+            if !matches!(
+                event.button,
+                PointerButton::Secondary | PointerButton::Middle
+            ) {
                 return false;
             }
             let mut handled = false;
@@ -574,7 +577,12 @@ pub fn playfield_move(event: event!(PointerMove), game: model!(Game)) -> BubbleC
             handled = crate::touch::apply_sample(g, sample, now_ms);
         }
         PointerKind::Mouse | PointerKind::Pen => {
-            target::Tap::cancel_drag(&mut g.input.mouse_tap, i32::from(event.id), event.x, event.y);
+            target::Tap::cancel_drag(
+                &mut g.input.mouse_tap,
+                i32::from(event.id),
+                event.x,
+                event.y,
+            );
         }
         PointerKind::Unknown => {}
     });

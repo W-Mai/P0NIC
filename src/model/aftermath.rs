@@ -146,8 +146,7 @@ impl Game {
             if a.outcome == Outcome::Defeat {
                 if before < Aftermath::FALL_MS && !a.falling() {
                     self.fx.hero_fell(x, y);
-                    self.cues
-                        .push_front(crate::audio::PLAYER_DEATH);
+                    self.cues.push_front(crate::audio::PLAYER_DEATH);
                 }
             } else if before < 160 && a.elapsed_ms >= 160 {
                 if matches!(a.outcome, Outcome::Room | Outcome::Wave | Outcome::Victory) {
@@ -192,8 +191,7 @@ impl Game {
                     self.screen_ms = self.clock_ms;
                     self.focus_index = 0;
                     if a.achievement {
-                        self.cues
-                            .push_front(crate::audio::MEDAL);
+                        self.cues.push_front(crate::audio::MEDAL);
                     }
                 }
             }
@@ -222,10 +220,7 @@ mod tests {
             assert!(g.tick_aftermath(16));
             assert_eq!(g.screen, Screen::Results);
             let mut cues = g.take_cues().into_iter().flatten();
-            assert_eq!(
-                cues.next(),
-                Some(crate::audio::MEDAL)
-            );
+            assert_eq!(cues.next(), Some(crate::audio::MEDAL));
             assert!(cues.next().is_none());
         });
     }

@@ -2030,7 +2030,10 @@ mod tests {
             assert_eq!(usize::from(part as u8), i);
             let model = models::accessory_model(part);
             assert!(model.layers > 0, "accessory {part:?} must have voxels");
-            let scaled = Actor::new(model.stack, Pose::default().scaled(Fixed::from_ratio(120, 100)));
+            let scaled = Actor::new(
+                model.stack,
+                Pose::default().scaled(Fixed::from_ratio(120, 100)),
+            );
             assert_eq!(scaled.pose.scale, [Fixed::from_ratio(120, 100); 3]);
         }
         for tag in crate::data::TransformTag::ALL {

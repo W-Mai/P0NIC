@@ -12,9 +12,7 @@ use std::sync::Arc;
 use mirui::core::model::ModelHandle;
 use mirui::core::storage::StorageHandle;
 use mirui::prelude::*;
-use mirui::surface::wgpu_surface::{
-    MobileHost, MobileSurfaceError, PowerPreference, PresentMode,
-};
+use mirui::surface::wgpu_surface::{MobileHost, MobileSurfaceError, PowerPreference, PresentMode};
 use mirui::surface::wgpu_upload::SoftwareUploadSurface;
 use winit::window::Window;
 

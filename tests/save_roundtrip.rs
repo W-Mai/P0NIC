@@ -802,7 +802,11 @@ fn touch_prompt_blocks_the_title_until_a_choice_is_tapped() {
     let _clock = mock::install();
     mock::set_ms(0);
     let path = temp_save("tap");
-    let mut app = App::new(FramebufSurface::builder(548, 278, |_: &[u8], _: PhysicalRect| {}).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(548, 278, |_: &[u8], _: PhysicalRect| {})
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let game = install_with_storage(&mut app, open(&path));
     app.add_system(sim_input_system::system());
     game.set_lang(Lang::En);

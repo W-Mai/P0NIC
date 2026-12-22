@@ -40,7 +40,11 @@ fn unlocked_meta() -> MetaState {
 
 /// Render the character select with `meta` and return the last frame.
 fn render(meta: Option<MetaState>) -> Vec<u8> {
-    let mut app = App::new(FramebufSurface::builder(1280, 720, flush as fn(&[u8], PhysicalRect)).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, flush as fn(&[u8], PhysicalRect))
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let game = install(&mut app);
     if let Some(meta) = meta {
         game.update(|state| state.set_meta(meta));
@@ -57,7 +61,11 @@ fn render(meta: Option<MetaState>) -> Vec<u8> {
 fn fresh_save_locks_the_roster_tail() {
     let _clock = mock::install();
     mock::set_ms(0);
-    let mut app = App::new(FramebufSurface::builder(400, 225, flush as fn(&[u8], PhysicalRect)).scale(Fixed::ONE).build());
+    let mut app = App::new(
+        FramebufSurface::builder(400, 225, flush as fn(&[u8], PhysicalRect))
+            .scale(Fixed::ONE)
+            .build(),
+    );
     let game = install(&mut app);
     mock::advance_ms(16);
     app.tick();

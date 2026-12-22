@@ -334,13 +334,17 @@ fn the_last_hit_stays_visible_until_a_fresh_upgrade_input() {
     mock::set_ms(0);
     let lit = Rc::new(Cell::new(0usize));
     let sink = lit.clone();
-    let mut app = App::new(FramebufSurface::builder(640, 360, move |buf: &[u8], _area: PhysicalRect| {
+    let mut app = App::new(
+        FramebufSurface::builder(640, 360, move |buf: &[u8], _area: PhysicalRect| {
             // Read only the lower middle. Neither the title nor the HUD can
             // turn an accidentally opaque full-screen curtain into a pass.
             let center = &buf[160 * 640 * 4..260 * 640 * 4];
             let (pixels, _) = center.as_chunks::<4>();
             sink.set(pixels.iter().filter(|px| px[2] > 35).count());
-        }).scale(Fixed::ONE).build());
+        })
+        .scale(Fixed::ONE)
+        .build(),
+    );
     let game = install(&mut app);
     last_room(&game, false, 2);
     mock::advance_ms(16);
@@ -556,7 +560,11 @@ fn tapping_the_outgoing_scene_cannot_buy_a_choice() {
     let _clock = mock::install();
     for (width, height) in [(780, 360), (390, 780)] {
         mock::set_ms(0);
-        let mut app = App::new(FramebufSurface::builder(width, height, |_: &[u8], _: PhysicalRect| {}).scale(Fixed::ONE).build());
+        let mut app = App::new(
+            FramebufSurface::builder(width, height, |_: &[u8], _: PhysicalRect| {})
+                .scale(Fixed::ONE)
+                .build(),
+        );
         let game = install(&mut app);
         app.add_system(sim_input_system::system());
         game.set_input_mode(InputMode::Touch);
@@ -575,8 +583,20 @@ fn tapping_the_outgoing_scene_cannot_buy_a_choice() {
         let x = Fixed::from_int(i32::from(width)) / 4;
         let y = Fixed::from_int(i32::from(height)) / 2;
         let kind = PointerKind::Touch;
-        let down = || InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary };
-        let up = || InputEvent::PointerUp {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary };
+        let down = || InputEvent::PointerDown {
+            kind,
+            id: 0,
+            x,
+            y,
+            button: mirui::input::event::input::PointerButton::Primary,
+        };
+        let up = || InputEvent::PointerUp {
+            kind,
+            id: 0,
+            x,
+            y,
+            button: mirui::input::event::input::PointerButton::Primary,
+        };
         assert!(game.aftermath().holding());
         frame(Some(down()));
         frame(Some(up()));

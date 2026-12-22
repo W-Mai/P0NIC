@@ -212,7 +212,7 @@ fn fill_path(paint: &mut PaintCtx<'_>, path: &Path, transform: Transform, color:
     paint.draw(&DrawCommand::FillPath {
         path,
         transform,
-        paint: &Paint::Color(color.into()),
+        paint: &Paint::Color(color),
         opa,
         fill_rule: FillRule::NonZero,
     });
@@ -309,7 +309,7 @@ pub fn paint_splash_stage(
             paint.draw(&DrawCommand::StrokePath {
                 path: &ECHO_DIAMOND,
                 transform: echo_tx,
-                paint: &Paint::Color(INK.into()),
+                paint: &Paint::Color(INK),
                 width: Fixed::from_f32(0.42),
                 opa: echo_opa,
                 line_cap: LineCap::Round,

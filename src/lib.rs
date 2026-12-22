@@ -39,7 +39,8 @@ pub(crate) fn is_mobile_host() -> bool {
 
 /// Update mobile-host capability from `mirui`'s `HostCapabilities` resource.
 pub(crate) fn set_mobile_host(mobile: bool) {
-    HOST_MOBILE.with(|flag| flag.set(mobile || cfg!(any(target_os = "android", target_os = "ios"))));
+    HOST_MOBILE
+        .with(|flag| flag.set(mobile || cfg!(any(target_os = "android", target_os = "ios"))));
 }
 
 /// Whether a mobile host is currently throttling the internal world render
@@ -183,7 +184,9 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.add_system(systems::track_pointer::system(game.clone()));
     app.add_system(systems::step_game::system(game.clone()));
     app.add_system(ui::arena::sync_combat_feedback::system(game.clone()));
-    app.add_system(ui::achievements::sync_achievement_banner::system(game.clone()));
+    app.add_system(ui::achievements::sync_achievement_banner::system(
+        game.clone(),
+    ));
     app.add_system(ui::title::sync_title_hover::system(game.clone()));
     app.add_system(ui::shop::sync_shop_hover::system(game.clone()));
     app.on_event(Key::EVENT, input::key::callback(game.clone()));

@@ -1127,7 +1127,8 @@ fn tower_floor_overlay(
     let (eye_x, eye_z) = if blueprint_2d {
         (cam.center[0], Fixed::MIN)
     } else {
-        let reach = cam.focal_distance.unwrap_or(Fixed::from_int(260)) * Fixed::cos_deg(cam.pitch_deg);
+        let reach =
+            cam.focal_distance.unwrap_or(Fixed::from_int(260)) * Fixed::cos_deg(cam.pitch_deg);
         (
             cam.center[0] - Fixed::sin_deg(cam.yaw_deg) * reach,
             cam.center[2] - Fixed::cos_deg(cam.yaw_deg) * reach,
