@@ -1596,6 +1596,9 @@ fn set_fight(game: &GameHandle, hud: HudView, paused: bool) {
     game.update(|state| {
         state.screen = Screen::Arena;
         state.paused = paused;
+        // Keep the unstarted sim from stepping and overwriting the synthetic
+        // `HudView` before `direct_music` runs after `step_game`.
+        state.input.suspended = true;
         state.hud = hud;
     });
 }

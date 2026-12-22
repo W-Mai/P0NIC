@@ -162,7 +162,8 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     let mut state = Game::new(locale, save);
     state.attach_checkpoints(runs);
     let game = app.add_model(state).finish();
-    audio::install_with_game(app, &game);
+    audio::install(app);
+    settings::install(app, &game);
 
     view::arena::install(app, &game);
     view::menu::install(app, &game);
@@ -179,10 +180,12 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::minimap::paint_minimap::view());
     app.with_widget(ui::widgets::paint_tech_icon::view());
 
-    // Aim and hover must see the pointer from this input frame.
+    // Aim and hover must see the pointer from this input frame, and the music
+    // director must observe state transitions produced by `step_game` on the
+    // same frame.
     app.add_system(systems::sync_host_state::system(game.clone()));
-    app.add_system(systems::track_pointer::system(game.clone()));
     app.add_system(systems::step_game::system(game.clone()));
+    audio::install_director(app, &game);
     app.add_system(ui::arena::sync_combat_feedback::system(game.clone()));
     app.add_system(ui::achievements::sync_achievement_banner::system(
         game.clone(),

@@ -62,7 +62,6 @@ impl Cursor {
 }
 
 struct Director {
-    game: Option<GameHandle>,
     /// The looping set that is playing.
     set: Set,
     /// When the playing set started; its bar lines follow from that.
@@ -98,7 +97,6 @@ struct Director {
 impl Director {
     const fn new() -> Self {
         Self {
-            game: None,
             set: Set::NONE,
             set_start: 0,
             last_ms: 0,
@@ -128,9 +126,8 @@ pub(super) fn reset() {
     DIRECTOR.with(|director| *director.borrow_mut() = Director::new());
 }
 
-pub(super) fn attach(game: &GameHandle) {
-    DIRECTOR.with(|director| director.borrow_mut().game = Some(game.clone()));
-}
+#[cfg(test)]
+pub(super) fn attach(_game: &GameHandle) {}
 
 /// Starts `set` at once, whatever was playing.
 #[cfg(any(

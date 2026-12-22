@@ -598,10 +598,8 @@ thread_local! {
 }
 
 /// Queues a menu cue on the game's cue queue. The step system hands it to the
-/// audio host on the next tick, on any screen. The first call also tells the
-/// music director which game to follow.
+/// audio host on the next tick, on any screen.
 pub fn queue_ui(game: &GameHandle, cue: CueId) {
-    director::attach(game);
     let now = game.clock_ms();
     let repeated = LAST_UI.with(|last| {
         let (id, at) = last.get();
@@ -725,6 +723,13 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     }
 }
 
+/// Registers the scene-following music director system. Call after
+/// [`crate::systems::step_game`] so music reacts to state transitions on the
+/// same frame rather than one frame late.
+pub fn install_director<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &GameHandle) {
+    app.add_system(director::direct_music::system(game.clone()));
+}
+
 /// `install` with the game model, wiring `direct_music` as a standard mirui
 /// `#[system]` that receives `model!(Game)` and `res!(optional AudioHandle)`.
 pub fn install_with_game<B: Surface, F: RendererFactory<B>>(
@@ -732,6 +737,5 @@ pub fn install_with_game<B: Surface, F: RendererFactory<B>>(
     game: &GameHandle,
 ) {
     install(app);
-    director::attach(game);
-    app.add_system(director::direct_music::system(game.clone()));
+    install_director(app, game);
 }

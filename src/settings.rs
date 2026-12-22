@@ -11,6 +11,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use mirui::core::model::ModelHandle;
+use mirui::core::reactive::Effect;
+use mirui::prelude::*;
 
 use crate::audio;
 use crate::model::GameHandle;
@@ -105,6 +107,35 @@ thread_local! {
     static FPS_LOCK: Cell<Option<u32>> = const { Cell::new(None) };
     static RES: Cell<u8> = const { Cell::new(0) };
     static SINK: RefCell<Option<RenderSink>> = const { RefCell::new(None) };
+}
+
+/// Holds the reactive settings effect as an ECS resource so its lifetime
+/// matches `App` and it is disposed cleanly when `App` drops.
+struct SettingsSync(#[allow(dead_code)] Effect);
+
+/// Subscribes a reactive [`Effect`] to the persisted settings fields on
+/// `SaveHandle` so any save mutation automatically pushes updated audio
+/// volumes, screen shake, transformation cinematics, FPS cap, and render
+/// resolution into the runtime sinks.
+pub(crate) fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &GameHandle) {
+    let save = game.read(|state| state.save.clone());
+    let game = game.clone();
+    let effect = Effect::new(move || {
+        let music = save.music();
+        let sfx = save.sfx();
+        let shake = save.shake();
+        let transform_cine = save.transform_cine();
+        let fps_cap = save.fps_cap();
+        let render_res = save.render_res();
+        apply_values(music, sfx, shake, fps_cap, render_res);
+        set_transform_cine(transform_cine);
+        if !shake && game.read(|g| g.fx.shake != 0.0) {
+            // The model only clears the amplitude while it ticks, so a switch
+            // thrown from a menu has to drop the leftover itself.
+            game.update(|g| g.fx.shake = 0.0);
+        }
+    });
+    app.add_resource(SettingsSync(effect));
 }
 
 /// Pushes the saved settings into every runtime sink. Call it at startup and
@@ -278,5 +309,33 @@ mod tests {
         assert!(budget.reduced);
         budget.record(9.0);
         assert!(!budget.reduced);
+    }
+
+    #[test]
+    fn reactive_settings_sync_updates_runtime_sinks_without_manual_apply() {
+        use mirui::core::model::ModelHandle;
+        use mirui::prelude::App;
+
+        let mut app = App::headless(400, 225);
+        let game = crate::install(&mut app);
+        let save = game.read(|state| state.save.clone());
+        game.update(|g| g.fx.shake = 8.0);
+
+        save.update(|s| {
+            s.set_music(45);
+            s.set_sfx(70);
+            s.set_shake(false);
+            s.set_transform_cine(false);
+            s.set_fps_cap(60);
+            s.set_render_res(2);
+        });
+        app.tick();
+
+        assert_eq!(super::levels(), (45, 70));
+        assert!(!super::shake());
+        assert!(!super::transform_cine());
+        assert_eq!(super::fps_cap(), 60);
+        assert_eq!(super::render_res(), 2);
+        assert_eq!(game.read(|g| g.fx.shake), 0.0);
     }
 }

@@ -169,6 +169,15 @@ impl ActionBatch {
 }
 
 impl GamepadDriver {
+    const fn new() -> Self {
+        Self {
+            prev_buttons: 0,
+            nav_held: None,
+            nav_next_ms: 0,
+            had_analog: false,
+        }
+    }
+
     /// Process one snapshot and apply analog axes + actions to `game`.
     pub fn apply(
         &mut self,
@@ -483,7 +492,7 @@ pub fn poll_into(game: &mut Game, gamepads: Option<&Gamepads>, now_ms: u64) {
 }
 
 thread_local! {
-    static DRIVER: RefCell<GamepadDriver> = RefCell::new(GamepadDriver::default());
+    static DRIVER: RefCell<GamepadDriver> = const { RefCell::new(GamepadDriver::new()) };
 }
 
 #[cfg(test)]

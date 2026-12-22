@@ -1,8 +1,8 @@
-//! Per-frame step system. Drains touch and gamepad inputs, reads the
-//! millisecond clock and advances the model; `tick` derives and clamps `dt`
-//! internally, then the cues it raised are handed to the audio host. Runs in
-//! the animation band, after input settles and before render. No per-frame
-//! allocation.
+//! Per-frame step system. Mirrors the pointer, drains touch and gamepad
+//! inputs, reads the millisecond clock and advances the model; `tick` derives
+//! and clamps `dt` internally, then the cues it raised are handed to the audio
+//! host. Runs in the animation band, after input settles and before render. No
+//! per-frame allocation.
 
 use mirui::app::{FpsLimit, RenderViewport};
 use mirui::audio::AudioHandle;
@@ -63,6 +63,7 @@ pub fn step_game(
     game: model!(Game),
     audio: res!(optional AudioHandle),
     viewport: res!(RenderViewport),
+    cursor: res!(optional PointerCursor),
     gamepads: res!(optional Gamepads),
 ) {
     let (vp_w, vp_h) = viewport.0.logical_size();
@@ -70,6 +71,18 @@ pub fn step_game(
     game.update(|state| {
         crate::ui::widgets::publish_viewport_size(vp_w, vp_h);
         state.input.viewport = [Fixed::from(vp_w), Fixed::from(vp_h)];
+        if let Some(cursor) = cursor.as_deref() {
+            // A resting cursor must not steal aim when the right stick centres.
+            // An actual mouse/pen move can take over on the same input frame.
+            if state.input_mode == InputMode::Gamepad
+                && cursor.present
+                && matches!(cursor.kind, PointerKind::Mouse | PointerKind::Pen)
+                && (!state.input.pointer_present || state.input.pointer != [cursor.x, cursor.y])
+            {
+                state.set_input_mode(InputMode::Keyboard);
+            }
+            state.input.set_pointer(cursor.x, cursor.y, cursor.present);
+        }
         crate::gamepad::poll_into(state, gamepads.as_deref(), now);
     });
     game.tick(now);
@@ -83,24 +96,4 @@ pub fn step_game(
         crate::audio::arm_achievement_stop(cue, now);
         audio.play_on_bus(cue, crate::audio::cue_bus(cue));
     }
-}
-
-/// Mirrors the pointer into the model, so views can lean toward it.
-#[system(order = Animation)]
-pub fn track_pointer(game: model!(Game), cursor: res!(optional PointerCursor)) {
-    let Some(cursor) = cursor else {
-        return;
-    };
-    game.update(|state| {
-        // A resting cursor must not steal aim when the right stick centres.
-        // An actual mouse/pen move can take over on the same input frame.
-        if state.input_mode == InputMode::Gamepad
-            && cursor.present
-            && matches!(cursor.kind, PointerKind::Mouse | PointerKind::Pen)
-            && (!state.input.pointer_present || state.input.pointer != [cursor.x, cursor.y])
-        {
-            state.set_input_mode(InputMode::Keyboard);
-        }
-        state.input.set_pointer(cursor.x, cursor.y, cursor.present);
-    });
 }
