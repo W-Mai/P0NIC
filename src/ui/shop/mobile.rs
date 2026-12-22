@@ -280,7 +280,7 @@ fn art_live(g: &Game) -> bool {
     g.screen == Screen::Arena
         && g.hud.phase == Phase::Shop
         && g.route_picker.is_none()
-        && shop_tab() == 1
+        && g.shop_tab() == 1
         && compact()
 }
 

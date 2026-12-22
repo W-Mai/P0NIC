@@ -243,11 +243,7 @@ const BIG_CHIP: StylePreset = style! {
 #[compose]
 pub fn char_select(game: model!(Game)) -> Entity {
     ui! {
-        View (
-            visible: ${ game.screen() == Screen::CharSelect },
-            width: Dimension::FULL,
-            height: Dimension::FULL
-        ) {
+        View (width: Dimension::FULL, height: Dimension::FULL) {
             View (
                 position: Position::Absolute,
                 top: 0,

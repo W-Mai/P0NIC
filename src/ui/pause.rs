@@ -9,12 +9,11 @@ use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 use crate::audio;
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
-use crate::model::{Game, Screen};
+use crate::model::Game;
 use crate::theme;
 use crate::ui::circuit::execution_ring_strip;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::safe_area;
-use crate::ui::settings::settings_ui;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     DIM, LABEL, PROMPT_AIM, PROMPT_BACK, PROMPT_CONFIRM, TITLE, control_height, gap, is_compact,
@@ -26,20 +25,6 @@ const SEGMENT_W: i32 = 96;
 const SEGMENT_GAP: i32 = 3;
 /// Width of the two action buttons.
 const ACTION_W: i32 = 200;
-
-thread_local! {
-    /// Active tab on compact/mobile Pause viewports: `0` = Menu, `1` = 6-Ring Circuit.
-    static PAUSE_COMPACT_TAB: Signal<u8> = Signal::new(0);
-}
-
-fn pause_compact_tab() -> Signal<u8> {
-    PAUSE_COMPACT_TAB.with(|s| s.clone())
-}
-
-/// Flip compact Pause tab between `0` (Menu) and `1` (6-Ring) for Gamepad LB/RB.
-pub fn toggle_pause_compact_tab() {
-    PAUSE_COMPACT_TAB.with(|s| s.set(if s.get() == 0 { 1 } else { 0 }));
-}
 
 fn compact_tab_height() -> Dimension {
     Dimension::px(if safe_area::current().content_height() >= 340 {
@@ -69,8 +54,8 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
             View (
                 width: Dimension::px(92),
                 height: ${ compact_tab_height() },
-                border_width: ${ if pause_compact_tab().get() == 0 { 2 } else { 1 } },
-                border_color: ${ if pause_compact_tab().get() == 0 { theme::COIN } else { theme::EDGE_SOFT } },
+                border_width: ${ if game.pause_compact_tab().get() == 0 { 2 } else { 1 } },
+                border_color: ${ if game.pause_compact_tab().get() == 0 { theme::COIN } else { theme::EDGE_SOFT } },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
@@ -85,7 +70,7 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${
-                        if pause_compact_tab().get() == 0 {
+                        if game.pause_compact_tab().get() == 0 {
                             theme::COIN
                         } else {
                             ColorToken::OnSurfaceVariant
@@ -95,13 +80,13 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                 )
             } on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                pause_compact_tab().set(0);
+                game.pause_compact_tab().set(0);
             }
             View (
                 width: Dimension::px(104),
                 height: ${ compact_tab_height() },
-                border_width: ${ if pause_compact_tab().get() == 1 { 2 } else { 1 } },
-                border_color: ${ if pause_compact_tab().get() == 1 { theme::METER_SHIELD } else { theme::EDGE_SOFT } },
+                border_width: ${ if game.pause_compact_tab().get() == 1 { 2 } else { 1 } },
+                border_color: ${ if game.pause_compact_tab().get() == 1 { theme::METER_SHIELD } else { theme::EDGE_SOFT } },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
@@ -116,7 +101,7 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${
-                        if pause_compact_tab().get() == 1 {
+                        if game.pause_compact_tab().get() == 1 {
                             theme::METER_SHIELD
                         } else {
                             ColorToken::OnSurfaceVariant
@@ -126,7 +111,7 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                 )
             } on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                pause_compact_tab().set(1);
+                game.pause_compact_tab().set(1);
             }
         }
     }
@@ -136,7 +121,6 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
 pub fn pause(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${ game.screen() == Screen::Arena && game.paused() && !settings_ui().get().open },
             position: Position::Absolute,
             top: 0,
             left: 0,
@@ -192,7 +176,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                 )
                 compact_pause_tabs (game.clone())
                 Column (
-                    visible: @width { !is_compact(width) || pause_compact_tab().get() == 0 },
+                    visible: @width { !is_compact(width) || game.pause_compact_tab().get() == 0 },
                     width: Dimension::FULL,
                     row_gap: @width { gap(width, 4, 12) },
                     column_gap: @width { gap(width, 4, 12) },
@@ -245,7 +229,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                     ] on Tap {
                         audio::queue_ui(&game, audio::UI_MOVE);
                         game.set_focus_index(0);
-                        settings_ui().update(|s| s.open = true);
+                        game.settings_ui().update(|s| s.open = true);
                     } {
                         View (
                             position: Position::Absolute,
@@ -372,7 +356,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                     bg_color: theme::EDGE_SOFT
                 )
                 Column (
-                    visible: @width { !is_compact(width) || pause_compact_tab().get() == 1 },
+                    visible: @width { !is_compact(width) || game.pause_compact_tab().get() == 1 },
                     width: Dimension::FULL,
                     align: AlignItems::Stretch
                 ) {

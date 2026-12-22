@@ -155,6 +155,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     let i18n = I18n::new(Locale::ZhCn);
     let locale = i18n.locale_signal();
     app.with_i18n(i18n);
+    app.add_resource(gamepad::GamepadDriver::new());
 
     // Persistence and the save model come before the game model.
     let (storage, runs) = save::run::split(storage);

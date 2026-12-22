@@ -12,7 +12,6 @@
 //!   overlay (`ui::records`), keeping the Title composition rock-solid at all
 //!   progression stages.
 
-use core::cell::RefCell;
 use std::borrow::Cow;
 
 use mirui::core::i18n::Phrase;
@@ -38,10 +37,9 @@ use crate::model::{
 };
 use crate::sim::RunMode;
 use crate::theme;
-use crate::ui::codex::meta_ui;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::records::tower_floor_badge;
-use crate::ui::settings::{settings_key, settings_ui};
+use crate::ui::settings::settings_key;
 use crate::ui::surface::{Backdrop, Skin, Surface, fill};
 use crate::ui::widgets::{
     CAPTION, LABEL, PROMPT_CONFIRM, is_compact, is_portrait, line_box, prompt_cap_on_primary,
@@ -183,32 +181,25 @@ const RECORDS_ENTRY: Phrase = i18n::RECORDS;
 const LOGO: [&str; 5] = ["P", "0", "N", "I", "C"];
 const PANIC_MARK_INDEX: usize = 1;
 
-thread_local! {
-    static HOVER_DRIVEN_QUIT: RefCell<bool> = const { RefCell::new(false) };
-    static TITLE_MODE_HOVER: Signal<Option<RunMode>> = Signal::new(None);
-    static TITLE_ROW_SLIDE: Signal<[Fixed; 9]> = Signal::new([Fixed::ZERO; 9]);
+fn title_mode_hover(game: &GameHandle) -> Option<RunMode> {
+    game.read(|g| g.ui.title_mode_hover.clone()).get()
 }
 
-fn title_mode_hover() -> Option<RunMode> {
-    TITLE_MODE_HOVER.with(Signal::get)
+fn set_title_mode_hover(game: &GameHandle, mode: Option<RunMode>) {
+    let signal = game.read(|g| g.ui.title_mode_hover.clone());
+    if signal.get_untracked() != mode {
+        signal.set(mode);
+    }
 }
 
-fn set_title_mode_hover(mode: Option<RunMode>) {
-    TITLE_MODE_HOVER.with(|s| {
-        if s.get_untracked() != mode {
-            s.set(mode);
-        }
-    });
-}
-
-fn title_row_slide(slot: u8) -> Fixed {
-    TITLE_ROW_SLIDE.with(|s| s.get()[usize::from(slot.min(8))])
+fn title_row_slide(game: &GameHandle, slot: u8) -> Fixed {
+    game.read(|g| g.ui.title_row_slide.clone()).get()[usize::from(slot.min(8))]
 }
 
 fn title_hover_active(game: &GameHandle) -> bool {
     game.screen() == Screen::Title
-        && !meta_ui().get().open
-        && !settings_ui().get().open
+        && !game.meta_ui().get().open
+        && !game.settings_ui().get().open
         && game.pending_run_change().is_none()
 }
 
@@ -217,18 +208,11 @@ fn row_focused(game: &GameHandle, slot: u8) -> bool {
 }
 
 fn restore_hover_driven_quit(game: &GameHandle) {
-    HOVER_DRIVEN_QUIT.with(|flag| {
-        if *flag.borrow() && game.focus_index() == TITLE_FOCUS_QUIT {
-            game.reset_title_focus_to_default();
-            *flag.borrow_mut() = false;
-        }
-    });
-}
-
-/// Clear Title mouse-hover state when keyboard or gamepad takes over navigation.
-pub fn clear_title_hover() {
-    set_title_mode_hover(None);
-    HOVER_DRIVEN_QUIT.with(|flag| *flag.borrow_mut() = false);
+    let was_hover = game.read(|g| g.ui.title_hover_driven_quit.get());
+    if was_hover && game.focus_index() == TITLE_FOCUS_QUIT {
+        game.reset_title_focus_to_default();
+        game.read(|g| g.ui.title_hover_driven_quit.set(false));
+    }
 }
 
 #[event]
@@ -237,9 +221,9 @@ fn on_title_row_hover(event: event!(HoverChanged), game: model!(Game), slot: u8)
         return;
     }
     if event.hovered {
-        set_title_mode_hover(None);
+        set_title_mode_hover(game, None);
         game.set_title_focus(slot);
-        HOVER_DRIVEN_QUIT.with(|flag| *flag.borrow_mut() = slot == TITLE_FOCUS_QUIT);
+        game.read(|g| g.ui.title_hover_driven_quit.set(slot == TITLE_FOCUS_QUIT));
     } else if slot == TITLE_FOCUS_QUIT {
         // Leaving Quit after grazing it restores default focus so pressing Enter
         // never unexpectedly exits the game.
@@ -250,16 +234,16 @@ fn on_title_row_hover(event: event!(HoverChanged), game: model!(Game), slot: u8)
 #[event]
 fn on_mode_card_hover(event: event!(HoverChanged), game: model!(Game), mode: RunMode) {
     if !title_hover_active(game) {
-        if !event.hovered && title_mode_hover() == Some(mode) {
-            set_title_mode_hover(None);
+        if !event.hovered && title_mode_hover(game) == Some(mode) {
+            set_title_mode_hover(game, None);
         }
         return;
     }
     if event.hovered {
-        set_title_mode_hover(Some(mode));
+        set_title_mode_hover(game, Some(mode));
         restore_hover_driven_quit(game);
-    } else if title_mode_hover() == Some(mode) {
-        set_title_mode_hover(None);
+    } else if title_mode_hover(game) == Some(mode) {
+        set_title_mode_hover(game, None);
     }
 }
 
@@ -267,44 +251,40 @@ fn on_mode_card_hover(event: event!(HoverChanged), game: model!(Game), mode: Run
 /// hover/slide state whenever Title is inactive.
 #[system(order = Normal)]
 pub fn step_title_slide(game: model!(Game)) {
+    let slide_signal = game.read(|g| g.ui.title_row_slide.clone());
     if !title_hover_active(game) {
-        clear_title_hover();
-        TITLE_ROW_SLIDE.with(|s| {
-            let cur = s.get_untracked();
-            if cur.iter().any(|v| !v.is_zero()) {
-                s.set([Fixed::ZERO; 9]);
-            }
-        });
+        game.clear_title_hover();
+        let cur = slide_signal.get_untracked();
+        if cur.iter().any(|v| !v.is_zero()) {
+            slide_signal.set([Fixed::ZERO; 9]);
+        }
         return;
     }
 
     let focus_slot = usize::from(game.focus_index().min(8));
     let show_nudge = game.input_mode() != InputMode::Touch;
-    TITLE_ROW_SLIDE.with(|s| {
-        let cur = s.get_untracked();
-        let mut next = cur;
-        let mut changed = false;
-        for (slot, val) in next.iter_mut().enumerate() {
-            let target =
-                if show_nudge && slot != usize::from(TITLE_FOCUS_MODE) && slot == focus_slot {
-                    Fixed::from_int(4)
-                } else {
-                    Fixed::ZERO
-                };
-            let diff = target - *val;
-            if !diff.is_zero() {
-                *val = if diff.abs() <= Fixed::from_ratio(1, 5) {
-                    target
-                } else {
-                    *val + diff * Fixed::from_ratio(35, 100)
-                };
-                changed = true;
-            }
+    let cur = slide_signal.get_untracked();
+    let mut next = cur;
+    let mut changed = false;
+    for (slot, val) in next.iter_mut().enumerate() {
+        let target = if show_nudge && slot != usize::from(TITLE_FOCUS_MODE) && slot == focus_slot {
+            Fixed::from_int(4)
+        } else {
+            Fixed::ZERO
+        };
+        let diff = target - *val;
+        if !diff.is_zero() {
+            *val = if diff.abs() <= Fixed::from_ratio(1, 5) {
+                target
+            } else {
+                *val + diff * Fixed::from_ratio(35, 100)
+            };
+            changed = true;
         }
-        if changed {
-            s.set(next);
-        }
-    });
+    }
+    if changed {
+        slide_signal.set(next);
+    }
 }
 
 /// Subtle dark horizontal vignette scrim behind the left menu column so the
@@ -529,7 +509,7 @@ pub fn paint_logo_glyph(
 }
 
 /// Staggered left slide-in + smoothly damped focus glide in logical pixels.
-fn row_shift_x(clock_ms: u64, screen_ms: u64, order: u64, slot: u8) -> Fixed {
+fn row_shift_x(game: &GameHandle, clock_ms: u64, screen_ms: u64, order: u64, slot: u8) -> Fixed {
     let since = clock_ms.saturating_sub(screen_ms);
     let delay = order * 35;
     let entrance = if since < delay {
@@ -544,7 +524,7 @@ fn row_shift_x(clock_ms: u64, screen_ms: u64, order: u64, slot: u8) -> Fixed {
     let nudge = if slot == TITLE_FOCUS_MODE {
         Fixed::ZERO
     } else {
-        title_row_slide(slot)
+        title_row_slide(game, slot)
     };
     entrance + nudge
 }
@@ -552,11 +532,7 @@ fn row_shift_x(clock_ms: u64, screen_ms: u64, order: u64, slot: u8) -> Fixed {
 #[compose]
 pub fn title(game: model!(Game)) -> Entity {
     ui! {
-        View (
-            visible: ${ game.screen() == Screen::Title && !meta_ui().get().open },
-            width: Dimension::FULL,
-            height: Dimension::FULL
-        ) {
+        View (width: Dimension::FULL, height: Dimension::FULL) {
             // 1. Atmospheric backdrop + full-bleed interactive 3D showcase stage.
             View (
                 position: Position::Absolute,
@@ -925,7 +901,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                             )
                         } on Tap {
                             audio::queue_ui(&game, audio::UI_MOVE);
-                            meta_ui().update(|s| s.show_records());
+                            game.meta_ui().update(|s| s.show_records());
                         }
                         View (grow: 1, height: Dimension::px(1)) [
                             IgnoreHitTest,
@@ -1238,7 +1214,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                     )
                 } on Tap {
                     audio::queue_ui(&game, audio::UI_MOVE);
-                    meta_ui().update(|s| s.show_records());
+                    game.meta_ui().update(|s| s.show_records());
                 }
                 language_switch (game.clone())
             }
@@ -1395,7 +1371,7 @@ fn mode_selector_wide(game: model!(Game)) -> Entity {
             width: Dimension::FULL,
             gap: 6,
             align: AlignItems::Stretch,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 0, TITLE_FOCUS_MODE) }
+            translate_x: ${ row_shift_x(&game, game.clock_ms(), game.screen_ms(), 0, TITLE_FOCUS_MODE) }
         ) {
             // Card 1: Tower of Crunch (featured 2.0 mode).
             mode_card (game.clone(), tower, t_title, t_sub, secondary, true, false)
@@ -1433,7 +1409,7 @@ fn mode_card(
                 skin: ${
                     if game.selected_mode() == mode {
                         Skin::Secondary
-                    } else if title_mode_hover() == Some(mode) {
+                    } else if title_mode_hover(&game) == Some(mode) {
                         Skin::Card
                     } else {
                         Skin::Quiet
@@ -1451,7 +1427,7 @@ fn mode_card(
             View (
                 visible: ${
                     game.focus_index() == TITLE_FOCUS_MODE && game.selected_mode() == mode
-                        && title_mode_hover().is_none() && game.input_mode() != InputMode::Touch
+                        && title_mode_hover(&game).is_none() && game.input_mode() != InputMode::Touch
                 },
                 position: Position::Absolute,
                 top: 0,
@@ -1479,7 +1455,7 @@ fn mode_card(
                     style: MODE_TITLE,
                     height: Dimension::px(line_box(theme::TEXT_BODY)),
                     text_color: ${
-                        if game.selected_mode() == mode || title_mode_hover() == Some(mode) {
+                        if game.selected_mode() == mode || title_mode_hover(&game) == Some(mode) {
                             ColorToken::OnSurface
                         } else {
                             ColorToken::OnSurfaceVariant
@@ -1611,7 +1587,7 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
                 },
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
-                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 1, TITLE_FOCUS_QUICK) }
+                translate_x: ${ row_shift_x(&game, game.clock_ms(), game.screen_ms(), 1, TITLE_FOCUS_QUICK) }
             ) [
                 HitTarget,
                 Surface {
@@ -1711,7 +1687,7 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 2, TITLE_FOCUS_START) }
+                translate_x: ${ row_shift_x(&game, game.clock_ms(), game.screen_ms(), 2, TITLE_FOCUS_START) }
             ) [
                 HitTarget,
                 InteractionFeedback,
@@ -1824,7 +1800,7 @@ fn nav_row_records(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 3, TITLE_FOCUS_RECORDS) }
+                translate_x: ${ row_shift_x(&game, game.clock_ms(), game.screen_ms(), 3, TITLE_FOCUS_RECORDS) }
             ) [
                 HitTarget,
                 InteractionFeedback,
@@ -1874,7 +1850,7 @@ fn nav_row_records(game: model!(Game)) -> Entity {
             on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_RECORDS))
             on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|s| s.show_records());
+                game.meta_ui().update(|s| s.show_records());
             }
     }
 }
@@ -1892,7 +1868,7 @@ fn nav_row_codex(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 4, TITLE_FOCUS_CODEX) }
+                translate_x: ${ row_shift_x(&game, game.clock_ms(), game.screen_ms(), 4, TITLE_FOCUS_CODEX) }
             ) [
                 HitTarget,
                 InteractionFeedback,
@@ -1933,7 +1909,7 @@ fn nav_row_codex(game: model!(Game)) -> Entity {
             on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_CODEX))
             on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|s| s.show(false));
+                game.meta_ui().update(|s| s.show(false));
             }
     }
 }
@@ -1951,7 +1927,7 @@ fn nav_row_achievements(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 5, TITLE_FOCUS_ACH) }
+                translate_x: ${ row_shift_x(&game, game.clock_ms(), game.screen_ms(), 5, TITLE_FOCUS_ACH) }
             ) [
                 HitTarget,
                 InteractionFeedback,
@@ -1992,7 +1968,7 @@ fn nav_row_achievements(game: model!(Game)) -> Entity {
             on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_ACH))
             on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|s| s.show(true));
+                game.meta_ui().update(|s| s.show(true));
             }
     }
 }
@@ -2010,7 +1986,7 @@ fn nav_row_settings(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 6, TITLE_FOCUS_SETTINGS) }
+                translate_x: ${ row_shift_x(&game, game.clock_ms(), game.screen_ms(), 6, TITLE_FOCUS_SETTINGS) }
             ) [
                 HitTarget,
                 InteractionFeedback,
@@ -2041,7 +2017,7 @@ fn nav_row_settings(game: model!(Game)) -> Entity {
             on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
                 game.set_focus_index(0);
-                settings_ui().update(|s| s.open = true);
+                game.settings_ui().update(|s| s.open = true);
             }
     }
 }
@@ -2057,7 +2033,7 @@ fn nav_row_daily(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 7, TITLE_FOCUS_DAILY) }
+                translate_x: ${ row_shift_x(&game, game.clock_ms(), game.screen_ms(), 7, TITLE_FOCUS_DAILY) }
             ) [
                 HitTarget,
                 Surface {
@@ -2139,7 +2115,7 @@ fn nav_row_quit(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 8, TITLE_FOCUS_QUIT) }
+                translate_x: ${ row_shift_x(&game, game.clock_ms(), game.screen_ms(), 8, TITLE_FOCUS_QUIT) }
             ) [
                 HitTarget,
                 InteractionFeedback,
@@ -2334,12 +2310,12 @@ fn compact_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
             match kind {
-                0 => meta_ui().update(|s| s.show_records()),
-                1 => meta_ui().update(|s| s.show(false)),
-                2 => meta_ui().update(|s| s.show(true)),
+                0 => game.meta_ui().update(|s| s.show_records()),
+                1 => game.meta_ui().update(|s| s.show(false)),
+                2 => game.meta_ui().update(|s| s.show(true)),
                 _ => {
                     game.set_focus_index(0);
-                    settings_ui().update(|s| s.open = true);
+                    game.settings_ui().update(|s| s.open = true);
                 }
             }
         }
@@ -2347,21 +2323,21 @@ fn compact_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
 }
 
 /// Title-screen direct collection shortcuts.
-pub fn title_key(key: &Key) -> bool {
+pub fn title_key(game: &GameHandle, key: &Key) -> bool {
     if !key.pressed || key.repeat == Some(true) {
         return false;
     }
     let Some(physical) = key.physical else {
         return false;
     };
-    if settings_key(key) {
+    if settings_key(game, key) {
         return true;
     }
     match physical {
-        PhysicalKey::KeyC => meta_ui().update(|state| state.show(false)),
-        PhysicalKey::KeyA => meta_ui().update(|state| state.show(true)),
-        PhysicalKey::KeyR => meta_ui().update(|state| state.show_records()),
-        PhysicalKey::KeyS => settings_ui().update(|state| state.open = true),
+        PhysicalKey::KeyC => game.meta_ui().update(|state| state.show(false)),
+        PhysicalKey::KeyA => game.meta_ui().update(|state| state.show(true)),
+        PhysicalKey::KeyR => game.meta_ui().update(|state| state.show_records()),
+        PhysicalKey::KeyS => game.settings_ui().update(|state| state.open = true),
         _ => return false,
     }
     true
@@ -2416,12 +2392,12 @@ fn portrait_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
             match kind {
-                0 => meta_ui().update(|s| s.show_records()),
-                1 => meta_ui().update(|s| s.show(false)),
-                2 => meta_ui().update(|s| s.show(true)),
+                0 => game.meta_ui().update(|s| s.show_records()),
+                1 => game.meta_ui().update(|s| s.show(false)),
+                2 => game.meta_ui().update(|s| s.show(true)),
                 _ => {
                     game.set_focus_index(0);
-                    settings_ui().update(|s| s.open = true);
+                    game.settings_ui().update(|s| s.open = true);
                 }
             }
         }

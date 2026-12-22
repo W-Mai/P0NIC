@@ -23,7 +23,6 @@ use p0nic::model::{
 };
 use p0nic::sim::{Offer, OfferKind, Phase, RunMode};
 use p0nic::touch::{TouchPhase, TouchSample, apply_sample};
-use p0nic::ui::settings::settings_ui;
 
 type Flush = fn(&[u8], PhysicalRect);
 const FLUSH: Flush = |_buf, _area| {};
@@ -92,7 +91,7 @@ fn unified_keyboard_navigation_works_across_screens_and_overlays() {
     assert_eq!(game.focus_index(), 1, "Pause focus moves to Settings");
     press(&mut app, PhysicalKey::Space);
     assert!(
-        settings_ui().get().open,
+        game.settings_ui().get().open,
         "Space opens focused Settings from Pause"
     );
 
@@ -104,7 +103,7 @@ fn unified_keyboard_navigation_works_across_screens_and_overlays() {
         "Left arrow adjusts focused Music row"
     );
     press(&mut app, PhysicalKey::Escape);
-    assert!(!settings_ui().get().open, "Esc closes Settings");
+    assert!(!game.settings_ui().get().open, "Esc closes Settings");
     assert!(game.paused(), "Game remains paused after closing Settings");
     assert_eq!(
         game.focus_index(),
@@ -393,7 +392,7 @@ fn esc_exits_shop_and_overlays_before_opening_pause_menu() {
     mock::advance_ms(32);
     app.tick();
     game.switch_shop_tab(1);
-    assert_eq!(p0nic::ui::shop::shop_tab(), 1);
+    assert_eq!(game.shop_tab(), 1);
     press(&mut app, PhysicalKey::Escape);
     assert_eq!(
         game.hud().phase,
@@ -511,11 +510,11 @@ fn enter_always_triggers_primary_button_on_title_and_results() {
     assert_eq!(game.focus_index(), TITLE_FOCUS_CODEX);
     press(&mut app, PhysicalKey::Enter);
     assert!(
-        p0nic::ui::codex::meta_ui().get().open && !p0nic::ui::codex::meta_ui().get().records,
+        game.meta_ui().get().open && !game.meta_ui().get().records,
         "Enter on focused Codex row opens Codex cleanly"
     );
     press(&mut app, PhysicalKey::Escape);
-    assert!(!p0nic::ui::codex::meta_ui().get().open);
+    assert!(!game.meta_ui().get().open);
 
     press(&mut app, PhysicalKey::ArrowDown);
     assert_eq!(game.focus_index(), TITLE_FOCUS_ACH);
@@ -525,11 +524,11 @@ fn enter_always_triggers_primary_button_on_title_and_results() {
     // Press R to open dedicated Career & Records overlay, Esc closes it.
     press(&mut app, PhysicalKey::KeyR);
     assert!(
-        p0nic::ui::codex::meta_ui().get().open && p0nic::ui::codex::meta_ui().get().records,
+        game.meta_ui().get().open && game.meta_ui().get().records,
         "R opens Career & Records overlay"
     );
     press(&mut app, PhysicalKey::Escape);
-    assert!(!p0nic::ui::codex::meta_ui().get().open);
+    assert!(!game.meta_ui().get().open);
 
     // Splash screen plays and skips cleanly to Title on Space/Enter.
     game.enter_splash();
@@ -864,22 +863,22 @@ fn boss_cine_monotonic_skip_death_focus_and_endings() {
     game.update(|g| {
         assert!(g.dispatch_action(UiAction::Reroll));
     });
-    assert!(p0nic::ui::codex::meta_ui().get().open);
-    assert!(!p0nic::ui::codex::meta_ui().get().achievements);
-    p0nic::ui::codex::meta_ui().update(|s| s.open = false);
+    assert!(game.meta_ui().get().open);
+    assert!(!game.meta_ui().get().achievements);
+    game.meta_ui().update(|s| s.open = false);
 
     game.update(|g| {
         assert!(g.dispatch_action(UiAction::Secondary));
     });
-    assert!(p0nic::ui::codex::meta_ui().get().open);
-    assert!(p0nic::ui::codex::meta_ui().get().achievements);
-    p0nic::ui::codex::meta_ui().update(|s| s.open = false);
+    assert!(game.meta_ui().get().open);
+    assert!(game.meta_ui().get().achievements);
+    game.meta_ui().update(|s| s.open = false);
 
     game.update(|g| {
         assert!(g.dispatch_action(UiAction::Pause));
     });
-    assert!(settings_ui().get().open);
-    settings_ui().update(|s| s.open = false);
+    assert!(game.settings_ui().get().open);
+    game.settings_ui().update(|s| s.open = false);
 
     // Start run -> Wave 1 StoryBeat plays and is skippable cleanly.
     game.update(|g| g.start_run());
@@ -1155,7 +1154,7 @@ fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
     //   (2D Down Row1->Row2 & Right/Left auto-paging across 12-tile pages!) -> B returns cleanly to Market!
     game.update(|g| {
         g.set_input_mode(InputMode::Gamepad);
-        p0nic::ui::shop::set_shop_tab(0);
+        g.set_shop_tab(0);
         g.focus_index = 0;
         let debt_0 = g.sim.debt.pct;
         // Offer 0 costs 99 (> materials), so Gamepad Confirm (A) smart-buys with Tech Debt!
@@ -1175,9 +1174,9 @@ fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
         assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_BOX);
 
         // Mouse hover latch clears automatically the instant keyboard/gamepad Nav fires!
-        p0nic::ui::shop::set_shop_hover(Some(p0nic::ui::shop::SHOP_FOCUS_MERGE));
+        g.set_shop_hover(Some(p0nic::ui::shop::SHOP_FOCUS_MERGE));
         assert!(g.dispatch_action(UiAction::Nav(NavDir::Down)));
-        assert_eq!(p0nic::ui::shop::shop_hover().get(), None);
+        assert_eq!(g.shop_hover().get(), None);
         assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_FORK_BASE);
         assert!(g.dispatch_action(UiAction::Nav(NavDir::Right)));
         assert!(g.dispatch_action(UiAction::Confirm));
@@ -1188,7 +1187,7 @@ fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
 
         // RB (TabNext) on Market switches cleanly to Loadout tab focused on 6-Ring slot #1!
         assert!(g.dispatch_action(UiAction::TabNext));
-        assert_eq!(p0nic::ui::shop::shop_tab(), 1);
+        assert_eq!(g.shop_tab(), 1);
         assert_eq!(g.focus_index, p0nic::ui::circuit::RING_FOCUS_BASE);
         let before = g.ring_slots[0].kind;
         assert!(g.dispatch_action(UiAction::TabNext));
@@ -1217,7 +1216,7 @@ fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
 
         // Gamepad B (Back) on Loadout pops cleanly back to Market AND restores remembered focus!
         assert!(g.dispatch_action(UiAction::Back));
-        assert_eq!(p0nic::ui::shop::shop_tab(), 0);
+        assert_eq!(g.shop_tab(), 0);
         assert_eq!(
             g.focus_index,
             p0nic::ui::shop::SHOP_FOCUS_FORK_BASE + 1,
@@ -1596,7 +1595,7 @@ fn route_picker_keeps_shop_shortcuts_isolated_and_commits_only_on_confirm() {
     assert_eq!(game.route_picker(), Some(1));
     assert_eq!(game.hud().materials, 200);
     assert_eq!(game.read(|g| g.sim.reroll_count), 0);
-    assert_eq!(p0nic::ui::shop::shop_tab(), 0);
+    assert_eq!(game.shop_tab(), 0);
     press(&mut app, PhysicalKey::ArrowRight);
     assert_eq!(game.route_picker(), Some(2));
     press(&mut app, PhysicalKey::Escape);
@@ -2565,7 +2564,7 @@ fn drag_ring_accepts_only_a_mouse_release_on_the_same_visible_board() {
         send(&mut app, release(1));
         assert!(game.ring_drag().is_none());
         assert_eq!(game.paused(), pause);
-        assert_eq!(p0nic::ui::shop::shop_tab(), 1);
+        assert_eq!(game.shop_tab(), 1);
         assert_eq!(kinds(), expected);
         drag(&mut app, kind, 1, 0);
         assert!(game.ring_drag().is_none(), "empty origin");
@@ -2639,7 +2638,7 @@ fn choosing_a_ring_target_keeps_the_origin_until_confirm_or_cancel() {
             assert_eq!(g.paused, paused);
             assert!(!g.ring_swap_armed);
             assert_eq!(g.ring_slots, old);
-            assert_eq!(p0nic::ui::shop::shop_tab(), 1);
+            assert_eq!(g.shop_tab(), 1);
 
             assert!(g.dispatch_action(UiAction::Confirm));
             assert!(g.dispatch_action(UiAction::Nav(NavDir::Left)));

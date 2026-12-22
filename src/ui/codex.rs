@@ -24,7 +24,7 @@ use crate::data::{
 };
 use crate::i18n::{self, Lang};
 use crate::input::{InputMode, NavDir, UiAction};
-use crate::model::{Game, GameHandle, Screen};
+use crate::model::{Game, GameHandle};
 use crate::theme;
 use crate::ui::pixel_bar::PixelBar;
 use crate::ui::surface::{Backdrop, Skin, Surface};
@@ -240,28 +240,17 @@ impl MetaUi {
     }
 }
 
-thread_local! {
-    static META_UI: Signal<MetaUi> = Signal::new(MetaUi::default());
-}
-
-/// The shared meta-screen signal. Every binding and handler takes a fresh
-/// handle from here: the `ui!` macro moves whatever a closure captures, so a
-/// signal passed down as a parameter cannot be used twice in one subtree.
-pub fn meta_ui() -> Signal<MetaUi> {
-    META_UI.with(|signal| signal.clone())
-}
-
 /// Unified action handler for Codex and Achievements overlays, shared by
 /// keyboard and gamepad inputs.
 pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     if !state.open {
         return false;
     }
     if state.records {
         return match action {
             UiAction::Back | UiAction::Pause => {
-                meta_ui().update(|s| {
+                game.meta_ui().update(|s| {
                     s.open = false;
                     s.records = false;
                 });
@@ -269,21 +258,21 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
                 true
             }
             UiAction::TabPrev | UiAction::TabNext | UiAction::Nav(NavDir::Up | NavDir::Down) => {
-                meta_ui().update(|s| {
+                game.meta_ui().update(|s| {
                     s.records_tab = if s.records_tab == 0 { 1 } else { 0 };
                 });
                 game.cues.push(crate::audio::UI_MOVE);
                 true
             }
             UiAction::Nav(NavDir::Right) | UiAction::PageNext => {
-                meta_ui().update(|s| {
+                game.meta_ui().update(|s| {
                     s.page_compact = (s.page_compact + 1).min(2);
                 });
                 game.cues.push(crate::audio::UI_MOVE);
                 true
             }
             UiAction::Nav(NavDir::Left) | UiAction::PagePrev => {
-                meta_ui().update(|s| {
+                game.meta_ui().update(|s| {
                     s.page_compact = s.page_compact.saturating_sub(1);
                 });
                 game.cues.push(crate::audio::UI_MOVE);
@@ -298,7 +287,7 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
     let total = if achievements {
         crate::ui::achievements::filtered_count(&game.sim.meta, state.ach_filter)
     } else {
-        visible_len_raw(usize::from(state.tab))
+        visible_len_raw(&game.meta_ui(), usize::from(state.tab))
     };
     match action {
         UiAction::Confirm => {
@@ -318,36 +307,57 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
             if on_page > 0 {
                 let slot = usize::from(state.cursor) % on_page;
                 pin_card(slot as u8);
-                meta_ui().update(|s| s.cursor = ((slot + 1) % on_page) as u8);
+                game.meta_ui()
+                    .update(|s| s.cursor = ((slot + 1) % on_page) as u8);
                 game.cues.push(crate::audio::UI_MOVE);
             }
         }
         UiAction::Back | UiAction::Pause => {
-            meta_ui().update(|s| s.open = false);
+            game.meta_ui().update(|s| s.open = false);
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Nav(NavDir::Right) => {
-            turn_page(true, last(wide_per, total), last(compact_per, total));
-            meta_ui().update(|s| s.cursor = 0);
+            turn_page(
+                &game.meta_ui(),
+                true,
+                last(wide_per, total),
+                last(compact_per, total),
+            );
+            game.meta_ui().update(|s| s.cursor = 0);
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Nav(NavDir::Left) => {
-            turn_page(false, last(wide_per, total), last(compact_per, total));
-            meta_ui().update(|s| s.cursor = 0);
+            turn_page(
+                &game.meta_ui(),
+                false,
+                last(wide_per, total),
+                last(compact_per, total),
+            );
+            game.meta_ui().update(|s| s.cursor = 0);
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::PageNext => {
-            jump_page(5, last(wide_per, total), last(compact_per, total));
-            meta_ui().update(|s| s.cursor = 0);
+            jump_page(
+                &game.meta_ui(),
+                5,
+                last(wide_per, total),
+                last(compact_per, total),
+            );
+            game.meta_ui().update(|s| s.cursor = 0);
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::PagePrev => {
-            jump_page(-5, last(wide_per, total), last(compact_per, total));
-            meta_ui().update(|s| s.cursor = 0);
+            jump_page(
+                &game.meta_ui(),
+                -5,
+                last(wide_per, total),
+                last(compact_per, total),
+            );
+            game.meta_ui().update(|s| s.cursor = 0);
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Reroll if !achievements && state.tab == 0 => {
-            meta_ui().update(|s| {
+            game.meta_ui().update(|s| {
                 s.rarity = (s.rarity + 1) % 5;
                 s.page = 0;
                 s.page_compact = 0;
@@ -356,15 +366,17 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Reroll | UiAction::TabNext | UiAction::Nav(NavDir::Down) if achievements => {
-            meta_ui().update(|s| s.filter_achievements((s.ach_filter + 1) % 4));
+            game.meta_ui()
+                .update(|s| s.filter_achievements((s.ach_filter + 1) % 4));
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::TabPrev | UiAction::Nav(NavDir::Up) if achievements => {
-            meta_ui().update(|s| s.filter_achievements((s.ach_filter + 3) % 4));
+            game.meta_ui()
+                .update(|s| s.filter_achievements((s.ach_filter + 3) % 4));
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Secondary if !achievements && state.tab == 0 => {
-            meta_ui().update(|s| {
+            game.meta_ui().update(|s| {
                 s.exclusive = !s.exclusive;
                 s.page = 0;
                 s.page_compact = 0;
@@ -373,7 +385,7 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Nav(NavDir::Down) | UiAction::TabNext if !achievements => {
-            meta_ui().update(|s| {
+            game.meta_ui().update(|s| {
                 s.tab = (s.tab + 1) % TABS as u8;
                 s.page = 0;
                 s.page_compact = 0;
@@ -382,7 +394,7 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Nav(NavDir::Up) | UiAction::TabPrev if !achievements => {
-            meta_ui().update(|s| {
+            game.meta_ui().update(|s| {
                 s.tab = (s.tab + TABS as u8 - 1) % TABS as u8;
                 s.page = 0;
                 s.page_compact = 0;
@@ -397,29 +409,31 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
 
 /// Jump directly to the first or last page of the active collection overlay.
 pub fn jump_meta_end(game: &Game, to_end: bool) {
-    let state = meta_ui().get();
+    let signal = game.meta_ui();
+    let state = signal.get();
     if !state.open {
         return;
     }
     let total = if state.achievements {
         crate::ui::achievements::filtered_count(&game.sim.meta, state.ach_filter)
     } else {
-        visible_len_raw(usize::from(state.tab))
+        visible_len_raw(&signal, usize::from(state.tab))
     };
     let (wide_per, compact_per) = page_sizes(state.achievements);
     jump_page(
+        &signal,
         if to_end { i32::MAX } else { i32::MIN },
         last_page_of(total, wide_per) as u8,
         last_page_of(total, compact_per) as u8,
     );
-    meta_ui().update(|s| s.cursor = 0);
+    signal.update(|s| s.cursor = 0);
 }
 
-fn visible_len_raw(tab: usize) -> usize {
+fn visible_len_raw(meta: &Signal<MetaUi>, tab: usize) -> usize {
     if tab != 0 {
         return tab_len(tab);
     }
-    let state = meta_ui().get();
+    let state = meta.get();
     ItemId::ALL
         .iter()
         .filter(|id| item_kept(id.def(), state.rarity, state.exclusive))
@@ -438,7 +452,7 @@ pub fn meta_key(key: &Key, achievements: bool, game: &GameHandle) -> bool {
     };
     let last = |per_page: usize, total: usize| last_page_of(total, per_page) as u8;
     let (wide_total, compact_total) = if achievements {
-        let filter = meta_ui().get().ach_filter;
+        let filter = game.meta_ui().get().ach_filter;
         let total = game
             .read(|g| crate::ui::achievements::filtered_count(&g.sim.meta, filter))
             .min(ACH_COUNT);
@@ -446,18 +460,21 @@ pub fn meta_key(key: &Key, achievements: bool, game: &GameHandle) -> bool {
     } else {
         // The bounds follow the filters: an unfiltered count would let End and
         // the arrows run past the last page the filtered tab really has.
-        let total = visible_len(game, usize::from(meta_ui().get().tab));
+        let total = visible_len(game, usize::from(game.meta_ui().get().tab));
         (total, total)
     };
     let (wide_per, compact_per) = page_sizes(achievements);
+    let meta = game.meta_ui();
     match physical {
-        PhysicalKey::Escape => meta_ui().update(|state| state.open = false),
+        PhysicalKey::Escape => meta.update(|state| state.open = false),
         PhysicalKey::ArrowRight => turn_page(
+            &meta,
             true,
             last(wide_per, wide_total),
             last(compact_per, compact_total),
         ),
         PhysicalKey::ArrowLeft => turn_page(
+            &meta,
             false,
             last(wide_per, wide_total),
             last(compact_per, compact_total),
@@ -465,40 +482,44 @@ pub fn meta_key(key: &Key, achievements: bool, game: &GameHandle) -> bool {
         // A long list needs more than one-page steps: PageUp / PageDown jump
         // five pages, Home / End go to the ends.
         PhysicalKey::PageDown => jump_page(
+            &meta,
             5,
             last(wide_per, wide_total),
             last(compact_per, compact_total),
         ),
         PhysicalKey::PageUp => jump_page(
+            &meta,
             -5,
             last(wide_per, wide_total),
             last(compact_per, compact_total),
         ),
         PhysicalKey::Home => jump_page(
+            &meta,
             i32::MIN,
             last(wide_per, wide_total),
             last(compact_per, compact_total),
         ),
         PhysicalKey::End => jump_page(
+            &meta,
             i32::MAX,
             last(wide_per, wide_total),
             last(compact_per, compact_total),
         ),
         // `R` walks the rarity filter, `X` toggles the exclusive one; both
         // belong to the items tab.
-        PhysicalKey::KeyR if !achievements => meta_ui().update(|state| {
+        PhysicalKey::KeyR if !achievements => game.meta_ui().update(|state| {
             state.rarity = (state.rarity + 1) % 5;
             state.page = 0;
             state.page_compact = 0;
         }),
-        PhysicalKey::KeyX if !achievements => meta_ui().update(|state| {
+        PhysicalKey::KeyX if !achievements => game.meta_ui().update(|state| {
             state.exclusive = !state.exclusive;
             state.page = 0;
             state.page_compact = 0;
         }),
         PhysicalKey::ArrowDown | PhysicalKey::ArrowUp => {
             if !achievements {
-                meta_ui().update(|state| {
+                game.meta_ui().update(|state| {
                     let next = if physical == PhysicalKey::ArrowDown {
                         (state.tab + 1) % TABS as u8
                     } else {
@@ -536,7 +557,7 @@ fn visible_len(game: &GameHandle, tab: usize) -> usize {
     if tab != 0 {
         return tab_len(tab);
     }
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let _ = game.revision();
     ItemId::ALL
         .iter()
@@ -549,7 +570,7 @@ fn visible_index(game: &GameHandle, tab: usize, k: usize) -> usize {
     if tab != 0 {
         return k;
     }
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let _ = game.revision();
     ItemId::ALL
         .iter()
@@ -565,14 +586,14 @@ pub fn last_page_of(total: usize, per_page: usize) -> usize {
 
 /// Step the page, clamped to `last` so both layouts of a screen can share one
 /// page index.
-pub fn turn_page(forward: bool, last: u8, last_compact: u8) {
-    jump_page(if forward { 1 } else { -1 }, last, last_compact);
+pub fn turn_page(meta: &Signal<MetaUi>, forward: bool, last: u8, last_compact: u8) {
+    jump_page(meta, if forward { 1 } else { -1 }, last, last_compact);
 }
 
 /// Move the page by `step` pages, or to an end when `step` is `i32::MAX` /
 /// `i32::MIN`. Both layouts move together so the two indices never drift.
-pub fn jump_page(step: i32, last: u8, last_compact: u8) {
-    meta_ui().update(|state| {
+pub fn jump_page(meta: &Signal<MetaUi>, step: i32, last: u8, last_compact: u8) {
+    meta.update(|state| {
         let to = |page: u8, last: u8| match step {
             i32::MAX => last,
             i32::MIN => 0,
@@ -598,7 +619,7 @@ pub fn jump_page(step: i32, last: u8, last_compact: u8) {
 
 /// The entry indices on the current page, clamped to the tab's length.
 fn page_range(game: &GameHandle, per_page: usize) -> core::ops::Range<usize> {
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let tab = usize::from(state.tab.min(TABS as u8 - 1));
     let index = if per_page == WIDE_PER_PAGE {
         state.page
@@ -613,7 +634,7 @@ fn page_range(game: &GameHandle, per_page: usize) -> core::ops::Range<usize> {
 
 /// Whether the entry at `index` has been met.
 fn entry_met(game: &GameHandle, index: usize) -> bool {
-    let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+    let tab = usize::from(game.meta_ui().get().tab.min(TABS as u8 - 1));
     if tab == 4 {
         return index < TECH_COUNT;
     }
@@ -621,8 +642,8 @@ fn entry_met(game: &GameHandle, index: usize) -> bool {
 }
 
 /// Whether the codex is currently displaying the Tech Stack reference tab.
-fn is_tech_tab() -> bool {
-    meta_ui().get().tab.min(TABS as u8 - 1) == 4
+fn is_tech_tab(meta: &Signal<MetaUi>) -> bool {
+    meta.get().tab.min(TABS as u8 - 1) == 4
 }
 
 /// Primary & secondary subtitle tags for an entry on the Tech Stack tab.
@@ -654,7 +675,7 @@ fn figure_c(game: &GameHandle, index: usize) -> Option<(Phrase, u32)> {
 /// the walk reconciles a shorter tab, so an index past the end reads as "not
 /// met" instead of reaching past the table.
 fn figure(game: &GameHandle, index: usize, slot: u8) -> Option<(Phrase, u32)> {
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let tab = usize::from(state.tab.min(TABS as u8 - 1));
     let index = visible_index(game, tab, index);
     if index >= tab_len(tab) {
@@ -719,7 +740,7 @@ fn entry_name(game: &GameHandle, index: usize) -> Phrase {
     if !entry_met(game, index) {
         return UNKNOWN;
     }
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let tab = usize::from(state.tab.min(TABS as u8 - 1));
     let index = visible_index(game, tab, index);
     if index >= tab_len(tab) {
@@ -741,7 +762,7 @@ fn entry_name(game: &GameHandle, index: usize) -> Phrase {
 
 /// Whether the entry is exclusive to one character.
 fn entry_exclusive(game: &GameHandle, index: usize) -> bool {
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let tab = usize::from(state.tab.min(TABS as u8 - 1));
     let _ = game.revision();
     let index = visible_index(game, tab, index);
@@ -758,7 +779,7 @@ fn entry_exclusive(game: &GameHandle, index: usize) -> bool {
 /// The current page and the last one at a layout's page size, counted from
 /// one.
 fn page_label(game: &GameHandle, per_page: usize) -> (u8, u8) {
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let tab = usize::from(state.tab.min(TABS as u8 - 1));
     let last = last_page_of(visible_len(game, tab), per_page) as u8;
     let index = if per_page == WIDE_PER_PAGE {
@@ -779,7 +800,7 @@ pub fn slot_entry(game: &GameHandle, slot: usize, compact: bool) -> (EntryKind, 
     };
     let range = page_range(game, per_page);
     let index = range.start + slot;
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let tab = usize::from(state.tab.min(TABS as u8 - 1));
     let entry = visible_index(game, tab, index);
     let met = entry_met(game, index);
@@ -856,7 +877,7 @@ fn entry_accent(game: &GameHandle, index: usize) -> ColorToken {
     if !entry_met(game, index) {
         return theme::EDGE_SOFT;
     }
-    let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+    let tab = usize::from(game.meta_ui().get().tab.min(TABS as u8 - 1));
     let entry = visible_index(game, tab, index);
     if entry >= tab_len(tab) {
         return theme::EDGE_SOFT;
@@ -904,7 +925,7 @@ fn card_emphasized(game: &GameHandle, index: usize, slot: u8) -> bool {
     if !entry_met(game, index) {
         return false;
     }
-    let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+    let tab = usize::from(game.meta_ui().get().tab.min(TABS as u8 - 1));
     let entry = visible_index(game, tab, index);
     if entry >= tab_len(tab) {
         return false;
@@ -935,7 +956,7 @@ fn detail_badge(game: &GameHandle) -> String {
     if !entry_met(game, index) {
         return String::new();
     }
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let tab = usize::from(state.tab.min(TABS as u8 - 1));
     let entry = visible_index(game, tab, index);
     if entry >= tab_len(tab) {
@@ -1068,7 +1089,7 @@ fn detail_body_text(game: &GameHandle) -> String {
     if !entry_met(game, index) {
         return CODEX_UNMET_HINT.get().to_string();
     }
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let tab = usize::from(state.tab.min(TABS as u8 - 1));
     let entry = visible_index(game, tab, index);
     if entry >= tab_len(tab) {
@@ -1126,14 +1147,7 @@ fn detail_body_text(game: &GameHandle) -> String {
 #[compose]
 pub fn codex(game: model!(Game)) -> Entity {
     ui! {
-        View (
-            visible: ${
-                game.screen() == Screen::Title && meta_ui().get().open
-                    && !meta_ui().get().achievements && !meta_ui().get().records
-            },
-            width: Dimension::FULL,
-            height: Dimension::FULL
-        ) {
+        View (width: Dimension::FULL, height: Dimension::FULL) {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -1222,7 +1236,7 @@ fn codex_head(game: model!(Game)) -> Entity {
                         height: @width { Dimension::px(if is_compact(width) { 14 } else { line_box(theme::TEXT_CAPTION) }) },
                         text_color: theme::COIN,
                         text: ${
-                            let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+                            let tab = usize::from(game.meta_ui().get().tab.min(TABS as u8 - 1));
                             let (got, total) = tab_progress(&game, tab);
                             let pct = (got * 100) / total.max(1);
                             format_args!("{} {}/{} ({}%)", COLLECTED.get(), got, total, pct)
@@ -1244,7 +1258,7 @@ fn codex_head(game: model!(Game)) -> Entity {
                         track_color: theme::TRACK,
                         fill_color: theme::COIN,
                         value: ${
-                            let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+                            let tab = usize::from(game.meta_ui().get().tab.min(TABS as u8 - 1));
                             let (got, total) = tab_progress(&game, tab);
                             ratio(got as i32, total.max(1) as i32)
                         }
@@ -1301,8 +1315,8 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
             },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            border_width: ${ if meta_ui().get().tab == index as u8 { 2 } else { 1 } },
-            border_color: ${ if meta_ui().get().tab == index as u8 { theme::COIN } else { theme::EDGE_SOFT } }
+            border_width: ${ if game.meta_ui().get().tab == index as u8 { 2 } else { 1 } },
+            border_color: ${ if game.meta_ui().get().tab == index as u8 { theme::COIN } else { theme::EDGE_SOFT } }
         ) [
             Surface {
                 skin: Skin::Quiet,
@@ -1311,7 +1325,7 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
             InteractionFeedback,
         ] {
             View (
-                visible: ${ meta_ui().get().tab == index as u8 },
+                visible: ${ game.meta_ui().get().tab == index as u8 },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
@@ -1326,7 +1340,7 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ${
-                    if meta_ui().get().tab == index as u8 {
+                    if game.meta_ui().get().tab == index as u8 {
                         theme::COIN
                     } else {
                         ColorToken::OnSurfaceVariant
@@ -1336,7 +1350,7 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
             )
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui()
+            game.meta_ui()
                 .update(|state| {
                     state.tab = index as u8;
                     state.page = 0;
@@ -1365,7 +1379,7 @@ fn codex_filters(game: model!(Game)) -> Entity {
             justify: JustifyContent::SpaceBetween
         ) {
             Row (
-                visible: ${ meta_ui().get().tab == 0 },
+                visible: ${ game.meta_ui().get().tab == 0 },
                 gap: theme::GAP_XS,
                 align: AlignItems::Center
             ) {
@@ -1375,12 +1389,12 @@ fn codex_filters(game: model!(Game)) -> Entity {
                 exclusive_chip (game.clone())
             }
             Text (
-                visible: ${ meta_ui().get().tab != 0 },
+                visible: ${ game.meta_ui().get().tab != 0 },
                 style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
                 text: ${
-                    match meta_ui().get().tab {
+                    match game.meta_ui().get().tab {
                         1 => TAB_SUB_WEAPONS,
                         2 => TAB_SUB_ENEMIES,
                         3 => TAB_SUB_HEROES,
@@ -1395,7 +1409,7 @@ fn codex_filters(game: model!(Game)) -> Entity {
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
                 text: ${
-                    let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+                    let tab = usize::from(game.meta_ui().get().tab.min(TABS as u8 - 1));
                     let shown = visible_len(&game, tab);
                     match game.lang() {
                         Lang::Zh => format!("共 {shown} 项"),
@@ -1435,7 +1449,7 @@ fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
             justify: JustifyContent::Center,
             border_width: 1,
             border_color: ${
-                if meta_ui().get().rarity == tier as u8 {
+                if game.meta_ui().get().rarity == tier as u8 {
                     tier_chip_color(tier)
                 } else {
                     theme::EDGE_SOFT
@@ -1453,7 +1467,7 @@ fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ${
-                    if meta_ui().get().rarity == tier as u8 {
+                    if game.meta_ui().get().rarity == tier as u8 {
                         tier_chip_color(tier)
                     } else {
                         ColorToken::OnSurfaceVariant
@@ -1463,7 +1477,7 @@ fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
             )
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui()
+            game.meta_ui()
                 .update(|state| {
                     state.rarity = tier as u8;
                     state.page = 0;
@@ -1490,7 +1504,7 @@ fn exclusive_chip(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             border_width: 1,
-            border_color: ${ if meta_ui().get().exclusive { theme::COIN } else { theme::EDGE_SOFT } }
+            border_color: ${ if game.meta_ui().get().exclusive { theme::COIN } else { theme::EDGE_SOFT } }
         ) [
             Surface {
                 skin: Skin::Quiet,
@@ -1502,12 +1516,12 @@ fn exclusive_chip(game: model!(Game)) -> Entity {
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${ if meta_ui().get().exclusive { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                text_color: ${ if game.meta_ui().get().exclusive { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                 text: ${ EXCLUSIVE }
             )
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui()
+            game.meta_ui()
                 .update(|state| {
                     state.exclusive = !state.exclusive;
                     state.page = 0;
@@ -1635,15 +1649,14 @@ fn codex_body_compact(game: model!(Game)) -> Entity {
 /// Whether the codex's own cards are on screen: the meta screen is open and
 /// showing a collection tab rather than the achievement list.
 fn codex_live(game: &Game) -> bool {
-    let _ = game;
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     state.open && !state.achievements && !state.records
 }
 
 /// Pixel-art `tech_icons.mirx` sprite index for Tech Stack Codex entries
 /// (Middlewares, Active Artifacts, and Hotfix Macros).
-fn codex_tech_icon(_game: &Game, index: usize) -> Option<usize> {
-    if !is_tech_tab() || index >= TECH_COUNT {
+fn codex_tech_icon(game: &Game, index: usize) -> Option<usize> {
+    if !is_tech_tab(&game.meta_ui()) || index >= TECH_COUNT {
         return None;
     }
     match tech_entry(index) {
@@ -1654,8 +1667,10 @@ fn codex_tech_icon(_game: &Game, index: usize) -> Option<usize> {
     }
 }
 
-fn codex_has_tech_icon(index: usize) -> bool {
-    is_tech_tab() && index < TECH_COUNT && !matches!(tech_entry(index), TechEntry::Transform(_))
+fn codex_has_tech_icon(game: &GameHandle, index: usize) -> bool {
+    is_tech_tab(&game.meta_ui())
+        && index < TECH_COUNT
+        && !matches!(tech_entry(index), TechEntry::Transform(_))
 }
 
 #[compose]
@@ -1702,7 +1717,7 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
             ) {
                 Row (gap: 4, align: AlignItems::Center, grow: 1, min_width: 0) {
                     View (
-                        visible: ${ codex_has_tech_icon(index) },
+                        visible: ${ codex_has_tech_icon(&game, index) },
                         width: Dimension::px(16),
                         height: Dimension::px(16),
                         shrink: 0
@@ -1748,7 +1763,7 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
-                visible: ${ entry_met(&game, index) && !is_tech_tab() },
+                visible: ${ entry_met(&game, index) && !is_tech_tab(&game.meta_ui()) },
                 text: ${
                     format_args!(
                         "{} {} · {} {}{}", figure_a(& game, index).map_or(ACQUIRED, | figure | figure.0)
@@ -1764,7 +1779,7 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ${ entry_accent(&game, index) },
-                visible: ${ entry_met(&game, index) && is_tech_tab() },
+                visible: ${ entry_met(&game, index) && is_tech_tab(&game.meta_ui()) },
                 text: ${ format_args!("{} · {}", tech_badges(index).0.get(), tech_badges(index).1.get()) },
                 capacity: 48
             )
@@ -1807,7 +1822,7 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
             ) {
                 Row (gap: 4, align: AlignItems::Center, grow: 1, min_width: 0) {
                     View (
-                        visible: ${ codex_has_tech_icon(index) },
+                        visible: ${ codex_has_tech_icon(&game, index) },
                         width: Dimension::px(14),
                         height: Dimension::px(14),
                         shrink: 0
@@ -1890,7 +1905,7 @@ fn codex_foot(game: model!(Game)) -> Entity {
                 )
             } on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui()
+                game.meta_ui()
                     .update(|state| {
                         state.open = false;
                     });
@@ -1971,13 +1986,14 @@ fn codex_jump_btn(game: model!(Game), delta: i32) -> Entity {
             )
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
-            let total = visible_len(&game, usize::from(meta_ui().get().tab));
+            let total = visible_len(&game, usize::from(game.meta_ui().get().tab));
             jump_page(
+                &game.meta_ui(),
                 delta,
                 last_page_of(total, WIDE_PER_PAGE) as u8,
                 last_page_of(total, COMPACT_PER_PAGE) as u8,
             );
-            meta_ui().update(|s| s.cursor = 0);
+            game.meta_ui().update(|s| s.cursor = 0);
         }
     }
 }
@@ -2024,13 +2040,14 @@ fn page_arrow(game: model!(Game), forward: bool) -> Entity {
             )
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
-            let total = visible_len(&game, usize::from(meta_ui().get().tab));
+            let total = visible_len(&game, usize::from(game.meta_ui().get().tab));
             turn_page(
+                &game.meta_ui(),
                 forward,
                 last_page_of(total, WIDE_PER_PAGE) as u8,
                 last_page_of(total, COMPACT_PER_PAGE) as u8,
             );
-            meta_ui().update(|s| s.cursor = 0);
+            game.meta_ui().update(|s| s.cursor = 0);
         }
     }
 }

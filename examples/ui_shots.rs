@@ -24,7 +24,6 @@ use p0nic::sim::{
     AiState, Enemy, Hazard, HazardKind, ItemInst, MetaState, Offer, OfferKind, Phase, Pickup,
     PickupKind, ProjStyle, Projectile, SimEvent, SkyKind, WeaponInst,
 };
-use p0nic::ui::codex::meta_ui;
 
 /// A late-run inventory: what the results scenes dress the hero in and lay
 /// out on its shelf.
@@ -256,7 +255,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
         "title" => {}
         "settings" => {
             // The settings overlay over the title, as the title's entry opens it.
-            p0nic::ui::settings::settings_ui().update(|state| state.open = true);
+            game.settings_ui().update(|state| state.open = true);
         }
         "codex_items"
         | "codex_weapons"
@@ -281,7 +280,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                 "codex_heroes" => 3,
                 _ => 0,
             };
-            meta_ui().update(|state| {
+            game.meta_ui().update(|state| {
                 state.show(scene.starts_with("achievements"));
                 state.tab = tab;
             });

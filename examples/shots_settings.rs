@@ -25,7 +25,6 @@ use p0nic::sim::{
     AiState, Enemy, Hazard, HazardKind, ItemInst, MetaState, Offer, OfferKind, Phase, Pickup,
     PickupKind, ProjStyle, Projectile, SimEvent, SkyKind, WeaponInst,
 };
-use p0nic::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
@@ -207,7 +206,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                 "codex_heroes" => 3,
                 _ => 0,
             };
-            meta_ui().update(|state| {
+            game.meta_ui().update(|state| {
                 state.show(scene.starts_with("achievements"));
                 state.tab = tab;
             });
@@ -1394,7 +1393,7 @@ fn base_scene(scene: &str) -> &str {
 /// arena frame with a nearly dead player, a fresh hit and a kill chain.
 fn extra(scene: &str, game: &GameHandle) {
     match scene {
-        "settings" => p0nic::ui::settings::settings_ui().update(|state| state.open = true),
+        "settings" => game.settings_ui().update(|state| state.open = true),
         "feedback" => game.update(|state| {
             let max = state.sim.player.max_hp;
             state.sim.player.hp = max * Fixed::from_ratio(1, 5);

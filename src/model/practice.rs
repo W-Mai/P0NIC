@@ -106,7 +106,7 @@ impl Game {
             item: self.selected_item_index,
             page: self.item_page,
             fast: self.fast_speed,
-            tab: crate::ui::shop::shop_tab(),
+            tab: self.shop_tab(),
             start_kills,
             start_damage,
             until,
@@ -207,7 +207,7 @@ impl Game {
         self.fx.rig = origin.rig;
         self.cues = Default::default();
         self.combat_audio = Default::default();
-        crate::ui::shop::set_shop_tab(origin.tab);
+        self.set_shop_tab(origin.tab);
         self.hud.transformations = self.sim.transformations;
         self.sync_hud();
         self.sync_menus();

@@ -19,7 +19,6 @@ use planner::planner;
 mod routes;
 use mobile::mobile_studio;
 use routes::route_picker;
-use std::cell::RefCell;
 
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
@@ -142,82 +141,14 @@ pub struct ShopHoverTarget {
 }
 
 #[derive(Default)]
-struct ShopHoverTracker {
+pub(crate) struct ShopHoverTracker {
     /// Target currently under a hover-capable pointer.
-    active_target: Option<u8>,
+    pub(crate) active_target: Option<u8>,
     /// Inspector dock tab currently under a hover-capable pointer.
-    inspector_tab: Option<u8>,
+    pub(crate) inspector_tab: Option<u8>,
     /// Target that just left at `(x, y)` during this `HoverChanged` observe pass so
     /// gliding directly from a target into the inspector dock preserves the latch.
-    pending_leave: Option<(u8, Fixed, Fixed)>,
-}
-
-thread_local! {
-    /// Active Shop panel tab shared by desktop and compact viewports:
-    /// `0` = Market (`商店货架`), `1` = Loadout (`构型编排`).
-    static SHOP_TAB: Signal<u8> = Signal::new(0);
-    /// Current live mouse-hovered Shop target focus ID (or `None` when idle/keyboard-driven).
-    static SHOP_HOVER: Signal<Option<u8>> = Signal::new(None);
-    /// Native `HoverChanged` membership tracker for Shop targets and inspector dock latch.
-    static SHOP_HOVER_TRACKER: RefCell<ShopHoverTracker> = const {
-        RefCell::new(ShopHoverTracker {
-            active_target: None,
-            inspector_tab: None,
-            pending_leave: None,
-        })
-    };
-}
-
-fn shop_tab_signal() -> Signal<u8> {
-    SHOP_TAB.with(|s| s.clone())
-}
-
-/// Current active Shop tab (`0` = Market, `1` = Loadout).
-pub fn shop_tab() -> u8 {
-    SHOP_TAB.with(|s| s.get())
-}
-
-/// Set active Shop tab (`0` = Market, `1` = Loadout).
-pub fn set_shop_tab(tab: u8) {
-    let clamped = tab.min(1);
-    SHOP_TAB.with(|s| {
-        if s.get() != clamped {
-            s.set(clamped);
-        }
-    });
-}
-
-/// Toggle between Shop tab `0` (Market) and `1` (Loadout).
-pub fn toggle_shop_tab() {
-    SHOP_TAB.with(|s| s.set(if s.get() == 0 { 1 } else { 0 }));
-}
-
-/// Alias preserved for callers toggling compact/desktop Shop tab.
-pub fn toggle_shop_compact_tab() {
-    toggle_shop_tab();
-}
-
-/// Signal exposing the currently hovered Shop target focus ID.
-pub fn shop_hover() -> Signal<Option<u8>> {
-    SHOP_HOVER.with(|s| s.clone())
-}
-
-/// Set the hovered Shop target directly (returns `true` if the value changed).
-pub fn set_shop_hover(target: Option<u8>) -> bool {
-    SHOP_HOVER.with(|s| {
-        if s.get() != target {
-            s.set(target);
-            true
-        } else {
-            false
-        }
-    })
-}
-
-/// Clear any active Shop hover latch (called on keyboard/gamepad navigation or leaving Shop).
-pub fn clear_shop_hover() {
-    SHOP_HOVER_TRACKER.with(|t| t.borrow_mut().pending_leave = None);
-    let _ = set_shop_hover(None);
+    pub(crate) pending_leave: Option<(u8, Fixed, Fixed)>,
 }
 
 fn shop_hover_live(game: &GameHandle) -> bool {
@@ -226,12 +157,12 @@ fn shop_hover_live(game: &GameHandle) -> bool {
         && game.route_picker().is_none()
         && game.plan().is_none()
         && !game.paused()
-        && !crate::ui::settings::settings_ui().get().open
-        && !crate::ui::codex::meta_ui().get().open
+        && !game.settings_ui().get().open
+        && !game.meta_ui().get().open
 }
 
 fn is_hover_target_valid(game: &GameHandle, focus: u8) -> bool {
-    let tab = shop_tab();
+    let tab = game.shop_tab();
     match focus {
         0..=3 => tab == 0,
         SHOP_FOCUS_BOX | SHOP_FOCUS_DEBT | SHOP_FOCUS_MERGE => tab == 0,
@@ -260,8 +191,8 @@ fn is_hover_target_valid(game: &GameHandle, focus: u8) -> bool {
 #[event]
 pub fn on_shop_target_hover(event: event!(HoverChanged), game: model!(Game), focus: u8) {
     if game.ring_drag().is_some() {
-        SHOP_HOVER_TRACKER.with(|t| {
-            let mut state = t.borrow_mut();
+        game.read(|g| {
+            let mut state = g.ui.shop_hover_tracker.borrow_mut();
             if event.hovered {
                 state.active_target = Some(focus);
             } else if state.active_target == Some(focus) {
@@ -274,7 +205,7 @@ pub fn on_shop_target_hover(event: event!(HoverChanged), game: model!(Game), foc
     let live = shop_hover_live(game);
     if event.hovered {
         if !live {
-            if set_shop_hover(None) {
+            if game.set_shop_hover(None) {
                 game.bump_ui_revision();
             }
             return;
@@ -282,17 +213,19 @@ pub fn on_shop_target_hover(event: event!(HoverChanged), game: model!(Game), foc
         if !is_hover_target_valid(game, focus) {
             return;
         }
-        SHOP_HOVER_TRACKER.with(|t| {
-            let mut state = t.borrow_mut();
+        game.read(|g| {
+            let mut state = g.ui.shop_hover_tracker.borrow_mut();
             state.active_target = Some(focus);
             state.pending_leave = None;
         });
-        if set_shop_hover(Some(focus)) {
+        if game.set_shop_hover(Some(focus)) {
             game.bump_ui_revision();
         }
     } else {
-        let should_clear = SHOP_HOVER_TRACKER.with(|t| {
-            let mut state = t.borrow_mut();
+        let current_tab = game.shop_tab();
+        let current_hover = game.shop_hover().get_untracked();
+        let should_clear = game.read(|g| {
+            let mut state = g.ui.shop_hover_tracker.borrow_mut();
             if state.active_target == Some(focus) {
                 state.active_target = None;
             }
@@ -300,27 +233,27 @@ pub fn on_shop_target_hover(event: event!(HoverChanged), game: model!(Game), foc
                 state.pending_leave = None;
                 return true;
             }
-            if state.active_target.is_some() || state.inspector_tab == Some(shop_tab()) {
+            if state.active_target.is_some() || state.inspector_tab == Some(current_tab) {
                 return false;
             }
-            if let Some(current) = shop_hover().get_untracked() {
+            if let Some(current) = current_hover {
                 state.pending_leave = Some((current, event.x, event.y));
             }
             true
         });
-        if should_clear && set_shop_hover(None) {
+        if should_clear && game.set_shop_hover(None) {
             game.bump_ui_revision();
         }
     }
 }
 
 /// Native `HoverChanged` callback on the Unified Fixed Inspector Dock so gliding
-/// from a Shop target into the dock keeps `SHOP_HOVER` latched for 1-click actions.
+/// from a Shop target into the dock keeps Shop hover latched for 1-click actions.
 #[event]
 fn on_shop_inspector_hover(event: event!(HoverChanged), game: model!(Game), tab: u8) {
     if game.ring_drag().is_some() {
-        SHOP_HOVER_TRACKER.with(|t| {
-            let mut state = t.borrow_mut();
+        game.read(|g| {
+            let mut state = g.ui.shop_hover_tracker.borrow_mut();
             if event.hovered {
                 state.inspector_tab = Some(tab);
             } else if state.inspector_tab == Some(tab) {
@@ -332,11 +265,11 @@ fn on_shop_inspector_hover(event: event!(HoverChanged), game: model!(Game), tab:
     }
     let live = shop_hover_live(game);
     if event.hovered {
-        if !live || tab != shop_tab() {
+        if !live || tab != game.shop_tab() {
             return;
         }
-        let restore = SHOP_HOVER_TRACKER.with(|t| {
-            let mut state = t.borrow_mut();
+        let restore = game.read(|g| {
+            let mut state = g.ui.shop_hover_tracker.borrow_mut();
             state.inspector_tab = Some(tab);
             match state.pending_leave.take() {
                 Some((focus, lx, ly)) if lx == event.x && ly == event.y => Some(focus),
@@ -344,22 +277,22 @@ fn on_shop_inspector_hover(event: event!(HoverChanged), game: model!(Game), tab:
             }
         });
         if let Some(focus) = restore
-            && shop_hover().get_untracked().is_none()
+            && game.shop_hover().get_untracked().is_none()
             && is_hover_target_valid(game, focus)
-            && set_shop_hover(Some(focus))
+            && game.set_shop_hover(Some(focus))
         {
             game.bump_ui_revision();
         }
     } else {
-        let should_clear = SHOP_HOVER_TRACKER.with(|t| {
-            let mut state = t.borrow_mut();
+        let should_clear = game.read(|g| {
+            let mut state = g.ui.shop_hover_tracker.borrow_mut();
             if state.inspector_tab == Some(tab) {
                 state.inspector_tab = None;
             }
             state.pending_leave = None;
             !live || state.active_target.is_none()
         });
-        if should_clear && set_shop_hover(None) {
+        if should_clear && game.set_shop_hover(None) {
             game.bump_ui_revision();
         }
     }
@@ -378,7 +311,7 @@ enum InspectTarget {
 }
 
 fn target_from_focus(game: &GameHandle, focus: u8) -> Option<InspectTarget> {
-    let tab = shop_tab();
+    let tab = game.shop_tab();
     match focus {
         0..=3 if tab == 0 => Some(InspectTarget::Offer(usize::from(focus))),
         10..=15 if tab == 1 => Some(InspectTarget::Ring(usize::from(focus - RING_FOCUS_BASE))),
@@ -402,7 +335,7 @@ fn target_from_focus(game: &GameHandle, focus: u8) -> Option<InspectTarget> {
 }
 
 fn active_inspect_target(game: &GameHandle) -> InspectTarget {
-    if let Some(h) = shop_hover().get()
+    if let Some(h) = game.shop_hover().get()
         && let Some(t) = target_from_focus(game, h)
     {
         return t;
@@ -412,7 +345,7 @@ fn active_inspect_target(game: &GameHandle) -> InspectTarget {
     {
         return t;
     }
-    if shop_tab() == 1 {
+    if game.shop_tab() == 1 {
         if let Some(sel) = game.selected_ring_slot() {
             return InspectTarget::Ring(usize::from(sel));
         }
@@ -461,7 +394,7 @@ fn inspected_fork_index(game: &GameHandle) -> Option<usize> {
 }
 
 fn inspected_ring_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
-    let slot = if let Some(h) = shop_hover().get()
+    let slot = if let Some(h) = game.shop_hover().get()
         && (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&h)
     {
         usize::from(h - RING_FOCUS_BASE)
@@ -524,7 +457,7 @@ fn shop_footer_hint(game: &GameHandle) -> Phrase {
             }
         }
         _ => {
-            if shop_tab() == 1 {
+            if game.shop_tab() == 1 {
                 if pad {
                     i18n::SHOP_HINT_RING_PAD
                 } else {
@@ -573,7 +506,7 @@ fn shop_live(game: &Game) -> bool {
         && game.hud.phase == Phase::Shop
         && game.route_picker.is_none()
         && game.plan.is_none()
-        && shop_tab() == 0
+        && game.shop_tab() == 0
 }
 
 fn offer_tech_icon(game: &Game, slot: usize) -> Option<usize> {
@@ -1395,13 +1328,13 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                         grow: 1,
                         min_width: 0,
                         height: Dimension::FULL,
-                        border_width: ${ if shop_tab_signal().get() == 0 { 2 } else { 1 } },
-                        border_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { theme::EDGE } }
+                        border_width: ${ if game.shop_tab() == 0 { 2 } else { 1 } },
+                        border_color: ${ if game.shop_tab() == 0 { theme::COIN } else { theme::EDGE } }
                     ) [
                         InteractionFeedback,
                     ] on Tap { game.switch_shop_tab(0); } {
                         Surface (
-                            skin: ${ if shop_tab_signal().get() == 0 { Skin::Secondary } else { Skin::Well } },
+                            skin: ${ if game.shop_tab() == 0 { Skin::Secondary } else { Skin::Well } },
                             accent: ColorToken::Primary,
                             position: Position::Absolute,
                             top: 0,
@@ -1412,7 +1345,7 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                             IgnoreHitTest,
                         ]
                         View (
-                            visible: ${ shop_tab_signal().get() == 0 },
+                            visible: ${ game.shop_tab() == 0 },
                             position: Position::Absolute,
                             top: 0,
                             left: 0,
@@ -1435,7 +1368,7 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                                 style: OFFER_ACTION,
                                 font_size: ${ if mobile::metrics().tall_header { theme::TEXT_BODY } else { theme::TEXT_CAPTION } },
                                 height: ${ Dimension::px(line_box(if mobile::metrics().tall_header { theme::TEXT_BODY } else { theme::TEXT_CAPTION })) },
-                                text_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                                text_color: ${ if game.shop_tab() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                                 text: ${ i18n::SHOP_TAB_MARKET }
                             )
                         }
@@ -1446,9 +1379,9 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                         grow: 1,
                         min_width: 0,
                         height: Dimension::FULL,
-                        border_width: ${ if shop_tab_signal().get() == 1 { 2 } else { 1 } },
+                        border_width: ${ if game.shop_tab() == 1 { 2 } else { 1 } },
                         border_color: ${
-                            if shop_tab_signal().get() == 1 {
+                            if game.shop_tab() == 1 {
                                 theme::METER_SHIELD
                             } else if unlinked_middleware_count(&game) > 0 {
                                 ColorToken::Error
@@ -1460,7 +1393,7 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                         InteractionFeedback,
                     ] on Tap { game.switch_shop_tab(1); } {
                         Surface (
-                            skin: ${ if shop_tab_signal().get() == 1 { Skin::Secondary } else { Skin::Well } },
+                            skin: ${ if game.shop_tab() == 1 { Skin::Secondary } else { Skin::Well } },
                             accent: ColorToken::Secondary,
                             position: Position::Absolute,
                             top: 0,
@@ -1471,14 +1404,14 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                             IgnoreHitTest,
                         ]
                         View (
-                            visible: ${ shop_tab_signal().get() == 1 || unlinked_middleware_count(&game) > 0 },
+                            visible: ${ game.shop_tab() == 1 || unlinked_middleware_count(&game) > 0 },
                             position: Position::Absolute,
                             top: 0,
                             left: 0,
                             width: Dimension::FULL,
                             height: Dimension::px(3),
                             bg_color: ${
-                                if shop_tab_signal().get() == 1 {
+                                if game.shop_tab() == 1 {
                                     theme::METER_SHIELD
                                 } else {
                                     ColorToken::Error
@@ -1502,7 +1435,7 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                                 font_size: ${ if mobile::metrics().tall_header { theme::TEXT_BODY } else { theme::TEXT_CAPTION } },
                                 height: ${ Dimension::px(line_box(if mobile::metrics().tall_header { theme::TEXT_BODY } else { theme::TEXT_CAPTION })) },
                                 text_color: ${
-                                    if shop_tab_signal().get() == 1 {
+                                    if game.shop_tab() == 1 {
                                         theme::METER_SHIELD
                                     } else if unlinked_middleware_count(&game) > 0 {
                                         ColorToken::Error
@@ -1585,7 +1518,6 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
 pub fn shop(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() == Screen::Arena && game.hud().phase == Phase::Shop },
             position: Position::Absolute,
             top: 0,
             left: 0,
@@ -1651,7 +1583,7 @@ fn shop_content(game: model!(Game)) -> Entity {
                 ) {
                     // Tab 0: Spacious Market (`商店货架`).
                     Column (
-                        visible: ${ shop_tab_signal().get() == 0 },
+                        visible: ${ game.shop_tab() == 0 },
                         width: Dimension::FULL,
                         height: Dimension::FULL,
                         row_gap: 8,
@@ -1679,7 +1611,7 @@ fn shop_content(game: model!(Game)) -> Entity {
 
                     // Tab 1: Spacious Loadout Studio (`构型编排`) — Inspector sandwiched directly below 6-Ring!
                     Column (
-                        visible: ${ shop_tab_signal().get() == 1 },
+                        visible: ${ game.shop_tab() == 1 },
                         width: Dimension::FULL,
                         height: Dimension::FULL,
                         row_gap: 8,
@@ -1703,11 +1635,11 @@ fn shop_content(game: model!(Game)) -> Entity {
                     align: AlignItems::Stretch,
                     container: true
                 ) {
-                    View (visible: ${ shop_tab() == 0 }, width: Dimension::FULL) {
+                    View (visible: ${ game.shop_tab() == 0 }, width: Dimension::FULL) {
                         compact_refactor_bar (game.clone())
                     }
                     Row (
-                        visible: ${ shop_tab_signal().get() == 0 },
+                        visible: ${ game.shop_tab() == 0 },
                         width: Dimension::FULL,
                         wrap: FlexWrap::Wrap,
                         row_gap: theme::GAP_SM,
@@ -1719,11 +1651,11 @@ fn shop_content(game: model!(Game)) -> Entity {
                             offer_card (game.clone(), index, true)
                         }
                     }
-                    View (visible: ${ shop_tab_signal().get() == 0 }, width: Dimension::FULL) {
+                    View (visible: ${ game.shop_tab() == 0 }, width: Dimension::FULL) {
                         route_fork_strip_compact (game.clone())
                     }
                     Column (
-                        visible: ${ shop_tab_signal().get() == 1 },
+                        visible: ${ game.shop_tab() == 1 },
                         width: Dimension::FULL,
                         row_gap: theme::GAP_XS,
                         column_gap: theme::GAP_XS,
@@ -1747,14 +1679,14 @@ fn shop_content(game: model!(Game)) -> Entity {
                         height: Dimension::FULL
                     ) {
                         View (
-                            visible: ${ shop_tab_signal().get() == 0 },
+                            visible: ${ game.shop_tab() == 0 },
                             width: Dimension::FULL,
                             height: Dimension::FULL
                         ) {
                             reroll_button (game.clone())
                         }
                         View (
-                            visible: ${ shop_tab_signal().get() == 1 },
+                            visible: ${ game.shop_tab() == 1 },
                             width: Dimension::FULL,
                             height: Dimension::FULL
                         ) {
@@ -1800,13 +1732,13 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                 // Tab 0: Market (`商店货架`) — raised Secondary when active, recessed Well when inactive.
                 View (
                     height: Dimension::px(34),
-                    border_width: ${ if shop_tab_signal().get() == 0 { 2 } else { 1 } },
-                    border_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { theme::EDGE } }
+                    border_width: ${ if game.shop_tab() == 0 { 2 } else { 1 } },
+                    border_color: ${ if game.shop_tab() == 0 { theme::COIN } else { theme::EDGE } }
                 ) [
                     InteractionFeedback,
                 ] on Tap { game.switch_shop_tab(0); } {
                     Surface (
-                        skin: ${ if shop_tab_signal().get() == 0 { Skin::Secondary } else { Skin::Well } },
+                        skin: ${ if game.shop_tab() == 0 { Skin::Secondary } else { Skin::Well } },
                         accent: ColorToken::Primary,
                         position: Position::Absolute,
                         top: 0,
@@ -1817,7 +1749,7 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                         IgnoreHitTest,
                     ]
                     View (
-                        visible: ${ shop_tab_signal().get() == 0 },
+                        visible: ${ game.shop_tab() == 0 },
                         position: Position::Absolute,
                         top: 0,
                         left: 0,
@@ -1835,7 +1767,7 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                             style: LABEL,
                             font_size: theme::TEXT_BODY,
                             height: Dimension::px(line_box(theme::TEXT_BODY)),
-                            text_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                            text_color: ${ if game.shop_tab() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                             text: ${ i18n::SHOP_TAB_MARKET }
                         )
                     }
@@ -1844,9 +1776,9 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                 // Tab 1: Loadout Studio (`构型编排`) — raised Secondary when active, recessed Well when inactive.
                 View (
                     height: Dimension::px(34),
-                    border_width: ${ if shop_tab_signal().get() == 1 { 2 } else { 1 } },
+                    border_width: ${ if game.shop_tab() == 1 { 2 } else { 1 } },
                     border_color: ${
-                        if shop_tab_signal().get() == 1 {
+                        if game.shop_tab() == 1 {
                             theme::METER_SHIELD
                         } else if unlinked_middleware_count(&game) > 0 {
                             ColorToken::Error
@@ -1858,7 +1790,7 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                     InteractionFeedback,
                 ] on Tap { game.switch_shop_tab(1); } {
                     Surface (
-                        skin: ${ if shop_tab_signal().get() == 1 { Skin::Secondary } else { Skin::Well } },
+                        skin: ${ if game.shop_tab() == 1 { Skin::Secondary } else { Skin::Well } },
                         accent: ColorToken::Secondary,
                         position: Position::Absolute,
                         top: 0,
@@ -1869,14 +1801,14 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                         IgnoreHitTest,
                     ]
                     View (
-                        visible: ${ shop_tab_signal().get() == 1 || unlinked_middleware_count(&game) > 0 },
+                        visible: ${ game.shop_tab() == 1 || unlinked_middleware_count(&game) > 0 },
                         position: Position::Absolute,
                         top: 0,
                         left: 0,
                         width: Dimension::FULL,
                         height: Dimension::px(3),
                         bg_color: ${
-                            if shop_tab_signal().get() == 1 {
+                            if game.shop_tab() == 1 {
                                 theme::METER_SHIELD
                             } else {
                                 ColorToken::Error
@@ -1895,7 +1827,7 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                             font_size: theme::TEXT_BODY,
                             height: Dimension::px(line_box(theme::TEXT_BODY)),
                             text_color: ${
-                                if shop_tab_signal().get() == 1 {
+                                if game.shop_tab() == 1 {
                                     theme::METER_SHIELD
                                 } else {
                                     ColorToken::OnSurface
@@ -1970,7 +1902,7 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                     height: Dimension::px(26),
                     padding: Padding::hv_px(10, 0),
                     gap: theme::GAP_XS,
-                    border_width: ${ if shop_hover().get() == Some(SHOP_FOCUS_DEBT_INFO) { 2 } else { 1 } },
+                    border_width: ${ if game.shop_hover().get() == Some(SHOP_FOCUS_DEBT_INFO) { 2 } else { 1 } },
                     border_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
                     align: AlignItems::Center
                 ) [
@@ -2357,7 +2289,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                     left: Dimension::px(7),
                 },
                 border_width: ${
-                    if shop_hover().get() == Some(focus_slot)
+                    if game.shop_hover().get() == Some(focus_slot)
                         || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
                         || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
                             .is_some_and(|i| game.selected_item_index() == Some(i))
@@ -2371,7 +2303,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                     if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
                         if game.selected_item_index() == Some(i) {
                             theme::COIN
-                        } else if shop_hover().get() == Some(focus_slot)
+                        } else if game.shop_hover().get() == Some(focus_slot)
                             || (game.focus_index() == focus_slot
                                 && game.input_mode() != InputMode::Touch)
                         {
@@ -2423,7 +2355,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                     width: Dimension::FULL,
                     height: Dimension::FULL,
                     visible: ${
-                        shop_hover().get() == Some(focus_slot)
+                        game.shop_hover().get() == Some(focus_slot)
                             || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
                             || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
                                 .is_some_and(|i| game.selected_item_index() == Some(i))
@@ -2913,7 +2845,7 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                         } on Tap {
                             if let Some(s) = inspected_ring_index(&game) {
                                 game.sell_ring_slot(s);
-                                clear_shop_hover();
+                                game.clear_shop_hover();
                             }
                         }
                     }
@@ -3349,7 +3281,7 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
             height: Dimension::FULL,
             padding: Padding::hv_px(12, 9),
             border_width: ${
-                if shop_hover().get() == Some(wb)
+                if game.shop_hover().get() == Some(wb)
                     || (game.focus_index() == wb && game.input_mode() != InputMode::Touch)
                 {
                     2
@@ -3358,7 +3290,7 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
                 }
             },
             border_color: ${
-                if shop_hover().get() == Some(wb)
+                if game.shop_hover().get() == Some(wb)
                     || (game.focus_index() == wb && game.input_mode() != InputMode::Touch)
                 {
                     accent
@@ -3383,7 +3315,7 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::px(3),
                 bg_color: ${
-                    if workbench_can_exec(&game, wb) || shop_hover().get() == Some(wb) {
+                    if workbench_can_exec(&game, wb) || game.shop_hover().get() == Some(wb) {
                         accent
                     } else {
                         theme::EDGE_SOFT
@@ -3400,7 +3332,7 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
                 height: Dimension::FULL,
                 visible: ${
                     (game.focus_index() == wb && game.input_mode() != InputMode::Touch)
-                        || shop_hover().get() == Some(wb)
+                        || game.shop_hover().get() == Some(wb)
                 }
             ) [
                 Pulse {
@@ -3554,7 +3486,7 @@ fn offer_card(game: model!(Game), index: usize, small: bool) -> Entity {
                 height: Dimension::FULL,
                 visible: ${
                     (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
-                        || shop_hover().get() == Some(focus_slot)
+                        || game.shop_hover().get() == Some(focus_slot)
                 }
             ) [
                 Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
@@ -4359,7 +4291,7 @@ fn route_fork_card(game: model!(Game), idx: usize) -> Entity {
             View (
                 visible: ${
                     (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
-                        || shop_hover().get() == Some(focus_slot)
+                        || game.shop_hover().get() == Some(focus_slot)
                 },
                 position: Position::Absolute,
                 top: 0,

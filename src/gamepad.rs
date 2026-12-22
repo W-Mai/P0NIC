@@ -5,8 +5,6 @@
 //! edge-triggered [`UiAction`]s (with smooth menu auto-repeat on D-pad and left
 //! stick). Zero per-frame heap allocation.
 
-use std::cell::RefCell;
-
 use mirui::input::gamepad::{GamepadButton, GamepadState, Gamepads};
 use mirui::types::Fixed;
 
@@ -169,7 +167,7 @@ impl ActionBatch {
 }
 
 impl GamepadDriver {
-    const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             prev_buttons: 0,
             nav_held: None,
@@ -386,7 +384,12 @@ fn state_nav_dir(pad: &GamepadState, buttons: u16) -> Option<NavDir> {
 }
 
 /// Read `mirui`'s [`Gamepads`] resource and feed analog axes + actions into `game`.
-pub fn poll_into(game: &mut Game, gamepads: Option<&Gamepads>, now_ms: u64) {
+pub fn poll_into(
+    game: &mut Game,
+    driver: &mut GamepadDriver,
+    gamepads: Option<&Gamepads>,
+    now_ms: u64,
+) {
     if !game.input.focused || game.input.suspended {
         return;
     }
@@ -401,98 +404,91 @@ pub fn poll_into(game: &mut Game, gamepads: Option<&Gamepads>, now_ms: u64) {
         }
     }
 
-    DRIVER.with(|cell| {
-        let mut driver = cell.borrow_mut();
-        let (connected, move_axis, turn_axis, aim_axis, active, actions) = match pad {
-            Some(pad) => {
-                // `mirui`'s GamepadState already applies radial deadzone normalization
-                // in hardware coordinates (+x right, +y down); negate y for sim (+y up).
-                let move_in = if in_combat {
-                    [pad.left_stick.x, -pad.left_stick.y]
-                } else {
-                    [Fixed::ZERO; 2]
-                };
-                let turn_in = if in_combat {
-                    pad.right_stick.x
-                } else {
-                    Fixed::ZERO
-                };
-                let aim_in = if in_combat {
-                    [pad.right_stick.x, -pad.right_stick.y]
-                } else {
-                    [Fixed::ZERO; 2]
-                };
-                let (m, t, act, acts) = driver.apply_resolved(
-                    buttons,
-                    move_in,
-                    turn_in,
-                    in_combat && !pad.right_stick.is_zero(),
-                    state_nav_dir(pad, buttons),
-                    pad.any_input(),
-                    now_ms,
-                    in_combat,
-                );
-                (true, m, t, aim_in, act, acts)
-            }
-            None => {
-                let (m, t, clear, acts) = driver.apply_disconnected();
-                (false, m, t, [Fixed::ZERO; 2], clear, acts)
-            }
-        };
-        if active && connected {
-            game.set_input_mode(InputMode::Gamepad);
-        }
-        if connected {
-            game.input.set_analog_move(move_axis[0], move_axis[1]);
-            game.input.set_analog_turn(turn_axis);
-            game.input.set_analog_aim(aim_axis[0], aim_axis[1]);
-            // On Title screen, right stick smoothly spins the 3D hero showcase!
-            if let Some(pad) = pad
-                && game.screen == Screen::Title
-                && !crate::ui::settings::settings_ui().get().open
-                && !crate::ui::codex::meta_ui().get().open
-            {
-                let spin = pad.right_stick.x;
-                if !spin.is_zero() {
-                    game.add_title_showcase_yaw(spin * Fixed::from_int(3));
-                }
-            }
-        } else if active {
-            // Disconnected after holding an axis: zero it out once.
-            game.input.set_analog_move(Fixed::ZERO, Fixed::ZERO);
-            game.input.set_analog_turn(Fixed::ZERO);
-            game.input.set_analog_aim(Fixed::ZERO, Fixed::ZERO);
-        }
-        for action in actions.iter() {
-            // Fresh confirm/back/pause button press skips BossIntro/Transform cleanly
-            // without also pausing; during non-blocking StoryBeat, Start/Pause
-            // still pauses immediately while A dismisses the strip.
-            let should_skip = match game.cine {
-                crate::model::Cine::BossIntro { .. } | crate::model::Cine::Transform { .. } => {
-                    matches!(
-                        action,
-                        UiAction::Confirm
-                            | UiAction::InteractPrimary
-                            | UiAction::InteractTertiary
-                            | UiAction::Back
-                            | UiAction::Pause
-                    )
-                }
-                crate::model::Cine::StoryBeat { .. } => {
-                    matches!(action, UiAction::Confirm | UiAction::InteractPrimary)
-                }
-                _ => false,
+    let (connected, move_axis, turn_axis, aim_axis, active, actions) = match pad {
+        Some(pad) => {
+            // `mirui`'s GamepadState already applies radial deadzone normalization
+            // in hardware coordinates (+x right, +y down); negate y for sim (+y up).
+            let move_in = if in_combat {
+                [pad.left_stick.x, -pad.left_stick.y]
+            } else {
+                [Fixed::ZERO; 2]
             };
-            if should_skip && game.skip_cine() {
-                continue;
-            }
-            game.dispatch_action(action);
+            let turn_in = if in_combat {
+                pad.right_stick.x
+            } else {
+                Fixed::ZERO
+            };
+            let aim_in = if in_combat {
+                [pad.right_stick.x, -pad.right_stick.y]
+            } else {
+                [Fixed::ZERO; 2]
+            };
+            let (m, t, act, acts) = driver.apply_resolved(
+                buttons,
+                move_in,
+                turn_in,
+                in_combat && !pad.right_stick.is_zero(),
+                state_nav_dir(pad, buttons),
+                pad.any_input(),
+                now_ms,
+                in_combat,
+            );
+            (true, m, t, aim_in, act, acts)
         }
-    });
-}
-
-thread_local! {
-    static DRIVER: RefCell<GamepadDriver> = const { RefCell::new(GamepadDriver::new()) };
+        None => {
+            let (m, t, clear, acts) = driver.apply_disconnected();
+            (false, m, t, [Fixed::ZERO; 2], clear, acts)
+        }
+    };
+    if active && connected {
+        game.set_input_mode(InputMode::Gamepad);
+    }
+    if connected {
+        game.input.set_analog_move(move_axis[0], move_axis[1]);
+        game.input.set_analog_turn(turn_axis);
+        game.input.set_analog_aim(aim_axis[0], aim_axis[1]);
+        // On Title screen, right stick smoothly spins the 3D hero showcase!
+        if let Some(pad) = pad
+            && game.screen == Screen::Title
+            && !game.settings_ui().get().open
+            && !game.meta_ui().get().open
+        {
+            let spin = pad.right_stick.x;
+            if !spin.is_zero() {
+                game.add_title_showcase_yaw(spin * Fixed::from_int(3));
+            }
+        }
+    } else if active {
+        // Disconnected after holding an axis: zero it out once.
+        game.input.set_analog_move(Fixed::ZERO, Fixed::ZERO);
+        game.input.set_analog_turn(Fixed::ZERO);
+        game.input.set_analog_aim(Fixed::ZERO, Fixed::ZERO);
+    }
+    for action in actions.iter() {
+        // Fresh confirm/back/pause button press skips BossIntro/Transform cleanly
+        // without also pausing; during non-blocking StoryBeat, Start/Pause
+        // still pauses immediately while A dismisses the strip.
+        let should_skip = match game.cine {
+            crate::model::Cine::BossIntro { .. } | crate::model::Cine::Transform { .. } => {
+                matches!(
+                    action,
+                    UiAction::Confirm
+                        | UiAction::InteractPrimary
+                        | UiAction::InteractTertiary
+                        | UiAction::Back
+                        | UiAction::Pause
+                )
+            }
+            crate::model::Cine::StoryBeat { .. } => {
+                matches!(action, UiAction::Confirm | UiAction::InteractPrimary)
+            }
+            _ => false,
+        };
+        if should_skip && game.skip_cine() {
+            continue;
+        }
+        game.dispatch_action(action);
+    }
 }
 
 #[cfg(test)]

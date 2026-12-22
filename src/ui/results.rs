@@ -303,7 +303,6 @@ fn figure(game: &GameHandle, i: usize, profile: bool, animate: bool) -> Figure {
 pub fn results(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${ game.screen() == Screen::Results },
             position: Position::Absolute,
             top: 0,
             left: 0,

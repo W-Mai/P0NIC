@@ -32,8 +32,7 @@ use crate::i18n;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::{BossRole, RunMode};
 use crate::ui::achievements;
-use crate::ui::codex::{self, meta_ui};
-use crate::ui::settings::settings_ui;
+use crate::ui::codex;
 use crate::ui::widgets::is_compact;
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::arena::stage::facing_yaw;
@@ -395,7 +394,7 @@ pub fn menu_stage(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            visible: ${ game.screen() == Screen::Title && !meta_ui().get().open }
+            visible: ${ game.screen() == Screen::Title && !game.meta_ui().get().open }
         ) [
             IgnoreHitTest,
         ] {
@@ -441,7 +440,7 @@ fn reconcile(
         return;
     };
     let rect = computed.0;
-    let overlay_open = meta_ui().get().open || settings_ui().get().open;
+    let overlay_open = game.meta_ui().get().open || game.settings_ui().get().open;
     let (clock_ms, on_title, pointer, present, tower_mode) = game.read(|state| {
         (
             state.clock_ms,
@@ -1783,7 +1782,7 @@ fn slot_kind(game: &GameHandle, slot: usize, resolve: Option<SlotEntry>) -> Opti
 
 /// What a card slot shows: the entry's model kind, and whether it has been met.
 fn slot_entry(game: &GameHandle, slot: usize) -> (EntryKind, bool) {
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let compact = CARDS.with(|cards| cards.borrow().compact);
     if state.achievements {
         achievements::slot_entry(game, slot, compact)

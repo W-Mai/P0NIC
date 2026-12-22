@@ -211,7 +211,7 @@ fn main() {
                     });
                 }
             });
-            p0nic::ui::codex::meta_ui().update(|s| {
+            game.meta_ui().update(|s| {
                 s.show_records();
                 if show_history {
                     s.records_tab = 1;
@@ -800,7 +800,7 @@ fn main() {
             }
         }
         "codex_tech" | "codex_tech_p2" => {
-            p0nic::ui::codex::meta_ui().update(|s| {
+            game.meta_ui().update(|s| {
                 s.show(false);
                 s.tab = 4;
                 s.page = if scene == "codex_tech_p2" { 1 } else { 0 };
@@ -3114,18 +3114,18 @@ fn main() {
             }
             match scene.as_str() {
                 "shop_v2_hover_ring" => {
-                    p0nic::ui::shop::set_shop_tab(1);
-                    p0nic::ui::shop::set_shop_hover(Some(p0nic::ui::circuit::RING_FOCUS_BASE + 3));
+                    game.set_shop_tab(1);
+                    game.set_shop_hover(Some(p0nic::ui::circuit::RING_FOCUS_BASE + 3));
                     game.bump_ui_revision();
                 }
                 "shop_v2_hover_wb" => {
-                    p0nic::ui::shop::set_shop_tab(0);
-                    p0nic::ui::shop::set_shop_hover(Some(p0nic::ui::shop::SHOP_FOCUS_MERGE));
+                    game.set_shop_tab(0);
+                    game.set_shop_hover(Some(p0nic::ui::shop::SHOP_FOCUS_MERGE));
                     game.bump_ui_revision();
                 }
                 _ => {
-                    p0nic::ui::shop::set_shop_tab(0);
-                    p0nic::ui::shop::clear_shop_hover();
+                    game.set_shop_tab(0);
+                    game.clear_shop_hover();
                 }
             }
             for _ in 0..8 {
@@ -3147,7 +3147,7 @@ fn main() {
                 g.selected_ring_slot = None;
                 g.selected_item_index = None;
             });
-            p0nic::ui::shop::clear_shop_hover();
+            game.clear_shop_hover();
             for _ in 0..10 {
                 mock::advance_ms(16);
                 app.tick();
@@ -3563,7 +3563,7 @@ fn main() {
         }
         "settings_transform_cine" => {
             // Settings overlay showing the new `Transform intro` / `变身运镜动画` toggle cleanly.
-            p0nic::ui::settings::settings_ui().update(|s| s.open = true);
+            game.settings_ui().update(|s| s.open = true);
             for _ in 0..8 {
                 mock::advance_ms(16);
                 app.tick();
@@ -3617,7 +3617,7 @@ fn main() {
                     }
                 }
             });
-            p0nic::ui::codex::meta_ui().update(|m| m.show(false));
+            game.meta_ui().update(|m| m.show(false));
             for _ in 0..8 {
                 mock::advance_ms(16);
                 app.tick();
@@ -3652,7 +3652,7 @@ fn main() {
                     g.sim.meta.best_wave = 18;
                 }
             });
-            p0nic::ui::codex::meta_ui().update(|m| m.show(true));
+            game.meta_ui().update(|m| m.show(true));
             for _ in 0..8 {
                 mock::advance_ms(16);
                 app.tick();

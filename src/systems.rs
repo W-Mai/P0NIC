@@ -65,6 +65,7 @@ pub fn step_game(
     viewport: res!(RenderViewport),
     cursor: res!(optional PointerCursor),
     gamepads: res!(optional Gamepads),
+    gamepad_driver: res!(mut crate::gamepad::GamepadDriver),
 ) {
     let (vp_w, vp_h) = viewport.0.logical_size();
     let now = now_ms();
@@ -83,7 +84,7 @@ pub fn step_game(
             }
             state.input.set_pointer(cursor.x, cursor.y, cursor.present);
         }
-        crate::gamepad::poll_into(state, gamepads.as_deref(), now);
+        crate::gamepad::poll_into(state, &mut gamepad_driver, gamepads.as_deref(), now);
     });
     game.tick(now);
     let Some(audio) = audio.as_deref() else {

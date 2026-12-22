@@ -30,7 +30,6 @@ pub(super) fn prompt(game: model!(Game)) -> Entity {
         // A painted scrim alone is transparent to hit testing. Consume taps
         // anywhere outside the buttons, including over the old title CTA.
         View (
-            visible: ${ game.pending_run_change().is_some() },
             position: Position::Absolute,
             top: 0,
             left: 0,

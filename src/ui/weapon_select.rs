@@ -129,11 +129,7 @@ fn starter_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
 #[compose]
 pub fn weapon_select(game: model!(Game)) -> Entity {
     ui! {
-        View (
-            visible: ${ game.screen() == Screen::WeaponSelect },
-            width: Dimension::FULL,
-            height: Dimension::FULL
-        ) {
+        View (width: Dimension::FULL, height: Dimension::FULL) {
             View (
                 position: Position::Absolute,
                 top: 0,

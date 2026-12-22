@@ -867,10 +867,10 @@ fn touch_prompt_blocks_the_title_until_a_choice_is_tapped() {
     };
 
     tap("Settings");
-    assert!(p0nic::ui::settings::settings_ui().get().open);
+    assert!(game.settings_ui().get().open);
     tap("Continue ·");
     assert_eq!(game.screen(), Screen::Title);
-    assert!(p0nic::ui::settings::settings_ui().get().open);
+    assert!(game.settings_ui().get().open);
     game.update(|g| assert!(g.dispatch_action(p0nic::input::UiAction::Back)));
     tap("Daily Tower");
     assert_eq!(game.pending_run_change(), Some(RunChange::Daily));

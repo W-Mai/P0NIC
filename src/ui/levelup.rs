@@ -14,7 +14,6 @@ use crate::data::{ItemId, Stat};
 use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
-use crate::sim::Phase;
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
@@ -147,7 +146,6 @@ fn choice_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
 pub fn levelup(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() == Screen::Arena && game.hud().phase == Phase::LevelUp },
             position: Position::Absolute,
             top: 0,
             left: 0,

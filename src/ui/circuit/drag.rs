@@ -3,8 +3,6 @@
 //! Each board uses a distinct drag group (`Board as u32`) so `mirui` enforces
 //! same-board matching, visibility/occlusion filtering, and release-coordinate
 //! hit-testing automatically.
-use std::cell::Cell;
-
 use mirui::core::model::ModelHandle;
 use mirui::input::event::{
     PointerCursor,
@@ -18,7 +16,6 @@ use mirui::ui::IgnoreHitTest;
 use crate::model::{Game, GameHandle, RingSlotKind, RingSlotView, Screen};
 use crate::sim::Phase;
 use crate::theme;
-use crate::ui::shop;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -54,12 +51,6 @@ impl RingDrag {
     }
 }
 
-thread_local! {
-    /// Holds a validated `RingDrag` across the synchronous `DragEnd` -> `Dropped`
-    /// flush boundary so releasing outside any target leaves `game.ring_drag` empty.
-    static PENDING_DROP: Cell<Option<RingDrag>> = const { Cell::new(None) };
-}
-
 impl RingCell {
     fn active(self, game: &Game) -> bool {
         game.screen == Screen::Arena
@@ -67,15 +58,15 @@ impl RingCell {
             && game.plan.is_none()
             && game.input.focused
             && !game.input.suspended
-            && !crate::ui::settings::settings_ui().get().open
-            && !crate::ui::codex::meta_ui().get().open
+            && !game.settings_ui().get().open
+            && !game.meta_ui().get().open
             && match self.board {
                 Board::Pause | Board::PauseStrip => game.paused,
                 _ => {
                     !game.paused
                         && game.sim.phase == Phase::Shop
                         && game.route_picker.is_none()
-                        && shop::shop_tab() == 1
+                        && game.shop_tab() == 1
                         && (self.board != Board::Cards || game.selected_item_index.is_none())
                 }
             }
@@ -90,7 +81,7 @@ pub fn begin(
     cells: query!(RingCell),
     game: model!(Game),
 ) {
-    PENDING_DROP.with(|slot| slot.set(None));
+    game.read(|g| g.ui.pending_ring_drop.set(None));
     let Some(&from) = cells.get(node) else {
         return;
     };
@@ -157,22 +148,25 @@ pub fn leave(
 
 #[event]
 pub fn end(node: entity!(), _input: event!(DragEnd), game: model!(Game)) {
-    let mut armed = None;
     game.update(|g| {
-        if let Some(drag) = g.ring_drag.take()
+        let armed = if let Some(drag) = g.ring_drag.take()
             && drag.source == node
             && drag.still_valid(g)
         {
-            armed = Some(drag);
-        }
+            Some(drag)
+        } else {
+            None
+        };
+        g.ui.pending_ring_drop.set(armed);
     });
-    PENDING_DROP.with(|slot| slot.set(armed));
 }
 
 #[event]
 pub fn cancel(_input: event!(DragCancel), game: model!(Game)) {
-    PENDING_DROP.with(|slot| slot.set(None));
-    game.update(|g| g.ring_drag = None);
+    game.update(|g| {
+        g.ui.pending_ring_drop.set(None);
+        g.ring_drag = None;
+    });
 }
 
 #[event]
@@ -182,7 +176,7 @@ pub fn dropped(
     cells: query!(RingCell),
     game: model!(Game),
 ) {
-    let Some(drag) = PENDING_DROP.with(Cell::take) else {
+    let Some(drag) = game.read(|g| g.ui.pending_ring_drop.take()) else {
         return;
     };
     let Some(&target) = cells.get(node) else {

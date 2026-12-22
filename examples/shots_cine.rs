@@ -24,7 +24,6 @@ use p0nic::sim::{
     AiState, Enemy, Hazard, HazardKind, ItemInst, MetaState, Offer, OfferKind, Phase, Pickup,
     PickupKind, ProjStyle, Projectile, SimEvent, SkyKind, WeaponInst,
 };
-use p0nic::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
@@ -205,7 +204,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                 "codex_heroes" => 3,
                 _ => 0,
             };
-            meta_ui().update(|state| {
+            game.meta_ui().update(|state| {
                 state.show(scene.starts_with("achievements"));
                 state.tab = tab;
             });

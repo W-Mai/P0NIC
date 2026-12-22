@@ -12,7 +12,7 @@ use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 use crate::audio;
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
-use crate::model::{Game, GameHandle, Screen};
+use crate::model::{Game, GameHandle};
 use crate::settings;
 use crate::theme;
 use crate::ui::live::Pulse;
@@ -27,16 +27,6 @@ use crate::ui::widgets::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SettingsUi {
     pub open: bool,
-}
-
-thread_local! {
-    static SETTINGS_UI: Signal<SettingsUi> = Signal::new(SettingsUi::default());
-}
-
-/// The shared settings signal. Take a fresh handle per binding: the `ui!` macro
-/// moves whatever a closure captures.
-pub fn settings_ui() -> Signal<SettingsUi> {
-    SETTINGS_UI.with(|signal| signal.clone())
 }
 
 /// One change a chip makes.
@@ -155,12 +145,12 @@ pub fn step_row(game: &mut Game, row: u8, dir: i8) {
 
 /// Handles a key press while the overlay is up: `Esc` closes it and every
 /// other press is swallowed, so `Enter` cannot start a run behind it.
-pub fn settings_key(key: &Key) -> bool {
-    if !settings_ui().get().open {
+pub fn settings_key(game: &GameHandle, key: &Key) -> bool {
+    if !game.settings_ui().get().open {
         return false;
     }
     if key.pressed && key.repeat != Some(true) && key.physical == Some(PhysicalKey::Escape) {
-        settings_ui().update(|state| state.open = false);
+        game.settings_ui().update(|state| state.open = false);
     }
     true
 }
@@ -172,11 +162,6 @@ pub fn settings_key(key: &Key) -> bool {
 pub fn settings(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${
-                settings_ui().get().open
-                    && (game.screen() == Screen::Title
-                        || (game.screen() == Screen::Arena && game.paused()))
-            },
             position: Position::Absolute,
             top: 0,
             left: 0,
@@ -279,7 +264,7 @@ fn settings_content(game: model!(Game)) -> Entity {
                         )
                     } on Tap {
                         audio::queue_ui(&game, audio::UI_MOVE);
-                        settings_ui().update(|state| state.open = false);
+                        game.settings_ui().update(|state| state.open = false);
                     }
                 }
                 rule ()
@@ -412,7 +397,7 @@ pub fn settings_entry(game: model!(Game)) -> Entity {
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
             game.set_focus_index(0);
-            settings_ui().update(|state| state.open = true);
+            game.settings_ui().update(|state| state.open = true);
         }
     }
 }

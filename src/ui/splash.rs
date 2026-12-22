@@ -23,7 +23,7 @@ use mirui::ui::view::PaintCtx;
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextVerticalAlign};
 
 use crate::i18n;
-use crate::model::{Game, Screen};
+use crate::model::Game;
 use crate::theme;
 use crate::ui::safe_area;
 use crate::ui::widgets::{is_compact, line_box, pick};
@@ -524,11 +524,7 @@ const POWERED_BY: Phrase = Phrase::new("POWERED BY MIRUI", "由 MIRUI 引擎驱�
 #[compose]
 pub fn splash(game: model!(Game)) -> Entity {
     ui! {
-        View (
-            visible: ${ game.screen() == Screen::Splash },
-            width: Dimension::FULL,
-            height: Dimension::FULL
-        ) {
+        View (width: Dimension::FULL, height: Dimension::FULL) {
             View (
                 position: Position::Absolute,
                 top: 0,

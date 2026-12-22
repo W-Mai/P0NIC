@@ -25,8 +25,8 @@ pub(crate) fn combat_input_enabled(game: &Game) -> bool {
         && !game.aftermath.holding()
         && !game.paused
         && !game.full_map_open
-        && !crate::ui::settings::settings_ui().get().open
-        && !crate::ui::codex::meta_ui().get().open
+        && !game.settings_ui().get().open
+        && !game.meta_ui().get().open
 }
 
 /// Active input device, used to adapt on-screen prompts and touch controls.

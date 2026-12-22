@@ -15,7 +15,7 @@ use p0nic::data::{CharacterId, EnemyId, ItemId, WeaponId};
 use p0nic::install;
 use p0nic::sim::MetaState;
 use p0nic::ui::achievements::banner_showing;
-use p0nic::ui::codex::{WIDE_PER_PAGE, last_page_of, meta_ui};
+use p0nic::ui::codex::{WIDE_PER_PAGE, last_page_of};
 
 type Flush = fn(&[u8], PhysicalRect);
 const FLUSH: Flush = |_buf, _area| {};
@@ -88,25 +88,25 @@ fn title_shortcuts_open_and_close_both_screens() {
     );
     let _clock = mock::install();
     mock::set_ms(0);
-    let _game = install(&mut app);
+    let game = install(&mut app);
     app.add_system(sim_input_system::system());
     tick(&mut app);
 
     press(&mut app, PhysicalKey::KeyC);
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     assert!(state.open, "C opens the codex");
     assert!(!state.achievements, "C opens the codex, not achievements");
 
     press(&mut app, PhysicalKey::Escape);
-    assert!(!meta_ui().get().open, "Esc closes the codex");
+    assert!(!game.meta_ui().get().open, "Esc closes the codex");
 
     press(&mut app, PhysicalKey::KeyA);
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     assert!(state.open, "A opens achievements");
     assert!(state.achievements, "A opens achievements, not the codex");
 
     press(&mut app, PhysicalKey::Escape);
-    assert!(!meta_ui().get().open, "Esc closes achievements");
+    assert!(!game.meta_ui().get().open, "Esc closes achievements");
 }
 
 #[test]
@@ -118,29 +118,37 @@ fn codex_arrows_turn_pages_and_walk_tabs() {
     );
     let _clock = mock::install();
     mock::set_ms(0);
-    let _game = install(&mut app);
+    let game = install(&mut app);
     app.add_system(sim_input_system::system());
     tick(&mut app);
 
     press(&mut app, PhysicalKey::KeyC);
-    assert_eq!(meta_ui().get().page, 0);
+    assert_eq!(game.meta_ui().get().page, 0);
 
     press(&mut app, PhysicalKey::ArrowRight);
-    assert_eq!(meta_ui().get().page, 1, "right arrow turns one page");
+    assert_eq!(game.meta_ui().get().page, 1, "right arrow turns one page");
     press(&mut app, PhysicalKey::ArrowRight);
-    assert_eq!(meta_ui().get().page, 2);
+    assert_eq!(game.meta_ui().get().page, 2);
 
     press(&mut app, PhysicalKey::ArrowLeft);
-    assert_eq!(meta_ui().get().page, 1, "left arrow turns one page back");
+    assert_eq!(
+        game.meta_ui().get().page,
+        1,
+        "left arrow turns one page back"
+    );
     press(&mut app, PhysicalKey::ArrowLeft);
     press(&mut app, PhysicalKey::ArrowLeft);
-    assert_eq!(meta_ui().get().page, 0, "the first page is the floor");
+    assert_eq!(game.meta_ui().get().page, 0, "the first page is the floor");
 
     press(&mut app, PhysicalKey::ArrowDown);
-    assert_eq!(meta_ui().get().tab, 1, "down arrow walks to the next tab");
-    assert_eq!(meta_ui().get().page, 0, "a new tab starts on page one");
+    assert_eq!(
+        game.meta_ui().get().tab,
+        1,
+        "down arrow walks to the next tab"
+    );
+    assert_eq!(game.meta_ui().get().page, 0, "a new tab starts on page one");
     press(&mut app, PhysicalKey::ArrowUp);
-    assert_eq!(meta_ui().get().tab, 0, "up arrow walks back");
+    assert_eq!(game.meta_ui().get().tab, 0, "up arrow walks back");
 }
 
 #[test]
@@ -162,49 +170,60 @@ fn codex_filters_and_fast_jumps() {
     press(&mut app, PhysicalKey::KeyC);
 
     press(&mut app, PhysicalKey::KeyR);
-    assert_eq!(meta_ui().get().rarity, 1, "R walks the rarity filter");
+    assert_eq!(game.meta_ui().get().rarity, 1, "R walks the rarity filter");
     for _ in 0..4 {
         press(&mut app, PhysicalKey::KeyR);
     }
-    assert_eq!(meta_ui().get().rarity, 0, "the filter wraps back to all");
+    assert_eq!(
+        game.meta_ui().get().rarity,
+        0,
+        "the filter wraps back to all"
+    );
 
     press(&mut app, PhysicalKey::KeyX);
-    assert!(meta_ui().get().exclusive, "X turns the exclusive filter on");
+    assert!(
+        game.meta_ui().get().exclusive,
+        "X turns the exclusive filter on"
+    );
     press(&mut app, PhysicalKey::KeyX);
-    assert!(!meta_ui().get().exclusive, "X turns it off again");
+    assert!(!game.meta_ui().get().exclusive, "X turns it off again");
 
     // The whole items tab, in the wide layout's pages.
     let last = last_page_of(ItemId::ALL.len(), WIDE_PER_PAGE) as u8;
     assert!(last > 5, "the jumps below need more than five pages");
 
     press(&mut app, PhysicalKey::PageDown);
-    assert_eq!(meta_ui().get().page, 5, "PageDown jumps five pages");
+    assert_eq!(game.meta_ui().get().page, 5, "PageDown jumps five pages");
     press(&mut app, PhysicalKey::Home);
-    assert_eq!(meta_ui().get().page, 0, "Home goes to the first page");
+    assert_eq!(game.meta_ui().get().page, 0, "Home goes to the first page");
     press(&mut app, PhysicalKey::End);
-    assert_eq!(meta_ui().get().page, last, "End goes to the last page");
+    assert_eq!(game.meta_ui().get().page, last, "End goes to the last page");
     // The new survey items start a partial compact page beyond index 127.
     let compact = last_page_of(ItemId::COUNT, COMPACT_PER_PAGE);
-    assert_eq!(usize::from(meta_ui().get().page_compact), compact);
+    assert_eq!(usize::from(game.meta_ui().get().page_compact), compact);
     for (slot, &id) in ItemId::ALL[compact * COMPACT_PER_PAGE..].iter().enumerate() {
         assert_eq!(slot_entry(&game, slot, true).0, EntryKind::Item(id));
     }
     press(&mut app, PhysicalKey::PageUp);
     assert_eq!(
-        meta_ui().get().page,
+        game.meta_ui().get().page,
         last - 5,
         "PageUp jumps five pages back"
     );
     press(&mut app, PhysicalKey::PageDown);
     press(&mut app, PhysicalKey::PageDown);
     assert_eq!(
-        meta_ui().get().page,
+        game.meta_ui().get().page,
         last,
         "PageDown clamps at the last page"
     );
     press(&mut app, PhysicalKey::Home);
     press(&mut app, PhysicalKey::PageUp);
-    assert_eq!(meta_ui().get().page, 0, "PageUp clamps at the first page");
+    assert_eq!(
+        game.meta_ui().get().page,
+        0,
+        "PageUp clamps at the first page"
+    );
 }
 
 #[test]
@@ -228,7 +247,7 @@ fn banner_rises_on_unlock_and_falls_again() {
         tick(&mut app);
     }
     assert_eq!(
-        banner_showing(),
+        banner_showing(&game),
         None,
         "a save that already holds achievements does not fire a banner"
     );
@@ -238,12 +257,20 @@ fn banner_rises_on_unlock_and_falls_again() {
     for _ in 0..4 {
         tick(&mut app);
     }
-    assert_eq!(banner_showing(), Some(9), "the banner shows the new unlock");
+    assert_eq!(
+        banner_showing(&game),
+        Some(9),
+        "the banner shows the new unlock"
+    );
 
     for _ in 0..BANNER_GONE_TICKS {
         tick(&mut app);
     }
-    assert_eq!(banner_showing(), None, "the banner comes down after 4.5 s");
+    assert_eq!(
+        banner_showing(&game),
+        None,
+        "the banner comes down after 4.5 s"
+    );
 }
 
 #[test]
@@ -255,7 +282,7 @@ fn a_filter_bounds_the_pages_it_leaves() {
     );
     let _clock = mock::install();
     mock::set_ms(0);
-    let _game = install(&mut app);
+    let game = install(&mut app);
     app.add_system(sim_input_system::system());
     tick(&mut app);
 
@@ -274,7 +301,7 @@ fn a_filter_bounds_the_pages_it_leaves() {
     // One rarity tier: End lands on that tier's last page, and a step back
     // leaves it, instead of on an index the unfiltered table would have had.
     press(&mut app, PhysicalKey::KeyR);
-    assert_eq!(meta_ui().get().rarity, 1);
+    assert_eq!(game.meta_ui().get().rarity, 1);
     let tier = kept(1, false);
     assert!(
         tier > 0 && tier < ItemId::ALL.len(),
@@ -283,13 +310,13 @@ fn a_filter_bounds_the_pages_it_leaves() {
     let last = last_page_of(tier, WIDE_PER_PAGE) as u8;
     press(&mut app, PhysicalKey::End);
     assert_eq!(
-        meta_ui().get().page,
+        game.meta_ui().get().page,
         last,
         "End lands on the filtered tab's last page"
     );
     press(&mut app, PhysicalKey::ArrowLeft);
     assert_eq!(
-        meta_ui().get().page,
+        game.meta_ui().get().page,
         last.saturating_sub(1),
         "left steps back off the filtered last page"
     );
@@ -298,14 +325,14 @@ fn a_filter_bounds_the_pages_it_leaves() {
     for _ in 0..4 {
         press(&mut app, PhysicalKey::KeyR);
     }
-    assert_eq!(meta_ui().get().rarity, 0);
+    assert_eq!(game.meta_ui().get().rarity, 0);
     press(&mut app, PhysicalKey::KeyX);
     let exclusive = kept(0, true);
     assert!(exclusive > 0, "the exclusive filter has something to show");
     let last = last_page_of(exclusive, WIDE_PER_PAGE) as u8;
     press(&mut app, PhysicalKey::End);
     assert_eq!(
-        meta_ui().get().page,
+        game.meta_ui().get().page,
         last,
         "End lands on the exclusive tab's last page"
     );
@@ -418,8 +445,12 @@ fn codex_tech_tab_lists_all_41_tech_entries_and_pages_cleanly() {
     press(&mut app, PhysicalKey::KeyC);
     // ArrowUp from tab 0 wraps straight to tab 4 (Tech Stack).
     press(&mut app, PhysicalKey::ArrowUp);
-    assert_eq!(meta_ui().get().tab, 4, "up from tab 0 wraps to Tech tab");
-    assert_eq!(meta_ui().get().page, 0);
+    assert_eq!(
+        game.meta_ui().get().tab,
+        4,
+        "up from tab 0 wraps to Tech tab"
+    );
+    assert_eq!(game.meta_ui().get().page, 0);
 
     // Slot 0 on page 1 must be a Set Transformation and already met (readable reference).
     let (first_kind, first_met) = slot_entry(&game, 0, false);
@@ -433,11 +464,11 @@ fn codex_tech_tab_lists_all_41_tech_entries_and_pages_cleanly() {
     // Turning to the last page must reach page 1 wide (24+17=41) and page 6 compact (6*6+5=41).
     press(&mut app, PhysicalKey::End);
     assert_eq!(
-        meta_ui().get().page,
+        game.meta_ui().get().page,
         last_page_of(TECH_COUNT, WIDE_PER_PAGE) as u8
     );
     assert_eq!(
-        meta_ui().get().page_compact,
+        game.meta_ui().get().page_compact,
         last_page_of(TECH_COUNT, COMPACT_PER_PAGE) as u8
     );
     // Last entry on wide page 2 (slot 16 -> index 40) must be a HotfixMacro.
@@ -509,7 +540,7 @@ fn trophy_grid_reflows_and_keeps_the_inspector_and_pager_reachable() {
         g.set_lang(Lang::En);
         g.set_input_mode(InputMode::Touch);
     });
-    meta_ui().update(|s| s.show(true));
+    game.meta_ui().update(|s| s.show(true));
     for (w, h, columns) in [
         (390, 758, 1),
         (710, 363, 2),
@@ -538,7 +569,7 @@ fn trophy_grid_reflows_and_keeps_the_inspector_and_pager_reachable() {
         cards.sort_by_key(|c| c.0);
         let per = cards.len();
         assert!(per >= 2 && (w != 390 || per >= 9), "{w}x{h}: {per} cards");
-        let state = meta_ui().get();
+        let state = game.meta_ui().get();
         let anchor = usize::from(state.page) * usize::from(state.ach_page_size);
         let start = anchor / per * per;
         let detail = visible(ACHIEVEMENTS[start].desc.0);
@@ -587,7 +618,7 @@ fn trophy_grid_reflows_and_keeps_the_inspector_and_pager_reachable() {
     touch_label(&mut app, "Locked");
     assert!(open_meta_label(&app, ACHIEVEMENTS[0].desc.0).is_some());
     touch_label(&mut app, "Back");
-    assert!(!meta_ui().get().open);
+    assert!(!game.meta_ui().get().open);
 }
 
 #[test]
@@ -600,7 +631,7 @@ fn all_trophies_are_on_exactly_one_page_and_the_last_page_clamps() {
     app.add_system(sim_input_system::system());
     tick(&mut app);
     game.update(|g| g.set_lang(Lang::En));
-    meta_ui().update(|s| s.show(true));
+    game.meta_ui().update(|s| s.show(true));
     let mut checked = 0;
     while checked < ACHIEVEMENTS.len() {
         settle_trophies(&mut app);
@@ -621,16 +652,16 @@ fn all_trophies_are_on_exactly_one_page_and_the_last_page_clamps() {
         checked += count;
         press(&mut app, PhysicalKey::ArrowRight);
     }
-    let last = meta_ui().get().page;
+    let last = game.meta_ui().get().page;
     assert!(last > 1);
     touch_label(&mut app, ">");
-    assert_eq!(meta_ui().get().page, last);
+    assert_eq!(game.meta_ui().get().page, last);
     press(&mut app, PhysicalKey::Home);
-    assert_eq!(meta_ui().get().page, 0);
+    assert_eq!(game.meta_ui().get().page, 0);
     touch_label(&mut app, ">>");
-    assert_eq!(meta_ui().get().page, 5);
+    assert_eq!(game.meta_ui().get().page, 5);
     press(&mut app, PhysicalKey::End);
-    assert_eq!(meta_ui().get().page, last);
+    assert_eq!(game.meta_ui().get().page, last);
 }
 
 #[test]
@@ -646,7 +677,7 @@ fn paging_between_identical_trophy_models_releases_the_previous_pin() {
         g.set_lang(Lang::En);
         g.set_input_mode(InputMode::Touch);
     });
-    meta_ui().update(|s| s.show(true));
+    game.meta_ui().update(|s| s.show(true));
     settle_trophies(&mut app);
     // Warm Up and Wave 5 in slot 1 both use the bronze trophy.
     touch_label(&mut app, ACHIEVEMENTS[1].name.0);

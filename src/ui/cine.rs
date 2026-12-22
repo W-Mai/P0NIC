@@ -13,10 +13,10 @@ use crate::data::{EnemyId, TransformTag};
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::model::{
-    AuditReward, Cine, Game, Screen, TRANSFORM_BACK_LOCK_MS, TRANSFORM_HEAD_LOCK_MS,
+    AuditReward, Cine, Game, TRANSFORM_BACK_LOCK_MS, TRANSFORM_HEAD_LOCK_MS,
     TRANSFORM_ORBIT_LOCK_MS,
 };
-use crate::sim::{BossRole, Phase};
+use crate::sim::BossRole;
 use crate::theme;
 use crate::ui::safe_area;
 use crate::ui::surface::{Skin, Surface};
@@ -302,10 +302,6 @@ fn clear_reward(reward: Option<AuditReward>) -> String {
 pub fn cine(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${
-                game.screen() == Screen::Arena && game.hud().phase == Phase::Arena && !game.paused()
-                    && game.cine() != Cine::None
-            },
             position: Position::Absolute,
             top: 0,
             left: 0,

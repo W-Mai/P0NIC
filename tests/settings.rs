@@ -9,7 +9,6 @@ use p0nic::install;
 use p0nic::settings;
 use p0nic::settings::RenderChoice;
 use p0nic::surface::{ResolutionHandle, ScaledSurface};
-use p0nic::ui::settings::settings_ui;
 
 fn headless_surface(width: u16, height: u16) -> FramebufSurface<fn(&[u8], PhysicalRect)> {
     fn noop(_buf: &[u8], _area: PhysicalRect) {}
@@ -131,10 +130,42 @@ fn a_resolution_sink_receives_the_saved_choice() {
 
 #[test]
 fn the_overlay_signal_opens_and_closes() {
-    settings_ui().update(|state| state.open = true);
-    assert!(settings_ui().get().open);
-    settings_ui().update(|state| state.open = false);
-    assert!(!settings_ui().get().open);
+    let mut app_a = App::headless(320, 180);
+    let game_a = install(&mut app_a);
+    let mut app_b = App::headless(320, 180);
+    let game_b = install(&mut app_b);
+
+    game_a.settings_ui().update(|state| state.open = true);
+    game_a.meta_ui().update(|state| state.show(true));
+    game_a.set_shop_tab(1);
+    game_a.set_shop_hover(Some(3));
+    game_a.toggle_pause_compact_tab();
+
+    assert!(game_a.settings_ui().get().open);
+    assert!(game_a.meta_ui().get().open && game_a.meta_ui().get().achievements);
+    assert_eq!(game_a.shop_tab(), 1);
+    assert_eq!(game_a.shop_hover().get(), Some(3));
+    assert_eq!(game_a.pause_compact_tab().get(), 1);
+
+    assert!(
+        !game_b.settings_ui().get().open
+            && !game_b.meta_ui().get().open
+            && game_b.shop_tab() == 0
+            && game_b.shop_hover().get().is_none()
+            && game_b.pause_compact_tab().get() == 0,
+        "per-Game UiState must isolate overlay and tab state across Apps"
+    );
+
+    game_a.settings_ui().update(|state| state.open = false);
+    assert!(!game_a.settings_ui().get().open);
+
+    // Tick both Apps on the same thread while on different screens to verify
+    // reactive `match`/`if` branches and `GamepadDriver` resources stay isolated.
+    game_a.start_run();
+    app_a.tick();
+    app_b.tick();
+    assert_eq!(game_a.screen(), p0nic::model::Screen::Arena);
+    assert_eq!(game_b.screen(), p0nic::model::Screen::Title);
 }
 
 #[test]

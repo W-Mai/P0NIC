@@ -11,13 +11,12 @@ use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 use crate::audio;
 use crate::data::CharacterId;
 use crate::i18n;
-use crate::model::{Game, GameHandle, Screen};
+use crate::model::{Game, GameHandle};
 use crate::sim::{
     EndingId, HIST_FLAG_DAILY, HIST_FLAG_TAINTED, HIST_FLAG_TOWER, HIST_FLAG_VICTORY, HISTORY_CAP,
     RunHistoryEntry, daily_challenge_spec, daily_day_code,
 };
 use crate::theme;
-use crate::ui::codex::meta_ui;
 use crate::ui::pixel_bar::PixelBar;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
@@ -88,11 +87,7 @@ pub fn records(game: model!(Game)) -> Entity {
     let tab_heroes = i18n::RECORDS_TAB_HEROES;
     let tab_history = i18n::RECORDS_TAB_HISTORY;
     ui! {
-        View (
-            visible: ${ game.screen() == Screen::Title && meta_ui().get().open && meta_ui().get().records },
-            width: Dimension::FULL,
-            height: Dimension::FULL
-        ) {
+        View (width: Dimension::FULL, height: Dimension::FULL) {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -163,7 +158,7 @@ pub fn records(game: model!(Game)) -> Entity {
                             prompt_cap (game.clone(), PROMPT_BACK)
                         } on Tap {
                             audio::queue_ui(&game, audio::UI_MOVE);
-                            meta_ui()
+                            game.meta_ui()
                                 .update(|s| {
                                     s.open = false;
                                     s.records = false;
@@ -310,7 +305,7 @@ pub fn records(game: model!(Game)) -> Entity {
                             }
                             // Compact pager for 3 pages of 6 heroes.
                             Row (
-                                visible: @width { is_compact(width) && meta_ui().get().records_tab == 0 },
+                                visible: @width { is_compact(width) && game.meta_ui().get().records_tab == 0 },
                                 gap: theme::GAP_XS,
                                 align: AlignItems::Center
                             ) {
@@ -318,7 +313,7 @@ pub fn records(game: model!(Game)) -> Entity {
                                 Text (
                                     style: CAPTION,
                                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                    text: ${ format_args!("{}/3", meta_ui().get().page_compact + 1) },
+                                    text: ${ format_args!("{}/3", game.meta_ui().get().page_compact + 1) },
                                     capacity: 8
                                 )
                                 pager_btn (game.clone(), ">", 1)
@@ -327,7 +322,7 @@ pub fn records(game: model!(Game)) -> Entity {
 
                         // Tab 0 — Wide desktop: all 18 heroes in 3 clean rows of 6.
                         Column (
-                            visible: @width { !is_compact(width) && meta_ui().get().records_tab == 0 },
+                            visible: @width { !is_compact(width) && game.meta_ui().get().records_tab == 0 },
                             width: Dimension::FULL,
                             row_gap: 6,
                             column_gap: 6,
@@ -344,7 +339,7 @@ pub fn records(game: model!(Game)) -> Entity {
 
                         // Tab 0 — Compact viewport: 2 rows of 3 for the active page.
                         Column (
-                            visible: @width { is_compact(width) && meta_ui().get().records_tab == 0 },
+                            visible: @width { is_compact(width) && game.meta_ui().get().records_tab == 0 },
                             width: Dimension::FULL,
                             row_gap: 4,
                             column_gap: 4,
@@ -361,7 +356,7 @@ pub fn records(game: model!(Game)) -> Entity {
 
                         // Tab 1 — Recent 10 Runs career log (2 columns × 5 rows on wide, 5 rows compact).
                         Column (
-                            visible: ${ meta_ui().get().records_tab == 1 },
+                            visible: ${ game.meta_ui().get().records_tab == 1 },
                             width: Dimension::FULL,
                             row_gap: @width { gap(width, 3, 5) },
                             column_gap: @width { gap(width, 3, 5) },
@@ -636,7 +631,7 @@ fn compact_hero_slot(game: model!(Game), slot: usize) -> Entity {
                 style: TILE_NAME,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${
-                    let idx = usize::from(meta_ui().get().page_compact) * COMPACT_PER_PAGE + slot;
+                    let idx = usize::from(game.meta_ui().get().page_compact) * COMPACT_PER_PAGE + slot;
                     let ch = CharacterId::ALL[idx.min(CharacterId::COUNT - 1)];
                     i18n::phrase(ch.def().name)
                 }
@@ -645,7 +640,7 @@ fn compact_hero_slot(game: model!(Game), slot: usize) -> Entity {
                 style: TILE_SUB,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${
-                    let idx = usize::from(meta_ui().get().page_compact) * COMPACT_PER_PAGE + slot;
+                    let idx = usize::from(game.meta_ui().get().page_compact) * COMPACT_PER_PAGE + slot;
                     let ch = CharacterId::ALL[idx.min(CharacterId::COUNT - 1)];
                     format!("W{}", best_wave_of(& game, ch))
                 },
@@ -657,7 +652,7 @@ fn compact_hero_slot(game: model!(Game), slot: usize) -> Entity {
                 track_color: theme::TRACK,
                 fill_color: theme::METER_XP,
                 value: ${
-                    let idx = usize::from(meta_ui().get().page_compact) * COMPACT_PER_PAGE + slot;
+                    let idx = usize::from(game.meta_ui().get().page_compact) * COMPACT_PER_PAGE + slot;
                     let ch = CharacterId::ALL[idx.min(CharacterId::COUNT - 1)];
                     ratio(i32::from(best_wave_of(&game, ch)), FINAL_WAVE)
                 }
@@ -689,7 +684,7 @@ fn pager_btn(game: model!(Game), label: &'static str, delta: i8) -> Entity {
             )
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui()
+            game.meta_ui()
                 .update(|s| {
                     if delta > 0 {
                         s.page_compact = (s.page_compact + 1).min(2);
@@ -797,7 +792,7 @@ fn history_subline(entry: RunHistoryEntry) -> String {
 fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
     ui! {
         Surface (
-            skin: ${ if meta_ui().get().records_tab == tab { Skin::Secondary } else { Skin::Quiet } },
+            skin: ${ if game.meta_ui().get().records_tab == tab { Skin::Secondary } else { Skin::Quiet } },
             accent: ColorToken::Primary,
             height: ${
                 Dimension::px(
@@ -815,7 +810,7 @@ fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ${
-                    if meta_ui().get().records_tab == tab {
+                    if game.meta_ui().get().records_tab == tab {
                         ColorToken::Primary
                     } else {
                         ColorToken::OnSurfaceVariant
@@ -827,7 +822,7 @@ fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
             ]
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| s.records_tab = tab);
+            game.meta_ui().update(|s| s.records_tab = tab);
         }
     }
 }

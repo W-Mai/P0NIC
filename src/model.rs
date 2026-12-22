@@ -919,6 +919,8 @@ pub struct Game {
     before_defeat: Option<crate::save::BeforeDefeat>,
     /// Shared with the installed `I18n` resource; `set_lang` flips it.
     pub locale: Signal<Locale>,
+    /// Per-instance UI signals and transient overlay state (no `thread_local!`).
+    pub(crate) ui: crate::ui::state::UiState,
     /// Voxel stage for the results portrait: the dressed hero and its parts.
     pub portrait_stage: model!(owned StackStage),
     last_ms: u64,
@@ -949,8 +951,8 @@ impl Game {
         self.clear_cine();
         self.boss_warned_wave = 0;
         self.stats_panel = false;
-        crate::ui::settings::settings_ui().update(|s| s.open = false);
-        crate::ui::codex::meta_ui().update(|s| s.open = false);
+        self.settings_ui().update(|s| s.open = false);
+        self.meta_ui().update(|s| s.open = false);
         self.full_map_open = false;
         self.transform_banner_tag = None;
         self.transform_banner_ms = 0;
@@ -1202,6 +1204,7 @@ impl Game {
             checkpoints: Default::default(),
             before_defeat: None,
             locale,
+            ui: crate::ui::state::UiState::default(),
             portrait_stage: StackStage::bounded(crate::view::arena::stage::PORTRAIT_CAPACITY)
                 .into(),
             last_ms: 0,
@@ -1273,8 +1276,8 @@ impl Game {
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
             if self.sim.phase == Phase::Shop {
                 self.stats_panel = false;
-                crate::ui::shop::set_shop_tab(0);
-                crate::ui::shop::clear_shop_hover();
+                self.set_shop_tab(0);
+                self.clear_shop_hover();
                 self.last_market_focus = 0;
             }
             if self.sim.phase != Phase::Arena {
@@ -2100,10 +2103,10 @@ impl Game {
             return true;
         }
         // 1. Settings overlay takes top priority (can open from Title or Pause).
-        if crate::ui::settings::settings_ui().get().open {
+        if self.settings_ui().get().open {
             match action {
                 UiAction::Back | UiAction::Pause => {
-                    crate::ui::settings::settings_ui().update(|s| s.open = false);
+                    self.settings_ui().update(|s| s.open = false);
                     // Return focus to the primary Start/Quick/Resume action instead of
                     // leaving it stranded on the Settings button.
                     self.focus_index = if self.screen == Screen::Title {
@@ -2143,7 +2146,7 @@ impl Game {
         }
 
         // 2. Codex / Achievements overlay.
-        if crate::ui::codex::meta_ui().get().open {
+        if self.meta_ui().get().open {
             return crate::ui::codex::handle_meta_action(self, action);
         }
 
@@ -2164,17 +2167,17 @@ impl Game {
             },
             Screen::Title => match action {
                 UiAction::OpenCodex => {
-                    crate::ui::codex::meta_ui().update(|s| s.show(false));
+                    self.meta_ui().update(|s| s.show(false));
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
                 UiAction::OpenAchievements | UiAction::Secondary => {
-                    crate::ui::codex::meta_ui().update(|s| s.show(true));
+                    self.meta_ui().update(|s| s.show(true));
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
                 UiAction::Reroll => {
-                    crate::ui::codex::meta_ui().update(|s| s.show_records());
+                    self.meta_ui().update(|s| s.show_records());
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
@@ -2185,7 +2188,7 @@ impl Game {
                 }
                 UiAction::OpenSettings | UiAction::Pause => {
                     self.focus_index = 0;
-                    crate::ui::settings::settings_ui().update(|s| s.open = true);
+                    self.settings_ui().update(|s| s.open = true);
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
@@ -2214,7 +2217,7 @@ impl Game {
                             self.step_title_focus(-1);
                         }
                         NavDir::Left => {
-                            crate::ui::title::clear_title_hover();
+                            self.clear_title_hover();
                             let prev = match self.selected_mode {
                                 RunMode::BossRush => RunMode::Classic,
                                 RunMode::Classic | RunMode::Tower => RunMode::Tower,
@@ -2222,7 +2225,7 @@ impl Game {
                             self.set_mode(prev);
                         }
                         NavDir::Right => {
-                            crate::ui::title::clear_title_hover();
+                            self.clear_title_hover();
                             let next = match self.selected_mode {
                                 RunMode::Tower => RunMode::Classic,
                                 RunMode::Classic | RunMode::BossRush => RunMode::BossRush,
@@ -2413,7 +2416,7 @@ impl Game {
                                     self.focus_index = ring_base + s;
                                 }
                             } else {
-                                crate::ui::pause::toggle_pause_compact_tab();
+                                self.toggle_pause_compact_tab();
                                 self.cues.push(crate::audio::UI_MOVE);
                             }
                             true
@@ -2425,7 +2428,7 @@ impl Game {
                                     self.focus_index = ring_base + s;
                                 }
                             } else {
-                                crate::ui::pause::toggle_pause_compact_tab();
+                                self.toggle_pause_compact_tab();
                                 self.cues.push(crate::audio::UI_MOVE);
                             }
                             true
@@ -2452,7 +2455,7 @@ impl Game {
                             match self.focus_index {
                                 1 => {
                                     self.focus_index = 0;
-                                    crate::ui::settings::settings_ui().update(|s| s.open = true);
+                                    self.settings_ui().update(|s| s.open = true);
                                     self.cues.push(crate::audio::UI_MOVE);
                                 }
                                 2 if self.can_resume => self.save_to_title(),
@@ -2710,7 +2713,7 @@ impl Game {
         use crate::ui::circuit::RING_FOCUS_BASE;
         use crate::ui::shop::{
             ITEMS_GRID_COLS, ITEMS_PER_PAGE_WIDE, SHOP_FOCUS_BOX, SHOP_FOCUS_DEBT,
-            SHOP_FOCUS_FORK_BASE, SHOP_FOCUS_ITEM_BASE, SHOP_FOCUS_MERGE, shop_tab,
+            SHOP_FOCUS_FORK_BASE, SHOP_FOCUS_ITEM_BASE, SHOP_FOCUS_MERGE,
         };
 
         if let Some(slot) = self.route_picker {
@@ -2730,7 +2733,7 @@ impl Game {
             return true;
         }
 
-        let tab = shop_tab();
+        let tab = self.shop_tab();
         let has_items = !self.sim.items.is_empty();
         let has_forks = crate::sim::route_fork::offers_routes(self.sim.tower.active, self.sim.wave);
         let per_page = ITEMS_PER_PAGE_WIDE;
@@ -2744,7 +2747,7 @@ impl Game {
 
         match action {
             UiAction::Nav(dir) => {
-                crate::ui::shop::clear_shop_hover();
+                self.clear_shop_hover();
                 let prev = self.focus_index;
                 let prev_page = self.item_page;
                 let item_len = self.sim.items.len();
@@ -2997,7 +3000,7 @@ impl Game {
             }
             UiAction::TabPrev => {
                 if tab == 1 && (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
-                    crate::ui::shop::clear_shop_hover();
+                    self.clear_shop_hover();
                     self.move_ring_slot(-1);
                 } else if tab == 1
                     && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8)
@@ -3011,7 +3014,7 @@ impl Game {
             }
             UiAction::TabNext => {
                 if tab == 1 && (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
-                    crate::ui::shop::clear_shop_hover();
+                    self.clear_shop_hover();
                     self.move_ring_slot(1);
                 } else if tab == 1
                     && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8)
@@ -3099,8 +3102,8 @@ impl Game {
             && self.sim.phase == Phase::Arena
             && !self.paused
             && !self.full_map_open
-            && !crate::ui::settings::settings_ui().get().open
-            && !crate::ui::codex::meta_ui().get().open;
+            && !self.settings_ui().get().open
+            && !self.meta_ui().get().open;
 
         if in_combat && let Some(dir) = input::arrow_nav_dir(key) {
             if pressed && !repeat {
@@ -3150,7 +3153,7 @@ impl Game {
         }
 
         // Modal overlays own every press, including title and inventory shortcuts.
-        if self.pending_run_change.is_some() || crate::ui::settings::settings_ui().get().open {
+        if self.pending_run_change.is_some() || self.settings_ui().get().open {
             // D opens the daily prompt and S normally opens settings. Neither
             // title shortcut may double as navigation to the destructive choice.
             if self.pending_run_change == Some(RunChange::Daily)
@@ -3174,7 +3177,7 @@ impl Game {
         }
 
         // Codex / Achievements overlay (handled cleanly in one place).
-        if crate::ui::codex::meta_ui().get().open {
+        if self.meta_ui().get().open {
             if let Some(dir) = input::nav_dir(key) {
                 return self.dispatch_action(UiAction::Nav(dir));
             }
@@ -3451,7 +3454,7 @@ impl Game {
         self.ring_drag = None;
         // A number-key purchase is also possible while arranging the ring.
         // Keep Q/E attached to the focused socket on that tab.
-        if crate::ui::shop::shop_tab() == 0 {
+        if self.shop_tab() == 0 {
             self.selected_ring_slot = None;
             self.selected_item_index = None;
         }
@@ -3483,9 +3486,9 @@ impl Game {
             self.buy(offer);
         } else if allow_debt && self.sim.debt.pct < 100 {
             self.buy_with_debt(offer);
-        } else if crate::ui::shop::shop_tab() == 0 {
+        } else if self.shop_tab() == 0 {
             // A fast sequence of number keys must never borrow silently.
-            crate::ui::shop::clear_shop_hover();
+            self.clear_shop_hover();
             self.focus_index = offer as u8;
         }
     }
@@ -3563,7 +3566,7 @@ impl Game {
     /// - Returning to Market restores your remembered Market focus (`last_market_focus`).
     pub fn switch_shop_tab(&mut self, tab: u8) {
         self.ring_drag = None;
-        let prev_tab = crate::ui::shop::shop_tab();
+        let prev_tab = self.shop_tab();
         let next = tab.min(1);
         if prev_tab == 0
             && next == 1
@@ -3576,8 +3579,8 @@ impl Game {
         {
             self.last_market_focus = self.focus_index;
         }
-        crate::ui::shop::clear_shop_hover();
-        crate::ui::shop::set_shop_tab(next);
+        self.clear_shop_hover();
+        self.set_shop_tab(next);
         self.ring_swap_armed = false;
         if next == 1 {
             self.selected_item_index = None;
@@ -3601,11 +3604,7 @@ impl Game {
 
     /// Flip between Shop Market (`0`) and Loadout Studio (`1`).
     pub fn toggle_shop_tab_action(&mut self) {
-        let next = if crate::ui::shop::shop_tab() == 0 {
-            1
-        } else {
-            0
-        };
+        let next = if self.shop_tab() == 0 { 1 } else { 0 };
         self.switch_shop_tab(next);
     }
 
@@ -3621,12 +3620,12 @@ impl Game {
         if !self.paused
             && (self.sim.phase != Phase::Shop
                 || self.route_picker.is_some()
-                || crate::ui::shop::shop_tab() != 1)
+                || self.shop_tab() != 1)
         {
             self.ring_swap_armed = false;
             return false;
         }
-        crate::ui::shop::clear_shop_hover();
+        self.clear_shop_hover();
         match action {
             UiAction::Nav(dir) => {
                 let pos = self
@@ -3704,8 +3703,8 @@ impl Game {
         self.selected_item_index = None;
         self.selected_ring_slot = Some(slot as u8);
         self.move_ring_slot(delta);
-        if crate::ui::shop::shop_hover().get().is_some() {
-            crate::ui::shop::set_shop_hover(Some(self.focus_index));
+        if self.shop_hover().get().is_some() {
+            self.set_shop_hover(Some(self.focus_index));
         }
     }
 
@@ -3734,7 +3733,7 @@ impl Game {
         self.selected_ring_slot = Some(slot as u8);
         self.unsafe_cast_selected();
         if self.sim.ring_entry(slot) == RingEntry::Empty {
-            crate::ui::shop::clear_shop_hover();
+            self.clear_shop_hover();
         }
     }
 
@@ -3746,7 +3745,7 @@ impl Game {
         self.focus_owned_item(index);
         self.sell_selected_item();
         if index >= self.sim.items.len() {
-            crate::ui::shop::clear_shop_hover();
+            self.clear_shop_hover();
         }
     }
 
@@ -3758,7 +3757,7 @@ impl Game {
         self.focus_owned_item(index);
         self.melt_selected_item();
         if index >= self.sim.items.len() {
-            crate::ui::shop::clear_shop_hover();
+            self.clear_shop_hover();
         }
     }
 
@@ -3841,7 +3840,7 @@ impl Game {
             .min((count - 1) / per);
         let index = (next * per + old % per).min(count - 1);
         if Some(index) != self.selected_item_index {
-            crate::ui::shop::clear_shop_hover();
+            self.clear_shop_hover();
             self.select_owned_item(index);
             self.revision = self.revision.wrapping_add(1);
         }
@@ -3997,7 +3996,7 @@ impl Game {
         if let Some(slot) = self.route_picker {
             self.start_route(usize::from(slot));
         } else if crate::sim::route_fork::offers_routes(self.sim.tower.active, self.sim.wave) {
-            crate::ui::shop::clear_shop_hover();
+            self.clear_shop_hover();
             self.route_picker = Some(self.sim.route_fork.selected);
             self.cues.push(crate::audio::UI_MOVE);
         } else {
@@ -4197,7 +4196,7 @@ impl Game {
         if self.sim.hotfix_revive() {
             if let Some(before) = self.before_defeat.take() {
                 self.sim.meta = before.meta;
-                crate::ui::achievements::restore_unlocks(&self.sim.meta);
+                crate::ui::achievements::restore_unlocks(self);
                 self.save.update(|s| before.undo(s));
                 self.checkpoints.flush_profile(&self.save);
                 self.sim.unlocks = Unlocks::default();
@@ -4242,8 +4241,8 @@ impl Game {
     }
 
     pub fn next_wave(&mut self) {
-        crate::ui::shop::clear_shop_hover();
-        crate::ui::shop::set_shop_tab(0);
+        self.clear_shop_hover();
+        self.set_shop_tab(0);
         if self.sim.next_wave() {
             self.refresh();
             self.check_run_end();
@@ -4270,7 +4269,7 @@ impl Game {
                 self.save_progress();
                 self.focus_index = 0;
             } else {
-                crate::ui::settings::settings_ui().update(|s| s.open = false);
+                self.settings_ui().update(|s| s.open = false);
                 self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
             }
             self.input.clear();
@@ -4725,8 +4724,8 @@ impl Game {
             self.screen = Screen::Results;
             self.paused = false;
             self.stats_panel = false;
-            crate::ui::settings::settings_ui().update(|s| s.open = false);
-            crate::ui::codex::meta_ui().update(|s| s.open = false);
+            self.settings_ui().update(|s| s.open = false);
+            self.meta_ui().update(|s| s.open = false);
             self.input.clear();
         }
     }
@@ -4796,7 +4795,7 @@ impl Game {
     }
 
     fn step_title_focus(&mut self, delta: isize) {
-        crate::ui::title::clear_title_hover();
+        self.clear_title_hover();
         let (slots, len) = self.title_focus_slots();
         let pos = slots[..len]
             .iter()
@@ -4889,20 +4888,20 @@ impl Game {
             TITLE_FOCUS_MODE => self.toggle_mode(),
             TITLE_FOCUS_QUICK if self.has_quick_deploy() => self.quick_deploy(),
             TITLE_FOCUS_RECORDS => {
-                crate::ui::codex::meta_ui().update(|s| s.show_records());
+                self.meta_ui().update(|s| s.show_records());
                 self.cues.push(crate::audio::UI_MOVE);
             }
             TITLE_FOCUS_CODEX => {
-                crate::ui::codex::meta_ui().update(|s| s.show(false));
+                self.meta_ui().update(|s| s.show(false));
                 self.cues.push(crate::audio::UI_MOVE);
             }
             TITLE_FOCUS_ACH => {
-                crate::ui::codex::meta_ui().update(|s| s.show(true));
+                self.meta_ui().update(|s| s.show(true));
                 self.cues.push(crate::audio::UI_MOVE);
             }
             TITLE_FOCUS_SETTINGS => {
                 self.focus_index = 0;
-                crate::ui::settings::settings_ui().update(|s| s.open = true);
+                self.settings_ui().update(|s| s.open = true);
                 self.cues.push(crate::audio::UI_MOVE);
             }
             TITLE_FOCUS_DAILY => self.request_run_change(RunChange::Daily),
@@ -4958,8 +4957,8 @@ impl Game {
         self.stats_panel = false;
         self.summary = None;
         self.focus_index = self.default_title_focus();
-        crate::ui::settings::settings_ui().update(|s| s.open = false);
-        crate::ui::codex::meta_ui().update(|s| {
+        self.settings_ui().update(|s| s.open = false);
+        self.meta_ui().update(|s| {
             s.open = false;
             s.records = false;
         });
@@ -5086,7 +5085,10 @@ impl Game {
             let mut unlocked_any = false;
             for event in self.sim.drain_events() {
                 if let SimEvent::AchievementUnlocked { id } = event {
-                    crate::ui::achievements::enqueue_unlocked(id);
+                    crate::ui::achievements::enqueue_unlocked(
+                        &mut self.ui.achievement_banner.borrow_mut(),
+                        id,
+                    );
                     unlocked_any = true;
                 }
             }
@@ -5127,8 +5129,8 @@ impl Game {
             }
             self.paused = false;
             self.stats_panel = false;
-            crate::ui::settings::settings_ui().update(|s| s.open = false);
-            crate::ui::codex::meta_ui().update(|s| s.open = false);
+            self.settings_ui().update(|s| s.open = false);
+            self.meta_ui().update(|s| s.open = false);
             self.input.clear();
         }
     }
@@ -5231,8 +5233,8 @@ impl Game {
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
             if self.sim.phase == Phase::Shop {
                 self.stats_panel = false;
-                crate::ui::shop::set_shop_tab(0);
-                crate::ui::shop::clear_shop_hover();
+                self.set_shop_tab(0);
+                self.clear_shop_hover();
                 self.last_market_focus = 0;
             }
             self.selected_ring_slot = None;
@@ -5750,6 +5752,158 @@ impl Game {
                 false
             }
             _ => false,
+        }
+    }
+
+    /// Per-instance Codex / Achievements / Records modal signal.
+    pub fn meta_ui(&self) -> Signal<crate::ui::codex::MetaUi> {
+        self.ui.meta.clone()
+    }
+
+    /// Per-instance Settings overlay signal.
+    pub fn settings_ui(&self) -> Signal<crate::ui::settings::SettingsUi> {
+        self.ui.settings.clone()
+    }
+
+    /// Current active Shop tab (`0` = Market, `1` = Loadout).
+    pub fn shop_tab(&self) -> u8 {
+        self.ui.shop_tab.get()
+    }
+
+    /// Set active Shop tab (`0` = Market, `1` = Loadout).
+    pub fn set_shop_tab(&self, tab: u8) {
+        let clamped = tab.min(1);
+        if self.ui.shop_tab.get_untracked() != clamped {
+            self.ui.shop_tab.set(clamped);
+        }
+    }
+
+    /// Toggle between Shop tab `0` (Market) and `1` (Loadout).
+    pub fn toggle_shop_tab(&self) {
+        self.set_shop_tab(if self.ui.shop_tab.get_untracked() == 0 {
+            1
+        } else {
+            0
+        });
+    }
+
+    /// Signal exposing the currently hovered Shop target focus ID.
+    pub fn shop_hover(&self) -> Signal<Option<u8>> {
+        self.ui.shop_hover.clone()
+    }
+
+    /// Set the hovered Shop target directly (returns `true` if the value changed).
+    pub fn set_shop_hover(&self, target: Option<u8>) -> bool {
+        if self.ui.shop_hover.get_untracked() != target {
+            self.ui.shop_hover.set(target);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clear any active Shop hover latch (called on keyboard/gamepad navigation or leaving Shop).
+    pub fn clear_shop_hover(&self) {
+        self.ui.shop_hover_tracker.borrow_mut().pending_leave = None;
+        let _ = self.set_shop_hover(None);
+    }
+
+    /// Per-instance compact Pause tab signal (`0` = Menu, `1` = 6-Ring Circuit).
+    pub fn pause_compact_tab(&self) -> Signal<u8> {
+        self.ui.pause_compact_tab.clone()
+    }
+
+    /// Flip compact Pause tab between `0` (Menu) and `1` (6-Ring) for Gamepad LB/RB.
+    pub fn toggle_pause_compact_tab(&self) {
+        let next = if self.ui.pause_compact_tab.get_untracked() == 0 {
+            1
+        } else {
+            0
+        };
+        self.ui.pause_compact_tab.set(next);
+    }
+
+    /// Clear Title mouse-hover state when keyboard or gamepad takes over navigation.
+    pub fn clear_title_hover(&self) {
+        if self.ui.title_mode_hover.get_untracked().is_some() {
+            self.ui.title_mode_hover.set(None);
+        }
+        self.ui.title_hover_driven_quit.set(false);
+    }
+}
+
+impl GameHandle {
+    /// Per-instance Codex / Achievements / Records modal signal.
+    pub fn meta_ui(&self) -> Signal<crate::ui::codex::MetaUi> {
+        self.read(Game::meta_ui)
+    }
+
+    /// Per-instance Settings overlay signal.
+    pub fn settings_ui(&self) -> Signal<crate::ui::settings::SettingsUi> {
+        self.read(Game::settings_ui)
+    }
+
+    /// Current active Shop tab (`0` = Market, `1` = Loadout).
+    pub fn shop_tab(&self) -> u8 {
+        self.read(|g| g.ui.shop_tab.clone()).get()
+    }
+
+    /// Set active Shop tab (`0` = Market, `1` = Loadout).
+    pub fn set_shop_tab(&self, tab: u8) {
+        let signal = self.read(|g| g.ui.shop_tab.clone());
+        let clamped = tab.min(1);
+        if signal.get_untracked() != clamped {
+            signal.set(clamped);
+        }
+    }
+
+    /// Toggle between Shop tab `0` (Market) and `1` (Loadout).
+    pub fn toggle_shop_tab(&self) {
+        let signal = self.read(|g| g.ui.shop_tab.clone());
+        signal.set(if signal.get_untracked() == 0 { 1 } else { 0 });
+    }
+
+    /// Signal exposing the currently hovered Shop target focus ID.
+    pub fn shop_hover(&self) -> Signal<Option<u8>> {
+        self.read(Game::shop_hover)
+    }
+
+    /// Set the hovered Shop target directly (returns `true` if the value changed).
+    pub fn set_shop_hover(&self, target: Option<u8>) -> bool {
+        let signal = self.read(|g| g.ui.shop_hover.clone());
+        if signal.get_untracked() != target {
+            signal.set(target);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clear any active Shop hover latch (called on keyboard/gamepad navigation or leaving Shop).
+    pub fn clear_shop_hover(&self) {
+        self.read(|g| g.ui.shop_hover_tracker.borrow_mut().pending_leave = None);
+        let _ = self.set_shop_hover(None);
+    }
+
+    /// Per-instance compact Pause tab signal (`0` = Menu, `1` = 6-Ring Circuit).
+    pub fn pause_compact_tab(&self) -> Signal<u8> {
+        self.read(Game::pause_compact_tab)
+    }
+
+    /// Flip compact Pause tab between `0` (Menu) and `1` (6-Ring) for Gamepad LB/RB.
+    pub fn toggle_pause_compact_tab(&self) {
+        let signal = self.read(|g| g.ui.pause_compact_tab.clone());
+        signal.set(if signal.get_untracked() == 0 { 1 } else { 0 });
+    }
+
+    /// Clear Title mouse-hover state when keyboard or gamepad takes over navigation.
+    pub fn clear_title_hover(&self) {
+        let signal = self.read(|g| {
+            g.ui.title_hover_driven_quit.set(false);
+            g.ui.title_mode_hover.clone()
+        });
+        if signal.get_untracked().is_some() {
+            signal.set(None);
         }
     }
 }

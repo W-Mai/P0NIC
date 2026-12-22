@@ -284,7 +284,7 @@ fn small_results_keep_revival_and_notifications_separate_and_inspect_the_last_it
         tap(&mut app, revive);
         assert_eq!(game.screen(), Screen::Arena);
         assert_eq!(game.hud().debt_pct, 35);
-        assert_eq!(p0nic::ui::achievements::banner_showing(), None);
+        assert_eq!(p0nic::ui::achievements::banner_showing(&game), None);
     }
 }
 
@@ -413,7 +413,7 @@ fn result_awards_share_space_with_the_report_and_end_when_leaving_it() {
         };
         assert_eq!(game.screen(), Screen::Results);
         assert!(visible(&app, "Achievement"));
-        let first = banner_showing().unwrap();
+        let first = banner_showing(&game).unwrap();
         mock::advance_ms(2700);
         settle(&mut app);
         app.render().unwrap();
@@ -422,7 +422,7 @@ fn result_awards_share_space_with_the_report_and_end_when_leaving_it() {
         settle(&mut app);
         app.render().unwrap();
         assert!(visible(&app, "Achievement"));
-        assert_ne!(banner_showing(), Some(first));
+        assert_ne!(banner_showing(&game), Some(first));
         if restart {
             game.confirm();
         } else {
@@ -432,7 +432,7 @@ fn result_awards_share_space_with_the_report_and_end_when_leaving_it() {
             settle(&mut app);
             app.render().unwrap();
             assert_ne!(game.screen(), Screen::Results);
-            assert_eq!(banner_showing(), None);
+            assert_eq!(banner_showing(&game), None);
             assert!(!visible(&app, "Achievement unlocked"));
             mock::advance_ms(5000);
         }

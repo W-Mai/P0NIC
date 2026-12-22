@@ -82,12 +82,8 @@ impl Plan {
 
 impl Game {
     pub(super) fn preview_focused(&mut self) {
-        let offer = if crate::ui::shop::shop_tab() == 0 {
-            let index = usize::from(
-                crate::ui::shop::shop_hover()
-                    .get()
-                    .unwrap_or(self.focus_index),
-            );
+        let offer = if self.shop_tab() == 0 {
+            let index = usize::from(self.shop_hover().get().unwrap_or(self.focus_index));
             self.sim
                 .offers
                 .get(index)
@@ -150,7 +146,7 @@ impl Game {
         };
         self.ring_drag = None;
         self.ring_swap_armed = false;
-        crate::ui::shop::clear_shop_hover();
+        self.clear_shop_hover();
         if quick {
             self.plan = Some(draft);
             self.cues.push(crate::audio::UI_MOVE);
@@ -300,8 +296,8 @@ impl Game {
     fn focus_after_order(&mut self, slot: u8) {
         // Undo and preview also work from the market. Keep the active offer
         // there, otherwise Space would act on an invisible ring control.
-        if crate::ui::shop::shop_tab() == 1 {
-            crate::ui::shop::clear_shop_hover();
+        if self.shop_tab() == 1 {
+            self.clear_shop_hover();
             self.selected_item_index = None;
             self.selected_ring_slot = Some(slot);
             self.ring_swap_armed = false;
@@ -407,8 +403,8 @@ impl Game {
             || self.paused
             || self.screen != Screen::Arena
             || self.pending_run_change.is_some()
-            || crate::ui::settings::settings_ui().get().open
-            || crate::ui::codex::meta_ui().get().open
+            || self.settings_ui().get().open
+            || self.meta_ui().get().open
         {
             return false;
         }
@@ -546,14 +542,14 @@ mod tests {
         with_market(6, |g| {
             g.on_key(Tab, true, false);
             let first = g.ring_slots[0].kind;
-            crate::ui::shop::set_shop_hover(Some(RING_FOCUS_BASE + 3));
+            g.set_shop_hover(Some(RING_FOCUS_BASE + 3));
             for (key, slot) in [(KeyQ, 5), (KeyQ, 4), (KeyQ, 3), (KeyE, 4), (KeyZ, 3)] {
                 assert!(g.on_key(key, true, false));
                 g.on_key(key, false, false);
                 assert_eq!(g.selected_ring_slot, Some(slot));
                 assert_eq!(g.focus_index, RING_FOCUS_BASE + slot);
                 assert_eq!(g.ring_slots[slot as usize].kind, first);
-                assert_eq!(crate::ui::shop::shop_hover().get(), None);
+                assert_eq!(g.shop_hover().get(), None);
                 assert!(g.plan.is_none() && g.proposal.is_none());
             }
             // Controller shoulder, jump-swap and drag-release all commit in place.

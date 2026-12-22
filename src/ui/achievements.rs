@@ -7,8 +7,6 @@
 //! completes. Settlement queues the new IDs, while a loaded profile is
 //! baselined silently.
 
-use core::cell::RefCell;
-
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
@@ -21,7 +19,7 @@ use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::MetaState;
 use crate::theme;
-use crate::ui::codex::{jump_page, last_page_of, meta_ui};
+use crate::ui::codex::{jump_page, last_page_of};
 use crate::ui::pixel_bar::PixelBar;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
@@ -138,7 +136,7 @@ const PAGE: Phrase = Phrase::new("Page", "页");
 
 /// The banner's memory: which done bits it has already shown, and the one it
 /// is showing now with the time it comes down.
-struct Banner {
+pub(crate) struct AchievementBanner {
     primed: bool,
     /// Room for 512 achievements; the meta state brings however many words it
     /// needs and `copy_words` copies the overlap.
@@ -147,76 +145,73 @@ struct Banner {
     pending: [u16; ACH_COUNT],
     pending_len: usize,
     settlement: bool,
+    /// The settled save's bytes the banner last baselined against, so a save
+    /// that arrives or settles after the first paint re-baselines it instead
+    /// of firing for everything it holds.
+    baseline: Vec<u8>,
 }
 
-thread_local! {
-    static BANNER: RefCell<Banner> = const {
-        RefCell::new(Banner {
+impl Default for AchievementBanner {
+    fn default() -> Self {
+        Self {
             primed: false,
             seen: [0; 8],
             current: None,
             pending: [0; ACH_COUNT],
             pending_len: 0,
             settlement: false,
-        })
-    };
-    /// The settled save's bytes the banner last baselined against, so a save
-    /// that arrives or settles after the first paint re-baselines it instead
-    /// of firing for everything it holds.
-    static BASELINE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+            baseline: Vec::new(),
+        }
+    }
 }
 
 /// Queue a newly settled achievement unlock for sequential toast display.
-pub fn enqueue_unlocked(id: u16) {
+pub(crate) fn enqueue_unlocked(banner: &mut AchievementBanner, id: u16) {
     let Some(def) = ACHIEVEMENTS.get(usize::from(id)) else {
         return;
     };
-    BANNER.with(|cell| {
-        let mut banner = cell.borrow_mut();
-        if !banner.settlement {
-            banner.current = None;
-            banner.settlement = true;
+    if !banner.settlement {
+        banner.current = None;
+        banner.settlement = true;
+    }
+    let word = usize::from(id) / 64;
+    let bit = 1u64 << (usize::from(id) % 64);
+    if word < banner.seen.len() {
+        banner.seen[word] |= bit;
+    }
+    let idx = banner.pending_len;
+    if idx < banner.pending.len() && !banner.pending[..idx].contains(&id) {
+        // The hidden certification should appear on its own result,
+        // even when a new profile unlocks dozens of goals in one run.
+        if matches!(def.cond, AchCond::Run(RunStat::CleanTower, _)) {
+            banner.pending.copy_within(..idx, 1);
+            banner.pending[0] = id;
+        } else {
+            banner.pending[idx] = id;
         }
-        let word = usize::from(id) / 64;
-        let bit = 1u64 << (usize::from(id) % 64);
-        if word < banner.seen.len() {
-            banner.seen[word] |= bit;
-        }
-        let idx = banner.pending_len;
-        if idx < banner.pending.len() && !banner.pending[..idx].contains(&id) {
-            // The hidden certification should appear on its own result,
-            // even when a new profile unlocks dozens of goals in one run.
-            if matches!(def.cond, AchCond::Run(RunStat::CleanTower, _)) {
-                banner.pending.copy_within(..idx, 1);
-                banner.pending[0] = id;
-            } else {
-                banner.pending[idx] = id;
-            }
-            banner.pending_len = idx + 1;
-        }
-    });
+        banner.pending_len = idx + 1;
+    }
 }
 
 /// Reviving rolls back the provisional result. Drop only its announcements,
 /// including any still waiting behind the currently visible achievement.
-pub(crate) fn restore_unlocks(meta: &MetaState) {
-    BANNER.with(|cell| {
-        let mut banner = cell.borrow_mut();
-        copy_words(&mut banner.seen, &meta.ach);
-        banner.current = banner.current.filter(|(id, _)| meta.ach_done(*id));
-        let mut keep = 0;
-        for i in 0..banner.pending_len {
-            let id = banner.pending[i];
-            if meta.ach_done(id) {
-                banner.pending[keep] = id;
-                keep += 1;
-            }
+pub(crate) fn restore_unlocks(game: &mut Game) {
+    let meta = &game.sim.meta;
+    let mut banner = game.ui.achievement_banner.borrow_mut();
+    copy_words(&mut banner.seen, &meta.ach);
+    banner.current = banner.current.filter(|(id, _)| meta.ach_done(*id));
+    let mut keep = 0;
+    for i in 0..banner.pending_len {
+        let id = banner.pending[i];
+        if meta.ach_done(id) {
+            banner.pending[keep] = id;
+            keep += 1;
         }
-        banner.pending_len = keep;
-    });
+    }
+    banner.pending_len = keep;
 }
 
-fn pop_pending(banner: &mut Banner) -> Option<u16> {
+fn pop_pending(banner: &mut AchievementBanner) -> Option<u16> {
     if banner.pending_len == 0 {
         return None;
     }
@@ -235,24 +230,21 @@ pub(crate) fn sync_achievement_banner(game: model!(Game)) {
     if game.aftermath().holding() {
         return;
     }
-    let (ach, now, screen) = game.read(|game| (game.sim.meta.ach, game.clock_ms, game.screen));
-    // Comparing the saved bytes costs nothing per frame; decoding them only
-    // happens when the save actually changed.
-    let rebased = BASELINE.with(|cell| {
-        let mut stored = cell.borrow_mut();
-        game.read(|game| {
-            game.save.read(|save| {
-                if stored.as_slice() == save.meta_bytes.as_slice() {
-                    return false;
-                }
-                stored.clear();
-                stored.extend_from_slice(&save.meta_bytes);
-                true
-            })
-        })
-    });
-    BANNER.with(|cell| {
-        let mut banner = cell.borrow_mut();
+    game.read(|g| {
+        let ach = g.sim.meta.ach;
+        let now = g.clock_ms;
+        let screen = g.screen;
+        let mut banner = g.ui.achievement_banner.borrow_mut();
+        // Comparing the saved bytes costs nothing per frame; decoding them only
+        // happens when the save actually changed.
+        let rebased = g.save.read(|save| {
+            if banner.baseline.as_slice() == save.meta_bytes.as_slice() {
+                return false;
+            }
+            banner.baseline.clear();
+            banner.baseline.extend_from_slice(&save.meta_bytes);
+            true
+        });
         // Settlement already persisted these goals. A quick restart or
         // return to the title must not replay them over the next screen.
         if banner.settlement && screen != Screen::Results {
@@ -263,10 +255,9 @@ pub(crate) fn sync_achievement_banner(game: model!(Game)) {
         }
         if rebased || !banner.primed {
             banner.primed = true;
-            let saved = game.read(|game| {
-                game.save
-                    .read(|save| MetaState::decode(&save.meta_bytes).map(|meta| meta.ach))
-            });
+            let saved = g
+                .save
+                .read(|save| MetaState::decode(&save.meta_bytes).map(|meta| meta.ach));
             copy_words(&mut banner.seen, saved.as_ref().unwrap_or(&ach));
             if banner.current.is_some_and(|(_, until)| now < until) {
                 return;
@@ -299,14 +290,15 @@ pub(crate) fn sync_achievement_banner(game: model!(Game)) {
 }
 
 /// The achievement the banner is showing right now, if any (pure read).
-fn banner_id(game: &GameHandle) -> Option<u16> {
+pub(crate) fn banner_id(game: &GameHandle) -> Option<u16> {
     if game.aftermath().holding() {
         return None;
     }
     let _ = game.revision();
     let now = game.clock_ms();
-    BANNER.with(|cell| {
-        cell.borrow()
+    game.read(|g| {
+        g.ui.achievement_banner
+            .borrow()
             .current
             .filter(|&(_, until)| now < until)
             .map(|(id, _)| id)
@@ -324,8 +316,8 @@ fn copy_words(into: &mut [u64; 8], from: &[u64]) {
 
 /// The achievement the banner is showing right now, if any, without driving
 /// it. Tests read this to assert the banner came up and came down.
-pub fn banner_showing() -> Option<u16> {
-    BANNER.with(|cell| cell.borrow().current.map(|(id, _)| id))
+pub fn banner_showing(game: &GameHandle) -> Option<u16> {
+    game.read(|g| g.ui.achievement_banner.borrow().current.map(|(id, _)| id))
 }
 
 /// Results host the same notification in their layout so it cannot overlap
@@ -338,9 +330,10 @@ pub(super) fn results_unlock(game: &GameHandle) -> Option<Phrase> {
     if super::results::compact() {
         // The action strip is shared with run details. Reserve two seconds
         // between trophies for the report, even on a long streak of unlocks.
-        let now = game.read(|g| g.clock_ms);
-        let show = BANNER.with(|cell| {
-            cell.borrow()
+        let show = game.read(|g| {
+            let now = g.clock_ms;
+            g.ui.achievement_banner
+                .borrow()
                 .current
                 .is_some_and(|(_, until)| until.saturating_sub(now) > 2_000)
         });
@@ -384,7 +377,7 @@ fn done_count(meta: &MetaState) -> usize {
 /// The achievement in this page-local slot. Reached goals sort first.
 fn slot_achievement(game: &GameHandle, slot: usize) -> Option<u16> {
     let _ = game.revision();
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let per = page_size();
     let index = state.achievement_page(per) * per + slot;
     game.read(|game| {
@@ -405,7 +398,7 @@ fn slot_achievement(game: &GameHandle, slot: usize) -> Option<u16> {
 /// sized at composition time and must be rebuilt after a rotation.
 fn page_slots(game: &GameHandle) -> impl Iterator<Item = (usize, i32)> {
     let _ = game.revision();
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let total = game.read(|g| filtered_count(&g.sim.meta, state.ach_filter));
     let per = page_size();
     let start = state.achievement_page(per) * per;
@@ -459,7 +452,7 @@ fn slot_reward(game: &GameHandle, slot: usize) -> Option<Phrase> {
 /// one.
 fn page_number(game: &GameHandle) -> (u8, u8) {
     let _ = game.revision();
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     let total = game.read(|g| filtered_count(&g.sim.meta, state.ach_filter));
     let per = page_size();
     let last = last_page_of(total, per);
@@ -503,10 +496,6 @@ fn achievement_kind(def: &AchievementDef) -> EntryKind {
 pub fn achievement_banner(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${
-                game.screen() != Screen::Results && banner_id(&game).is_some()
-                    && !meta_ui().get().open
-            },
             position: Position::Absolute,
             top: ${
                 let top = crate::ui::safe_area::current().top;
@@ -562,14 +551,7 @@ fn banner_pad(width: Fixed) -> Padding {
 #[compose]
 pub fn achievements(game: model!(Game)) -> Entity {
     ui! {
-        View (
-            visible: ${
-                game.screen() == Screen::Title && meta_ui().get().open
-                    && meta_ui().get().achievements && !meta_ui().get().records
-            },
-            width: Dimension::FULL,
-            height: Dimension::FULL
-        ) {
+        View (width: Dimension::FULL, height: Dimension::FULL) {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -693,7 +675,7 @@ fn ach_filter_chip(game: model!(Game), filter: usize) -> Entity {
             justify: JustifyContent::Center,
             border_width: 1,
             border_color: ${
-                if meta_ui().get().ach_filter == filter as u8 {
+                if game.meta_ui().get().ach_filter == filter as u8 {
                     theme::COIN
                 } else {
                     theme::EDGE_SOFT
@@ -711,7 +693,7 @@ fn ach_filter_chip(game: model!(Game), filter: usize) -> Entity {
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ${
-                    if meta_ui().get().ach_filter == filter as u8 {
+                    if game.meta_ui().get().ach_filter == filter as u8 {
                         theme::COIN
                     } else {
                         ColorToken::OnSurfaceVariant
@@ -721,7 +703,7 @@ fn ach_filter_chip(game: model!(Game), filter: usize) -> Entity {
             )
         } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| s.filter_achievements(filter as u8));
+            game.meta_ui().update(|s| s.filter_achievements(filter as u8));
         }
     }
 }
@@ -872,7 +854,7 @@ fn detail_name(game: &GameHandle) -> Phrase {
 }
 
 fn achievements_live(game: &Game) -> bool {
-    let state = meta_ui().get();
+    let state = game.meta_ui().get();
     game.screen == Screen::Title && state.open && state.achievements && !state.records
 }
 
@@ -1054,7 +1036,7 @@ fn achievements_foot(game: model!(Game)) -> Entity {
                 )
             } on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui()
+                game.meta_ui()
                     .update(|state| {
                         state.open = false;
                     });
@@ -1136,7 +1118,7 @@ fn page_button(game: model!(Game), delta: i32) -> Entity {
             let (page, total) = page_number(&game);
             if (delta > 0 && page < total) || (delta < 0 && page > 1) {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                jump_page(delta, total - 1, total - 1);
+                jump_page(&game.meta_ui(), delta, total - 1, total - 1);
             }
         }
     }

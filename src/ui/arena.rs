@@ -5,8 +5,6 @@
 //! plate along the top edge, the weapon strip along the bottom edge, and the
 //! boss meter hangs under the top plate only while a boss is alive.
 
-use std::cell::RefCell;
-
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
@@ -298,7 +296,6 @@ fn wave_banner(game: model!(Game)) -> Entity {
 pub fn arena(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() == Screen::Arena },
             grow: 1,
             width: Dimension::FULL,
             height: Dimension::FULL,
@@ -322,10 +319,16 @@ pub fn arena(game: model!(Game)) -> Entity {
             hit_indicator (game.clone())
             combat_hud (game.clone())
             full_floor_map (game.clone())
-            levelup (game.clone())
-            shop (game.clone())
+            if ${ game.hud().phase == Phase::LevelUp } {
+                levelup (game.clone())
+            }
+            if ${ game.hud().phase == Phase::Shop } {
+                shop (game.clone())
+            }
             loot_toast_feed (game.clone())
-            pause (game.clone())
+            if ${ game.paused() && !game.settings_ui().get().open } {
+                pause (game.clone())
+            }
         }
     }
 }
@@ -3007,8 +3010,8 @@ const VIGNETTE_SPAN: i32 = 120;
 const HIT_REACH: i32 = 46;
 
 /// What the overlays remember between frames.
-#[derive(Clone, Copy, Debug, Default)]
-struct Feedback {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CombatFeedback {
     /// Whether the counters have been seeded from a first read.
     ready: bool,
     last_damage: i32,
@@ -3022,11 +3025,7 @@ struct Feedback {
     combo_ms: Option<u64>,
 }
 
-thread_local! {
-    static FEEDBACK: RefCell<Feedback> = RefCell::new(Feedback::default());
-}
-
-/// Folds the simulation's counters into [`Feedback`] once per animation step,
+/// Folds the simulation's counters into [`CombatFeedback`] once per animation step,
 /// keeping UI `visible:` / `text:` bindings pure reads with zero side effects.
 #[system(order = Animation)]
 pub(crate) fn sync_combat_feedback(game: model!(Game)) {
@@ -3034,7 +3033,7 @@ pub(crate) fn sync_combat_feedback(game: model!(Game)) {
 }
 
 fn sync_feedback(game: &crate::model::GameHandle) {
-    let (damage, kills, source, yaw_deg) = game.read(|g| {
+    let (damage, kills, source, yaw_deg, signal) = game.read(|g| {
         (
             g.sim.damage_taken.to_int(),
             g.battle_kills(),
@@ -3044,27 +3043,27 @@ fn sync_feedback(game: &crate::model::GameHandle) {
             } else {
                 0
             },
+            g.ui.combat_feedback.clone(),
         )
     });
     let now = game.clock_ms();
-    FEEDBACK.with(|cell| {
-        let mut state = cell.borrow_mut();
-        // A new run starts its counters again, so a chain or a marker from the
-        // previous one must not survive into it.
-        if !state.ready
-            || state.exercise != game.practice()
-            || damage < state.last_damage
-            || kills < state.last_kills
-        {
-            *state = Feedback {
-                ready: true,
-                last_damage: damage,
-                last_kills: kills,
-                exercise: game.practice(),
-                ..Feedback::default()
-            };
-            return;
-        }
+    let prev = signal.get_untracked();
+    let mut state = prev;
+    // A new run starts its counters again, so a chain or a marker from the
+    // previous one must not survive into it.
+    if !state.ready
+        || state.exercise != game.practice()
+        || damage < state.last_damage
+        || kills < state.last_kills
+    {
+        state = CombatFeedback {
+            ready: true,
+            last_damage: damage,
+            last_kills: kills,
+            exercise: game.practice(),
+            ..CombatFeedback::default()
+        };
+    } else {
         if damage > state.last_damage {
             state.last_damage = damage;
             state.hit_ms = source.map(|_| now);
@@ -3092,11 +3091,14 @@ fn sync_feedback(game: &crate::model::GameHandle) {
             state.combo = 0;
             state.combo_ms = None;
         }
-    });
+    }
+    if state != prev {
+        signal.set(state);
+    }
 }
 
-fn feedback() -> Feedback {
-    FEEDBACK.with(|cell| *cell.borrow())
+fn feedback(game: &crate::model::GameHandle) -> CombatFeedback {
+    game.read(|g| g.ui.combat_feedback.clone()).get()
 }
 
 /// Whether the player is alive and under 30% health.
@@ -3145,8 +3147,8 @@ fn hit_box(deg: i32) -> (i32, i32) {
 }
 
 /// Whether the hit marker is on, and how far through its fade it is.
-fn hit_fade(clock_ms: u64) -> u8 {
-    let Some(at) = feedback().hit_ms else {
+fn hit_fade(game: &crate::model::GameHandle, clock_ms: u64) -> u8 {
+    let Some(at) = feedback(game).hit_ms else {
         return 0;
     };
     let age = clock_ms.saturating_sub(at);
@@ -3157,8 +3159,8 @@ fn hit_fade(clock_ms: u64) -> u8 {
 }
 
 /// The kill chain worth showing: at least two kills, still inside the window.
-fn combo_now(clock_ms: u64) -> u32 {
-    let state = feedback();
+fn combo_now(game: &crate::model::GameHandle, clock_ms: u64) -> u32 {
+    let state = feedback(game);
     let live = state
         .combo_ms
         .is_some_and(|at| clock_ms.saturating_sub(at) <= COMBO_WINDOW_MS);
@@ -3246,17 +3248,17 @@ fn hit_indicator(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            visible: ${ hit_fade(game.clock_ms()) > 0 },
-            opacity: ${ hit_fade(game.clock_ms()) }
+            visible: ${ hit_fade(&game, game.clock_ms()) > 0 },
+            opacity: ${ hit_fade(&game, game.clock_ms()) }
         ) [
             IgnoreHitTest,
         ] {
             View (
                 position: Position::Absolute,
-                left: ${ Dimension::percent(hit_percent(feedback().hit_deg).0) },
-                top: ${ Dimension::percent(hit_percent(feedback().hit_deg).1) },
-                width: ${ Dimension::px(hit_box(feedback().hit_deg).0) },
-                height: ${ Dimension::px(hit_box(feedback().hit_deg).1) },
+                left: ${ Dimension::percent(hit_percent(feedback(&game).hit_deg).0) },
+                top: ${ Dimension::percent(hit_percent(feedback(&game).hit_deg).1) },
+                width: ${ Dimension::px(hit_box(feedback(&game).hit_deg).0) },
+                height: ${ Dimension::px(hit_box(feedback(&game).hit_deg).1) },
                 border_radius: 0,
                 bg_color: theme::HIT_MARK
             )
@@ -3295,7 +3297,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
                 )
             }
             Text (
-                visible: ${ combo_now(game.clock_ms()) > 0 && game.hud().combo_tier == 0 },
+                visible: ${ combo_now(&game, game.clock_ms()) > 0 && game.hud().combo_tier == 0 },
                 style: TITLE,
                 font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                 height: @width {
@@ -3306,7 +3308,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
                     )
                 },
                 text_color: ColorToken::Primary,
-                text: ${ kill_popup_text(game.lang(), combo_now(game.clock_ms())) },
+                text: ${ kill_popup_text(game.lang(), combo_now(&game, game.clock_ms())) },
                 capacity: 24
             )
         }

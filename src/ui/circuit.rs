@@ -28,7 +28,7 @@ use crate::model::{Game, GameHandle, RingSlotKind, RingSlotView};
 use crate::sim::synergy::{AstFlags, RING_SYNERGY_EVENT_LOOP_BIT};
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
-use crate::ui::shop::{ShopHoverTarget, on_shop_target_hover, shop_hover};
+use crate::ui::shop::{ShopHoverTarget, on_shop_target_hover};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CARD_NAME, LABEL, SECTION_LABEL, TechIcon, is_compact, line_box, tier_pips,
@@ -49,7 +49,7 @@ pub fn ring_slot_tech_icon(game: &Game, slot: usize) -> Option<usize> {
 /// or keyboard/gamepad focus — drives live linked-partner highlighting & inspector.
 pub fn inspected_ring_slot(game: &GameHandle) -> Option<usize> {
     if game.hud().phase == crate::sim::Phase::Shop
-        && let Some(h) = shop_hover().get()
+        && let Some(h) = game.shop_hover().get()
     {
         return (RING_FOCUS_BASE..RING_FOCUS_BASE + 6)
             .contains(&h)

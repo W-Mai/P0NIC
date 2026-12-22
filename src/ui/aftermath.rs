@@ -88,7 +88,6 @@ fn wing(a: Aftermath) -> i32 {
 pub(super) fn aftermath(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.aftermath().outcome != Outcome::None && !game.paused() },
             position: Position::Absolute,
             top: 0,
             left: 0,
