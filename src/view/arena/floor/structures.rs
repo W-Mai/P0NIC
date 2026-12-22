@@ -70,6 +70,8 @@ pub(in crate::view::arena) struct Kit {
     pub glass: Surface,
     pub cap: Surface,
     pub window: Surface,
+    pub pane_cap: Surface,
+    pub laser_gate: Surface,
 }
 
 pub(in crate::view::arena) fn kit(floor: u8) -> &'static Kit {
@@ -109,6 +111,8 @@ pub(in crate::view::arena) fn kit(floor: u8) -> &'static Kit {
             glass: Surface::new(WALL_TILE_SIZE, |x, y| glazing(x, y, false)),
             cap: Surface::new(WALL_TILE_SIZE, |x, y| rgba(crown(x, y, accent), 255)),
             window: Surface::new(WALL_TILE_SIZE, |x, y| glazing(x, y, true)),
+            pane_cap: Surface::new(WALL_TILE_SIZE, frosted_glass_cap),
+            laser_gate: Surface::new(WALL_TILE_SIZE, crimson_laser_gate),
         }
     })
 }
@@ -510,6 +514,54 @@ fn glazing(x: i32, y: i32, top: bool) -> [u8; 4] {
     )
 }
 
+/// Frosted cyan roof cap for breakable `TileKind::WallGlass` blocks: bright
+/// aluminum-cyan rim + translucent frosted glass interior matching 2D top-down.
+fn frosted_glass_cap(x: i32, y: i32) -> [u8; 4] {
+    let a = x.min(31 - x);
+    let b = y.min(31 - y);
+    if a == 0 || b == 0 {
+        return rgba([206, 252, 255], 230);
+    }
+    if a == 1 || b == 1 {
+        return rgba([136, 228, 248], 180);
+    }
+    let gloss = (x + y) % 24;
+    if (6..=8).contains(&gloss) || gloss == 11 {
+        rgba([216, 250, 255], 150)
+    } else {
+        rgba([120, 232, 252], 102)
+    }
+}
+
+/// Crimson combat-lockout laser barrier (`TileKind::DoorLaser`): twin dark
+/// industrial jamb pylons with red hazard bars and 3 crackling crimson beams,
+/// visually distinct from the gold `WALL_VAULT_GATE` security shutter.
+fn crimson_laser_gate(x: i32, y: i32) -> [u8; 4] {
+    let pylon = x <= 4 || x >= 27;
+    if pylon {
+        let px = if x <= 4 { x } else { x - 27 };
+        if px == 0 || px == 4 || y == 0 || y == 31 {
+            return [18, 16, 32, 255];
+        }
+        if (2..30).contains(&y) && (y - 2) % 6 <= 2 {
+            return [255, 72, 102, 255];
+        }
+        return [74, 82, 114, 255];
+    }
+    for by in [6, 15, 24] {
+        if y == by {
+            if (7..=25).contains(&x) && (x - 7) % 4 < 2 {
+                return [255, 232, 238, 255];
+            }
+            return [255, 92, 120, 255];
+        }
+        if (y - by).abs() == 1 {
+            return [244, 52, 86, 185];
+        }
+    }
+    [224, 38, 72, 54]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,5 +594,29 @@ mod tests {
         top.enter(&t, 5, 5);
         assert_eq!(top.bounds, [5.125, 5.875, 5.125, 6.875]);
         assert_eq!(top.lip, 4);
+    }
+
+    #[test]
+    fn pane_cap_is_translucent_cyan_and_laser_gate_is_crimson() {
+        let kit = kit(1);
+        let cap_center = frosted_glass_cap(16, 16);
+        assert!(cap_center[2] > cap_center[0], "pane_cap must be cool cyan");
+        assert!(
+            cap_center[3] > 0 && cap_center[3] < 200,
+            "pane_cap must stay translucent"
+        );
+        assert!(kit.pane_cap.face().is_some());
+
+        let beam = crimson_laser_gate(14, 15);
+        assert!(
+            beam[0] > 220 && beam[0] > beam[1] + 100,
+            "laser_gate beams must be crimson"
+        );
+        let hazard = crimson_laser_gate(2, 3);
+        assert!(
+            hazard[0] > 220 && hazard[0] > hazard[1] + 100,
+            "laser_gate pylons must have crimson hazard stripes"
+        );
+        assert!(kit.laser_gate.face().is_some());
     }
 }

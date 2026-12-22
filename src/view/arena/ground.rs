@@ -324,6 +324,9 @@ pub fn paint_ground(
         lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
         decals(&mut p, cam, view, &game.fx, game.clock_ms);
         elemental_surfaces(&mut p, cam, view, &game.sim, game.clock_ms);
+        if game.sim.tower.has_floor() && is_flat(cam) {
+            paint_classic_glass_2d(&mut p, cam, view, &game.sim.tower);
+        }
         false
     };
 
@@ -388,7 +391,9 @@ pub fn paint_ground(
         inset += thick;
     }
     if !actors_drawn {
-        floor::paint_actors(&mut p, cam, view, &cast);
+        let classic_glass = (!game.sim.tower.active && game.sim.tower.has_floor() && !is_flat(cam))
+            .then_some(&game.sim.tower);
+        floor::paint_actors(&mut p, cam, view, &cast, classic_glass);
     }
     super::effects::paint_airborne(&mut p, cam, view, game);
     p.finish();
@@ -868,13 +873,11 @@ fn tower_floor_overlay(
                     TileKind::WallGlass => {
                         p.fill(tile_rect, Color::rgba(62, 196, 238, 42), Fixed::ZERO);
                     }
-                    TileKind::DoorLaser | TileKind::DoorVault => {
-                        let wash_col = if tk == TileKind::DoorVault {
-                            Color::rgba(196, 54, 78, 120)
-                        } else {
-                            Color::rgba(238, 48, 76, 96)
-                        };
-                        p.fill(tile_rect, wash_col, Fixed::ZERO);
+                    TileKind::DoorLaser => {
+                        p.fill(tile_rect, Color::rgba(238, 48, 76, 96), Fixed::ZERO);
+                    }
+                    TileKind::DoorVault => {
+                        p.fill(tile_rect, Color::rgba(242, 186, 68, 96), Fixed::ZERO);
                     }
                     TileKind::Void
                     | TileKind::WallSolid
@@ -1294,7 +1297,11 @@ fn tower_floor_overlay(
                     {
                         continue;
                     }
-                    if let Some(tex) = face.face() {
+                    let south_joined = tk == TileKind::ArmoredGlass
+                        && r > 0
+                        && tower.exposure(c, r - 1) != crate::sim::Exposure::Hidden
+                        && tower.tile(c, r - 1) == TileKind::ArmoredGlass;
+                    if !south_joined && let Some(tex) = face.face() {
                         p.blit(rect_from(x0, top, x1, yb), &tex);
                     }
                     if tk == TileKind::Pillar
@@ -1905,7 +1912,11 @@ fn tower_floor_overlay(
                     }
                 }
                 TileKind::WallGlass | TileKind::ArmoredGlass => {
-                    // Window frame only. Unexplored interiors stay dark behind the glass.
+                    // Window block. Unexplored interiors stay dark behind the glass.
+                    let same_glass = |col: usize, row: usize| -> bool {
+                        tower.exposure(col, row) != crate::sim::Exposure::Hidden
+                            && tower.tile(col, row) == tk
+                    };
                     if let Some((yb_s, yt_s, yt_n, _)) = flat_y {
                         let (Some(x0), Some(x1)) = (snap_x(c), snap_x(c + 1)) else {
                             continue;
@@ -1917,48 +1928,17 @@ fn tower_floor_overlay(
                         {
                             continue;
                         }
-                        let front_rect = rect_from(x0, yt_s, x1, yb_s);
-                        if crate::materials::with_wall_tile(crate::materials::WALL_GLASS, |tex| {
-                            p.blit(front_rect, tex);
-                        })
-                        .is_none()
-                        {
-                            p.fill(front_rect, Color::rgba(76, 224, 255, 76), Fixed::ZERO);
-                        }
-                        p.fill(
-                            rect_from(x0, yt_n, x1, yt_s),
-                            Color::rgba(128, 238, 255, 96),
-                            Fixed::ZERO,
-                        );
-                        p.line(
-                            Point::new(x0, yb_s),
-                            Point::new(x1, yt_s),
-                            Color::rgba(220, 252, 255, 145),
-                            Fixed::ONE,
-                        );
-                        p.line(
-                            Point::new(x0, yb_s),
-                            Point::new(x0, yt_s),
-                            Color::rgba(154, 242, 255, 200),
-                            Fixed::from_int(2),
-                        );
-                        p.line(
-                            Point::new(x1, yb_s),
-                            Point::new(x1, yt_s),
-                            Color::rgba(154, 242, 255, 200),
-                            Fixed::from_int(2),
-                        );
-                        p.line(
-                            Point::new(x0, yt_n),
-                            Point::new(x1, yt_n),
-                            Color::rgba(206, 252, 255, 220),
-                            Fixed::from_int(2),
-                        );
-                        p.line(
-                            Point::new(x0, yt_s),
-                            Point::new(x1, yt_s),
-                            Color::rgba(206, 252, 255, 235),
-                            Fixed::from_int(2),
+                        let south_glass = r > 0 && same_glass(c, r - 1);
+                        let north_glass = r + 1 < TOWER_ROWS && same_glass(c, r + 1);
+                        paint_wall_glass_2d_cell(
+                            p,
+                            x0,
+                            x1,
+                            yb_s,
+                            yt_s,
+                            yt_n,
+                            south_glass,
+                            north_glass,
                         );
                     } else if let Some(f) = proj_frame {
                         let pane_col = Color::rgba(72, 222, 255, 56);
@@ -1966,8 +1946,13 @@ fn tower_floor_overlay(
                         let frame_col = Color::rgba(154, 242, 255, 215);
                         let cap_col = Color::rgba(210, 252, 255, 235);
                         let sheen_col = Color::rgba(220, 252, 255, 130);
+                        let is_joined = |col, row| is_solid_wall(col, row) || same_glass(col, row);
+                        let south_open = r == 0 || !is_joined(c, r - 1);
+                        let north_open = r + 1 >= TOWER_ROWS || !is_joined(c, r + 1);
+                        let west_open = c == 0 || !is_joined(c - 1, r);
+                        let east_open = c + 1 >= TOWER_COLS || !is_joined(c + 1, r);
                         // Translucent frosted cyan glass panes + aluminum mullions + specular sheen.
-                        if eye_z < wz0 {
+                        if south_open && eye_z < wz0 {
                             floor::emit_world_quad(
                                 p,
                                 f,
@@ -1979,7 +1964,8 @@ fn tower_floor_overlay(
                                 ],
                                 pane_col,
                             );
-                        } else if eye_z > wz1 {
+                        }
+                        if north_open && eye_z > wz1 {
                             floor::emit_world_quad(
                                 p,
                                 f,
@@ -1988,6 +1974,32 @@ fn tower_floor_overlay(
                                     [wx0, Fixed::ZERO, wz1],
                                     [wx0, wall_h, wz1],
                                     [wx1, wall_h, wz1],
+                                ],
+                                pane_col,
+                            );
+                        }
+                        if west_open && eye_x < wx0 {
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx0, Fixed::ZERO, wz1],
+                                    [wx0, Fixed::ZERO, wz0],
+                                    [wx0, wall_h, wz0],
+                                    [wx0, wall_h, wz1],
+                                ],
+                                pane_col,
+                            );
+                        }
+                        if east_open && eye_x > wx1 {
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx1, Fixed::ZERO, wz0],
+                                    [wx1, Fixed::ZERO, wz1],
+                                    [wx1, wall_h, wz1],
+                                    [wx1, wall_h, wz0],
                                 ],
                                 pane_col,
                             );
@@ -2035,38 +2047,62 @@ fn tower_floor_overlay(
                             frame_col,
                             Fixed::from_int(2),
                         );
-                        floor::emit_world_segment(
-                            p,
-                            f,
-                            [wx0, wall_h, wz0],
-                            [wx1, wall_h, wz0],
-                            cap_col,
-                            Fixed::from_int(2),
-                        );
-                        floor::emit_world_segment(
-                            p,
-                            f,
-                            [wx0, wall_h, wz1],
-                            [wx1, wall_h, wz1],
-                            cap_col,
-                            Fixed::from_int(2),
-                        );
-                        floor::emit_world_segment(
-                            p,
-                            f,
-                            [wx0, Fixed::ZERO, wz0],
-                            [wx1, wall_h, wz0],
-                            sheen_col,
-                            Fixed::ONE,
-                        );
-                        floor::emit_world_segment(
-                            p,
-                            f,
-                            [wx0, Fixed::ZERO, wz1],
-                            [wx1, wall_h, wz1],
-                            sheen_col,
-                            Fixed::ONE,
-                        );
+                        if south_open {
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, wall_h, wz0],
+                                [wx1, wall_h, wz0],
+                                cap_col,
+                                Fixed::from_int(2),
+                            );
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, Fixed::ZERO, wz0],
+                                [wx1, wall_h, wz0],
+                                sheen_col,
+                                Fixed::ONE,
+                            );
+                        }
+                        if north_open {
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, wall_h, wz1],
+                                [wx1, wall_h, wz1],
+                                cap_col,
+                                Fixed::from_int(2),
+                            );
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, Fixed::ZERO, wz1],
+                                [wx1, wall_h, wz1],
+                                sheen_col,
+                                Fixed::ONE,
+                            );
+                        }
+                        if west_open {
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, wall_h, wz0],
+                                [wx0, wall_h, wz1],
+                                cap_col,
+                                Fixed::from_int(2),
+                            );
+                        }
+                        if east_open {
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx1, wall_h, wz0],
+                                [wx1, wall_h, wz1],
+                                cap_col,
+                                Fixed::from_int(2),
+                            );
+                        }
                     }
                 }
                 TileKind::DoorLaser | TileKind::DoorVault => {
@@ -2079,8 +2115,9 @@ fn tower_floor_overlay(
                     let pylon_col = Color::rgba(148, 162, 206, 225);
                     let zm = (wz0 + wz1) / 2;
                     let xm = (wx0 + wx1) / 2;
+                    let horiz = tower.horizontal_gate(c, r);
                     if blueprint_2d {
-                        if !tower.horizontal_gate(c, r) {
+                        if !horiz {
                             // East/west entrances run along the north/south
                             // axis. Align the twin beams with the side jambs.
                             for d in [-10, 10] {
@@ -2102,78 +2139,89 @@ fn tower_floor_overlay(
                                     );
                                 }
                             }
-                        } else if is_vault
-                            && let (Some(tl), Some(br)) = (
-                                project(cam, view, [wx0, wall_h, zm]),
-                                project(cam, view, [wx1, Fixed::ZERO, zm]),
-                            )
-                        {
+                        } else if let (Some(tl), Some(br)) = (
+                            project(cam, view, [wx0, wall_h, zm]),
+                            project(cam, view, [wx1, Fixed::ZERO, zm]),
+                        ) {
                             let gw = (br.x - tl.x).abs().max(Fixed::from_int(8));
                             let gh = (br.y - tl.y).abs().max(Fixed::from_int(8));
                             let dst = Rect::new(tl.x.min(br.x), tl.y.min(br.y), gw, gh);
-                            crate::materials::with_wall_tile(
-                                crate::materials::WALL_VAULT_GATE,
-                                |tex| p.blit(dst, tex),
-                            );
-                        } else {
-                            for frac in [25, 55, 85] {
-                                let bh = wall_h * Fixed::from_ratio(frac, 100);
-                                if let (Some(l), Some(r_pt)) = (
-                                    project(cam, view, [wx0, bh, zm]),
-                                    project(cam, view, [wx1, bh, zm]),
-                                ) {
-                                    p.line(l, r_pt, beam_col, Fixed::from_int(3));
+                            let blitted = if is_vault {
+                                crate::materials::with_wall_tile(
+                                    crate::materials::WALL_VAULT_GATE,
+                                    |tex| p.blit(dst, tex),
+                                )
+                                .is_some()
+                            } else if let Some(tex) =
+                                floor::structures::kit(tower.floor).laser_gate.face()
+                            {
+                                p.blit(dst, &tex);
+                                true
+                            } else {
+                                false
+                            };
+                            if !blitted {
+                                for frac in [25, 55, 85] {
+                                    let bh = wall_h * Fixed::from_ratio(frac, 100);
+                                    if let (Some(l), Some(r_pt)) = (
+                                        project(cam, view, [wx0, bh, zm]),
+                                        project(cam, view, [wx1, bh, zm]),
+                                    ) {
+                                        p.line(l, r_pt, beam_col, Fixed::from_int(3));
+                                    }
                                 }
-                                if let (Some(n_pt), Some(s_pt)) = (
-                                    project(cam, view, [xm, bh, wz0]),
-                                    project(cam, view, [xm, bh, wz1]),
+                                if let (Some(bl), Some(tl), Some(br), Some(tr)) = (
+                                    project(cam, view, [wx0, Fixed::ZERO, zm]),
+                                    project(cam, view, [wx0, wall_h, zm]),
+                                    project(cam, view, [wx1, Fixed::ZERO, zm]),
+                                    project(cam, view, [wx1, wall_h, zm]),
                                 ) {
-                                    p.line(n_pt, s_pt, beam_col, Fixed::from_int(2));
+                                    p.line(bl, tl, pylon_col, Fixed::from_int(3));
+                                    p.line(br, tr, pylon_col, Fixed::from_int(3));
                                 }
-                            }
-                            if let (Some(bl), Some(tl), Some(br), Some(tr)) = (
-                                project(cam, view, [wx0, Fixed::ZERO, wz0]),
-                                project(cam, view, [wx0, wall_h, wz0]),
-                                project(cam, view, [wx1, Fixed::ZERO, wz0]),
-                                project(cam, view, [wx1, wall_h, wz0]),
-                            ) {
-                                p.line(bl, tl, pylon_col, Fixed::from_int(3));
-                                p.line(br, tr, pylon_col, Fixed::from_int(3));
                             }
                         }
                     } else if let Some(f) = proj_frame {
                         for frac in [25, 55, 85] {
                             let bh = wall_h * Fixed::from_ratio(frac, 100);
-                            floor::emit_world_segment(
-                                p,
-                                f,
-                                [wx0, bh, zm],
-                                [wx1, bh, zm],
-                                beam_col,
-                                Fixed::from_int(3),
-                            );
-                            floor::emit_world_segment(
-                                p,
-                                f,
-                                [xm, bh, wz0],
-                                [xm, bh, wz1],
-                                beam_col,
-                                Fixed::from_int(2),
-                            );
+                            if horiz {
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0, bh, zm],
+                                    [wx1, bh, zm],
+                                    beam_col,
+                                    Fixed::from_int(3),
+                                );
+                            } else {
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [xm, bh, wz0],
+                                    [xm, bh, wz1],
+                                    beam_col,
+                                    Fixed::from_int(3),
+                                );
+                            }
                         }
+                        let (p0, p1) = if horiz {
+                            ([wx0, Fixed::ZERO, zm], [wx1, Fixed::ZERO, zm])
+                        } else {
+                            ([xm, Fixed::ZERO, wz0], [xm, Fixed::ZERO, wz1])
+                        };
                         floor::emit_world_segment(
                             p,
                             f,
-                            [wx0, Fixed::ZERO, wz0],
-                            [wx0, wall_h, wz0],
+                            p0,
+                            [p0[0], wall_h, p0[2]],
                             pylon_col,
                             Fixed::from_int(3),
                         );
                         floor::emit_world_segment(
                             p,
                             f,
-                            [wx1, Fixed::ZERO, wz0],
-                            [wx1, wall_h, wz0],
+                            p1,
+                            [p1[0], wall_h, p1[2]],
                             pylon_col,
                             Fixed::from_int(3),
                         );
@@ -2182,22 +2230,21 @@ fn tower_floor_overlay(
                             let lintel_y = wall_h + Fixed::from_int(8);
                             let peak_y = wall_h + Fixed::from_int(16);
                             let sign_col = Color::rgba(255, 224, 96, glow_a);
-                            floor::emit_world_segment(
-                                p,
-                                f,
-                                [wx0 + Fixed::from_int(16), lintel_y, zm],
-                                [xm, peak_y, zm],
-                                sign_col,
-                                Fixed::from_int(2),
-                            );
-                            floor::emit_world_segment(
-                                p,
-                                f,
-                                [wx1 - Fixed::from_int(16), lintel_y, zm],
-                                [xm, peak_y, zm],
-                                sign_col,
-                                Fixed::from_int(2),
-                            );
+                            let (a, mid, b) = if horiz {
+                                (
+                                    [wx0 + Fixed::from_int(16), lintel_y, zm],
+                                    [xm, peak_y, zm],
+                                    [wx1 - Fixed::from_int(16), lintel_y, zm],
+                                )
+                            } else {
+                                (
+                                    [xm, lintel_y, wz0 + Fixed::from_int(16)],
+                                    [xm, peak_y, zm],
+                                    [xm, lintel_y, wz1 - Fixed::from_int(16)],
+                                )
+                            };
+                            floor::emit_world_segment(p, f, a, mid, sign_col, Fixed::from_int(2));
+                            floor::emit_world_segment(p, f, b, mid, sign_col, Fixed::from_int(2));
                         }
                     }
                 }
@@ -2210,6 +2257,159 @@ fn tower_floor_overlay(
         }
     }
     false
+}
+
+/// Shared 2D top-down frosted `TileKind::WallGlass` block renderer used by both
+/// Tower mode and Classic waves (omitting internal seams on joined N-S runs).
+#[allow(clippy::too_many_arguments)]
+fn paint_wall_glass_2d_cell(
+    p: &mut ArenaPainter<'_, '_>,
+    x0: Fixed,
+    x1: Fixed,
+    yb_s: Fixed,
+    yt_s: Fixed,
+    yt_n: Fixed,
+    south_glass: bool,
+    north_glass: bool,
+) {
+    let rect_from = |a: Fixed, b: Fixed, c: Fixed, d: Fixed| -> Rect {
+        let l = a.min(c);
+        let r = a.max(c);
+        let t = b.min(d);
+        let bot = b.max(d);
+        Rect::new(l, t, (r - l).max(Fixed::ONE), (bot - t).max(Fixed::ONE))
+    };
+    if !south_glass {
+        let front_rect = rect_from(x0, yt_s, x1, yb_s);
+        if crate::materials::with_wall_tile(crate::materials::WALL_GLASS, |tex| {
+            p.blit(front_rect, tex);
+        })
+        .is_none()
+        {
+            p.fill(front_rect, Color::rgba(76, 224, 255, 76), Fixed::ZERO);
+        }
+    }
+    p.fill(
+        rect_from(x0, yt_n, x1, yt_s),
+        Color::rgba(128, 238, 255, 96),
+        Fixed::ZERO,
+    );
+    if !south_glass {
+        p.line(
+            Point::new(x0, yb_s),
+            Point::new(x1, yt_s),
+            Color::rgba(220, 252, 255, 145),
+            Fixed::ONE,
+        );
+        p.line(
+            Point::new(x0, yb_s),
+            Point::new(x0, yt_s),
+            Color::rgba(154, 242, 255, 200),
+            Fixed::from_int(2),
+        );
+        p.line(
+            Point::new(x1, yb_s),
+            Point::new(x1, yt_s),
+            Color::rgba(154, 242, 255, 200),
+            Fixed::from_int(2),
+        );
+        p.line(
+            Point::new(x0, yt_s),
+            Point::new(x1, yt_s),
+            Color::rgba(206, 252, 255, 235),
+            Fixed::from_int(2),
+        );
+    }
+    if !north_glass {
+        p.line(
+            Point::new(x0, yt_n),
+            Point::new(x1, yt_n),
+            Color::rgba(206, 252, 255, 220),
+            Fixed::from_int(2),
+        );
+    }
+}
+
+/// Render breakable `TileKind::WallGlass` dividers placed by `layout_classic_floor`
+/// in 2D top-down Classic waves (`!tower.active && tower.has_floor()`).
+fn paint_classic_glass_2d(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    tower: &crate::sim::TowerState,
+) {
+    use crate::sim::{TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
+    let rm = tower.rooms[0];
+    if !rm.active || rm.w == 0 || rm.h == 0 {
+        return;
+    }
+    let half = visible_half(cam, view);
+    let reach_x = half[0] + Fixed::from_int(160);
+    let reach_z = half[1] + Fixed::from_int(160);
+    let c0 = ((cam.center[0] - reach_x).to_int() / TOWER_TILE).clamp(
+        i32::from(rm.x0),
+        i32::from(rm.x0 + rm.w - 1).min(TOWER_COLS as i32 - 1),
+    ) as usize;
+    let c1 = ((cam.center[0] + reach_x).to_int() / TOWER_TILE).clamp(
+        i32::from(rm.x0),
+        i32::from(rm.x0 + rm.w - 1).min(TOWER_COLS as i32 - 1),
+    ) as usize;
+    let r0 = ((cam.center[2] - reach_z).to_int() / TOWER_TILE).clamp(
+        i32::from(rm.y0),
+        i32::from(rm.y0 + rm.h - 1).min(TOWER_ROWS as i32 - 1),
+    ) as usize;
+    let r1 = ((cam.center[2] + reach_z).to_int() / TOWER_TILE).clamp(
+        i32::from(rm.y0),
+        i32::from(rm.y0 + rm.h - 1).min(TOWER_ROWS as i32 - 1),
+    ) as usize;
+    let wall_h = Fixed::from_int(24);
+    let snap_x = |col: usize| -> Option<Fixed> {
+        project(
+            cam,
+            view,
+            [
+                Fixed::from_int(col as i32 * TOWER_TILE),
+                Fixed::ZERO,
+                cam.center[2],
+            ],
+        )
+        .map(|pt| pt.x.round())
+    };
+    let snap_y = |row: usize, h: Fixed| -> Option<Fixed> {
+        project(
+            cam,
+            view,
+            [cam.center[0], h, Fixed::from_int(row as i32 * TOWER_TILE)],
+        )
+        .map(|pt| pt.y.round())
+    };
+    // Back-to-front (North -> South) so closer southern faces overlap cleanly.
+    for r in (r0..=r1).rev() {
+        let (Some(yb_s), Some(yt_s), Some(yt_n)) = (
+            snap_y(r, Fixed::ZERO),
+            snap_y(r, wall_h),
+            snap_y(r + 1, wall_h),
+        ) else {
+            continue;
+        };
+        if yb_s <= view.y || yt_n >= view.y + view.h {
+            continue;
+        }
+        for c in c0..=c1 {
+            if tower.tile(c, r) != TileKind::WallGlass {
+                continue;
+            }
+            let (Some(x0), Some(x1)) = (snap_x(c), snap_x(c + 1)) else {
+                continue;
+            };
+            if x1 <= view.x || x0 >= view.x + view.w {
+                continue;
+            }
+            let south_glass = r > 0 && tower.tile(c, r - 1) == TileKind::WallGlass;
+            let north_glass = r + 1 < TOWER_ROWS && tower.tile(c, r + 1) == TileKind::WallGlass;
+            paint_wall_glass_2d_cell(p, x0, x1, yb_s, yt_s, yt_n, south_glass, north_glass);
+        }
+    }
 }
 
 /// Lantern light around the player: a single pre-baked smooth radial RGBA8888

@@ -337,14 +337,159 @@ fn store_tile_depth(tile: &SceneCanvas<'_, '_>, dst: &[AtomicI32], fw: usize) {
     }
 }
 
+/// Compute outside-in back-to-front index traversal order centered on `eye_cell`
+/// over `lo..=hi` into `out`, returning the written length.
+fn back_to_front_order(lo: usize, hi: usize, eye_cell: i32, out: &mut [usize]) -> usize {
+    let mut len = 0usize;
+    let hi_start = (eye_cell + 1).max(lo as i32) as usize;
+    if hi_start <= hi {
+        for i in (hi_start..=hi).rev() {
+            out[len] = i;
+            len += 1;
+        }
+    }
+    let lo_end = (eye_cell - 1).min(hi as i32);
+    if lo_end >= lo as i32 {
+        for i in lo..=(lo_end as usize) {
+            out[len] = i;
+            len += 1;
+        }
+    }
+    if eye_cell >= lo as i32 && eye_cell <= hi as i32 {
+        out[len] = eye_cell as usize;
+        len += 1;
+    }
+    len
+}
+
+/// Emit one full `80×80 × wall_h` translucent `TileKind::WallGlass` block
+/// (camera-facing exposed sides + frosted top cap when `eye_y > wall_h`).
+#[allow(clippy::too_many_arguments)]
+fn emit_wall_glass_block_3d(
+    tile: &mut SceneCanvas<'_, '_>,
+    vp: &ViewProjection,
+    proj: &Projection,
+    walls: &[Tile],
+    kit: &structures::Kit,
+    c: usize,
+    r: usize,
+    wx0: Fixed,
+    wx1: Fixed,
+    wz0: Fixed,
+    wz1: Fixed,
+    wall_h: Fixed,
+    eye: [Fixed; 3],
+    brightness: i32,
+    fog_rgb: (i32, i32, i32),
+    is_joined: impl Fn(usize, usize) -> bool,
+) {
+    use crate::sim::{TOWER_COLS, TOWER_ROWS};
+    let [eye_x, eye_y, eye_z] = eye;
+    let shade = |value: i32| (value * (brightness + 1)) >> 8;
+    let cell_fog = (shade(fog_rgb.0), shade(fog_rgb.1), shade(fog_rgb.2));
+    let south_open = r == 0 || !is_joined(c, r - 1);
+    let north_open = r + 1 >= TOWER_ROWS || !is_joined(c, r + 1);
+    let west_open = c == 0 || !is_joined(c - 1, r);
+    let east_open = c + 1 >= TOWER_COLS || !is_joined(c + 1, r);
+    let mut emit_pane = |quad: [[Fixed; 3]; 4], s: i32| {
+        emit_textured_world_quad(
+            tile,
+            vp,
+            proj,
+            quad,
+            UV_QUAD,
+            &walls[crate::materials::WALL_GLASS],
+            shade(s),
+            220,
+            cell_fog,
+            false,
+            false,
+            Fixed::ZERO,
+        );
+    };
+    if south_open && eye_z < wz0 {
+        emit_pane(
+            [
+                [wx0, Fixed::ZERO, wz0],
+                [wx1, Fixed::ZERO, wz0],
+                [wx1, wall_h, wz0],
+                [wx0, wall_h, wz0],
+            ],
+            256,
+        );
+    }
+    if north_open && eye_z > wz1 {
+        emit_pane(
+            [
+                [wx1, Fixed::ZERO, wz1],
+                [wx0, Fixed::ZERO, wz1],
+                [wx0, wall_h, wz1],
+                [wx1, wall_h, wz1],
+            ],
+            226,
+        );
+    }
+    if west_open && eye_x < wx0 {
+        emit_pane(
+            [
+                [wx0, Fixed::ZERO, wz1],
+                [wx0, Fixed::ZERO, wz0],
+                [wx0, wall_h, wz0],
+                [wx0, wall_h, wz1],
+            ],
+            272,
+        );
+    }
+    if east_open && eye_x > wx1 {
+        emit_pane(
+            [
+                [wx1, Fixed::ZERO, wz0],
+                [wx1, Fixed::ZERO, wz1],
+                [wx1, wall_h, wz1],
+                [wx1, wall_h, wz0],
+            ],
+            206,
+        );
+    }
+    if eye_y > wall_h {
+        let exposed_edges = i32::from(south_open)
+            + i32::from(north_open)
+            + i32::from(west_open)
+            + i32::from(east_open);
+        emit_textured_world_quad(
+            tile,
+            vp,
+            proj,
+            [
+                [wx0, wall_h, wz0],
+                [wx1, wall_h, wz0],
+                [wx1, wall_h, wz1],
+                [wx0, wall_h, wz1],
+            ],
+            UV_ROOF,
+            &kit.pane_cap.mip,
+            shade(238 + exposed_edges * 6),
+            256,
+            cell_fog,
+            false,
+            false,
+            Fixed::ZERO,
+        );
+    }
+}
+
 /// The perspective tower already drew its actors in the wall pass. Other
 /// views use the same colour/depth storage, with parallel horizontal bands on desktop.
+/// In Classic 3D waves with breakable `TileKind::WallGlass` dividers, the glass
+/// blocks composite right into the same depth-buffered canvas over the actors.
 pub(super) fn paint_actors(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
     cast: &ActorPass<'_>,
+    classic_glass: Option<&crate::sim::TowerState>,
 ) {
+    use crate::sim::{TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
     let (origin, sx, sy, pixels) = placement(view);
     let [w, h] = pixels;
     if w == 0 || h == 0 {
@@ -353,56 +498,165 @@ pub(super) fn paint_actors(
     let (fw, fh) = (usize::from(w), usize::from(h));
     let record_depth = cam.focal_distance.is_some();
     let dst = Rect::new(origin.x, origin.y, Fixed::from(w) * sx, Fixed::from(h) * sy);
-    with_scene_buffers(fw, fh, |bufs| {
-        if cast.wants_parallel() && bufs.parallel.worker_count() > 1 {
-            if record_depth {
-                bufs.ensure_depth(fw * fh);
+
+    // Precompute Classic 3D glass partition traversal once before band fan-out.
+    let classic_bounds = classic_glass.and_then(|t| {
+        let rm = t.rooms[0];
+        if !rm.active || rm.w == 0 || rm.h == 0 {
+            return None;
+        }
+        let max_c = usize::from(rm.x0 + rm.w).min(TOWER_COLS);
+        let max_r = usize::from(rm.y0 + rm.h).min(TOWER_ROWS);
+        let mut any = false;
+        'scan: for r in usize::from(rm.y0)..max_r {
+            for c in usize::from(rm.x0)..max_c {
+                if t.tile(c, r) == TileKind::WallGlass {
+                    any = true;
+                    break 'scan;
+                }
             }
-            let depth_atomic = &bufs.depth_atomic;
-            if bufs
-                .parallel
-                .render_rows(&mut bufs.frame, &|tile| {
-                    tile.color.bytes.fill(0);
-                    tile.depth.fill(Fixed::MAX);
-                    cast.draw(tile);
-                    if record_depth {
-                        store_tile_depth(tile, depth_atomic, fw);
+        }
+        any.then_some((
+            t,
+            usize::from(rm.x0),
+            max_c - 1,
+            usize::from(rm.y0),
+            max_r - 1,
+        ))
+    });
+    let classic_ctx = classic_bounds.and_then(|(t, c0, c1, r0, r1)| {
+        let vp = ViewProjection::from_camera(cam, [fw, fh]).ok()?;
+        let proj = vp.projection();
+        let eye = vp.eye_position().unwrap_or_else(|| {
+            let reach = Fixed::from_int(10_000);
+            [
+                cam.center[0] - Fixed::sin_deg(cam.yaw_deg) * reach,
+                Fixed::MAX,
+                cam.center[2] - Fixed::cos_deg(cam.yaw_deg) * reach,
+            ]
+        });
+        let r_eye = eye[2]
+            .to_int()
+            .div_euclid(TOWER_TILE)
+            .clamp(r0 as i32 - 1, r1 as i32 + 1);
+        let c_eye = eye[0]
+            .to_int()
+            .div_euclid(TOWER_TILE)
+            .clamp(c0 as i32 - 1, c1 as i32 + 1);
+        let mut r_order = [0usize; TOWER_ROWS];
+        let r_len = back_to_front_order(r0, r1, r_eye, &mut r_order);
+        let mut c_order = [0usize; TOWER_COLS];
+        let c_len = back_to_front_order(c0, c1, c_eye, &mut c_order);
+        let th_void = theme().void;
+        let fog_rgb = (
+            i32::from(th_void.r),
+            i32::from(th_void.g),
+            i32::from(th_void.b),
+        );
+        let kit = structures::kit(0);
+        let wall_h = Fixed::from_int(super::visibility::WALL_HEIGHT);
+        Some((
+            t, vp, proj, eye, r_order, r_len, c_order, c_len, fog_rgb, kit, wall_h,
+        ))
+    });
+
+    let draw_scene = |tile: &mut SceneCanvas<'_, '_>, walls: Option<&[Tile]>| {
+        tile.color.bytes.fill(0);
+        tile.depth.fill(Fixed::MAX);
+        cast.draw(tile);
+        if let (
+            Some((t, vp, proj, eye, r_order, r_len, c_order, c_len, fog_rgb, kit, wall_h)),
+            Some(walls),
+        ) = (&classic_ctx, walls)
+        {
+            for &r in &r_order[..*r_len] {
+                let wz0 = Fixed::from_int(r as i32 * TOWER_TILE);
+                let wz1 = Fixed::from_int((r as i32 + 1) * TOWER_TILE);
+                for &c in &c_order[..*c_len] {
+                    if t.tile(c, r) != TileKind::WallGlass {
+                        continue;
                     }
-                    Ok(())
-                })
-                .is_err()
-            {
-                return false;
+                    let wx0 = Fixed::from_int(c as i32 * TOWER_TILE);
+                    let wx1 = Fixed::from_int((c as i32 + 1) * TOWER_TILE);
+                    emit_wall_glass_block_3d(
+                        tile,
+                        vp,
+                        proj,
+                        walls,
+                        kit,
+                        c,
+                        r,
+                        wx0,
+                        wx1,
+                        wz0,
+                        wz1,
+                        *wall_h,
+                        *eye,
+                        255,
+                        *fog_rgb,
+                        |col, row| t.tile(col, row) == TileKind::WallGlass,
+                    );
+                }
             }
-            let Ok(px) = bufs.frame.texture.read_pixels() else {
-                return false;
-            };
-            let Ok(tex) = Texture::from_ref(px.bytes(), w, h, ColorFormat::RGBA8888) else {
-                return false;
-            };
-            p.blit(dst, &tex);
-            if record_depth {
-                let depth = bufs.flush_atomic_depth();
-                p.write_scene_depth(dst, depth, fw, fh);
-            }
-            true
-        } else {
-            bufs.work.with_canvas(&mut bufs.frame, |tile| {
-                tile.color.bytes.fill(0);
-                tile.depth.fill(Fixed::MAX);
-                cast.draw(tile);
-                let Ok(tex) = Texture::from_ref(tile.color.bytes, w, h, ColorFormat::RGBA8888)
-                else {
+        }
+    };
+
+    let mut run = |walls: Option<&[Tile]>| {
+        with_scene_buffers(fw, fh, |bufs| {
+            if cast.wants_parallel() && bufs.parallel.worker_count() > 1 {
+                if record_depth {
+                    bufs.ensure_depth(fw * fh);
+                }
+                let depth_atomic = &bufs.depth_atomic;
+                if bufs
+                    .parallel
+                    .render_rows(&mut bufs.frame, &|tile| {
+                        draw_scene(tile, walls);
+                        if record_depth {
+                            store_tile_depth(tile, depth_atomic, fw);
+                        }
+                        Ok(())
+                    })
+                    .is_err()
+                {
+                    return false;
+                }
+                let Ok(px) = bufs.frame.texture.read_pixels() else {
+                    return false;
+                };
+                let Ok(tex) = Texture::from_ref(px.bytes(), w, h, ColorFormat::RGBA8888) else {
                     return false;
                 };
                 p.blit(dst, &tex);
                 if record_depth {
-                    p.write_scene_depth(dst, tile.depth, fw, fh);
+                    let depth = bufs.flush_atomic_depth();
+                    p.write_scene_depth(dst, depth, fw, fh);
                 }
                 true
-            })
+            } else {
+                bufs.work.with_canvas(&mut bufs.frame, |tile| {
+                    draw_scene(tile, walls);
+                    let Ok(tex) = Texture::from_ref(tile.color.bytes, w, h, ColorFormat::RGBA8888)
+                    else {
+                        return false;
+                    };
+                    p.blit(dst, &tex);
+                    if record_depth {
+                        p.write_scene_depth(dst, tile.depth, fw, fh);
+                    }
+                    true
+                })
+            }
+        });
+    };
+
+    if classic_ctx.is_some() {
+        if crate::materials::wall_mips(|walls| run(Some(walls))).is_none() {
+            run(None);
         }
-    });
+    } else {
+        run(None);
+    }
 }
 
 /// Rasterize all visible 3D Tower walls (`WallSolid`, `WallCracked`, `WallGlass`,
@@ -431,6 +685,7 @@ pub(super) fn rasterize_tower_walls_3d(
         return false;
     };
     let proj = vp.projection();
+    let eye_y = vp.eye_position().map_or(Fixed::MAX, |e| e[1]);
     let kit = structures::kit(tower.floor);
     let floor_panel = usize::from(tower.floor.saturating_sub(1)).min(6);
     let fog_rgb = tower_biome_fog(tower.floor);
@@ -599,30 +854,32 @@ pub(super) fn rasterize_tower_walls_3d(
                                 3,
                             );
                         }
-                        let exposed_edges = i32::from(south_open)
-                            + i32::from(north_open)
-                            + i32::from(west_open)
-                            + i32::from(east_open);
-                        let roof_shade = 236 + exposed_edges * 7;
-                        emit_textured_world_quad(
-                            tile,
-                            &vp,
-                            &proj,
-                            [
-                                [wx0, wh, wz0],
-                                [wx1, wh, wz0],
-                                [wx1, wh, wz1],
-                                [wx0, wh, wz1],
-                            ],
-                            UV_ROOF,
-                            roof_tex,
-                            shade(roof_shade),
-                            256,
-                            cell_fog,
-                            false,
-                            true,
-                            Fixed::ZERO,
-                        );
+                        if eye_y > wh {
+                            let exposed_edges = i32::from(south_open)
+                                + i32::from(north_open)
+                                + i32::from(west_open)
+                                + i32::from(east_open);
+                            let roof_shade = 236 + exposed_edges * 7;
+                            emit_textured_world_quad(
+                                tile,
+                                &vp,
+                                &proj,
+                                [
+                                    [wx0, wh, wz0],
+                                    [wx1, wh, wz0],
+                                    [wx1, wh, wz1],
+                                    [wx0, wh, wz1],
+                                ],
+                                UV_ROOF,
+                                roof_tex,
+                                shade(roof_shade),
+                                256,
+                                cell_fog,
+                                false,
+                                true,
+                                Fixed::ZERO,
+                            );
+                        }
                     }
                 }
                 // Pass 2: Translucent glass panes & energy gates in back-to-front order (no depth write).
@@ -652,11 +909,16 @@ pub(super) fn rasterize_tower_walls_3d(
                             TileKind::ArmoredGlass => {
                                 let wh_f = 62.0;
                                 let wh = Fixed::from_int(62);
-                                let is_solid = |col, row| height_of(col, row) >= wh_f;
-                                let south_open = r == 0 || !is_solid(c, r - 1);
-                                let north_open = r + 1 >= TOWER_ROWS || !is_solid(c, r + 1);
-                                let west_open = c == 0 || !is_solid(c - 1, r);
-                                let east_open = c + 1 >= TOWER_COLS || !is_solid(c + 1, r);
+                                let is_joined = |col, row| {
+                                    height_of(col, row) >= wh_f
+                                        || (tower.exposure(col, row)
+                                            != crate::sim::Exposure::Hidden
+                                            && tower.tile(col, row) == TileKind::ArmoredGlass)
+                                };
+                                let south_open = r == 0 || !is_joined(c, r - 1);
+                                let north_open = r + 1 >= TOWER_ROWS || !is_joined(c, r + 1);
+                                let west_open = c == 0 || !is_joined(c - 1, r);
+                                let east_open = c + 1 >= TOWER_COLS || !is_joined(c + 1, r);
                                 let mut emit_glass = |quad: [[Fixed; 3]; 4], s: i32| {
                                     emit_textured_world_quad(
                                         tile,
@@ -717,63 +979,56 @@ pub(super) fn rasterize_tower_walls_3d(
                                         206,
                                     );
                                 }
-                                let exposed_edges = i32::from(south_open)
-                                    + i32::from(north_open)
-                                    + i32::from(west_open)
-                                    + i32::from(east_open);
-                                emit_textured_world_quad(
-                                    tile,
-                                    &vp,
-                                    &proj,
-                                    [
-                                        [wx0, wh, wz0],
-                                        [wx1, wh, wz0],
-                                        [wx1, wh, wz1],
-                                        [wx0, wh, wz1],
-                                    ],
-                                    UV_ROOF,
-                                    &kit.window.mip,
-                                    shade(236 + exposed_edges * 7),
-                                    256,
-                                    cell_fog,
-                                    false,
-                                    false,
-                                    Fixed::ZERO,
-                                );
+                                if eye_y > wh {
+                                    let exposed_edges = i32::from(south_open)
+                                        + i32::from(north_open)
+                                        + i32::from(west_open)
+                                        + i32::from(east_open);
+                                    emit_textured_world_quad(
+                                        tile,
+                                        &vp,
+                                        &proj,
+                                        [
+                                            [wx0, wh, wz0],
+                                            [wx1, wh, wz0],
+                                            [wx1, wh, wz1],
+                                            [wx0, wh, wz1],
+                                        ],
+                                        UV_ROOF,
+                                        &kit.window.mip,
+                                        shade(236 + exposed_edges * 7),
+                                        256,
+                                        cell_fog,
+                                        false,
+                                        false,
+                                        Fixed::ZERO,
+                                    );
+                                }
                             }
                             TileKind::WallGlass => {
-                                let zm = (wz0 + wz1) / 2;
-                                let xm = (wx0 + wx1) / 2;
-                                let horiz = (c > 0 && !tower.tile(c - 1, r).walkable())
-                                    || (c + 1 < TOWER_COLS && !tower.tile(c + 1, r).walkable());
-                                let quad = if horiz {
-                                    [
-                                        [wx0, Fixed::ZERO, zm],
-                                        [wx1, Fixed::ZERO, zm],
-                                        [wx1, wall_h, zm],
-                                        [wx0, wall_h, zm],
-                                    ]
-                                } else {
-                                    [
-                                        [xm, Fixed::ZERO, wz0],
-                                        [xm, Fixed::ZERO, wz1],
-                                        [xm, wall_h, wz1],
-                                        [xm, wall_h, wz0],
-                                    ]
-                                };
-                                emit_textured_world_quad(
+                                let wall_h_f = f64::from(wall_h.to_f32());
+                                emit_wall_glass_block_3d(
                                     tile,
                                     &vp,
                                     &proj,
-                                    quad,
-                                    UV_QUAD,
-                                    &walls[crate::materials::WALL_GLASS],
-                                    shade(256),
-                                    220,
-                                    cell_fog,
-                                    false,
-                                    false,
-                                    Fixed::ZERO,
+                                    walls,
+                                    kit,
+                                    c,
+                                    r,
+                                    wx0,
+                                    wx1,
+                                    wz0,
+                                    wz1,
+                                    wall_h,
+                                    [eye_x, eye_y, eye_z],
+                                    brightness,
+                                    fog_rgb,
+                                    |col, row| {
+                                        height_of(col, row) >= wall_h_f
+                                            || (tower.exposure(col, row)
+                                                != crate::sim::Exposure::Hidden
+                                                && tower.tile(col, row) == TileKind::WallGlass)
+                                    },
                                 );
                             }
                             TileKind::DoorVault | TileKind::DoorLaser => {
@@ -795,14 +1050,19 @@ pub(super) fn rasterize_tower_walls_3d(
                                         [xm, wall_h, wz0],
                                     ]
                                 };
+                                let gate_tex = if tk == TileKind::DoorVault {
+                                    &walls[crate::materials::WALL_VAULT_GATE]
+                                } else {
+                                    &kit.laser_gate.mip
+                                };
                                 emit_textured_world_quad(
                                     tile,
                                     &vp,
                                     &proj,
                                     quad,
                                     UV_QUAD,
-                                    &walls[crate::materials::WALL_VAULT_GATE],
-                                    shade(if tk == TileKind::DoorVault { 256 } else { 220 }),
+                                    gate_tex,
+                                    shade(256),
                                     gate_alpha,
                                     cell_fog,
                                     false,
@@ -1484,10 +1744,14 @@ pub(super) fn rasterize_textured_floor(
                                 r = (r * 228 + 86 * 28) >> 8;
                                 g = (g * 228 + 224 * 28) >> 8;
                                 b = (b * 228 + 198 * 28) >> 8;
-                            } else if matches!(tk, TileKind::DoorLaser | TileKind::DoorVault) {
+                            } else if tk == TileKind::DoorLaser {
                                 r = (r * 196 + 218 * 60) >> 8;
                                 g = (g * 196 + 52 * 60) >> 8;
                                 b = (b * 196 + 76 * 60) >> 8;
+                            } else if tk == TileKind::DoorVault {
+                                r = (r * 196 + 242 * 60) >> 8;
+                                g = (g * 196 + 186 * 60) >> 8;
+                                b = (b * 196 + 68 * 60) >> 8;
                             } else if matches!(tk, TileKind::WallGlass | TileKind::ArmoredGlass) {
                                 r = (r * 218 + 62 * 38) >> 8;
                                 g = (g * 218 + 196 * 38) >> 8;
@@ -1723,10 +1987,11 @@ pub(super) fn rasterize_textured_floor(
                         } else {
                             4 + (((h >> 4) as usize) & 3)
                         };
+                        let classic_tk = fittings.map(|(t, _)| t.tile(ix as usize, iz as usize));
                         let src = if let Some((t, kit)) = fittings
                             && matches!(
-                                t.tile(ix as usize, iz as usize),
-                                crate::sim::TileKind::Gap | crate::sim::TileKind::Plinth
+                                classic_tk,
+                                Some(crate::sim::TileKind::Gap | crate::sim::TileKind::Plinth)
                             ) {
                             recess.sample(t, kit, (ix as usize, iz as usize), (fx, fz), filter)
                         } else {
@@ -1749,6 +2014,11 @@ pub(super) fn rasterize_textured_floor(
                         let mut r = i32::from(src[0]);
                         let mut g = i32::from(src[1]);
                         let mut b = i32::from(src[2]);
+                        if classic_tk == Some(crate::sim::TileKind::WallGlass) {
+                            r = (r * 218 + 62 * 38) >> 8;
+                            g = (g * 218 + 196 * 38) >> 8;
+                            b = (b * 218 + 238 * 38) >> 8;
+                        }
                         if fog > 0 {
                             r = (r * inv_fog + vr * fog) >> 8;
                             g = (g * inv_fog + vg * fog) >> 8;

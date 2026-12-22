@@ -1257,3 +1257,236 @@ fn boss_headers_do_not_hide_health_or_speed_controls_in_mid_size_windows() {
     }
     assert!(overlaps.is_empty(), "{overlaps:?}");
 }
+
+#[test]
+fn classic_wall_glass_renders_visibly_in_both_2d_and_3d() {
+    use sim::{TOWER_TILE, TileKind};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    enter_arena(&game);
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.phase = Phase::Shop;
+        assert!(g.sim.next_wave(), "advance to Classic Wave 2");
+        g.sim.world_props.clear();
+        g.sim.enemies.clear();
+        assert!(!g.sim.tower.active);
+        assert!(g.sim.tower.has_floor());
+        assert_eq!(g.sim.tower.tile(4, 2), TileKind::WallGlass);
+        g.sim.player.x = Fixed::from_int(4 * TOWER_TILE + TOWER_TILE / 2);
+        g.sim.player.y = Fixed::from_int(3 * TOWER_TILE + 40);
+        g.sim.player.facing = -Fixed::PI / 2;
+    });
+    tick(&mut app, 4);
+
+    let sample_diff = |app: &mut App<_, _>, game: &GameHandle| -> usize {
+        game.update(|g| g.sim.tower.set_tile(4, 2, TileKind::WallGlass));
+        tick(app, 2);
+        let with_frame = app.snapshot().unwrap().unwrap();
+        let with_bytes = with_frame.read_pixels().unwrap().bytes().to_vec();
+
+        game.update(|g| g.sim.tower.set_tile(4, 2, TileKind::Floor));
+        tick(app, 2);
+        let without_frame = app.snapshot().unwrap().unwrap();
+        let without_glass = without_frame.read_pixels().unwrap();
+        let without_bytes = without_glass.bytes();
+
+        let center = game.read(|g| {
+            project(
+                g.fx.camera(),
+                g.fx.view_rect,
+                [
+                    Fixed::from_int(4 * TOWER_TILE + TOWER_TILE / 2),
+                    Fixed::from_int(16),
+                    Fixed::from_int(2 * TOWER_TILE + TOWER_TILE / 2),
+                ],
+            )
+            .expect("classic glass tile on screen")
+        });
+        let cx = center.x.to_int().clamp(40, 600);
+        let cy = center.y.to_int().clamp(40, 320);
+        let mut changed_cyan = 0usize;
+        for y in (cy - 36)..(cy + 36) {
+            for x in (cx - 36)..(cx + 36) {
+                let i = (y * 640 + x) as usize * 4;
+                let a = &with_bytes[i..i + 3];
+                let b = &without_bytes[i..i + 3];
+                if a[2].saturating_sub(b[2]) >= 20 && a[1].saturating_sub(b[1]) >= 15 {
+                    changed_cyan += 1;
+                }
+            }
+        }
+        changed_cyan
+    };
+
+    let diff_2d = sample_diff(&mut app, &game);
+    assert!(
+        diff_2d >= 120,
+        "Classic 2D WallGlass must render visibly (changed cyan px={diff_2d})"
+    );
+
+    // Switch to 3D chase camera facing directly South toward (4, 2).
+    game.update(|g| {
+        g.sim.player.facing = -Fixed::PI / 2;
+        g.fx.rig.toggle(Fixed::from_int(180));
+        for _ in 0..80 {
+            g.fx.rig.step(30);
+        }
+    });
+    tick(&mut app, 4);
+
+    let diff_3d = sample_diff(&mut app, &game);
+    assert!(
+        diff_3d >= 120,
+        "Classic 3D WallGlass must render visibly (changed cyan px={diff_3d})"
+    );
+}
+
+#[test]
+fn tower_3d_wall_glass_is_full_block_and_laser_gate_is_crimson() {
+    use sim::{TOWER_TILE, TileKind};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    game.set_mode(sim::RunMode::Tower);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.world_props.clear();
+        g.sim.enemies.clear();
+        g.fx.rig.toggle(Fixed::ZERO);
+        for _ in 0..80 {
+            g.fx.rig.step(30);
+        }
+    });
+
+    // Place an isolated WallGlass in Room 0 surrounded by walkable floor on all 4 sides,
+    // viewed from South looking North (yaw = 0°).
+    let (gc, gr) = game.read(|g| {
+        let rm = g.sim.tower.rooms[0];
+        (usize::from(rm.x0 + rm.w / 2), usize::from(rm.y0 + rm.h / 2))
+    });
+    game.update(|g| {
+        for dr in -1..=1isize {
+            for dc in -1..=1isize {
+                g.sim.tower.set_tile(
+                    (gc as isize + dc) as usize,
+                    (gr as isize + dr) as usize,
+                    TileKind::Floor,
+                );
+            }
+        }
+        g.sim.player.x = Fixed::from_int(gc as i32 * TOWER_TILE + TOWER_TILE / 2);
+        g.sim.player.y = Fixed::from_int((gr as i32 - 1) * TOWER_TILE + 20);
+        g.sim.player.facing = Fixed::PI / 2;
+    });
+    tick(&mut app, 4);
+
+    // Baseline without glass vs with isolated WallGlass.
+    let base_frame = app.snapshot().unwrap().unwrap();
+    let base = base_frame.read_pixels().unwrap().bytes().to_vec();
+    game.update(|g| g.sim.tower.set_tile(gc, gr, TileKind::WallGlass));
+    tick(&mut app, 2);
+    let glass_frame = app.snapshot().unwrap().unwrap();
+    let glass_px = glass_frame.read_pixels().unwrap();
+    let glass_bytes = glass_px.bytes();
+
+    // Verify both left and right wings of the 80x80 block visibly show frosted glass
+    // (a collapsed thin N-S blade only occupies a couple pixels near the center X).
+    let (left_pt, right_pt) = game.read(|g| {
+        let cam = g.fx.camera();
+        let view = g.fx.view_rect;
+        let wx0 = Fixed::from_int(gc as i32 * TOWER_TILE);
+        let wz0 = Fixed::from_int(gr as i32 * TOWER_TILE);
+        (
+            project(
+                cam,
+                view,
+                [wx0 + Fixed::from_int(14), Fixed::from_int(22), wz0],
+            )
+            .unwrap(),
+            project(
+                cam,
+                view,
+                [wx0 + Fixed::from_int(66), Fixed::from_int(22), wz0],
+            )
+            .unwrap(),
+        )
+    });
+    let count_wing = |pt: Point| -> usize {
+        let cx = pt.x.to_int().clamp(16, 624);
+        let cy = pt.y.to_int().clamp(16, 344);
+        let mut n = 0usize;
+        for y in (cy - 10)..=(cy + 10) {
+            for x in (cx - 10)..=(cx + 10) {
+                let i = (y * 640 + x) as usize * 4;
+                if glass_bytes[i + 2].saturating_sub(base[i + 2]) >= 18 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let left_n = count_wing(left_pt);
+    let right_n = count_wing(right_pt);
+    assert!(
+        left_n >= 20 && right_n >= 20,
+        "isolated 3D WallGlass must fill full 80x80 width (left={left_n}, right={right_n})"
+    );
+
+    // Compare DoorLaser (crimson) vs DoorVault (gold) on Room 0's north rim.
+    let north_r = game.read(|g| usize::from(g.sim.tower.rooms[0].y0 + g.sim.tower.rooms[0].h - 1));
+    game.update(|g| {
+        g.sim.tower.set_tile(gc, gr, TileKind::Floor);
+        g.sim.player.y = Fixed::from_int((north_r as i32 - 2) * TOWER_TILE + 40);
+    });
+    let mut gate_stats = |kind: TileKind| -> (usize, usize) {
+        game.update(|g| g.sim.tower.set_tile(gc, north_r, kind));
+        tick(&mut app, 2);
+        let gate_frame = app.snapshot().unwrap().unwrap();
+        let snap = gate_frame.read_pixels().unwrap();
+        let bytes = snap.bytes();
+        let pt = game.read(|g| {
+            project(
+                g.fx.camera(),
+                g.fx.view_rect,
+                [
+                    Fixed::from_int(gc as i32 * TOWER_TILE + TOWER_TILE / 2),
+                    Fixed::from_int(22),
+                    Fixed::from_int(north_r as i32 * TOWER_TILE + TOWER_TILE / 2),
+                ],
+            )
+            .unwrap()
+        });
+        let cx = pt.x.to_int().clamp(30, 610);
+        let cy = pt.y.to_int().clamp(30, 330);
+        let mut crimson = 0usize;
+        let mut gold = 0usize;
+        for y in (cy - 24)..=(cy + 24) {
+            for x in (cx - 28)..=(cx + 28) {
+                let i = (y * 640 + x) as usize * 4;
+                let (r, g, b) = (bytes[i], bytes[i + 1], bytes[i + 2]);
+                if r > 180 && r.saturating_sub(g) > 70 {
+                    crimson += 1;
+                }
+                if r > 180 && g > 140 && g.saturating_sub(b) > 55 {
+                    gold += 1;
+                }
+            }
+        }
+        (crimson, gold)
+    };
+    let (laser_crimson, laser_gold) = gate_stats(TileKind::DoorLaser);
+    let (vault_crimson, vault_gold) = gate_stats(TileKind::DoorVault);
+    assert!(
+        laser_crimson > 30 && laser_crimson > laser_gold,
+        "3D DoorLaser must read crimson (crimson={laser_crimson}, gold={laser_gold})"
+    );
+    assert!(
+        vault_gold > 30 && vault_gold > vault_crimson,
+        "3D DoorVault must read gold (crimson={vault_crimson}, gold={vault_gold})"
+    );
+}
