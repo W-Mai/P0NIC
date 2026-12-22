@@ -17,7 +17,6 @@ use std::borrow::Cow;
 
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
-use mirui::input::event::PointerCursor;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
@@ -25,7 +24,7 @@ use mirui::render::path::Path;
 use mirui::render::{FillRule, GradientStop, GradientUnits, LinearGradient, Paint, SpreadMode};
 use mirui::types::Transform;
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
-use mirui::ui::{ComputedRect, IgnoreHitTest, InteractionFeedback};
+use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
 use crate::data::ACH_COUNT;
@@ -184,23 +183,7 @@ const RECORDS_ENTRY: Phrase = i18n::RECORDS;
 const LOGO: [&str; 5] = ["P", "0", "N", "I", "C"];
 const PANIC_MARK_INDEX: usize = 1;
 
-/// Tag component marking one Title menu focus row so pointer hover syncs `focus_index`.
-#[component]
-pub struct TitleMenuItem {
-    pub slot: u8,
-    pub compact: bool,
-}
-
-/// Tag component marking an individual Mode selector card so hovering highlights
-/// that exact card without hijacking focus or falsely pulsing the other mode.
-#[component]
-pub struct TitleModeCard {
-    pub mode: RunMode,
-    pub portrait: bool,
-}
-
 thread_local! {
-    static LAST_HOVER_POS: RefCell<[Fixed; 2]> = const { RefCell::new([Fixed::ZERO; 2]) };
     static HOVER_DRIVEN_QUIT: RefCell<bool> = const { RefCell::new(false) };
     static TITLE_MODE_HOVER: Signal<Option<RunMode>> = Signal::new(None);
     static TITLE_ROW_SLIDE: Signal<[Fixed; 9]> = Signal::new([Fixed::ZERO; 9]);
@@ -222,29 +205,69 @@ fn title_row_slide(slot: u8) -> Fixed {
     TITLE_ROW_SLIDE.with(|s| s.get()[usize::from(slot.min(8))])
 }
 
+fn title_hover_active(game: &GameHandle) -> bool {
+    game.screen() == Screen::Title
+        && !meta_ui().get().open
+        && !settings_ui().get().open
+        && game.pending_run_change().is_none()
+}
+
+fn row_focused(game: &GameHandle, slot: u8) -> bool {
+    game.focus_index() == slot && game.input_mode() != InputMode::Touch
+}
+
+fn restore_hover_driven_quit(game: &GameHandle) {
+    HOVER_DRIVEN_QUIT.with(|flag| {
+        if *flag.borrow() && game.focus_index() == TITLE_FOCUS_QUIT {
+            game.reset_title_focus_to_default();
+            *flag.borrow_mut() = false;
+        }
+    });
+}
+
 /// Clear Title mouse-hover state when keyboard or gamepad takes over navigation.
 pub fn clear_title_hover() {
     set_title_mode_hover(None);
     HOVER_DRIVEN_QUIT.with(|flag| *flag.borrow_mut() = false);
 }
 
-/// Syncs mouse hover over Title menu items into `Game::focus_index` only when
-/// the pointer actually moves, smoothly eases vertical focus slide, and tracks
-/// per-card Mode hover so hovering the unselected mode highlights that exact card.
-#[system(order = Normal)]
-pub fn sync_title_hover(
-    game: model!(Game),
-    cursor: res!(PointerCursor),
-    items: query!(TitleMenuItem, ComputedRect),
-    mode_cards: query!(TitleModeCard, ComputedRect),
-) {
-    let overlay_open = meta_ui().get().open || settings_ui().get().open;
-    let active =
-        !overlay_open && game.pending_run_change().is_none() && game.screen() == Screen::Title;
-    if !active {
-        if cursor.present {
-            LAST_HOVER_POS.with(|last| *last.borrow_mut() = [cursor.x, cursor.y]);
+#[event]
+fn on_title_row_hover(event: event!(HoverChanged), game: model!(Game), slot: u8) {
+    if !title_hover_active(game) {
+        return;
+    }
+    if event.hovered {
+        set_title_mode_hover(None);
+        game.set_title_focus(slot);
+        HOVER_DRIVEN_QUIT.with(|flag| *flag.borrow_mut() = slot == TITLE_FOCUS_QUIT);
+    } else if slot == TITLE_FOCUS_QUIT {
+        // Leaving Quit after grazing it restores default focus so pressing Enter
+        // never unexpectedly exits the game.
+        restore_hover_driven_quit(game);
+    }
+}
+
+#[event]
+fn on_mode_card_hover(event: event!(HoverChanged), game: model!(Game), mode: RunMode) {
+    if !title_hover_active(game) {
+        if !event.hovered && title_mode_hover() == Some(mode) {
+            set_title_mode_hover(None);
         }
+        return;
+    }
+    if event.hovered {
+        set_title_mode_hover(Some(mode));
+        restore_hover_driven_quit(game);
+    } else if title_mode_hover() == Some(mode) {
+        set_title_mode_hover(None);
+    }
+}
+
+/// Smoothly eases each vertical Title row's focus nudge (`0 <-> 4px`) and resets
+/// hover/slide state whenever Title is inactive.
+#[system(order = Normal)]
+pub fn step_title_slide(game: model!(Game)) {
+    if !title_hover_active(game) {
         clear_title_hover();
         TITLE_ROW_SLIDE.with(|s| {
             let cur = s.get_untracked();
@@ -255,8 +278,6 @@ pub fn sync_title_hover(
         return;
     }
 
-    // Smoothly ease each vertical row's focus nudge (0 <-> 4px) so hovering or
-    // stepping with arrows glides instead of snapping 6px in a single frame.
     let focus_slot = usize::from(game.focus_index().min(8));
     let show_nudge = game.input_mode() != InputMode::Touch;
     TITLE_ROW_SLIDE.with(|s| {
@@ -284,93 +305,6 @@ pub fn sync_title_hover(
             s.set(next);
         }
     });
-
-    if !cursor.present {
-        return;
-    }
-    let pos = [cursor.x, cursor.y];
-    let moved = LAST_HOVER_POS.with(|last| {
-        let mut prev = last.borrow_mut();
-        let diff = (pos[0] - prev[0]).abs() + (pos[1] - prev[1]).abs();
-        if diff > Fixed::from_ratio(1, 2) {
-            *prev = pos;
-            true
-        } else {
-            false
-        }
-    });
-    if !moved {
-        return;
-    }
-
-    let safe_w = Fixed::from_int(crate::ui::safe_area::current().content_width());
-    let portrait = is_portrait();
-    let compact_layout = is_compact(safe_w);
-
-    // 1. Check individual Mode selector cards first so hovering the unselected
-    //    card highlights that card cleanly without trapping Enter on Mode toggle.
-    let mut hovered_mode = None;
-    for (card, rect) in mode_cards {
-        if card.portrait != portrait || (!portrait && compact_layout) {
-            continue;
-        }
-        let r = rect.0;
-        if r.w > Fixed::ZERO
-            && r.h > Fixed::ZERO
-            && pos[0] >= r.x
-            && pos[0] <= r.x + r.w
-            && pos[1] >= r.y
-            && pos[1] <= r.y + r.h
-        {
-            hovered_mode = Some(card.mode);
-            break;
-        }
-    }
-    set_title_mode_hover(hovered_mode);
-    if hovered_mode.is_some() {
-        HOVER_DRIVEN_QUIT.with(|flag| {
-            if *flag.borrow() && game.focus_index() == TITLE_FOCUS_QUIT {
-                game.reset_title_focus_to_default();
-                *flag.borrow_mut() = false;
-            }
-        });
-        return;
-    }
-
-    // 2. Check active-layout vertical menu rows using unshifted left bounds so
-    //    the subtle focus glide never shifts a row out from under the cursor.
-    let slides = TITLE_ROW_SLIDE.with(Signal::get_untracked);
-    let mut hit_slot = None;
-    for (item, rect) in items {
-        if item.compact != compact_layout || portrait {
-            continue;
-        }
-        let r = rect.0;
-        let slide = slides[usize::from(item.slot.min(8))];
-        if r.w > Fixed::ZERO
-            && r.h > Fixed::ZERO
-            && pos[0] >= r.x - slide - Fixed::from_int(2)
-            && pos[0] <= r.x + r.w
-            && pos[1] >= r.y
-            && pos[1] <= r.y + r.h
-        {
-            hit_slot = Some(item.slot);
-            break;
-        }
-    }
-    if let Some(slot) = hit_slot {
-        game.set_title_focus(slot);
-        HOVER_DRIVEN_QUIT.with(|flag| *flag.borrow_mut() = slot == TITLE_FOCUS_QUIT);
-    } else {
-        // Leaving the menu column after grazing Quit restores default focus so
-        // pressing Enter never unexpectedly exits the game.
-        HOVER_DRIVEN_QUIT.with(|flag| {
-            if *flag.borrow() && game.focus_index() == TITLE_FOCUS_QUIT {
-                game.reset_title_focus_to_default();
-                *flag.borrow_mut() = false;
-            }
-        });
-    }
 }
 
 /// Subtle dark horizontal vignette scrim behind the left menu column so the
@@ -898,10 +832,6 @@ fn title_controls(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        TitleMenuItem {
-                            slot: TITLE_FOCUS_DAILY,
-                            compact: true,
-                        },
                         Surface {
                             skin: Skin::Secondary,
                             accent: ColorToken::Tertiary,
@@ -916,7 +846,9 @@ fn title_controls(game: model!(Game)) -> Entity {
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: ${ i18n::DAILY_TOWER }
                         )
-                    } on Tap { game.request_run_change(crate::model::RunChange::Daily); }
+                    }
+                        on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_DAILY))
+                        on Tap { game.request_run_change(crate::model::RunChange::Daily); }
                 }
             }
 
@@ -1495,7 +1427,6 @@ fn mode_card(
             row_gap: 3,
             column_gap: 3
         ) [
-            TitleModeCard { mode, portrait },
             InteractionFeedback,
         ] {
             Surface (
@@ -1585,10 +1516,12 @@ fn mode_card(
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ subtitle }
             )
-        } on Tap {
-            game.set_mode(mode);
-            game.reset_title_focus_to_default();
         }
+            on HoverChanged(on_mode_card_hover::callback(game.clone(), mode))
+            on Tap {
+                game.set_mode(mode);
+                game.reset_title_focus_to_default();
+            }
     }
 }
 
@@ -1665,90 +1598,94 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
         View (
             visible: ${ returning_player(&game) },
             width: Dimension::FULL,
-            height: Dimension::px(60),
-            padding: Padding {
-                top: Dimension::px(4),
-                right: Dimension::px(14),
-                bottom: Dimension::px(9),
-                left: Dimension::px(14),
-            },
-            align: AlignItems::Center,
-            justify: JustifyContent::SpaceBetween,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 1, TITLE_FOCUS_QUICK) }
-        ) [
-            TitleMenuItem {
-                slot: TITLE_FOCUS_QUICK,
-                compact: false,
-            },
-            Surface {
-                skin: Skin::Primary,
-                accent: ColorToken::Primary,
-            },
-            Pulse {
-                game: game.clone(),
-                accent: ColorToken::Primary,
-                period_ms: 2200,
-            },
-            Glint {
-                game: game.clone(),
-                period_ms: 3400,
-            },
-            InteractionFeedback,
-        ] {
-            Row (
+            height: Dimension::px(60)
+        ) {
+            View (
                 width: Dimension::FULL,
                 height: Dimension::FULL,
+                padding: Padding {
+                    top: Dimension::px(4),
+                    right: Dimension::px(14),
+                    bottom: Dimension::px(9),
+                    left: Dimension::px(14),
+                },
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
-                gap: 8
+                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 1, TITLE_FOCUS_QUICK) }
             ) [
-                IgnoreHitTest,
+                HitTarget,
+                Surface {
+                    skin: Skin::Primary,
+                    accent: ColorToken::Primary,
+                },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Primary,
+                    period_ms: 2200,
+                },
+                Glint {
+                    game: game.clone(),
+                    period_ms: 3400,
+                },
+                InteractionFeedback,
             ] {
-                Column (grow: 1, row_gap: 2, column_gap: 2, align: AlignItems::FlexStart) {
-                    Row (gap: 6, align: AlignItems::Center) {
-                        focus_chevron_primary (game.clone(), TITLE_FOCUS_QUICK)
+                Row (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    gap: 8
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Column (grow: 1, row_gap: 2, column_gap: 2, align: AlignItems::FlexStart) {
+                        Row (gap: 6, align: AlignItems::Center) {
+                            focus_chevron_primary (game.clone(), TITLE_FOCUS_QUICK)
+                            Text (
+                                style: PRIMARY_TITLE,
+                                height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                                text: ${ if game.can_resume() { i18n::CONTINUE_RUN } else { i18n::QUICK_DEPLOY } }
+                            )
+                        }
                         Text (
-                            style: PRIMARY_TITLE,
-                            height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                            text: ${ if game.can_resume() { i18n::CONTINUE_RUN } else { i18n::QUICK_DEPLOY } }
+                            style: PRIMARY_SUB,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${
+                                let _ = game.revision();
+                                game.read(|g| {
+                                    if let Some(run) = g.checkpoints.preview {
+                                        let ch = i18n::phrase(run.character.def().name).get();
+                                        let stage = saved_stage(run, g.lang);
+                                        return format!("{stage} · {ch} · Lv.{}", run.level);
+                                    }
+                                    let ch = i18n::phrase(g.selected_character.def().name).get();
+                                    let wp = i18n::phrase(g.selected_weapon.def().name).get();
+                                    let mode = match g.selected_mode {
+                                        RunMode::Tower => i18n::MODE_TOWER.get(),
+                                        RunMode::Classic => i18n::MODE_CLASSIC.get(),
+                                        RunMode::BossRush => i18n::MODE_BOSS_RUSH.get(),
+                                    };
+                                    let d = g.danger;
+                                    if g.selected_tainted {
+                                        format!("{mode} · [{ch}] · {wp} · D{d}")
+                                    } else {
+                                        format!("{mode} · {ch} · {wp} · D{d}")
+                                    }
+                                })
+                            },
+                            capacity: 64
                         )
                     }
-                    Text (
-                        style: PRIMARY_SUB,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${
-                            let _ = game.revision();
-                            game.read(|g| {
-                                if let Some(run) = g.checkpoints.preview {
-                                    let ch = i18n::phrase(run.character.def().name).get();
-                                    let stage = saved_stage(run, g.lang);
-                                    return format!("{stage} · {ch} · Lv.{}", run.level);
-                                }
-                                let ch = i18n::phrase(g.selected_character.def().name).get();
-                                let wp = i18n::phrase(g.selected_weapon.def().name).get();
-                                let mode = match g.selected_mode {
-                                    RunMode::Tower => i18n::MODE_TOWER.get(),
-                                    RunMode::Classic => i18n::MODE_CLASSIC.get(),
-                                    RunMode::BossRush => i18n::MODE_BOSS_RUSH.get(),
-                                };
-                                let d = g.danger;
-                                if g.selected_tainted {
-                                    format!("{mode} · [{ch}] · {wp} · D{d}")
-                                } else {
-                                    format!("{mode} · {ch} · {wp} · D{d}")
-                                }
-                            })
-                        },
-                        capacity: 64
-                    )
-                }
-                View (
-                    visible: ${ game.focus_index() == TITLE_FOCUS_QUICK && game.input_mode() != InputMode::Touch }
-                ) {
-                    prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
+                    View (
+                        visible: ${ row_focused(&game, TITLE_FOCUS_QUICK) }
+                    ) {
+                        prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
+                    }
                 }
             }
-        } on Tap { game.quick_deploy(); }
+        }
+            on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_QUICK))
+            on Tap { game.quick_deploy(); }
     }
 }
 
@@ -1756,9 +1693,7 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
 #[compose]
 fn start_or_loadout_row(game: model!(Game)) -> Entity {
     ui! {
-        Surface (
-            skin: ${ if returning_player(&game) { Skin::Secondary } else { Skin::Primary } },
-            accent: ColorToken::Primary,
+        View (
             width: Dimension::FULL,
             height: ${
                 if returning_player(&game) {
@@ -1766,104 +1701,113 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                 } else {
                     Dimension::px(50)
                 }
-            },
-            padding: (Dimension::px(14), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 2, TITLE_FOCUS_START) }
-        ) [
-            TitleMenuItem { slot: TITLE_FOCUS_START, compact: false },
-            InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_CONFIRM);
-            game.confirm();
-        } {
-            // Fresh save adds the glowing Pulse + Glint overlay on Start Game.
-            View (
-                visible: ${ !returning_player(&game) },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2200 },
-                Glint { game: game.clone(), period_ms: 3400 },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ returning_player(&game) && game.focus_index() == TITLE_FOCUS_START && game.input_mode() != InputMode::Touch },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1700 },
-                IgnoreHitTest,
-            ]
-            Row (
+            }
+        ) {
+            Surface (
+                skin: ${ if returning_player(&game) { Skin::Secondary } else { Skin::Primary } },
+                accent: ColorToken::Primary,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
+                padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween,
-                gap: 8
-            ) [IgnoreHitTest] {
-                Row (grow: 1, gap: 6, align: AlignItems::Center) {
-                    View (
-                        width: Dimension::px(10),
-                        height: Dimension::px(12),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [IgnoreHitTest] {
+                justify: JustifyContent::Center,
+                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 2, TITLE_FOCUS_START) }
+            ) [
+                HitTarget,
+                InteractionFeedback,
+            ] {
+                // Fresh save adds the glowing Pulse + Glint overlay on Start Game.
+                View (
+                    visible: ${ !returning_player(&game) },
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL
+                ) [
+                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2200 },
+                    Glint { game: game.clone(), period_ms: 3400 },
+                    IgnoreHitTest,
+                ]
+                View (
+                    visible: ${ returning_player(&game) && row_focused(&game, TITLE_FOCUS_START) },
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL
+                ) [
+                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1700 },
+                    IgnoreHitTest,
+                ]
+                Row (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    gap: 8
+                ) [IgnoreHitTest] {
+                    Row (grow: 1, gap: 6, align: AlignItems::Center) {
+                        View (
+                            width: Dimension::px(10),
+                            height: Dimension::px(12),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [IgnoreHitTest] {
+                            Text (
+                                visible: ${ row_focused(&game, TITLE_FOCUS_START) },
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${
+                                    if returning_player(&game) {
+                                        ColorToken::Primary
+                                    } else {
+                                        ColorToken::OnPrimary
+                                    }
+                                },
+                                text: ">"
+                            )
+                        }
                         Text (
-                            visible: ${ game.focus_index() == TITLE_FOCUS_START && game.input_mode() != InputMode::Touch },
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            style: PRIMARY_TITLE,
+                            font_size: ${
+                                if returning_player(&game) {
+                                    FontSize::pixels(theme::TEXT_BODY)
+                                } else {
+                                    FontSize::pixels(theme::TEXT_HEADLINE)
+                                }
+                            },
+                            height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                             text_color: ${
                                 if returning_player(&game) {
-                                    ColorToken::Primary
+                                    ColorToken::OnSurface
                                 } else {
                                     ColorToken::OnPrimary
                                 }
                             },
-                            text: ">"
+                            text: ${
+                                if returning_player(&game) {
+                                    i18n::NEW_LOADOUT
+                                } else {
+                                    i18n::START_GAME
+                                }
+                            }
                         )
                     }
-                    Text (
-                        style: PRIMARY_TITLE,
-                        font_size: ${
-                            if returning_player(&game) {
-                                FontSize::pixels(theme::TEXT_BODY)
-                            } else {
-                                FontSize::pixels(theme::TEXT_HEADLINE)
-                            }
-                        },
-                        height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                        text_color: ${
-                            if returning_player(&game) {
-                                ColorToken::OnSurface
-                            } else {
-                                ColorToken::OnPrimary
-                            }
-                        },
-                        text: ${
-                            if returning_player(&game) {
-                                i18n::NEW_LOADOUT
-                            } else {
-                                i18n::START_GAME
-                            }
-                        }
-                    )
-                }
-                View (
-                    visible: ${ !returning_player(&game) && game.focus_index() == TITLE_FOCUS_START && game.input_mode() != InputMode::Touch }
-                ) {
-                    prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
+                    View (
+                        visible: ${ !returning_player(&game) && row_focused(&game, TITLE_FOCUS_START) }
+                    ) {
+                        prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
+                    }
                 }
             }
         }
+            on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_START))
+            on Tap {
+                audio::queue_ui(&game, audio::UI_CONFIRM);
+                game.confirm();
+            }
     }
 }
 
@@ -1871,68 +1815,67 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
 fn nav_row_records(game: model!(Game)) -> Entity {
     let accent = ColorToken::Secondary;
     ui! {
-        View (
-            width: Dimension::FULL,
-            height: Dimension::px(34),
-            padding: (Dimension::px(14), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 3, TITLE_FOCUS_RECORDS) }
-        ) [
-            TitleMenuItem {
-                slot: TITLE_FOCUS_RECORDS,
-                compact: false,
-            },
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Secondary,
-            },
-            InteractionFeedback,
-        ] {
-            row_focus_chrome (game.clone(), TITLE_FOCUS_RECORDS, accent)
-            Row (
+        View (width: Dimension::FULL, height: Dimension::px(34)) {
+            Surface (
+                skin: ${ if row_focused(&game, TITLE_FOCUS_RECORDS) { Skin::Secondary } else { Skin::Quiet } },
+                accent: accent,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
+                padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween,
-                gap: 8
+                justify: JustifyContent::Center,
+                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 3, TITLE_FOCUS_RECORDS) }
             ) [
-                IgnoreHitTest,
+                HitTarget,
+                InteractionFeedback,
             ] {
-                Row (grow: 1, gap: 6, align: AlignItems::Center) {
-                    focus_chevron (game.clone(), TITLE_FOCUS_RECORDS)
-                    Text (
-                        style: MENU_LABEL,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text: ${ i18n::CAREER_RECORDS }
-                    )
-                }
-                Row (gap: 6, align: AlignItems::Center) {
-                    Text (
-                        style: MENU_BADGE,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${
-                            let _ = game.revision();
-                            game.read(|g| {
-                                let fl = tower_floor_badge(g.sim.meta.tower_best_floor);
-                                if g.sim.meta.tower_best_floor > 0 {
-                                    format!("{fl} · W{}", g.sim.meta.best_wave)
-                                } else if g.save.runs() > 0 {
-                                    format!("W{}", g.sim.meta.best_wave)
-                                } else {
-                                    String::new()
-                                }
-                            })
-                        },
-                        capacity: 18
-                    )
-                    key_hint_pill (game.clone(), "R")
+                row_focus_chrome (game.clone(), TITLE_FOCUS_RECORDS, accent)
+                Row (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    gap: 8
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Row (grow: 1, gap: 6, align: AlignItems::Center) {
+                        focus_chevron (game.clone(), TITLE_FOCUS_RECORDS)
+                        Text (
+                            style: MENU_LABEL,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text: ${ i18n::CAREER_RECORDS }
+                        )
+                    }
+                    Row (gap: 6, align: AlignItems::Center) {
+                        Text (
+                            style: MENU_BADGE,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${
+                                let _ = game.revision();
+                                game.read(|g| {
+                                    let fl = tower_floor_badge(g.sim.meta.tower_best_floor);
+                                    if g.sim.meta.tower_best_floor > 0 {
+                                        format!("{fl} · W{}", g.sim.meta.best_wave)
+                                    } else if g.save.runs() > 0 {
+                                        format!("W{}", g.sim.meta.best_wave)
+                                    } else {
+                                        String::new()
+                                    }
+                                })
+                            },
+                            capacity: 18
+                        )
+                        key_hint_pill (game.clone(), "R")
+                    }
                 }
             }
-        } on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| s.show_records());
         }
+            on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_RECORDS))
+            on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                meta_ui().update(|s| s.show_records());
+            }
     }
 }
 
@@ -1940,59 +1883,58 @@ fn nav_row_records(game: model!(Game)) -> Entity {
 fn nav_row_codex(game: model!(Game)) -> Entity {
     let accent = ColorToken::Primary;
     ui! {
-        View (
-            width: Dimension::FULL,
-            height: Dimension::px(34),
-            padding: (Dimension::px(14), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 4, TITLE_FOCUS_CODEX) }
-        ) [
-            TitleMenuItem {
-                slot: TITLE_FOCUS_CODEX,
-                compact: false,
-            },
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Primary,
-            },
-            InteractionFeedback,
-        ] {
-            row_focus_chrome (game.clone(), TITLE_FOCUS_CODEX, accent)
-            Row (
+        View (width: Dimension::FULL, height: Dimension::px(34)) {
+            Surface (
+                skin: ${ if row_focused(&game, TITLE_FOCUS_CODEX) { Skin::Secondary } else { Skin::Quiet } },
+                accent: accent,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
+                padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween,
-                gap: 8
+                justify: JustifyContent::Center,
+                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 4, TITLE_FOCUS_CODEX) }
             ) [
-                IgnoreHitTest,
+                HitTarget,
+                InteractionFeedback,
             ] {
-                Row (grow: 1, gap: 6, align: AlignItems::Center) {
-                    focus_chevron (game.clone(), TITLE_FOCUS_CODEX)
-                    Text (
-                        style: MENU_LABEL,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text: ${ CODEX_ENTRY }
-                    )
-                }
-                Row (gap: 6, align: AlignItems::Center) {
-                    Text (
-                        style: MENU_BADGE,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${
-                            let _ = game.revision();
-                            format!("{}%", game.read(| g | g.sim.meta.codex_pct()))
-                        },
-                        capacity: 8
-                    )
-                    key_hint_pill (game.clone(), "C")
+                row_focus_chrome (game.clone(), TITLE_FOCUS_CODEX, accent)
+                Row (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    gap: 8
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Row (grow: 1, gap: 6, align: AlignItems::Center) {
+                        focus_chevron (game.clone(), TITLE_FOCUS_CODEX)
+                        Text (
+                            style: MENU_LABEL,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text: ${ CODEX_ENTRY }
+                        )
+                    }
+                    Row (gap: 6, align: AlignItems::Center) {
+                        Text (
+                            style: MENU_BADGE,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${
+                                let _ = game.revision();
+                                format!("{}%", game.read(| g | g.sim.meta.codex_pct()))
+                            },
+                            capacity: 8
+                        )
+                        key_hint_pill (game.clone(), "C")
+                    }
                 }
             }
-        } on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| s.show(false));
         }
+            on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_CODEX))
+            on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                meta_ui().update(|s| s.show(false));
+            }
     }
 }
 
@@ -2000,59 +1942,58 @@ fn nav_row_codex(game: model!(Game)) -> Entity {
 fn nav_row_achievements(game: model!(Game)) -> Entity {
     let accent = ColorToken::Primary;
     ui! {
-        View (
-            width: Dimension::FULL,
-            height: Dimension::px(34),
-            padding: (Dimension::px(14), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 5, TITLE_FOCUS_ACH) }
-        ) [
-            TitleMenuItem {
-                slot: TITLE_FOCUS_ACH,
-                compact: false,
-            },
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Primary,
-            },
-            InteractionFeedback,
-        ] {
-            row_focus_chrome (game.clone(), TITLE_FOCUS_ACH, accent)
-            Row (
+        View (width: Dimension::FULL, height: Dimension::px(34)) {
+            Surface (
+                skin: ${ if row_focused(&game, TITLE_FOCUS_ACH) { Skin::Secondary } else { Skin::Quiet } },
+                accent: accent,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
+                padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween,
-                gap: 8
+                justify: JustifyContent::Center,
+                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 5, TITLE_FOCUS_ACH) }
             ) [
-                IgnoreHitTest,
+                HitTarget,
+                InteractionFeedback,
             ] {
-                Row (grow: 1, gap: 6, align: AlignItems::Center) {
-                    focus_chevron (game.clone(), TITLE_FOCUS_ACH)
-                    Text (
-                        style: MENU_LABEL,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text: ${ ACHIEVEMENTS_ENTRY }
-                    )
-                }
-                Row (gap: 6, align: AlignItems::Center) {
-                    Text (
-                        style: MENU_BADGE,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${
-                            let _ = game.revision();
-                            format!("{}/{ACH_COUNT}", game.read(| g | g.sim.meta.ach_done_count()))
-                        },
-                        capacity: 12
-                    )
-                    key_hint_pill (game.clone(), "A")
+                row_focus_chrome (game.clone(), TITLE_FOCUS_ACH, accent)
+                Row (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    gap: 8
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Row (grow: 1, gap: 6, align: AlignItems::Center) {
+                        focus_chevron (game.clone(), TITLE_FOCUS_ACH)
+                        Text (
+                            style: MENU_LABEL,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text: ${ ACHIEVEMENTS_ENTRY }
+                        )
+                    }
+                    Row (gap: 6, align: AlignItems::Center) {
+                        Text (
+                            style: MENU_BADGE,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${
+                                let _ = game.revision();
+                                format!("{}/{ACH_COUNT}", game.read(| g | g.sim.meta.ach_done_count()))
+                            },
+                            capacity: 12
+                        )
+                        key_hint_pill (game.clone(), "A")
+                    }
                 }
             }
-        } on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| s.show(true));
         }
+            on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_ACH))
+            on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                meta_ui().update(|s| s.show(true));
+            }
     }
 }
 
@@ -2060,49 +2001,48 @@ fn nav_row_achievements(game: model!(Game)) -> Entity {
 fn nav_row_settings(game: model!(Game)) -> Entity {
     let accent = ColorToken::Primary;
     ui! {
-        View (
-            width: Dimension::FULL,
-            height: Dimension::px(34),
-            padding: (Dimension::px(14), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 6, TITLE_FOCUS_SETTINGS) }
-        ) [
-            TitleMenuItem {
-                slot: TITLE_FOCUS_SETTINGS,
-                compact: false,
-            },
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Primary,
-            },
-            InteractionFeedback,
-        ] {
-            row_focus_chrome (game.clone(), TITLE_FOCUS_SETTINGS, accent)
-            Row (
+        View (width: Dimension::FULL, height: Dimension::px(34)) {
+            Surface (
+                skin: ${ if row_focused(&game, TITLE_FOCUS_SETTINGS) { Skin::Secondary } else { Skin::Quiet } },
+                accent: accent,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
+                padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween,
-                gap: 8
+                justify: JustifyContent::Center,
+                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 6, TITLE_FOCUS_SETTINGS) }
             ) [
-                IgnoreHitTest,
+                HitTarget,
+                InteractionFeedback,
             ] {
-                Row (grow: 1, gap: 6, align: AlignItems::Center) {
-                    focus_chevron (game.clone(), TITLE_FOCUS_SETTINGS)
-                    Text (
-                        style: MENU_LABEL,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text: ${ SETTINGS_ENTRY }
-                    )
+                row_focus_chrome (game.clone(), TITLE_FOCUS_SETTINGS, accent)
+                Row (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    gap: 8
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Row (grow: 1, gap: 6, align: AlignItems::Center) {
+                        focus_chevron (game.clone(), TITLE_FOCUS_SETTINGS)
+                        Text (
+                            style: MENU_LABEL,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text: ${ SETTINGS_ENTRY }
+                        )
+                    }
+                    key_hint_pill (game.clone(), "S")
                 }
-                key_hint_pill (game.clone(), "S")
             }
-        } on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            game.set_focus_index(0);
-            settings_ui().update(|s| s.open = true);
         }
+            on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_SETTINGS))
+            on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                game.set_focus_index(0);
+                settings_ui().update(|s| s.open = true);
+            }
     }
 }
 
@@ -2110,77 +2050,78 @@ fn nav_row_settings(game: model!(Game)) -> Entity {
 fn nav_row_daily(game: model!(Game)) -> Entity {
     let accent = ColorToken::Tertiary;
     ui! {
-        View (
-            width: Dimension::FULL,
-            height: Dimension::px(36),
-            padding: (Dimension::px(14), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 7, TITLE_FOCUS_DAILY) }
-        ) [
-            TitleMenuItem {
-                slot: TITLE_FOCUS_DAILY,
-                compact: false,
-            },
-            Surface {
-                skin: Skin::Secondary,
-                accent: ColorToken::Tertiary,
-            },
-            InteractionFeedback,
-        ] {
-            row_focus_chrome (game.clone(), TITLE_FOCUS_DAILY, accent)
-            Row (
+        View (width: Dimension::FULL, height: Dimension::px(36)) {
+            View (
                 width: Dimension::FULL,
                 height: Dimension::FULL,
+                padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween,
-                gap: 8
+                justify: JustifyContent::Center,
+                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 7, TITLE_FOCUS_DAILY) }
             ) [
-                IgnoreHitTest,
+                HitTarget,
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Tertiary,
+                },
+                InteractionFeedback,
             ] {
-                Row (grow: 1, gap: 6, align: AlignItems::Center) {
-                    focus_chevron (game.clone(), TITLE_FOCUS_DAILY)
-                    Text (
-                        style: MENU_LABEL,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text_color: ColorToken::Tertiary,
-                        text: ${ i18n::DAILY_TOWER }
-                    )
-                }
-                Row (gap: 6, align: AlignItems::Center) {
-                    Text (
-                        style: MENU_BADGE,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            let _ = game.revision();
-                            let day = crate::sim::daily_day_code();
-                            if game.read(|g| g.sim.meta.daily_cleared_on(day)) {
-                                ColorToken::Success
-                            } else {
-                                theme::COIN
-                            }
-                        },
-                        text: ${
-                            let _ = game.revision();
-                            let day = crate::sim::daily_day_code();
-                            let spec = crate::sim::daily_challenge_spec(day);
-                            let hero = i18n::phrase(spec.character.def().name).get();
-                            let (cleared, best) = game
-                                .read(|g| { (g.sim.meta.daily_cleared_on(day), g.sim.meta.daily_best_on(day)) });
-                            if cleared {
-                                format!("{} · {}", i18n::DAILY_CLEARED.get(), best)
-                            } else if best > 0 {
-                                format!("{hero} · {best}")
-                            } else {
-                                format!("{hero} · {:02}/{:02}", (day / 100) % 100, day % 100)
-                            }
-                        },
-                        capacity: 32
-                    )
-                    key_hint_pill (game.clone(), "D")
+                row_focus_chrome (game.clone(), TITLE_FOCUS_DAILY, accent)
+                Row (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    gap: 8
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Row (grow: 1, gap: 6, align: AlignItems::Center) {
+                        focus_chevron (game.clone(), TITLE_FOCUS_DAILY)
+                        Text (
+                            style: MENU_LABEL,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ColorToken::Tertiary,
+                            text: ${ i18n::DAILY_TOWER }
+                        )
+                    }
+                    Row (gap: 6, align: AlignItems::Center) {
+                        Text (
+                            style: MENU_BADGE,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                let _ = game.revision();
+                                let day = crate::sim::daily_day_code();
+                                if game.read(|g| g.sim.meta.daily_cleared_on(day)) {
+                                    ColorToken::Success
+                                } else {
+                                    theme::COIN
+                                }
+                            },
+                            text: ${
+                                let _ = game.revision();
+                                let day = crate::sim::daily_day_code();
+                                let spec = crate::sim::daily_challenge_spec(day);
+                                let hero = i18n::phrase(spec.character.def().name).get();
+                                let (cleared, best) = game
+                                    .read(|g| { (g.sim.meta.daily_cleared_on(day), g.sim.meta.daily_best_on(day)) });
+                                if cleared {
+                                    format!("{} · {}", i18n::DAILY_CLEARED.get(), best)
+                                } else if best > 0 {
+                                    format!("{hero} · {best}")
+                                } else {
+                                    format!("{hero} · {:02}/{:02}", (day / 100) % 100, day % 100)
+                                }
+                            },
+                            capacity: 32
+                        )
+                        key_hint_pill (game.clone(), "D")
+                    }
                 }
             }
-        } on Tap { game.request_run_change(crate::model::RunChange::Daily); }
+        }
+            on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_DAILY))
+            on Tap { game.request_run_change(crate::model::RunChange::Daily); }
     }
 }
 
@@ -2189,54 +2130,53 @@ fn nav_row_daily(game: model!(Game)) -> Entity {
 fn nav_row_quit(game: model!(Game)) -> Entity {
     let accent = ColorToken::Error;
     ui! {
-        View (
-            width: Dimension::FULL,
-            height: Dimension::px(34),
-            padding: (Dimension::px(14), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 8, TITLE_FOCUS_QUIT) }
-        ) [
-            TitleMenuItem {
-                slot: TITLE_FOCUS_QUIT,
-                compact: false,
-            },
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Error,
-            },
-            InteractionFeedback,
-        ] {
-            row_focus_chrome (game.clone(), TITLE_FOCUS_QUIT, accent)
-            Row (
+        View (width: Dimension::FULL, height: Dimension::px(34)) {
+            Surface (
+                skin: ${ if row_focused(&game, TITLE_FOCUS_QUIT) { Skin::Secondary } else { Skin::Quiet } },
+                accent: accent,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
+                padding: (Dimension::px(14), Dimension::px(0)),
                 align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween,
-                gap: 8
+                justify: JustifyContent::Center,
+                translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 8, TITLE_FOCUS_QUIT) }
             ) [
-                IgnoreHitTest,
+                HitTarget,
+                InteractionFeedback,
             ] {
-                Row (grow: 1, gap: 6, align: AlignItems::Center) {
-                    focus_chevron (game.clone(), TITLE_FOCUS_QUIT)
-                    Text (
-                        style: MENU_LABEL,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text_color: ${
-                            if game.focus_index() == TITLE_FOCUS_QUIT {
-                                ColorToken::Error
-                            } else {
-                                ColorToken::OnSurfaceVariant
-                            }
-                        },
-                        text: ${ i18n::QUIT_GAME }
-                    )
+                row_focus_chrome (game.clone(), TITLE_FOCUS_QUIT, accent)
+                Row (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    gap: 8
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Row (grow: 1, gap: 6, align: AlignItems::Center) {
+                        focus_chevron (game.clone(), TITLE_FOCUS_QUIT)
+                        Text (
+                            style: MENU_LABEL,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ${
+                                if game.focus_index() == TITLE_FOCUS_QUIT {
+                                    ColorToken::Error
+                                } else {
+                                    ColorToken::OnSurfaceVariant
+                                }
+                            },
+                            text: ${ i18n::QUIT_GAME }
+                        )
+                    }
                 }
             }
-        } on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            game.request_quit();
         }
+            on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_QUIT))
+            on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                game.request_quit();
+            }
     }
 }
 
@@ -2248,22 +2188,18 @@ fn nav_row_quit(_game: model!(Game)) -> Entity {
     }
 }
 
-/// Active highlight backing + pulse border shared by secondary vertical rows.
+/// Active focus pulse border shared by secondary vertical rows.
 #[compose]
 fn row_focus_chrome(game: model!(Game), slot: u8, accent: ColorToken) -> Entity {
     ui! {
         View (
-            visible: ${ game.focus_index() == slot && game.input_mode() != InputMode::Touch },
+            visible: ${ row_focused(&game, slot) },
             position: Position::Absolute,
             top: 0,
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL
         ) [
-            Surface {
-                skin: Skin::Secondary,
-                accent,
-            },
             Pulse {
                 game: game.clone(),
                 accent,

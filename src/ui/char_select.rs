@@ -8,6 +8,7 @@
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
+use mirui::ui::layout::FlexDirection;
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
@@ -315,33 +316,17 @@ pub fn char_select(game: model!(Game)) -> Entity {
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${ i18n::phrase(game.selected_character().def().trait_id.name()) }
                     )
-                    View (
+                    Surface (
+                        skin: ${ if game.selected_tainted() { Skin::Secondary } else { Skin::Quiet } },
+                        accent: ColorToken::Tertiary,
                         height: Dimension::px(24),
                         padding: Padding::hv_px(8, 0),
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
                         shrink: 0
                     ) [
-                        Surface {
-                            skin: Skin::Quiet,
-                            accent: ColorToken::Tertiary,
-                        },
                         InteractionFeedback,
                     ] {
-                        View (
-                            visible: ${ game.selected_tainted() },
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL
-                        ) [
-                            Surface {
-                                skin: Skin::Secondary,
-                                accent: ColorToken::Tertiary,
-                            },
-                            IgnoreHitTest,
-                        ]
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
@@ -625,8 +610,11 @@ fn locked_compact() -> Entity {
 #[compose]
 fn character_detail(game: model!(Game)) -> Entity {
     ui! {
-        Row (
+        Surface (
             visible: @width { !is_compact(width) },
+            skin: ${ if game.selected_tainted() { Skin::Hero } else { Skin::Panel } },
+            accent: ${ if game.selected_tainted() { ColorToken::Tertiary } else { ColorToken::Primary } },
+            direction: FlexDirection::Row,
             width: Dimension::FULL,
             translate_x: ${ parallax(&game, PARALLAX_DETAIL).0 },
             translate_y: ${ parallax(&game, PARALLAX_DETAIL).1 },
@@ -636,10 +624,6 @@ fn character_detail(game: model!(Game)) -> Entity {
             row_gap: @width { gap(width, 8, 16) },
             column_gap: @width { gap(width, 8, 16) }
         ) [
-            Surface {
-                skin: Skin::Panel,
-                accent: ColorToken::Primary,
-            },
             Glint {
                 game: game.clone(),
                 period_ms: 2600,
@@ -653,7 +637,6 @@ fn character_detail(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Hero, accent: ColorToken::Tertiary },
                 Pulse { game: game.clone(), accent: ColorToken::Tertiary, period_ms: 2200 },
                 IgnoreHitTest,
             ]
@@ -690,26 +673,16 @@ fn character_detail(game: model!(Game)) -> Entity {
                 }
             }
             // Tainted (里世界) form toggle pill (unlocked by victory or 3F/4F Secret Closet!).
-            View (
+            Surface (
+                skin: ${ if game.selected_tainted() { Skin::Secondary } else { Skin::Quiet } },
+                accent: ColorToken::Tertiary,
                 height: Dimension::px(26),
                 padding: (Dimension::px(8), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
                 InteractionFeedback,
             ] on Tap { game.toggle_tainted(); } {
-                View (
-                    visible: ${ game.selected_tainted() },
-                    position: Position::Absolute,
-                    top: 0,
-                    left: 0,
-                    width: Dimension::FULL,
-                    height: Dimension::FULL
-                ) [
-                    Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
-                    IgnoreHitTest,
-                ]
                 Row (gap: 4, align: AlignItems::Center) {
                     Text (
                         style: LABEL,
@@ -873,18 +846,17 @@ fn stamp_badge(game: model!(Game), bit: u8, label: Phrase, ink: Color) -> Entity
 #[compose]
 fn character_detail_portrait(game: model!(Game)) -> Entity {
     ui! {
-        Column (
+        Surface (
             visible: ${ is_portrait() },
+            skin: ${ if game.selected_tainted() { Skin::Hero } else { Skin::Panel } },
+            accent: ${ if game.selected_tainted() { ColorToken::Tertiary } else { ColorToken::Primary } },
+            direction: FlexDirection::Column,
             width: Dimension::FULL,
             padding: Padding::px(12),
             align: AlignItems::Stretch,
             row_gap: 8,
             column_gap: 8
         ) [
-            Surface {
-                skin: Skin::Panel,
-                accent: ColorToken::Primary,
-            },
             Glint {
                 game: game.clone(),
                 period_ms: 2600,
@@ -898,10 +870,6 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface {
-                    skin: Skin::Hero,
-                    accent: ColorToken::Tertiary,
-                },
                 Pulse {
                     game: game.clone(),
                     accent: ColorToken::Tertiary,
@@ -950,33 +918,17 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                         )
                     }
                 }
-                View (
+                Surface (
+                    skin: ${ if game.selected_tainted() { Skin::Secondary } else { Skin::Quiet } },
+                    accent: ColorToken::Tertiary,
                     height: Dimension::px(32),
                     padding: (Dimension::px(10), Dimension::px(0)),
                     shrink: 0,
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface {
-                        skin: Skin::Quiet,
-                        accent: ColorToken::Tertiary,
-                    },
                     InteractionFeedback,
                 ] {
-                    View (
-                        visible: ${ game.selected_tainted() },
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::FULL
-                    ) [
-                        Surface {
-                            skin: Skin::Secondary,
-                            accent: ColorToken::Tertiary,
-                        },
-                        IgnoreHitTest,
-                    ]
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -1203,7 +1155,9 @@ fn danger_switch(game: model!(Game)) -> Entity {
 #[compose]
 fn danger_segment(game: model!(Game), level: u8) -> Entity {
     ui! {
-        View (
+        Surface (
+            skin: ${ if game.danger() == level { Skin::Primary } else { Skin::Key } },
+            accent: ColorToken::Primary,
             width: Dimension::px(SEGMENT_W),
             height: @width {
                 if !is_compact(width) {
@@ -1213,53 +1167,27 @@ fn danger_segment(game: model!(Game), level: u8) -> Entity {
                 } else {
                     Dimension::px(26)
                 }
-            }
-        ) {
-            View (
-                visible: ${ game.danger() == level },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface {
-                    skin: Skin::Primary,
-                    accent: ColorToken::Primary,
+            },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            InteractionFeedback,
+        ] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if game.danger() == level {
+                        ColorToken::OnPrimary
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
                 },
-                InteractionFeedback,
-            ] {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnPrimary,
-                    text: ${ format_args!("{level}") },
-                    capacity: 4
-                )
-            } on Tap { game.set_danger(level); }
-            View (
-                visible: ${ game.danger() != level },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface {
-                    skin: Skin::Key,
-                    accent: ColorToken::Primary,
-                },
-                InteractionFeedback,
-            ] {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ format_args!("{level}") },
-                    capacity: 4
-                )
-            } on Tap { game.set_danger(level); }
-        }
+                text: ${ format_args!("{level}") },
+                capacity: 4
+            )
+        } on Tap { game.set_danger(level); }
     }
 }
 

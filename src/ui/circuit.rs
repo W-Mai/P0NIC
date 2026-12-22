@@ -28,7 +28,7 @@ use crate::model::{Game, GameHandle, RingSlotKind, RingSlotView};
 use crate::sim::synergy::{AstFlags, RING_SYNERGY_EVENT_LOOP_BIT};
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
-use crate::ui::shop::{ShopHoverTarget, shop_hover};
+use crate::ui::shop::{ShopHoverTarget, on_shop_target_hover, shop_hover};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CARD_NAME, LABEL, SECTION_LABEL, TechIcon, is_compact, line_box, tier_pips,
@@ -1568,7 +1568,7 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     )
                 }
                 drag_outline (game.clone(), slot, studio)
-            }
+            } on HoverChanged(on_shop_target_hover::callback(game.clone(), focus_slot))
             circuit_bus_connector (game.clone(), slot)
         }
     }

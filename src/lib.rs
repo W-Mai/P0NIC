@@ -190,8 +190,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.add_system(ui::achievements::sync_achievement_banner::system(
         game.clone(),
     ));
-    app.add_system(ui::title::sync_title_hover::system(game.clone()));
-    app.add_system(ui::shop::sync_shop_hover::system(game.clone()));
+    app.add_system(ui::title::step_title_slide::system(game.clone()));
     app.on_event(Key::EVENT, input::key::callback(game.clone()));
     app.on_event(
         PointerDown::EVENT,
