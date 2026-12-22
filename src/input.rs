@@ -5,15 +5,19 @@
 //! [`UiAction`]s into the same state before each simulation tick.
 
 use mirui::core::model::ModelHandle;
-use mirui::input::event::input::{Key, PhysicalKey};
+use mirui::core::time::clock_now_ns;
+use mirui::input::event::BubbleControl;
+use mirui::input::event::input::{
+    Key, PhysicalKey, PointerButton, PointerCancel, PointerDown, PointerKind, PointerMove,
+    PointerUp,
+};
 use mirui::input::event::lifecycle::{HostFocusChanged, HostVisibilityChanged, Quit, Suspended};
 use mirui::prelude::*;
 
 use crate::model::{Game, Screen};
 use crate::sim::{MoveInput, Phase};
+use crate::touch::{TouchPhase, TouchSample};
 
-#[cfg(any(feature = "desktop", target_arch = "wasm32", test))]
-pub(crate) mod mouse;
 pub(crate) mod target;
 pub(crate) fn combat_input_enabled(game: &Game) -> bool {
     game.screen == Screen::Arena
@@ -234,11 +238,10 @@ pub struct InputState {
     pub analog_aim: [Fixed; 2],
     /// Floating virtual joystick & touch camera swipe state.
     pub stick: TouchStickState,
+    /// Pending primary mouse/pen tap on the combat playfield (for focus targeting).
+    pub(crate) mouse_tap: Option<target::Tap>,
     /// Last observed logical viewport size, used for touch hit-zone layout.
     pub viewport: [Fixed; 2],
-    /// Last laid-out combat HUD hit targets. These
-    /// use full canvas coordinates, including any safe-area offset.
-    pub touch_buttons: [Rect; 20],
 }
 
 impl Default for InputState {
@@ -255,8 +258,8 @@ impl Default for InputState {
             analog_turn: Fixed::ZERO,
             analog_aim: [Fixed::ZERO; 2],
             stick: TouchStickState::default(),
+            mouse_tap: None,
             viewport: [Fixed::from_int(1280), Fixed::from_int(720)],
-            touch_buttons: [Rect::ZERO; 20],
         }
     }
 }
@@ -314,6 +317,7 @@ impl InputState {
         self.analog_move = [Fixed::ZERO; 2];
         self.analog_turn = Fixed::ZERO;
         self.analog_aim = [Fixed::ZERO; 2];
+        self.mouse_tap = None;
         self.stick.clear();
     }
 
@@ -450,6 +454,201 @@ pub fn quit(_event: event!(Quit), game: model!(Game)) {
     game.save_progress();
 }
 
+/// App-level raw pointer press fallback:
+/// - Switches `InputMode::Touch` when any touch hits menus or HUD buttons
+///   without preventing the button's `Tap` gesture.
+/// - Handles right-click (Dash) and middle-click (Toggle Aim) anywhere during
+///   live combat using native `PointerButton`, replacing SDL/DOM mouse hacks.
+#[event]
+pub fn pointer_down(event: event!(PointerDown), game: model!(Game)) -> bool {
+    match event.kind {
+        PointerKind::Touch => {
+            game.update(|g| g.set_input_mode(InputMode::Touch));
+            false
+        }
+        PointerKind::Mouse | PointerKind::Pen => {
+            if !matches!(event.button, PointerButton::Secondary | PointerButton::Middle) {
+                return false;
+            }
+            let mut handled = false;
+            game.update(|g| {
+                if !g.input.focused || g.input.suspended || !combat_input_enabled(g) {
+                    return;
+                }
+                g.set_input_mode(InputMode::Keyboard);
+                g.input.set_pointer(event.x, event.y, true);
+                match event.button {
+                    PointerButton::Secondary => {
+                        g.dispatch_action(UiAction::Dash);
+                        handled = true;
+                    }
+                    PointerButton::Middle => {
+                        g.dispatch_action(UiAction::ToggleAim);
+                        handled = true;
+                    }
+                    _ => {}
+                }
+            });
+            handled
+        }
+        PointerKind::Unknown => false,
+    }
+}
+
+/// Playfield `PointerDown` handler mounted below `combat_hud`. Returning
+/// `BubbleControl::Prevent` engages `mirui`'s per-pointer `RawPointerCapture`
+/// so combat thumb drags stay locked to the playfield while another finger
+/// taps HUD buttons concurrently.
+#[event]
+pub fn playfield_down(event: event!(PointerDown), game: model!(Game)) -> BubbleControl {
+    let now_ms = clock_now_ns() / 1_000_000;
+    let mut capture = false;
+    game.update(|g| match event.kind {
+        PointerKind::Touch => {
+            if !g.input.focused || g.input.suspended {
+                return;
+            }
+            let sample = TouchSample {
+                phase: TouchPhase::Down,
+                id: i32::from(event.id),
+                x: event.x,
+                y: event.y,
+            };
+            let claimed = crate::touch::apply_sample(g, sample, now_ms);
+            let tap_started = g
+                .input
+                .stick
+                .tap
+                .is_some_and(|t| t.id() == i32::from(event.id));
+            capture = claimed || tap_started;
+        }
+        PointerKind::Mouse | PointerKind::Pen => {
+            if !g.input.focused || g.input.suspended || !combat_input_enabled(g) {
+                return;
+            }
+            g.set_input_mode(InputMode::Keyboard);
+            g.input.set_pointer(event.x, event.y, true);
+            match event.button {
+                PointerButton::Secondary => {
+                    g.dispatch_action(UiAction::Dash);
+                    capture = true;
+                }
+                PointerButton::Middle => {
+                    g.dispatch_action(UiAction::ToggleAim);
+                    capture = true;
+                }
+                PointerButton::Primary => {
+                    if !g.cine.hides_hud() {
+                        g.input.mouse_tap = Some(target::Tap::begin(
+                            i32::from(event.id),
+                            event.x,
+                            event.y,
+                            now_ms,
+                        ));
+                        capture = true;
+                    }
+                }
+            }
+        }
+        PointerKind::Unknown => {}
+    });
+    if capture {
+        BubbleControl::Prevent
+    } else {
+        BubbleControl::Allow
+    }
+}
+
+#[event]
+pub fn playfield_move(event: event!(PointerMove), game: model!(Game)) -> BubbleControl {
+    let now_ms = clock_now_ns() / 1_000_000;
+    let mut handled = false;
+    game.update(|g| match event.kind {
+        PointerKind::Touch => {
+            let sample = TouchSample {
+                phase: TouchPhase::Move,
+                id: i32::from(event.id),
+                x: event.x,
+                y: event.y,
+            };
+            handled = crate::touch::apply_sample(g, sample, now_ms);
+        }
+        PointerKind::Mouse | PointerKind::Pen => {
+            target::Tap::cancel_drag(&mut g.input.mouse_tap, i32::from(event.id), event.x, event.y);
+        }
+        PointerKind::Unknown => {}
+    });
+    if handled {
+        BubbleControl::Prevent
+    } else {
+        BubbleControl::Allow
+    }
+}
+
+#[event]
+pub fn playfield_up(event: event!(PointerUp), game: model!(Game)) -> BubbleControl {
+    let now_ms = clock_now_ns() / 1_000_000;
+    let mut handled = false;
+    game.update(|g| match event.kind {
+        PointerKind::Touch => {
+            let sample = TouchSample {
+                phase: TouchPhase::Up,
+                id: i32::from(event.id),
+                x: event.x,
+                y: event.y,
+            };
+            handled = crate::touch::apply_sample(g, sample, now_ms);
+        }
+        PointerKind::Mouse | PointerKind::Pen => {
+            if event.button == PointerButton::Primary {
+                let click = target::Tap::end(
+                    &mut g.input.mouse_tap,
+                    i32::from(event.id),
+                    event.x,
+                    event.y,
+                    now_ms,
+                );
+                if click.is_some() && g.input.focused && !g.input.suspended {
+                    target::select(g, click);
+                    handled = true;
+                }
+            }
+        }
+        PointerKind::Unknown => {}
+    });
+    if handled {
+        BubbleControl::Prevent
+    } else {
+        BubbleControl::Allow
+    }
+}
+
+#[event]
+pub fn playfield_cancel(event: event!(PointerCancel), game: model!(Game)) -> BubbleControl {
+    let now_ms = clock_now_ns() / 1_000_000;
+    let mut handled = false;
+    game.update(|g| match event.kind {
+        PointerKind::Touch => {
+            let sample = TouchSample {
+                phase: TouchPhase::Cancel,
+                id: i32::from(event.id),
+                x: event.x,
+                y: event.y,
+            };
+            handled = crate::touch::apply_sample(g, sample, now_ms);
+        }
+        PointerKind::Mouse | PointerKind::Pen => {
+            g.input.mouse_tap = None;
+        }
+        PointerKind::Unknown => {}
+    });
+    if handled {
+        BubbleControl::Prevent
+    } else {
+        BubbleControl::Allow
+    }
+}
+
 /// Map a physical key to a movement control, if it is one.
 pub fn move_control(key: PhysicalKey) -> Option<MoveControl> {
     match key {
@@ -515,5 +714,97 @@ mod tests {
         assert_eq!(state.turn_input_fixed(), Fixed::ONE);
         state.consume_touch_turn();
         assert!(state.turn_input_fixed() < Fixed::ONE);
+    }
+
+    #[test]
+    fn secondary_and_middle_mouse_buttons_fire_only_in_live_combat() {
+        use crate::sim::{AimMode, RunMode};
+        use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+        use mirui::surface::InputEvent;
+
+        let mut app = App::headless(800, 500);
+        let game = crate::install(&mut app);
+        app.add_system(sim_input_system::system());
+        let send_at = |app: &mut App<_, _>, button: PointerButton, x: i32, y: i32| {
+            let x = Fixed::from_int(x);
+            let y = Fixed::from_int(y);
+            app.add_resource(SimulatedInput::new(vec![
+                SimCommand::at(
+                    0,
+                    InputEvent::PointerDown {
+                        kind: PointerKind::Mouse,
+                        id: 0,
+                        button,
+                        x,
+                        y,
+                    },
+                ),
+                SimCommand::at(
+                    0,
+                    InputEvent::PointerUp {
+                        kind: PointerKind::Mouse,
+                        id: 0,
+                        button,
+                        x,
+                        y,
+                    },
+                ),
+            ]));
+            app.tick();
+        };
+        let send = |app: &mut App<_, _>, button: PointerButton| send_at(app, button, 400, 250);
+
+        // Outside battle (Title): ignored.
+        send(&mut app, PointerButton::Middle);
+        send(&mut app, PointerButton::Secondary);
+
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+        });
+        app.tick();
+        app.render().unwrap();
+
+        game.read(|g| {
+            assert_eq!(g.sim.active.aim_mode, AimMode::Auto);
+            assert!(g.sim.dash.cooldown.is_zero());
+        });
+
+        // Primary click does not dash or toggle aim.
+        send(&mut app, PointerButton::Primary);
+        game.read(|g| {
+            assert_eq!(g.sim.active.aim_mode, AimMode::Auto);
+            assert!(g.sim.dash.cooldown.is_zero());
+        });
+
+        // Middle click toggles manual aim and switches mode back to Keyboard.
+        game.update(|g| g.set_input_mode(InputMode::Gamepad));
+        send(&mut app, PointerButton::Middle);
+        game.read(|g| {
+            assert_eq!(g.input_mode, InputMode::Keyboard);
+            assert_eq!(g.sim.active.aim_mode, AimMode::Manual);
+        });
+
+        // Right click north of center dashes straight north (+y in sim).
+        send_at(&mut app, PointerButton::Secondary, 400, 100);
+        game.read(|g| {
+            assert!(g.sim.dash.cooldown.is_positive());
+            assert!(g.sim.dash.dir_y > Fixed::from_ratio(99, 100));
+        });
+
+        // Paused: secondary and middle clicks are ignored.
+        game.update(|g| {
+            g.sim.dash = Default::default();
+            g.toggle_pause();
+        });
+        app.tick();
+        send(&mut app, PointerButton::Middle);
+        send(&mut app, PointerButton::Secondary);
+        game.read(|g| {
+            assert!(g.paused);
+            assert_eq!(g.sim.active.aim_mode, AimMode::Manual);
+            assert!(g.sim.dash.cooldown.is_zero());
+        });
     }
 }

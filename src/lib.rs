@@ -58,10 +58,11 @@ pub(crate) fn record_mobile_work_ms(work_ms: f64) {
     });
 }
 
+use mirui::app::plugins::GamepadPlugin;
 use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale};
 use mirui::core::storage::StorageHandle;
-use mirui::input::event::input::Key;
+use mirui::input::event::input::{Key, PointerDown};
 use mirui::input::event::lifecycle::{HostFocusChanged, HostVisibilityChanged, Quit, Suspended};
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
@@ -127,6 +128,28 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.set_fonts(fonts);
 
     app.add_plugin(SpriteStackPlugin);
+    let headless = app
+        .world
+        .resource::<HostCapabilities>()
+        .is_some_and(|c| c.headless);
+    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+    {
+        if headless {
+            app.add_plugin(GamepadPlugin::headless().with_deadzone(gamepad::DEADZONE_FIXED));
+        } else {
+            app.add_plugin(GamepadPlugin::platform().with_deadzone(gamepad::DEADZONE_FIXED));
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = headless;
+        app.add_plugin(GamepadPlugin::platform().with_deadzone(gamepad::DEADZONE_FIXED));
+    }
+    #[cfg(not(any(feature = "desktop", target_arch = "wasm32")))]
+    {
+        let _ = headless;
+        app.add_plugin(GamepadPlugin::headless().with_deadzone(gamepad::DEADZONE_FIXED));
+    }
 
     let i18n = I18n::new(Locale::ZhCn);
     let locale = i18n.locale_signal();
@@ -164,6 +187,10 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.add_system(ui::title::sync_title_hover::system(game.clone()));
     app.add_system(ui::shop::sync_shop_hover::system(game.clone()));
     app.on_event(Key::EVENT, input::key::callback(game.clone()));
+    app.on_event(
+        PointerDown::EVENT,
+        input::pointer_down::callback(game.clone()),
+    );
     app.on_event(
         HostFocusChanged::EVENT,
         input::focus::callback(game.clone()),

@@ -213,9 +213,9 @@ fn main() {
             None => surface,
         };
         let mut app = if explicit {
-            App::new(surface.with_combat_mouse())
+            App::new(surface)
         } else {
-            App::builder(surface.with_combat_mouse())
+            App::builder(surface)
                 .config(p0nic::view::arena::resolution::app_config())
                 .build()
         };

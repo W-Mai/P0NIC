@@ -499,15 +499,27 @@ fn touch_interaction_stays_below_skills_and_is_tappable() {
                 "{w}x{h}: touch prompt {button:?} overlaps combat button {other:?}"
             );
         }
-        assert!(!game.read(|g| p0nic::touch::should_capture_combat_touch(g, x, y)));
         let kind = PointerKind::Touch;
         for event in [
-            InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
-            InputEvent::PointerUp {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
+            InputEvent::PointerDown {
+                kind,
+                id: 0,
+                x,
+                y,
+                button: mirui::input::event::input::PointerButton::Primary,
+            },
+            InputEvent::PointerUp {
+                kind,
+                id: 0,
+                x,
+                y,
+                button: mirui::input::event::input::PointerButton::Primary,
+            },
         ] {
             app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
             tick(&mut app, 1);
         }
+        assert!(game.read(|g| !g.input.stick.active && g.input.stick.look_pointer_id.is_none()));
         assert_eq!(game.read(|g| g.sim.player.materials), 48);
         assert!(game.read(|g| g.sim.nearest_pedestal().is_none()));
     }
@@ -584,16 +596,28 @@ fn a_vault_touch_never_switches_payment_when_credit_runs_out() {
         assert_eq!(center(&app.world, "Pay ("), cash);
         assert_eq!(center(&app.world, "No credit"), credit);
         for ((x, y), paid) in [(credit, false), (cash, true)] {
-            assert!(!game.read(|g| p0nic::touch::should_capture_combat_touch(g, x, y)));
             let kind = PointerKind::Touch;
             for event in [
-                InputEvent::PointerDown {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
-                InputEvent::PointerUp {kind, id: 0, x, y, button: mirui::input::event::input::PointerButton::Primary },
+                InputEvent::PointerDown {
+                    kind,
+                    id: 0,
+                    x,
+                    y,
+                    button: mirui::input::event::input::PointerButton::Primary,
+                },
+                InputEvent::PointerUp {
+                    kind,
+                    id: 0,
+                    x,
+                    y,
+                    button: mirui::input::event::input::PointerButton::Primary,
+                },
             ] {
                 app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
                 tick(&mut app, 1);
             }
             game.read(|g| {
+                assert!(!g.input.stick.active && g.input.stick.look_pointer_id.is_none());
                 assert_eq!(g.sim.tower.vault_unlocked, paid);
                 assert_eq!(g.sim.debt.pct, 92);
                 assert_eq!(g.sim.player.materials, if paid { 500 - price } else { 500 });
@@ -697,8 +721,10 @@ fn a_vault_panel_stays_targetable_after_switching_from_keys_to_touch() {
 
 #[test]
 fn third_person_taps_on_hud_controls_never_grab_a_swipe() {
+    use mirui::input::event::input::{PointerButton, PointerKind};
+    use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+    use mirui::surface::InputEvent;
     use mirui::ui::{branch::is_hidden_in_tree, widgets::Text};
-    use p0nic::touch::{TouchPhase, TouchSample, apply_sample, should_capture_combat_touch};
     use p0nic::{i18n::Lang, input::InputMode, ui::minimap::MinimapCanvas};
 
     let _clock = mock::install();
@@ -706,6 +732,7 @@ fn third_person_taps_on_hud_controls_never_grab_a_swipe() {
         mock::set_ms(0);
         let mut app = App::headless(w, h);
         let game = install(&mut app);
+        app.add_system(sim_input_system::system());
         game.set_mode(sim::RunMode::Tower);
         game.set_run_seed(1);
         game.start_run();
@@ -718,8 +745,11 @@ fn third_person_taps_on_hud_controls_never_grab_a_swipe() {
             }
         });
         tick(&mut app, 5);
-        let world = &app.world;
-        let label = |name: &str| {
+        let send = |app: &mut App<_, _>, event: InputEvent| {
+            app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+            tick(app, 1);
+        };
+        let label = |world: &mirui::ecs::World, name: &str| {
             world
                 .query::<Text>()
                 .iter()
@@ -729,80 +759,206 @@ fn third_person_taps_on_hud_controls_never_grab_a_swipe() {
                 })
                 .unwrap_or_else(|| panic!("{w}x{h}: missing {name}"))
         };
-        let map = world
+        let map = app
+            .world
             .query::<MinimapCanvas>()
             .iter()
             .find_map(|(e, m)| {
-                (!m.full && !is_hidden_in_tree(world, e))
-                    .then(|| world.get::<ComputedRect>(e).unwrap().0)
+                (!m.full && !is_hidden_in_tree(&app.world, e))
+                    .then(|| app.world.get::<ComputedRect>(e).unwrap().0)
             })
             .expect("visible minimap");
-        let dash = label("Dash");
-        let buttons = [dash, label("4/4"), label("Macro"), map];
-        game.update(|g| {
-            let down = TouchSample {
-                phase: TouchPhase::Down,
+        let dash = label(&app.world, "Dash");
+        let buttons = [
+            dash,
+            label(&app.world, "4/4"),
+            label(&app.world, "Macro"),
+            map,
+        ];
+        // Tapping any visible HUD button hits the HUD control, never the playfield look swipe.
+        for b in buttons {
+            let (x, y) = (b.x + b.w / 2, b.y + b.h / 2);
+            send(
+                &mut app,
+                InputEvent::PointerDown {
+                    kind: PointerKind::Touch,
+                    id: 1,
+                    button: PointerButton::Primary,
+                    x,
+                    y,
+                },
+            );
+            game.read(|g| {
+                assert_eq!(g.input.stick.look_pointer_id, None, "{w}x{h}: {b:?}");
+                assert!(!g.input.stick.active, "{w}x{h}: {b:?}");
+            });
+            send(
+                &mut app,
+                InputEvent::PointerCancel {
+                    kind: PointerKind::Touch,
+                    id: 1,
+                    x,
+                    y,
+                },
+            );
+        }
+
+        // Swiping the open right playfield grabs look, and releasing over Dash still releases it
+        // via RawPointerCapture without leaking a stuck pointer.
+        let (rx, ry) = (Fixed::from(w) * 3 / 4, Fixed::from(h) / 2);
+        send(
+            &mut app,
+            InputEvent::PointerDown {
+                kind: PointerKind::Touch,
                 id: 1,
-                x: Fixed::from(w) * 3 / 4,
-                y: Fixed::from(h) / 2,
-            };
-            for b in buttons {
-                let (x, y) = (b.x + b.w / 2, b.y + b.h / 2);
-                assert!(!should_capture_combat_touch(g, x, y), "{w}x{h}: {b:?}");
-                assert!(!apply_sample(g, TouchSample { x, y, ..down }, 90));
-                assert_eq!(g.input.stick.look_pointer_id, None);
-                assert!(!g.input.stick.active);
-            }
-            assert!(apply_sample(g, down, 100));
-            assert_eq!(g.input.stick.look_pointer_id, Some(1));
-            // A swipe that ends over a button must still release its pointer.
-            let up = TouchSample {
-                phase: TouchPhase::Up,
-                x: dash.x,
-                y: dash.y,
-                ..down
-            };
-            assert!(apply_sample(g, up, 120));
-            assert_eq!(g.input.stick.look_pointer_id, None);
-            let thumb = TouchSample {
-                x: Fixed::from(w) / 4,
+                button: PointerButton::Primary,
+                x: rx,
+                y: ry,
+            },
+        );
+        assert_eq!(game.read(|g| g.input.stick.look_pointer_id), Some(1));
+        send(
+            &mut app,
+            InputEvent::PointerUp {
+                kind: PointerKind::Touch,
+                id: 1,
+                button: PointerButton::Primary,
+                x: dash.x + dash.w / 2,
+                y: dash.y + dash.h / 2,
+            },
+        );
+        assert_eq!(game.read(|g| g.input.stick.look_pointer_id), None);
+
+        // Concurrent multi-touch: thumb 2 holds the left joystick while thumb 1 taps Dash!
+        let (lx, ly) = (Fixed::from(w) / 4, Fixed::from(h) / 2);
+        send(
+            &mut app,
+            InputEvent::PointerDown {
+                kind: PointerKind::Touch,
                 id: 2,
-                ..down
-            };
-            assert!(apply_sample(g, thumb, 130));
-            let tap = TouchSample {
-                x: dash.x,
-                y: dash.y,
-                ..down
-            };
-            assert!(!apply_sample(g, tap, 131));
-            assert_eq!(g.input.stick.pointer_id, Some(2));
-            g.toggle_full_map();
-            assert!(!g.input.stick.active);
-            assert!(!should_capture_combat_touch(g, down.x, down.y));
-            assert!(!apply_sample(g, down, 140));
+                button: PointerButton::Primary,
+                x: lx,
+                y: ly,
+            },
+        );
+        assert_eq!(game.read(|g| g.input.stick.pointer_id), Some(2));
+        send(
+            &mut app,
+            InputEvent::PointerDown {
+                kind: PointerKind::Touch,
+                id: 1,
+                button: PointerButton::Primary,
+                x: dash.x + dash.w / 2,
+                y: dash.y + dash.h / 2,
+            },
+        );
+        assert_eq!(game.read(|g| g.input.stick.pointer_id), Some(2));
+        assert_eq!(game.read(|g| g.input.stick.look_pointer_id), None);
+        send(
+            &mut app,
+            InputEvent::PointerCancel {
+                kind: PointerKind::Touch,
+                id: 1,
+                x: dash.x + dash.w / 2,
+                y: dash.y + dash.h / 2,
+            },
+        );
+        send(
+            &mut app,
+            InputEvent::PointerUp {
+                kind: PointerKind::Touch,
+                id: 2,
+                button: PointerButton::Primary,
+                x: lx,
+                y: ly,
+            },
+        );
+
+        // Opening full-floor map blocks playfield look swipes.
+        game.update(|g| g.toggle_full_map());
+        tick(&mut app, 2);
+        send(
+            &mut app,
+            InputEvent::PointerDown {
+                kind: PointerKind::Touch,
+                id: 3,
+                button: PointerButton::Primary,
+                x: rx,
+                y: ry,
+            },
+        );
+        assert_eq!(game.read(|g| g.input.stick.look_pointer_id), None);
+        send(
+            &mut app,
+            InputEvent::PointerCancel {
+                kind: PointerKind::Touch,
+                id: 3,
+                x: rx,
+                y: ry,
+            },
+        );
+        game.update(|g| {
             g.toggle_full_map();
             g.use_macro();
         });
         tick(&mut app, 4);
-        game.read(|g| {
-            assert!(g.hud.macro_slot.is_none());
-            let old = buttons[2];
-            assert!(
-                should_capture_combat_touch(g, old.x + old.w / 2, old.y + old.h / 2),
-                "{w}x{h}: spent macro left a dead patch"
-            );
-        });
-        // The touch arc still has a computed rectangle after its parent
-        // disappears. It must release that part of the playfield.
+        assert!(game.read(|g| g.hud.macro_slot.is_none()));
+        let old = buttons[2];
+        send(
+            &mut app,
+            InputEvent::PointerDown {
+                kind: PointerKind::Touch,
+                id: 4,
+                button: PointerButton::Primary,
+                x: old.x + old.w / 2,
+                y: old.y + old.h / 2,
+            },
+        );
+        assert_eq!(
+            game.read(|g| g.input.stick.look_pointer_id),
+            Some(4),
+            "{w}x{h}: spent macro left a dead patch"
+        );
+        send(
+            &mut app,
+            InputEvent::PointerUp {
+                kind: PointerKind::Touch,
+                id: 4,
+                button: PointerButton::Primary,
+                x: old.x + old.w / 2,
+                y: old.y + old.h / 2,
+            },
+        );
+
+        // Hiding the touch arc (Keyboard mode) immediately releases Dash's screen rect back
+        // to the playfield for the next touch.
         game.update(|g| g.set_input_mode(InputMode::Keyboard));
         tick(&mut app, 3);
-        game.read(|g| {
-            assert!(
-                should_capture_combat_touch(g, dash.x + dash.w / 2, dash.y + dash.h / 2),
-                "{w}x{h}: hidden dash button swallowed the next touch"
-            );
-        });
+        send(
+            &mut app,
+            InputEvent::PointerDown {
+                kind: PointerKind::Touch,
+                id: 5,
+                button: PointerButton::Primary,
+                x: dash.x + dash.w / 2,
+                y: dash.y + dash.h / 2,
+            },
+        );
+        assert_eq!(
+            game.read(|g| g.input.stick.look_pointer_id),
+            Some(5),
+            "{w}x{h}: hidden dash button swallowed the next touch"
+        );
+        send(
+            &mut app,
+            InputEvent::PointerUp {
+                kind: PointerKind::Touch,
+                id: 5,
+                button: PointerButton::Primary,
+                x: dash.x + dash.w / 2,
+                y: dash.y + dash.h / 2,
+            },
+        );
     }
 }
 

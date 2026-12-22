@@ -1,14 +1,19 @@
-//! A drag previews a destination without touching the execution ring. The
-//! release must hit a cell on the same board, even when several layouts
-//! remain mounted and the shop inspector has latched an old hover.
+//! Native `Draggable` + `DropTarget` execution-ring slot reordering.
+//!
+//! Each board uses a distinct drag group (`Board as u32`) so `mirui` enforces
+//! same-board matching, visibility/occlusion filtering, and release-coordinate
+//! hit-testing automatically.
+use std::cell::Cell;
+
 use mirui::core::model::ModelHandle;
 use mirui::input::event::{
     PointerCursor,
-    gesture::{DragEnd, DragMove, DragStart},
+    drag_drop::{DragEnter, DragLeave, Dropped},
+    gesture::{DragCancel, DragEnd, DragStart},
     input::PointerKind,
 };
 use mirui::prelude::*;
-use mirui::ui::{ComputedRect, IgnoreHitTest};
+use mirui::ui::IgnoreHitTest;
 
 use crate::model::{Game, GameHandle, RingSlotKind, RingSlotView, Screen};
 use crate::sim::Phase;
@@ -16,12 +21,13 @@ use crate::theme;
 use crate::ui::shop;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
 pub enum Board {
-    Shop,
-    ShopStrip,
-    Cards,
-    Pause,
-    PauseStrip,
+    Shop = 1,
+    ShopStrip = 2,
+    Cards = 3,
+    Pause = 4,
+    PauseStrip = 5,
 }
 
 #[component]
@@ -33,10 +39,25 @@ pub struct RingCell {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RingDrag {
+    source: Entity,
     from: RingCell,
     payload: RingSlotView,
     viewport: [Fixed; 2],
     over: Option<u8>,
+}
+
+impl RingDrag {
+    fn still_valid(self, game: &Game) -> bool {
+        self.from.active(game)
+            && self.viewport == game.input.viewport
+            && self.payload == game.ring_slots[usize::from(self.from.slot)]
+    }
+}
+
+thread_local! {
+    /// Holds a validated `RingDrag` across the synchronous `DragEnd` -> `Dropped`
+    /// flush boundary so releasing outside any target leaves `game.ring_drag` empty.
+    static PENDING_DROP: Cell<Option<RingDrag>> = const { Cell::new(None) };
 }
 
 impl RingCell {
@@ -69,6 +90,7 @@ pub fn begin(
     cells: query!(RingCell),
     game: model!(Game),
 ) {
+    PENDING_DROP.with(|slot| slot.set(None));
     let Some(&from) = cells.get(node) else {
         return;
     };
@@ -78,6 +100,7 @@ pub fn begin(
             && from.active(g)
             && payload.kind != RingSlotKind::Empty)
             .then_some(RingDrag {
+                source: node,
                 from,
                 payload,
                 viewport: g.input.viewport,
@@ -86,55 +109,98 @@ pub fn begin(
     });
 }
 
-fn point<'a>(
-    game: &GameHandle,
-    cells: impl IntoIterator<Item = (&'a RingCell, &'a ComputedRect)>,
-    x: Fixed,
-    y: Fixed,
-    release: bool,
-) {
-    let Some(mut drag) = game.ring_drag() else {
-        return;
-    };
-    drag.over = cells.into_iter().find_map(|(cell, rect)| {
-        let r = rect.0;
-        (cell.board == drag.from.board
-            && cell.slot != drag.from.slot
-            && x >= r.x
-            && x < r.x + r.w
-            && y >= r.y
-            && y < r.y + r.h)
-            .then_some(cell.slot)
-    });
-    game.update(|g| {
-        let src = drag.from.slot;
-        g.ring_drag = None;
-        if !drag.from.active(g)
-            || drag.viewport != g.input.viewport
-            || drag.payload != g.ring_slots[usize::from(src)]
-        {
-            return;
-        }
-        if !release {
-            g.ring_drag = Some(drag);
-        } else if let Some(dst) = drag.over {
-            g.move_ring_slot_at(usize::from(src), dst as i8 - src as i8);
-        }
-    });
-}
-
 #[event]
-pub fn preview(input: event!(DragMove), cells: query!(RingCell, ComputedRect), game: model!(Game)) {
-    point(game, cells, input.x, input.y, false);
-}
-
-#[event]
-pub fn drop_slot(
-    input: event!(DragEnd),
-    cells: query!(RingCell, ComputedRect),
+pub fn enter(
+    node: entity!(),
+    input: event!(DragEnter),
+    cells: query!(RingCell),
     game: model!(Game),
 ) {
-    point(game, cells, input.x, input.y, true);
+    let Some(&target) = cells.get(node) else {
+        return;
+    };
+    game.update(|g| {
+        let Some(mut drag) = g.ring_drag else {
+            return;
+        };
+        if drag.source != input.source || !drag.still_valid(g) {
+            g.ring_drag = None;
+            return;
+        }
+        if target.board == drag.from.board && target.slot != drag.from.slot {
+            drag.over = Some(target.slot);
+            g.ring_drag = Some(drag);
+        }
+    });
+}
+
+#[event]
+pub fn leave(
+    node: entity!(),
+    input: event!(DragLeave),
+    cells: query!(RingCell),
+    game: model!(Game),
+) {
+    let Some(&target) = cells.get(node) else {
+        return;
+    };
+    game.update(|g| {
+        if let Some(mut drag) = g.ring_drag
+            && drag.source == input.source
+            && drag.over == Some(target.slot)
+        {
+            drag.over = None;
+            g.ring_drag = Some(drag);
+        }
+    });
+}
+
+#[event]
+pub fn end(node: entity!(), _input: event!(DragEnd), game: model!(Game)) {
+    let mut armed = None;
+    game.update(|g| {
+        if let Some(drag) = g.ring_drag.take()
+            && drag.source == node
+            && drag.still_valid(g)
+        {
+            armed = Some(drag);
+        }
+    });
+    PENDING_DROP.with(|slot| slot.set(armed));
+}
+
+#[event]
+pub fn cancel(_input: event!(DragCancel), game: model!(Game)) {
+    PENDING_DROP.with(|slot| slot.set(None));
+    game.update(|g| g.ring_drag = None);
+}
+
+#[event]
+pub fn dropped(
+    node: entity!(),
+    input: event!(Dropped),
+    cells: query!(RingCell),
+    game: model!(Game),
+) {
+    let Some(drag) = PENDING_DROP.with(Cell::take) else {
+        return;
+    };
+    let Some(&target) = cells.get(node) else {
+        return;
+    };
+    if drag.source != input.source
+        || target.board != drag.from.board
+        || target.slot == drag.from.slot
+    {
+        return;
+    }
+    game.update(|g| {
+        g.ring_drag = None;
+        if drag.still_valid(g) {
+            let src = drag.from.slot;
+            g.move_ring_slot_at(usize::from(src), target.slot as i8 - src as i8);
+        }
+    });
 }
 
 fn tint(game: &GameHandle, slot: usize) -> Option<ColorToken> {

@@ -1,11 +1,13 @@
-//! Gamepad polling for desktop (SDL2 GameController) and web (Web Gamepad API).
+//! Gamepad input adapter backed by `mirui`'s native [`GamepadPlugin`] and
+//! [`Gamepads`] ECS resource (desktop SDL2 GameController + Web Gamepad API).
 //!
-//! Translates raw controller snapshots into analog movement/camera axes and
+//! Translates controller state into analog movement/camera axes and
 //! edge-triggered [`UiAction`]s (with smooth menu auto-repeat on D-pad and left
 //! stick). Zero per-frame heap allocation.
 
 use std::cell::RefCell;
 
+use mirui::input::gamepad::{GamepadButton, GamepadState, Gamepads};
 use mirui::types::Fixed;
 
 use crate::input::{AimKeys, InputMode, NavDir, UiAction};
@@ -13,8 +15,11 @@ use crate::model::{Game, Screen};
 
 /// Radial inner deadzone for analog sticks (fraction of full throw).
 const STICK_DEADZONE: f32 = 0.22;
+/// Fixed-point deadzone matching [`STICK_DEADZONE`] (`56 / 256 ≈ 0.219`).
+pub(crate) const DEADZONE_FIXED: Fixed = Fixed::from_ratio(56, 256);
 /// Threshold for treating the left stick as a menu navigation direction.
 const NAV_THRESHOLD: f32 = 0.55;
+const NAV_THRESHOLD_FIXED: Fixed = Fixed::from_ratio(141, 256);
 /// Initial hold delay before menu navigation repeats, in milliseconds.
 const REPEAT_INITIAL_MS: u64 = 340;
 /// Subsequent repeat cadence while holding a direction, in milliseconds.
@@ -58,6 +63,7 @@ impl GamepadSnapshot {
         self.buttons != 0 || stick_active(self.lx, self.ly) || stick_active(self.rx, self.ry)
     }
 
+    #[cfg(test)]
     fn sync_dpad(&self, keys: &mut AimKeys, in_combat: bool) {
         if !in_combat || !self.connected {
             *keys = AimKeys::default();
@@ -170,20 +176,9 @@ impl GamepadDriver {
         now_ms: u64,
         in_combat: bool,
     ) -> ([Fixed; 2], Fixed, bool, ActionBatch) {
-        let mut actions = ActionBatch::new();
         if !snap.connected {
-            self.prev_buttons = 0;
-            self.nav_held = None;
-            let clear = self.had_analog;
-            self.had_analog = false;
-            return ([Fixed::ZERO; 2], Fixed::ZERO, clear, actions);
+            return self.apply_disconnected();
         }
-
-        let active = snap.any_input();
-        let pressed = snap.buttons & !self.prev_buttons;
-        self.prev_buttons = snap.buttons;
-
-        // Analog movement & camera turn.
         let move_axis = if in_combat {
             radial_stick(snap.lx, snap.ly)
         } else {
@@ -194,6 +189,42 @@ impl GamepadDriver {
         } else {
             Fixed::ZERO
         };
+        let has_aim = in_combat && stick_active(snap.rx, snap.ry);
+        self.apply_resolved(
+            snap.buttons,
+            move_axis,
+            turn_axis,
+            has_aim,
+            stick_nav_dir(&snap),
+            snap.any_input(),
+            now_ms,
+            in_combat,
+        )
+    }
+
+    fn apply_disconnected(&mut self) -> ([Fixed; 2], Fixed, bool, ActionBatch) {
+        self.prev_buttons = 0;
+        self.nav_held = None;
+        let clear = self.had_analog;
+        self.had_analog = false;
+        ([Fixed::ZERO; 2], Fixed::ZERO, clear, ActionBatch::new())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_resolved(
+        &mut self,
+        buttons: u16,
+        move_axis: [Fixed; 2],
+        turn_axis: Fixed,
+        has_aim: bool,
+        nav_dir: Option<NavDir>,
+        active: bool,
+        now_ms: u64,
+        in_combat: bool,
+    ) -> ([Fixed; 2], Fixed, bool, ActionBatch) {
+        let mut actions = ActionBatch::new();
+        let pressed = buttons & !self.prev_buttons;
+        self.prev_buttons = buttons;
 
         // Button edges -> semantic actions.
         if pressed & btn::A != 0 {
@@ -267,8 +298,7 @@ impl GamepadDriver {
 
         // Menu navigation with smooth auto-repeat when outside live combat.
         if !in_combat {
-            let dir = stick_nav_dir(&snap);
-            match dir {
+            match nav_dir {
                 Some(d) if Some(d) != self.nav_held => {
                     self.nav_held = Some(d);
                     self.nav_next_ms = now_ms.saturating_add(REPEAT_INITIAL_MS);
@@ -288,42 +318,132 @@ impl GamepadDriver {
         }
 
         // A vertical aim has no turn component but must be cleared at disconnect.
-        self.had_analog =
-            move_axis != [Fixed::ZERO; 2] || (in_combat && stick_active(snap.rx, snap.ry));
+        self.had_analog = move_axis != [Fixed::ZERO; 2] || has_aim;
         (move_axis, turn_axis, active, actions)
     }
 }
 
-/// Poll the platform gamepad backend and feed the result into `game`.
-pub fn poll_into(game: &mut Game, now_ms: u64) {
+fn button_mask(pad: &GamepadState) -> u16 {
+    const MAP: [(GamepadButton, u16); 16] = [
+        (GamepadButton::South, btn::A),
+        (GamepadButton::East, btn::B),
+        (GamepadButton::West, btn::X),
+        (GamepadButton::North, btn::Y),
+        (GamepadButton::LeftBumper, btn::LB),
+        (GamepadButton::RightBumper, btn::RB),
+        (GamepadButton::LeftTrigger, btn::LT),
+        (GamepadButton::RightTrigger, btn::RT),
+        (GamepadButton::Select, btn::BACK),
+        (GamepadButton::Start, btn::START),
+        (GamepadButton::LeftStick, btn::L3),
+        (GamepadButton::RightStick, btn::R3),
+        (GamepadButton::DPadUp, btn::DPAD_UP),
+        (GamepadButton::DPadDown, btn::DPAD_DOWN),
+        (GamepadButton::DPadLeft, btn::DPAD_LEFT),
+        (GamepadButton::DPadRight, btn::DPAD_RIGHT),
+    ];
+    let mut mask = 0u16;
+    for (source, bit) in MAP {
+        if pad.is_down(source) {
+            mask |= bit;
+        }
+    }
+    mask
+}
+
+fn state_nav_dir(pad: &GamepadState, buttons: u16) -> Option<NavDir> {
+    for (button, dir) in DPAD {
+        if buttons & button != 0 {
+            return Some(dir);
+        }
+    }
+    let lx = pad.left_stick.x;
+    let ly = pad.left_stick.y;
+    if lx.abs() >= ly.abs() {
+        if lx <= -NAV_THRESHOLD_FIXED {
+            Some(NavDir::Left)
+        } else if lx >= NAV_THRESHOLD_FIXED {
+            Some(NavDir::Right)
+        } else {
+            None
+        }
+    } else if ly <= -NAV_THRESHOLD_FIXED {
+        Some(NavDir::Up)
+    } else if ly >= NAV_THRESHOLD_FIXED {
+        Some(NavDir::Down)
+    } else {
+        None
+    }
+}
+
+/// Read `mirui`'s [`Gamepads`] resource and feed analog axes + actions into `game`.
+pub fn poll_into(game: &mut Game, gamepads: Option<&Gamepads>, now_ms: u64) {
     if !game.input.focused || game.input.suspended {
         return;
     }
-    let snap = platform_poll();
+    let pad = gamepads.and_then(Gamepads::active);
     let in_combat = crate::input::combat_input_enabled(game);
-    snap.sync_dpad(&mut game.input.dpad, in_combat);
+    let buttons = pad.map_or(0, button_mask);
+    if !in_combat || pad.is_none() {
+        game.input.dpad = AimKeys::default();
+    } else {
+        for (button, dir) in DPAD {
+            game.input.dpad.set(dir, buttons & button != 0);
+        }
+    }
 
     DRIVER.with(|cell| {
         let mut driver = cell.borrow_mut();
-        let (move_axis, turn_axis, active, actions) = driver.apply(snap, now_ms, in_combat);
-        if active && snap.connected {
+        let (connected, move_axis, turn_axis, aim_axis, active, actions) = match pad {
+            Some(pad) => {
+                // `mirui`'s GamepadState already applies radial deadzone normalization
+                // in hardware coordinates (+x right, +y down); negate y for sim (+y up).
+                let move_in = if in_combat {
+                    [pad.left_stick.x, -pad.left_stick.y]
+                } else {
+                    [Fixed::ZERO; 2]
+                };
+                let turn_in = if in_combat {
+                    pad.right_stick.x
+                } else {
+                    Fixed::ZERO
+                };
+                let aim_in = if in_combat {
+                    [pad.right_stick.x, -pad.right_stick.y]
+                } else {
+                    [Fixed::ZERO; 2]
+                };
+                let (m, t, act, acts) = driver.apply_resolved(
+                    buttons,
+                    move_in,
+                    turn_in,
+                    in_combat && !pad.right_stick.is_zero(),
+                    state_nav_dir(pad, buttons),
+                    pad.any_input(),
+                    now_ms,
+                    in_combat,
+                );
+                (true, m, t, aim_in, act, acts)
+            }
+            None => {
+                let (m, t, clear, acts) = driver.apply_disconnected();
+                (false, m, t, [Fixed::ZERO; 2], clear, acts)
+            }
+        };
+        if active && connected {
             game.set_input_mode(InputMode::Gamepad);
         }
-        if snap.connected {
+        if connected {
             game.input.set_analog_move(move_axis[0], move_axis[1]);
             game.input.set_analog_turn(turn_axis);
-            let aim_axis = if in_combat {
-                radial_stick(snap.rx, snap.ry)
-            } else {
-                [Fixed::ZERO; 2]
-            };
             game.input.set_analog_aim(aim_axis[0], aim_axis[1]);
             // On Title screen, right stick smoothly spins the 3D hero showcase!
-            if game.screen == Screen::Title
+            if let Some(pad) = pad
+                && game.screen == Screen::Title
                 && !crate::ui::settings::settings_ui().get().open
                 && !crate::ui::codex::meta_ui().get().open
             {
-                let spin = deadzone_axis(snap.rx);
+                let spin = pad.right_stick.x;
                 if !spin.is_zero() {
                     game.add_title_showcase_yaw(spin * Fixed::from_int(3));
                 }
@@ -364,294 +484,6 @@ pub fn poll_into(game: &mut Game, now_ms: u64) {
 
 thread_local! {
     static DRIVER: RefCell<GamepadDriver> = RefCell::new(GamepadDriver::default());
-}
-
-// ------------------------------------------------------------ Web Gamepad API
-
-#[cfg(target_arch = "wasm32")]
-fn platform_poll() -> GamepadSnapshot {
-    use wasm_bindgen::JsCast;
-    let Some(window) = web_sys::window() else {
-        return GamepadSnapshot::default();
-    };
-    let Ok(list) = window.navigator().get_gamepads() else {
-        return GamepadSnapshot::default();
-    };
-    let mut best = GamepadSnapshot::default();
-    for i in 0..list.length() {
-        let val = list.get(i);
-        let Ok(pad) = val.dyn_into::<web_sys::Gamepad>() else {
-            continue;
-        };
-        if !pad.connected() {
-            continue;
-        }
-        let axes = pad.axes();
-        let axis = |idx: u32| -> f32 {
-            if idx < axes.length() {
-                axes.get(idx).as_f64().unwrap_or(0.0) as f32
-            } else {
-                0.0
-            }
-        };
-        let buttons_arr = pad.buttons();
-        let pressed = |idx: u32| -> bool {
-            if idx >= buttons_arr.length() {
-                return false;
-            }
-            buttons_arr
-                .get(idx)
-                .dyn_into::<web_sys::GamepadButton>()
-                .is_ok_and(|b| b.pressed() || b.value() > 0.5)
-        };
-        let mut mask = 0u16;
-        if pressed(0) {
-            mask |= btn::A;
-        }
-        if pressed(1) {
-            mask |= btn::B;
-        }
-        if pressed(2) {
-            mask |= btn::X;
-        }
-        if pressed(3) {
-            mask |= btn::Y;
-        }
-        if pressed(4) {
-            mask |= btn::LB;
-        }
-        if pressed(5) {
-            mask |= btn::RB;
-        }
-        if pressed(6) {
-            mask |= btn::LT;
-        }
-        if pressed(7) {
-            mask |= btn::RT;
-        }
-        if pressed(8) {
-            mask |= btn::BACK;
-        }
-        if pressed(9) {
-            mask |= btn::START;
-        }
-        if pressed(10) {
-            mask |= btn::L3;
-        }
-        if pressed(11) {
-            mask |= btn::R3;
-        }
-        if pressed(12) {
-            mask |= btn::DPAD_UP;
-        }
-        if pressed(13) {
-            mask |= btn::DPAD_DOWN;
-        }
-        if pressed(14) {
-            mask |= btn::DPAD_LEFT;
-        }
-        if pressed(15) {
-            mask |= btn::DPAD_RIGHT;
-        }
-        let snap = GamepadSnapshot {
-            connected: true,
-            lx: axis(0),
-            ly: axis(1),
-            rx: axis(2),
-            ry: axis(3),
-            buttons: mask,
-        };
-        if !best.connected || snap.any_input() {
-            best = snap;
-            if snap.any_input() {
-                break;
-            }
-        }
-    }
-    best
-}
-
-// ------------------------------------------------------ Desktop SDL2 Backend
-
-#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
-mod sdl_pad {
-    use super::*;
-    use sdl2::sys;
-
-    const MAX_PADS: usize = 4;
-
-    struct SdlPads {
-        inited: bool,
-        handles: [*mut sys::SDL_GameController; MAX_PADS],
-    }
-
-    impl SdlPads {
-        const fn new() -> Self {
-            Self {
-                inited: false,
-                handles: [core::ptr::null_mut(); MAX_PADS],
-            }
-        }
-
-        fn ensure_init(&mut self) -> bool {
-            if self.inited {
-                return true;
-            }
-            // Only initialize the game-controller subsystem once SDL video is up
-            // (so headless tests compiled with `--features desktop` stay clean).
-            let video_up = unsafe { sys::SDL_WasInit(sys::SDL_INIT_VIDEO) } != 0;
-            if !video_up {
-                return false;
-            }
-            let rc = unsafe { sys::SDL_InitSubSystem(sys::SDL_INIT_GAMECONTROLLER) };
-            if rc == 0 {
-                self.inited = true;
-            }
-            self.inited
-        }
-
-        fn sync_hotplug(&mut self) {
-            // Drop disconnected controllers first.
-            for slot in &mut self.handles {
-                if !slot.is_null() {
-                    let attached = unsafe { sys::SDL_GameControllerGetAttached(*slot) };
-                    if attached == sys::SDL_bool::SDL_FALSE {
-                        unsafe { sys::SDL_GameControllerClose(*slot) };
-                        *slot = core::ptr::null_mut();
-                    }
-                }
-            }
-            let num = unsafe { sys::SDL_NumJoysticks() }.max(0);
-            for index in 0..num {
-                if unsafe { sys::SDL_IsGameController(index) } != sys::SDL_bool::SDL_TRUE {
-                    continue;
-                }
-                let instance_id = unsafe { sys::SDL_JoystickGetDeviceInstanceID(index) };
-                if instance_id < 0 {
-                    continue;
-                }
-                let already_open = self.handles.iter().any(|&h| {
-                    if h.is_null() {
-                        return false;
-                    }
-                    let joy = unsafe { sys::SDL_GameControllerGetJoystick(h) };
-                    !joy.is_null() && unsafe { sys::SDL_JoystickInstanceID(joy) } == instance_id
-                });
-                if already_open {
-                    continue;
-                }
-                if let Some(empty) = self.handles.iter_mut().find(|h| h.is_null()) {
-                    let opened = unsafe { sys::SDL_GameControllerOpen(index) };
-                    if !opened.is_null() {
-                        *empty = opened;
-                    }
-                }
-            }
-        }
-
-        fn poll(&mut self) -> GamepadSnapshot {
-            if !self.ensure_init() {
-                return GamepadSnapshot::default();
-            }
-            unsafe { sys::SDL_GameControllerUpdate() };
-            self.sync_hotplug();
-            let mut best = GamepadSnapshot::default();
-            for &pad in &self.handles {
-                if pad.is_null() {
-                    continue;
-                }
-                let axis = |a: sys::SDL_GameControllerAxis| -> f32 {
-                    let raw = unsafe { sys::SDL_GameControllerGetAxis(pad, a) };
-                    (f32::from(raw) / 32767.0).clamp(-1.0, 1.0)
-                };
-                let down = |b: sys::SDL_GameControllerButton| -> bool {
-                    unsafe { sys::SDL_GameControllerGetButton(pad, b) != 0 }
-                };
-                let mut mask = 0u16;
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_A) {
-                    mask |= btn::A;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_B) {
-                    mask |= btn::B;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_X) {
-                    mask |= btn::X;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_Y) {
-                    mask |= btn::Y;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
-                    mask |= btn::LB;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
-                    mask |= btn::RB;
-                }
-                if axis(sys::SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 0.45 {
-                    mask |= btn::LT;
-                }
-                if axis(sys::SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 0.45 {
-                    mask |= btn::RT;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_BACK) {
-                    mask |= btn::BACK;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_START) {
-                    mask |= btn::START;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_LEFTSTICK) {
-                    mask |= btn::L3;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
-                    mask |= btn::R3;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_DPAD_UP) {
-                    mask |= btn::DPAD_UP;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
-                    mask |= btn::DPAD_DOWN;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_DPAD_LEFT) {
-                    mask |= btn::DPAD_LEFT;
-                }
-                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
-                    mask |= btn::DPAD_RIGHT;
-                }
-                let snap = GamepadSnapshot {
-                    connected: true,
-                    lx: axis(sys::SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_LEFTX),
-                    ly: axis(sys::SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_LEFTY),
-                    rx: axis(sys::SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTX),
-                    ry: axis(sys::SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTY),
-                    buttons: mask,
-                };
-                if !best.connected || snap.any_input() {
-                    best = snap;
-                    if snap.any_input() {
-                        break;
-                    }
-                }
-            }
-            best
-        }
-    }
-
-    thread_local! {
-        static PADS: RefCell<SdlPads> = const { RefCell::new(SdlPads::new()) };
-    }
-
-    pub(super) fn poll() -> GamepadSnapshot {
-        PADS.with(|cell| cell.borrow_mut().poll())
-    }
-}
-
-#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
-fn platform_poll() -> GamepadSnapshot {
-    sdl_pad::poll()
-}
-
-#[cfg(not(any(feature = "desktop", target_arch = "wasm32")))]
-fn platform_poll() -> GamepadSnapshot {
-    GamepadSnapshot::default()
 }
 
 #[cfg(test)]

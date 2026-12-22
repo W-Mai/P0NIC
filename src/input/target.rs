@@ -15,6 +15,10 @@ pub(crate) struct Tap {
 }
 
 impl Tap {
+    pub(crate) fn id(self) -> i32 {
+        self.id
+    }
+
     pub(crate) fn begin(id: i32, x: Fixed, y: Fixed, now: u64) -> Self {
         Self {
             id,
@@ -50,7 +54,6 @@ pub(crate) fn select(game: &mut Game, tap: Option<[Fixed; 2]>) -> bool {
         || game.cine.hides_hud()
         || game.sim.cinematic
         || game.sim.active.aim_mode != AimMode::Auto
-        || tap.is_some_and(|[x, y]| crate::touch::over_button(game, x, y))
     {
         return false;
     }

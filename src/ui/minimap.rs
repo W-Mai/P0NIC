@@ -9,7 +9,6 @@ use crate::model::{Game, Screen};
 use crate::sim::{Phase, RoomKind, TOWER_COLS, TOWER_ROWS, TileKind};
 use crate::theme;
 use crate::ui::surface::{Skin, Surface, fill_linear};
-use crate::ui::touch_hud::CombatButton;
 use crate::ui::widgets::{CAPTION, DIM, LABEL, TITLE, is_compact, line_box, pad, pick};
 
 /// Vector blueprint canvas painting discovered rooms, doors, elevator beacon,
@@ -332,7 +331,6 @@ pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
                 skin: Skin::Plate,
                 accent: ColorToken::Secondary,
             },
-            CombatButton,
             InteractionFeedback,
         ] {
             Row (

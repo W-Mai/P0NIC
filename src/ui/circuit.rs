@@ -1420,11 +1420,9 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     justify: JustifyContent::SpaceBetween
                 ) [
                     RingCell { board: if studio { Board::Shop } else { Board::Pause }, slot: slot as u8 },
-                ] on Tap { game.tap_ring_slot(slot); }
-                on DragStart(drag::begin::callback(game.clone()))
-                on DragMove(drag::preview::callback(game.clone()))
-                on DragEnd(drag::drop_slot::callback(game.clone()))
-                on DragCancel { game.update(|g| g.ring_drag = None); } {
+                    Draggable::new(if studio { Board::Shop } else { Board::Pause } as u32).with_payload(slot as u64),
+                    DropTarget::new(if studio { Board::Shop } else { Board::Pause } as u32),
+                ] {
                     // Row 1: Slot badge (#1..#6) + Tier Pips OR Middleware TechIcon & Scope.
                     Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) [IgnoreHitTest] {
                         Text (
@@ -1538,6 +1536,13 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                         )
                     }
                 }
+                    on Tap { game.tap_ring_slot(slot); }
+                    on DragStart(drag::begin::callback(game.clone()))
+                    on DragEnd(drag::end::callback(game.clone()))
+                    on DragCancel(drag::cancel::callback(game.clone()))
+                    on DragEnter(drag::enter::callback(game.clone()))
+                    on DragLeave(drag::leave::callback(game.clone()))
+                    on Dropped(drag::dropped::callback(game.clone()))
 
                 // Inline Right quick-shift tab (`>`) directly on hovered or selected occupied module (0-10px travel!).
                 View (
@@ -1600,6 +1605,9 @@ fn ring_node_compact(game: model!(Game), slot: usize, studio: bool) -> Entity {
                 board: if studio { Board::ShopStrip } else { Board::PauseStrip },
                 slot: slot as u8,
             },
+            Draggable::new(if studio { Board::ShopStrip } else { Board::PauseStrip } as u32)
+                .with_payload(slot as u64),
+            DropTarget::new(if studio { Board::ShopStrip } else { Board::PauseStrip } as u32),
         ] {
             View (
                 position: Position::Absolute,
@@ -1630,8 +1638,10 @@ fn ring_node_compact(game: model!(Game), slot: usize, studio: bool) -> Entity {
         }
             on Tap { game.tap_ring_slot(slot); }
             on DragStart(drag::begin::callback(game.clone()))
-            on DragMove(drag::preview::callback(game.clone()))
-            on DragEnd(drag::drop_slot::callback(game.clone()))
-            on DragCancel { game.update(|g| g.ring_drag = None); }
+            on DragEnd(drag::end::callback(game.clone()))
+            on DragCancel(drag::cancel::callback(game.clone()))
+            on DragEnter(drag::enter::callback(game.clone()))
+            on DragLeave(drag::leave::callback(game.clone()))
+            on Dropped(drag::dropped::callback(game.clone()))
     }
 }

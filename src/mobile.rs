@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use mirui::core::model::ModelHandle;
 use mirui::core::storage::StorageHandle;
 use mirui::prelude::*;
 use mirui::surface::wgpu_surface::{
@@ -17,7 +18,7 @@ use mirui::surface::wgpu_surface::{
 use mirui::surface::wgpu_upload::SoftwareUploadSurface;
 use winit::window::Window;
 
-use crate::touch;
+use crate::input::InputMode;
 
 /// Bounded 1:1 RGBA software framebuffer (~1.19 MiB = 311,296 px).
 ///
@@ -96,7 +97,6 @@ fn build_mobile_host(
     impl FnOnce(Arc<Window>) -> MobileCreateResult,
     impl FnOnce(SoftwareUploadSurface) -> App<SoftwareUploadSurface>,
 > {
-    touch::mark_touch_detected();
     crate::set_mobile_host(true);
     MobileHost::new(
         "P0NIC",
@@ -120,6 +120,7 @@ fn build_mobile_host(
                 .and_then(crate::save::open_storage_in)
                 .or_else(crate::save::open_storage);
             let game = crate::install_with_storage(&mut app, storage);
+            game.update(|g| g.set_input_mode(InputMode::Touch));
             game.enter_splash();
             app
         },

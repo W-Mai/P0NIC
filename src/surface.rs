@@ -24,8 +24,8 @@ use std::rc::Rc;
 
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::surface::{
-    BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, RedrawStrategy, Surface,
-    SurfaceSizeControl,
+    BackbufferPersistence, DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent,
+    RedrawStrategy, Surface, SurfaceSizeControl,
 };
 use mirui::types::{Fixed, PhysicalRect};
 
@@ -54,9 +54,6 @@ impl ResolutionHandle {
 
 /// Wraps a CPU-framebuffer surface, optionally rendering at a lower resolution.
 pub struct ScaledSurface<S> {
-    // Drop the watch before dropping SDL itself.
-    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
-    mouse: Option<crate::input::mouse::desktop::Registration>,
     inner: S,
     divisor: u16,
     ui_only: bool,
@@ -86,15 +83,6 @@ pub struct ScaledSurface<S> {
     inner_logical: (u16, u16),
 }
 
-#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
-impl ScaledSurface<mirui::surface::sdl::SdlSurface> {
-    /// Route auxiliary mouse buttons separately from taps on the game's SDL window.
-    pub fn with_combat_mouse(mut self) -> Self {
-        self.mouse = Some(crate::input::mouse::desktop::Registration::new());
-        self
-    }
-}
-
 impl<S: FramebufferAccess> ScaledSurface<S> {
     /// `divisor` is the output-to-internal pixel ratio along each axis; 0 picks
     /// automatic sizing based on the inner surface's logical dimensions.
@@ -119,8 +107,6 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
             divisor.max(1)
         };
         let mut surface = Self {
-            #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
-            mouse: None,
             inner,
             divisor,
             ui_only,
@@ -431,44 +417,11 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
     fn poll_event(&mut self) -> Option<InputEvent> {
         let event = self.inner.poll_event();
         self.sync();
-        let event = self.remap(event?);
-        #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
-        let event = match &self.mouse {
-            Some(watch) => watch.translate(event),
-            None => event,
-        };
-        #[cfg(any(feature = "desktop", target_arch = "wasm32", test))]
-        crate::input::mouse::observe(&event);
-        match event {
-            InputEvent::PointerDown {
-                kind: mirui::surface::PointerKind::Touch,
-                id,
-                x,
-                y,
-                ..
-            } => crate::touch::push_touch(crate::touch::TouchPhase::Down, i32::from(id), x, y),
-            InputEvent::PointerMove {
-                kind: mirui::surface::PointerKind::Touch,
-                id,
-                x,
-                y,
-            } => crate::touch::push_touch(crate::touch::TouchPhase::Move, i32::from(id), x, y),
-            InputEvent::PointerUp {
-                kind: mirui::surface::PointerKind::Touch,
-                id,
-                x,
-                y,
-                ..
-            } => crate::touch::push_touch(crate::touch::TouchPhase::Up, i32::from(id), x, y),
-            InputEvent::PointerCancel {
-                kind: mirui::surface::PointerKind::Touch,
-                id,
-                x,
-                y,
-            } => crate::touch::push_touch(crate::touch::TouchPhase::Cancel, i32::from(id), x, y),
-            _ => {}
-        }
-        Some(event)
+        Some(self.remap(event?))
+    }
+
+    fn host_capabilities(&self) -> HostCapabilities {
+        self.inner.host_capabilities()
     }
 
     fn needs_redraw(&self) -> bool {

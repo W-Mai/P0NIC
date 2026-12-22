@@ -10,12 +10,11 @@ use mirui::core::model::ModelHandle;
 use mirui::core::time::clock_now_ns;
 use mirui::ecs::FrameTimings;
 use mirui::input::event::{PointerCursor, input::PointerKind};
+use mirui::input::gamepad::Gamepads;
 use mirui::prelude::*;
-use mirui::ui::{ComputedRect, Hidden, Parent};
 
 use crate::input::InputMode;
 use crate::model::{CUE_SLOTS, Game};
-use crate::ui::touch_hud::CombatButton;
 
 fn now_ms() -> u64 {
     clock_now_ns() / 1_000_000
@@ -64,42 +63,14 @@ pub fn step_game(
     game: model!(Game),
     audio: res!(optional AudioHandle),
     viewport: res!(RenderViewport),
-    buttons: query!(Entity, CombatButton, ComputedRect),
-    parents: query!(Parent),
-    hidden: query!(Hidden),
+    gamepads: res!(optional Gamepads),
 ) {
     let (vp_w, vp_h) = viewport.0.logical_size();
     let now = now_ms();
     game.update(|state| {
         crate::ui::widgets::publish_viewport_size(vp_w, vp_h);
         state.input.viewport = [Fixed::from(vp_w), Fixed::from(vp_h)];
-        // Use the actual last frame, including rotation, cutouts and any
-        // missing action slots. Never approximate the arc by a dead corner.
-        state.input.touch_buttons.fill(Rect::ZERO);
-        if crate::input::combat_input_enabled(state) {
-            let mut slots = state.input.touch_buttons.iter_mut();
-            // Switching docks hides their parent, but the retained child
-            // buttons still have last frame's rectangles. They must not
-            // swallow a shot or swipe over the now-visible playfield.
-            'buttons: for (entity, _, rect) in buttons {
-                let mut node = entity;
-                loop {
-                    if hidden.get(node).is_some() {
-                        continue 'buttons;
-                    }
-                    let Some(parent) = parents.get(node) else {
-                        break;
-                    };
-                    node = parent.0;
-                }
-                let Some(slot) = slots.next() else { break };
-                *slot = rect.0;
-            }
-        }
-        #[cfg(any(feature = "desktop", target_arch = "wasm32", test))]
-        crate::input::mouse::drain_into(state);
-        crate::touch::drain_into(state, now);
-        crate::gamepad::poll_into(state, now);
+        crate::gamepad::poll_into(state, gamepads.as_deref(), now);
     });
     game.tick(now);
     let Some(audio) = audio.as_deref() else {

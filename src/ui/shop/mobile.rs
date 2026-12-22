@@ -582,6 +582,8 @@ fn module_card(game: model!(Game), slot: usize) -> Entity {
                 board: Board::Cards,
                 slot: slot as u8,
             },
+            Draggable::new(Board::Cards as u32).with_payload(slot as u64),
+            DropTarget::new(Board::Cards as u32),
         ] {
             View (
                 visible: ${ is_selected(&game, slot) },
@@ -653,9 +655,11 @@ fn module_card(game: model!(Game), slot: usize) -> Entity {
             drag_outline (game.clone(), slot, true)
         }
             on DragStart(drag::begin::callback(game.clone()))
-            on DragMove(drag::preview::callback(game.clone()))
-            on DragEnd(drag::drop_slot::callback(game.clone()))
-            on DragCancel { game.update(|g| g.ring_drag = None); }
+            on DragEnd(drag::end::callback(game.clone()))
+            on DragCancel(drag::cancel::callback(game.clone()))
+            on DragEnter(drag::enter::callback(game.clone()))
+            on DragLeave(drag::leave::callback(game.clone()))
+            on Dropped(drag::dropped::callback(game.clone()))
             on Tap {
                 if let Some(i) = gear_index(&game, slot) {
                     game.select_owned_item(i);

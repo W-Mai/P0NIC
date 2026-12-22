@@ -1,19 +1,15 @@
-//! Multi-touch queue and floating virtual-joystick router.
+//! Multi-touch floating virtual-joystick and 3D look-swipe router.
 //!
-//! Platform hosts (Web DOM touch/pointer listeners, desktop touch surfaces)
-//! push logical-pixel touch samples here. Before each simulation step,
-//! [`drain_into`] converts active left-half combat drags into a smooth floating
-//! virtual joystick vector and right-half third-person drags into camera yaw.
-
-use std::cell::RefCell;
+//! Playfield `PointerDown`/`PointerMove`/`PointerUp`/`PointerCancel` handlers
+//! feed logical-pixel touch samples directly into [`apply_sample`], relying on
+//! `mirui`'s native hit-testing and per-pointer `RawPointerCapture` to keep
+//! HUD buttons and multi-touch thumbs cleanly isolated.
 
 use mirui::types::Fixed;
 
 use crate::input::{InputMode, combat_input_enabled};
 use crate::model::Game;
 
-/// Maximum queued touch events between two frames (fixed ring, zero alloc).
-const QUEUE_CAP: usize = 32;
 /// Inner deadzone fraction of the joystick radius.
 const DEADZONE_RATIO: (i32, i32) = (12, 100);
 /// Floating base follows the finger once it stretches beyond this radius ratio.
@@ -41,64 +37,6 @@ pub struct TouchSample {
     pub id: i32,
     pub x: Fixed,
     pub y: Fixed,
-}
-
-struct TouchQueue {
-    buf: [Option<TouchSample>; QUEUE_CAP],
-    head: usize,
-    len: usize,
-    seen_touch: bool,
-}
-
-impl TouchQueue {
-    const fn new() -> Self {
-        Self {
-            buf: [None; QUEUE_CAP],
-            head: 0,
-            len: 0,
-            seen_touch: false,
-        }
-    }
-
-    fn push(&mut self, sample: TouchSample) {
-        self.seen_touch = true;
-        if self.len == QUEUE_CAP {
-            // Drop oldest move sample to keep up-to-date release events.
-            self.head = (self.head + 1) % QUEUE_CAP;
-            self.len -= 1;
-        }
-        let idx = (self.head + self.len) % QUEUE_CAP;
-        self.buf[idx] = Some(sample);
-        self.len += 1;
-    }
-
-    fn pop(&mut self) -> Option<TouchSample> {
-        if self.len == 0 {
-            return None;
-        }
-        let item = self.buf[self.head].take();
-        self.head = (self.head + 1) % QUEUE_CAP;
-        self.len -= 1;
-        item
-    }
-}
-
-thread_local! {
-    static QUEUE: RefCell<TouchQueue> = const { RefCell::new(TouchQueue::new()) };
-}
-
-/// Record a touch sample from a host (web DOM or desktop surface).
-pub fn push_touch(phase: TouchPhase, id: i32, x: Fixed, y: Fixed) {
-    QUEUE.with(|cell| {
-        cell.borrow_mut().push(TouchSample { phase, id, x, y });
-    });
-}
-
-/// Mark that the user interacted with a non-touch pointer or touch device.
-pub fn mark_touch_detected() {
-    QUEUE.with(|cell| {
-        cell.borrow_mut().seen_touch = true;
-    });
 }
 
 /// Whether the current viewport point lies in the left combat playfield where
@@ -131,13 +69,6 @@ fn controls(game: &Game) -> mirui::types::Rect {
         (game.input.viewport[0] - Fixed::from_int(area.left + area.right)).max(Fixed::ONE),
         (game.input.viewport[1] - Fixed::from_int(area.top + area.bottom)).max(Fixed::ONE),
     )
-}
-
-pub(crate) fn over_button(game: &Game, x: Fixed, y: Fixed) -> bool {
-    game.input
-        .touch_buttons
-        .iter()
-        .any(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
 }
 
 /// Apply one touch sample to `game`. Returns `true` when claimed by a cinematic,
@@ -185,7 +116,7 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
                 return true;
             }
             let (x, y) = (sample.x - rect.x, sample.y - rect.y);
-            if x < Fixed::ZERO || x >= vw || over_button(game, sample.x, sample.y) {
+            if x < Fixed::ZERO || x >= vw {
                 return false;
             }
             if y >= Fixed::ZERO && y < vh {
@@ -317,7 +248,6 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             );
             let mut claimed = sample.phase == TouchPhase::Up
                 && tap.is_some()
-                && !over_button(game, sample.x, sample.y)
                 && crate::input::target::select(game, tap);
             if game.input.stick.pointer_id == Some(sample.id) {
                 game.input.stick.active = false;
@@ -342,36 +272,6 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             claimed
         }
     }
-}
-
-/// Drain all queued platform touch samples into `game`.
-pub fn drain_into(game: &mut Game, now_ms: u64) {
-    let mut had_touch_flag = false;
-    QUEUE.with(|cell| {
-        let mut q = cell.borrow_mut();
-        if q.seen_touch {
-            had_touch_flag = true;
-            q.seen_touch = false;
-        }
-        while let Some(sample) = q.pop() {
-            apply_sample(game, sample, now_ms);
-        }
-    });
-    if had_touch_flag {
-        game.set_input_mode(InputMode::Touch);
-    }
-}
-
-/// Hint for whether a touch at `(x, y)` on a viewport `(vw, vh)` during live
-/// combat should prevent browser default gestures / click synthesis.
-pub fn should_capture_combat_touch(game: &Game, x: Fixed, y: Fixed) -> bool {
-    if !combat_input_enabled(game) || over_button(game, x, y) {
-        return false;
-    }
-    let rect = controls(game);
-    let (vw, vh) = (rect.w, rect.h);
-    let (x, y) = (x - rect.x, y - rect.y);
-    x >= Fixed::ZERO && x < vw && (in_joystick_zone(x, y, vw, vh) || in_look_zone(x, y, vw, vh))
 }
 
 #[cfg(test)]
@@ -462,11 +362,6 @@ mod tests {
                 assert_eq!(g.input.stick.pointer_id, Some(1));
             }
             g.sim.focus = None;
-            g.input.touch_buttons[0] = Rect::new(p.x - f(10), p.y - f(10), f(20), f(20));
-            apply_sample(&mut g, down, 300);
-            apply_sample(&mut g, up, 350);
-            assert!(g.sim.focus.is_none());
-            g.input.touch_buttons[0] = Rect::ZERO;
             apply_sample(&mut g, down, 400);
             apply_sample(&mut g, up, 800);
             assert!(g.sim.focus.is_none());
@@ -624,13 +519,11 @@ mod tests {
             x: Fixed::from_int(60),
             y: Fixed::from_int(400),
         };
-        assert!(!should_capture_combat_touch(&game, down.x, down.y));
         assert!(!apply_sample(&mut game, down, 100));
         let inside = TouchSample {
             x: Fixed::from_int(90),
             ..down
         };
-        assert!(should_capture_combat_touch(&game, inside.x, inside.y));
         assert!(apply_sample(&mut game, inside, 110));
         assert_eq!(
             game.input.stick.origin[0],
@@ -684,7 +577,6 @@ mod tests {
         game.sim.projectiles.clear();
 
         // Touch 1 on left half walks left; Touch 2 on right half aims right (+x) & slightly up (+y).
-        assert!(should_capture_combat_touch(&game, f(960), f(400)));
         assert!(apply_sample(
             &mut game,
             TouchSample {

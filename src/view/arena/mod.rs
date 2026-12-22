@@ -59,8 +59,13 @@ pub fn layers(game: model!(Game)) -> Entity {
                 ground::ArenaGround {
                     game: game.clone(),
                 },
+                mirui::ui::IgnoreHitTest,
             ]
         }
+            on PointerDown(crate::input::playfield_down::callback(game.clone()))
+            on PointerMove(crate::input::playfield_move::callback(game.clone()))
+            on PointerUp(crate::input::playfield_up::callback(game.clone()))
+            on PointerCancel(crate::input::playfield_cancel::callback(game.clone()))
     }
 }
 
