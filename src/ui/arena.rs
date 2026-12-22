@@ -27,6 +27,7 @@ use crate::ui::levelup::levelup;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::minimap::{full_floor_map, tower_minimap};
 use crate::ui::pause::pause;
+use crate::ui::pixel_bar::PixelBar;
 use crate::ui::route::objective;
 use crate::ui::shop::shop;
 use crate::ui::surface::{Skin, Surface};
@@ -747,7 +748,7 @@ fn vitals(game: model!(Game)) -> Entity {
                     capacity: 24
                 )
             }
-            ProgressBar (
+            PixelBar (
                 style: METER_BAR,
                 height: @width { Dimension::px(header_pick(width, theme::METER_H, theme::METER_H + 4)) },
                 track_color: theme::TRACK,
@@ -844,7 +845,7 @@ fn vitals(game: model!(Game)) -> Entity {
                     )
                 }
             }
-            ProgressBar (
+            PixelBar (
                 visible: ${ game.hud().shield > 0 },
                 style: METER_BAR,
                 height: Dimension::px(theme::METER_H_THIN),
@@ -895,7 +896,7 @@ fn vitals(game: model!(Game)) -> Entity {
                     )
                 }
             }
-            ProgressBar (
+            PixelBar (
                 visible: ${ game.hud().debt_pct > 0 },
                 style: METER_BAR,
                 height: Dimension::px(theme::METER_H_THIN),
@@ -956,7 +957,7 @@ fn vitals(game: model!(Game)) -> Entity {
                     )
                 }
             }
-            ProgressBar (
+            PixelBar (
                 style: METER_BAR,
                 height: @width { Dimension::px(header_pick(width, theme::METER_H_THIN, theme::METER_H_THIN + 2)) },
                 track_color: theme::TRACK,
@@ -1277,7 +1278,7 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     boss_segment (game.clone(), slot)
                 }
             }
-            ProgressBar (
+            PixelBar (
                 width: Dimension::FULL,
                 style: METER_BAR,
                 height: Dimension::px(theme::METER_H_THIN),
@@ -1386,7 +1387,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             text_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
                             text: ${ if game.hud().boss_staggered { i18n::BSOD_STAGGER } else { i18n::POSTURE_LABEL } }
                         )
-                        ProgressBar (
+                        PixelBar (
                             grow: 1,
                             width: Dimension::Auto,
                             min_width: 0,
@@ -1605,7 +1606,7 @@ fn boss_arrow(game: model!(Game)) -> Entity {
 #[compose]
 fn boss_segment(game: model!(Game), slot: usize) -> Entity {
     ui! {
-        ProgressBar (
+        PixelBar (
             style: METER_BAR,
             width: ${ Dimension::Percent(Fixed::from_int(i32::from(segment_span(&game, slot)))) },
             min_width: 0,
@@ -2333,7 +2334,7 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                 )
             }
             tier_pips (${ game.ring_slots()[slot].tier })
-            ProgressBar (
+            PixelBar (
                 style: METER_BAR,
                 height: Dimension::px(theme::METER_H_THIN),
                 track_color: theme::TRACK,
@@ -3285,7 +3286,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
             IgnoreHitTest,
         ] {
             View (width: @width { pick(width, 104, 268) }) {
-                ProgressBar (
+                PixelBar (
                     style: METER_BAR,
                     height: Dimension::px(theme::METER_H_THIN),
                     track_color: theme::TRACK,
@@ -5483,7 +5484,7 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 capacity: 256
             )
             // Live draining 2px lifetime progress bar at the base of the telemetry plate.
-            ProgressBar (
+            PixelBar (
                 style: METER_BAR,
                 height: Dimension::px(2),
                 track_color: theme::TRACK,
@@ -5805,7 +5806,7 @@ mod tests {
             50
         );
 
-        // Verify actual laid-out ProgressBar widths in both desktop `boss_plate`
+        // Verify actual laid-out PixelBar widths in both desktop `boss_plate`
         // and compact mobile `boss_strip` for `PieChartOverlord` (`28 : 46 : 26`).
         let _clock = mock::install();
         for (w, h, mode) in [
@@ -5837,7 +5838,7 @@ mod tests {
             let boss_h = Fixed::from_int(theme::METER_H);
             let mut bars: Vec<Rect> = app
                 .world
-                .query::<mirui::ui::widgets::ProgressBar>()
+                .query::<PixelBar>()
                 .iter()
                 .filter_map(|(e, _)| {
                     if mirui::ui::branch::is_hidden_in_tree(&app.world, e) {

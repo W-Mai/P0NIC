@@ -13,6 +13,7 @@ pub mod levelup;
 pub mod live;
 pub mod minimap;
 pub mod pause;
+pub mod pixel_bar;
 pub mod records;
 pub mod results;
 mod route;

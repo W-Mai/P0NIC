@@ -26,6 +26,7 @@ use crate::i18n::{self, Lang};
 use crate::input::{InputMode, NavDir, UiAction};
 use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
+use crate::ui::pixel_bar::PixelBar;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, LABEL, METER_BAR, PROMPT_BACK, TechIcon, card_width, gap, is_compact,
@@ -1237,7 +1238,7 @@ fn codex_head(game: model!(Game)) -> Entity {
                 ) [
                     IgnoreHitTest,
                 ] {
-                    ProgressBar (
+                    PixelBar (
                         style: METER_BAR,
                         height: Dimension::px(8),
                         track_color: theme::TRACK,

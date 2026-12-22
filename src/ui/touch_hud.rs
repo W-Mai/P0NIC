@@ -17,6 +17,7 @@ use crate::input::InputMode;
 use crate::model::{Game, Screen};
 use crate::sim::Phase;
 use crate::theme;
+use crate::ui::pixel_bar::PixelBar;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{CAPTION, LABEL, TechIcon, line_box, pick, ratio};
 use crate::view::arena::paint::ArenaPainter;
@@ -575,7 +576,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                                 text: ${ format_args!("{}/{}", game.hud().active_charge, game.hud().active_max_charge) },
                                 capacity: 8
                             )
-                            ProgressBar (
+                            PixelBar (
                                 width: Dimension::FULL,
                                 height: Dimension::px(4),
                                 border_radius: Fixed::ZERO,
@@ -617,7 +618,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                                 text: ${ format_args!("{}%", game.hud().dash_ready_pct) },
                                 capacity: 8
                             )
-                            ProgressBar (
+                            PixelBar (
                                 width: Dimension::FULL,
                                 height: Dimension::px(4),
                                 border_radius: Fixed::ZERO,

@@ -18,6 +18,7 @@ use crate::sim::{
 };
 use crate::theme;
 use crate::ui::codex::meta_ui;
+use crate::ui::pixel_bar::PixelBar;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, PROMPT_BACK, TITLE, gap, is_compact, line_box, pad,
@@ -605,7 +606,7 @@ fn hero_record_tile(game: model!(Game), character: CharacterId) -> Entity {
                     capacity: 12
                 )
             }
-            ProgressBar (
+            PixelBar (
                 height: Dimension::px(4),
                 border_radius: Fixed::ZERO,
                 track_color: theme::TRACK,
@@ -650,7 +651,7 @@ fn compact_hero_slot(game: model!(Game), slot: usize) -> Entity {
                 },
                 capacity: 8
             )
-            ProgressBar (
+            PixelBar (
                 height: Dimension::px(3),
                 border_radius: Fixed::ZERO,
                 track_color: theme::TRACK,
@@ -795,7 +796,9 @@ fn history_subline(entry: RunHistoryEntry) -> String {
 #[compose]
 fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
     ui! {
-        View (
+        Surface (
+            skin: ${ if meta_ui().get().records_tab == tab { Skin::Secondary } else { Skin::Quiet } },
+            accent: ColorToken::Primary,
             height: ${
                 Dimension::px(
                     if crate::ui::safe_area::current().content_height() >= 340 { 28 } else { 22 },
@@ -805,26 +808,8 @@ fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Primary,
-            },
             InteractionFeedback,
         ] {
-            View (
-                visible: ${ meta_ui().get().records_tab == tab },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface {
-                    skin: Skin::Secondary,
-                    accent: ColorToken::Primary,
-                },
-                IgnoreHitTest,
-            ]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,

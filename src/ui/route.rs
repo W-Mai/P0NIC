@@ -10,6 +10,7 @@ use crate::model::{Game, HudView, RouteView};
 use crate::sim::Phase;
 use crate::sim::route_fork::BountyPrize;
 use crate::theme;
+use crate::ui::pixel_bar::PixelBar;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{LABEL, METER_BAR, pick, ratio};
 
@@ -116,7 +117,7 @@ pub(super) fn objective(game: model!(Game)) -> Entity {
                 text: ${ format_args!("{}", Label(game.hud().route, game.lang(), false)) },
                 capacity: 72
             )
-            ProgressBar (
+            PixelBar (
                 visible: ${
                     matches!(
                         game.hud().route, Some(RouteView::Capture { .. } | RouteView::Twins { .. } |

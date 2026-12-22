@@ -22,6 +22,7 @@ use crate::model::{Game, GameHandle, Screen};
 use crate::sim::MetaState;
 use crate::theme;
 use crate::ui::codex::{jump_page, last_page_of, meta_ui};
+use crate::ui::pixel_bar::PixelBar;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, LABEL, METER_BAR, PROMPT_BACK, is_compact, line_box, pick, prompt_cap,
@@ -659,7 +660,7 @@ fn achievements_head(game: model!(Game)) -> Entity {
                 ) [
                     IgnoreHitTest,
                 ] {
-                    ProgressBar (
+                    PixelBar (
                         style: METER_BAR,
                         height: Dimension::px(8),
                         track_color: theme::TRACK,
@@ -1003,7 +1004,7 @@ fn card_lines(game: model!(Game), slot: usize) -> Entity {
             ) [
                 IgnoreHitTest,
             ] {
-                ProgressBar (
+                PixelBar (
                     style: METER_BAR,
                     height: Dimension::px(4),
                     track_color: theme::TRACK,

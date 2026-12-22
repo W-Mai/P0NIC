@@ -338,7 +338,7 @@ pub const METER: StylePreset = style! {
     align: AlignItems::Stretch,
 };
 
-/// The bar itself. `track_color` and `fill_color` are `ProgressBar` component
+/// The bar itself. `track_color` and `fill_color` are `PixelBar` component
 /// fields rather than style fields, so each meter sets them at the call site.
 pub const METER_BAR: StylePreset = style! {
     width: Dimension::FULL,
