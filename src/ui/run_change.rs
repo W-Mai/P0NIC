@@ -42,11 +42,7 @@ pub(super) fn prompt(game: model!(Game)) -> Entity {
         ] {
             // Only the controls are inset. Dim the whole viewport behind them.
             Column (
-                position: Position::Absolute,
-                top: ${ safe_area::current().top },
-                left: ${ safe_area::current().left },
-                width: ${ safe_area::current().width() },
-                height: ${ safe_area::current().height() },
+                style: ${ safe_area::inset_style() },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
                 container: true

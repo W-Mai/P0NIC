@@ -16,6 +16,7 @@ use crate::model::{Game, GameHandle, Screen};
 use crate::settings;
 use crate::theme;
 use crate::ui::live::Pulse;
+use crate::ui::safe_area;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     DIM, LABEL, PANEL_HEAD, PROMPT_BACK, PROMPT_SETTINGS, ROW_LABEL, SECTION_LABEL, STAT_VALUE,
@@ -191,11 +192,12 @@ pub fn settings(game: model!(Game)) -> Entity {
     }
 }
 
-fn settings_row_h(compact_w: bool) -> i32 {
-    if !compact_w {
+fn settings_row_h() -> i32 {
+    let safe = safe_area::current();
+    if !is_compact(Fixed::from_int(safe.content_width())) {
         return 32;
     }
-    let h = crate::ui::safe_area::current().content_height();
+    let h = safe.content_height();
     if h >= 480 {
         34
     } else if h >= 320 {
@@ -205,11 +207,12 @@ fn settings_row_h(compact_w: bool) -> i32 {
     }
 }
 
-fn settings_ctrl_h(compact_w: bool) -> i32 {
-    if !compact_w {
+fn settings_ctrl_h() -> i32 {
+    let safe = safe_area::current();
+    if !is_compact(Fixed::from_int(safe.content_width())) {
         return 24;
     }
-    let h = crate::ui::safe_area::current().content_height();
+    let h = safe.content_height();
     if h >= 480 {
         28
     } else if h >= 320 {
@@ -223,11 +226,7 @@ fn settings_ctrl_h(compact_w: bool) -> i32 {
 fn settings_content(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            position: Position::Absolute,
-            top: ${ crate::ui::safe_area::current().top },
-            left: ${ crate::ui::safe_area::current().left },
-            width: ${ crate::ui::safe_area::current().width() },
-            height: ${ crate::ui::safe_area::current().height() },
+            style: ${ safe_area::inset_style() },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             padding: @width { pad(width, 6, 24) },
@@ -259,13 +258,7 @@ fn settings_content(game: model!(Game)) -> Entity {
                         text: ${ i18n::SETTINGS }
                     )
                     View (
-                        height: ${
-                            Dimension::px(
-                                settings_row_h(
-                                    is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
-                                ),
-                            )
-                        },
+                        height: ${ Dimension::px(settings_row_h()) },
                         padding: (Dimension::px(10), Dimension::px(0)),
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
@@ -437,13 +430,7 @@ fn level_row(
     ui! {
         Row (
             width: Dimension::FULL,
-            height: ${
-                Dimension::px(
-                    settings_row_h(
-                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
-                    ),
-                )
-            },
+            height: ${ Dimension::px(settings_row_h()) },
             padding: (Dimension::px(6), Dimension::px(0)),
             border_radius: Fixed::from_int(theme::RADIUS_CHIP),
             bg_color: ${ row_focus_bg(&game, row) },
@@ -501,24 +488,17 @@ fn step(game: model!(Game), action: prop!(Action), up: prop!(bool)) -> Entity {
     ui! {
         View (
             width: ${
-                let compact_w = is_compact(
-                    Fixed::from_int(crate::ui::safe_area::current().content_width()),
-                );
+                let safe = safe_area::current();
+                let compact_w = is_compact(Fixed::from_int(safe.content_width()));
                 Dimension::px(
-                    if !compact_w || crate::ui::safe_area::current().content_height() >= 320 {
+                    if !compact_w || safe.content_height() >= 320 {
                         28
                     } else {
                         20
                     },
                 )
             },
-            height: ${
-                Dimension::px(
-                    settings_ctrl_h(
-                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
-                    ),
-                )
-            },
+            height: ${ Dimension::px(settings_ctrl_h()) },
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
@@ -599,13 +579,7 @@ fn toggle_row(
     ui! {
         Row (
             width: Dimension::FULL,
-            height: ${
-                Dimension::px(
-                    settings_row_h(
-                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
-                    ),
-                )
-            },
+            height: ${ Dimension::px(settings_row_h()) },
             padding: (Dimension::px(6), Dimension::px(0)),
             border_radius: Fixed::from_int(theme::RADIUS_CHIP),
             bg_color: ${ row_focus_bg(&game, row) },
@@ -650,13 +624,7 @@ fn fps_row(game: model!(Game), row: u8, cap: prop!(u8)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            height: ${
-                Dimension::px(
-                    settings_row_h(
-                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
-                    ),
-                )
-            },
+            height: ${ Dimension::px(settings_row_h()) },
             padding: (Dimension::px(6), Dimension::px(0)),
             border_radius: Fixed::from_int(theme::RADIUS_CHIP),
             bg_color: ${ row_focus_bg(&game, row) },
@@ -699,13 +667,7 @@ fn res_row(game: model!(Game), row: u8, index: prop!(u8)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            min_height: ${
-                Dimension::px(
-                    settings_row_h(
-                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
-                    ),
-                )
-            },
+            min_height: ${ Dimension::px(settings_row_h()) },
             padding: (Dimension::px(6), Dimension::px(2)),
             border_radius: Fixed::from_int(theme::RADIUS_CHIP),
             bg_color: ${ row_focus_bg(&game, row) },
@@ -760,13 +722,7 @@ fn lang_row(game: model!(Game), row: u8, lang: prop!(Lang)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            height: ${
-                Dimension::px(
-                    settings_row_h(
-                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
-                    ),
-                )
-            },
+            height: ${ Dimension::px(settings_row_h()) },
             padding: (Dimension::px(6), Dimension::px(0)),
             border_radius: Fixed::from_int(theme::RADIUS_CHIP),
             bg_color: ${ row_focus_bg(&game, row) },
@@ -807,39 +763,17 @@ fn chip(
     selected: prop!(bool),
 ) -> Entity {
     ui! {
-        View (
-            height: ${
-                Dimension::px(
-                    settings_ctrl_h(
-                        is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())),
-                    ),
-                )
-            },
+        Surface (
+            skin: ${ if selected.get() { Skin::Primary } else { Skin::Key } },
+            accent: ColorToken::Primary,
+            height: ${ Dimension::px(settings_ctrl_h()) },
             min_width: Dimension::px(34),
             padding: (Dimension::px(7), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface {
-                skin: Skin::Key,
-                accent: ColorToken::Primary,
-            },
             InteractionFeedback,
         ] {
-            View (
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                visible: ${ selected.get() }
-            ) [
-                Surface {
-                    skin: Skin::Primary,
-                    accent: ColorToken::Primary,
-                },
-                IgnoreHitTest,
-            ]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,

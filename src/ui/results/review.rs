@@ -183,11 +183,7 @@ pub(super) fn review(game: model!(Game)) -> Entity {
     ui! {
         View (
             visible: ${ game.review_open() && game.screen() == Screen::Results },
-            position: Position::Absolute,
-            top: ${ safe_area::current().top },
-            left: ${ safe_area::current().left },
-            width: ${ safe_area::current().width() },
-            height: ${ safe_area::current().height() },
+            style: ${ safe_area::inset_style() },
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [

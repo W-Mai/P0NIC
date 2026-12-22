@@ -323,11 +323,7 @@ fn results_content(game: model!(Game)) -> Entity {
     ui! {
         Column (
             visible: ${ !game.review_open() },
-            position: Position::Absolute,
-            top: ${ crate::ui::safe_area::current().top },
-            left: ${ crate::ui::safe_area::current().left },
-            width: ${ crate::ui::safe_area::current().width() },
-            height: ${ crate::ui::safe_area::current().height() },
+            style: ${ safe_area::inset_style() },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             padding: @width { Padding::px(if compact() { 4 } else { 20 }) },
@@ -632,32 +628,21 @@ fn portrait(game: model!(Game), size: i32, wide: bool) -> Entity {
         View (width: Dimension::px(size), height: Dimension::px(size), clip_children: true) [
             PortraitPlate { wide },
         ] {
-            View (
-                visible: ${ game.summary().map(|s| s.victory).unwrap_or(false) },
+            Surface (
+                skin: Skin::Hero,
+                accent: ${
+                    if game.summary().map(|s| s.victory).unwrap_or(false) {
+                        ColorToken::Primary
+                    } else {
+                        ColorToken::Error
+                    }
+                },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface {
-                    skin: Skin::Hero,
-                    accent: ColorToken::Primary,
-                },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ !game.summary().map(|s| s.victory).unwrap_or(false) },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface {
-                    skin: Skin::Hero,
-                    accent: ColorToken::Error,
-                },
                 IgnoreHitTest,
             ]
             View (

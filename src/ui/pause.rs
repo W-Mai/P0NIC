@@ -13,6 +13,7 @@ use crate::model::{Game, Screen};
 use crate::theme;
 use crate::ui::circuit::execution_ring_strip;
 use crate::ui::live::{Glint, Pulse};
+use crate::ui::safe_area;
 use crate::ui::settings::settings_ui;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
@@ -40,6 +41,22 @@ pub fn toggle_pause_compact_tab() {
     PAUSE_COMPACT_TAB.with(|s| s.set(if s.get() == 0 { 1 } else { 0 }));
 }
 
+fn compact_tab_height() -> Dimension {
+    Dimension::px(if safe_area::current().content_height() >= 340 {
+        32
+    } else {
+        24
+    })
+}
+
+fn action_height(portrait_h: i32) -> Dimension {
+    Dimension::px(if crate::ui::widgets::is_portrait() {
+        portrait_h
+    } else {
+        control_height(Fixed::from_int(safe_area::current().content_width()))
+    })
+}
+
 #[compose]
 fn compact_pause_tabs(game: model!(Game)) -> Entity {
     ui! {
@@ -51,11 +68,7 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
         ) {
             View (
                 width: Dimension::px(92),
-                height: ${
-                    Dimension::px(
-                        if crate::ui::safe_area::current().content_height() >= 340 { 32 } else { 24 },
-                    )
-                },
+                height: ${ compact_tab_height() },
                 border_width: ${ if pause_compact_tab().get() == 0 { 2 } else { 1 } },
                 border_color: ${ if pause_compact_tab().get() == 0 { theme::COIN } else { theme::EDGE_SOFT } },
                 align: AlignItems::Center,
@@ -86,11 +99,7 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
             }
             View (
                 width: Dimension::px(104),
-                height: ${
-                    Dimension::px(
-                        if crate::ui::safe_area::current().content_height() >= 340 { 32 } else { 24 },
-                    )
-                },
+                height: ${ compact_tab_height() },
                 border_width: ${ if pause_compact_tab().get() == 1 { 2 } else { 1 } },
                 border_color: ${ if pause_compact_tab().get() == 1 { theme::METER_SHIELD } else { theme::EDGE_SOFT } },
                 align: AlignItems::Center,
@@ -147,11 +156,7 @@ pub fn pause(game: model!(Game)) -> Entity {
 fn pause_content(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            position: Position::Absolute,
-            top: ${ crate::ui::safe_area::current().top },
-            left: ${ crate::ui::safe_area::current().left },
-            width: ${ crate::ui::safe_area::current().width() },
-            height: ${ crate::ui::safe_area::current().height() },
+            style: ${ safe_area::inset_style() },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             padding: @width { pad(width, 12, 24) },
@@ -195,13 +200,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                 ) {
                     View (
                         width: Dimension::px(ACTION_W),
-                        height: ${
-                            Dimension::px(if crate::ui::widgets::is_portrait() {
-                                40
-                            } else {
-                                control_height(Fixed::from_int(crate::ui::safe_area::current().content_width()))
-                            })
-                        },
+                        height: ${ action_height(40) },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
@@ -237,13 +236,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                     }
                     View (
                         width: Dimension::px(ACTION_W),
-                        height: ${
-                            Dimension::px(if crate::ui::widgets::is_portrait() {
-                                38
-                            } else {
-                                control_height(Fixed::from_int(crate::ui::safe_area::current().content_width()))
-                            })
-                        },
+                        height: ${ action_height(38) },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
@@ -276,13 +269,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                         View (
                             visible: ${ game.can_resume() },
                             grow: 1,
-                            height: ${
-                                Dimension::px(if crate::ui::widgets::is_portrait() {
-                                    38
-                                } else {
-                                    control_height(Fixed::from_int(crate::ui::safe_area::current().content_width()))
-                                })
-                            },
+                            height: ${ action_height(38) },
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
@@ -310,13 +297,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                         }
                         View (
                             grow: 1,
-                            height: ${
-                                Dimension::px(if crate::ui::widgets::is_portrait() {
-                                    38
-                                } else {
-                                    control_height(Fixed::from_int(crate::ui::safe_area::current().content_width()))
-                                })
-                            },
+                            height: ${ action_height(38) },
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [

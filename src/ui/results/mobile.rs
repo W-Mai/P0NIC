@@ -202,27 +202,16 @@ pub(super) fn small_results(game: model!(Game)) -> Entity {
 #[compose]
 fn section(game: model!(Game), i: usize) -> Entity {
     ui! {
-        View (grow: 1, min_width: 0, align: AlignItems::Center, justify: JustifyContent::Center) [
-            Surface {
-                skin: Skin::Secondary,
-                accent: ColorToken::Primary,
-            },
+        Surface (
+            skin: ${ if tab(&game) == i { Skin::CardSelected } else { Skin::Secondary } },
+            accent: ${ if tab(&game) == i { theme::COIN } else { ColorToken::Primary } },
+            grow: 1,
+            min_width: 0,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
             InteractionFeedback,
         ] {
-            View (
-                visible: ${ tab(&game) == i },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface {
-                    skin: Skin::CardSelected,
-                    accent: theme::COIN,
-                },
-                IgnoreHitTest,
-            ]
             Text (
                 style: CAPTION,
                 width: Dimension::FULL,

@@ -18,6 +18,7 @@ use crate::model::{
 };
 use crate::sim::{BossRole, Phase};
 use crate::theme;
+use crate::ui::safe_area;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{CAPTION, LABEL, line_box, pick};
 
@@ -370,11 +371,7 @@ pub fn cine(game: model!(Game)) -> Entity {
 fn cine_labels(game: model!(Game)) -> Entity {
     ui! {
         View (
-            position: Position::Absolute,
-            top: ${ crate::ui::safe_area::current().top },
-            left: ${ crate::ui::safe_area::current().left },
-            width: ${ crate::ui::safe_area::current().width() },
-            height: ${ crate::ui::safe_area::current().height() },
+            style: ${ safe_area::inset_style() },
             container: true
         ) [
             IgnoreHitTest,
@@ -448,12 +445,10 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 },
                 position: Position::Absolute,
                 top: ${
-                    let h = crate::ui::safe_area::current().content_height();
-                    if h < 340 {
+                    let safe = safe_area::current();
+                    if safe.content_height() < 340 {
                         Dimension::Percent(Fixed::from_int(48))
-                    } else if crate::ui::widgets::is_compact(
-                        Fixed::from_int(crate::ui::safe_area::current().content_width()),
-                    ) {
+                    } else if crate::ui::widgets::is_compact(Fixed::from_int(safe.content_width())) {
                         Dimension::Percent(Fixed::from_int(58))
                     } else {
                         Dimension::Percent(Fixed::from_int(66))
@@ -490,7 +485,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         width: Dimension::FULL,
                         paragraph: ParagraphStyle::new().with_align(TextAlign::Center),
                         font_size: ${
-                            let w = Fixed::from_int(crate::ui::safe_area::current().content_width());
+                            let w = Fixed::from_int(safe_area::current().content_width());
                             let pad = pick(w, 24, 48);
                             let inner = (transform_plate_width(w) - pad).max(160);
                             let title = match game.cine() {
@@ -666,7 +661,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         width: Dimension::FULL,
                         paragraph: ParagraphStyle::new().with_align(TextAlign::Center),
                         font_size: ${
-                            let w = Fixed::from_int(crate::ui::safe_area::current().content_width());
+                            let w = Fixed::from_int(safe_area::current().content_width());
                             let pad = pick(w, 32, 56);
                             let inner = (boss_intro_plate_width(w) - pad).max(160);
                             let title = name_of(game.cine(), role_of(&game), game.lang());

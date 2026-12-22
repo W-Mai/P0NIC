@@ -3,7 +3,7 @@
 use mirui::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SafeArea {
+pub struct SafeArea {
     pub left: i32,
     pub top: i32,
     pub right: i32,
@@ -24,6 +24,11 @@ thread_local! {
 
 pub(crate) fn current() -> SafeArea {
     AREA.with(Signal::get)
+}
+
+/// Reactive shorthand for [`SafeArea::inset_style`] on [`current()`].
+pub(crate) fn inset_style() -> StylePreset {
+    current().inset_style()
 }
 
 /// Sync host-reported `SafeAreaInsets` from `mirui` into the reactive `SafeArea`
@@ -151,6 +156,42 @@ impl SafeArea {
             Dimension::px(self.h)
         }
     }
+
+    /// Absolute-positioned box matching this safe area (`top`, `left`, `width`, `height`).
+    ///
+    /// Apply via `style: ${ safe_area::inset_style() }` on a `View` or `Column`
+    /// (with `container: true` when children use `@width`) to replace repeated
+    /// `position`/`top`/`left`/`width`/`height` boilerplate with one reactive binding.
+    pub fn inset_style(self) -> StylePreset {
+        style! {
+            position: Position::Absolute,
+            top: Dimension::px(self.top),
+            left: Dimension::px(self.left),
+            width: self.width(),
+            height: self.height(),
+        }
+    }
+
+    /// Safe-area edge insets as a [`Padding`] for full-screen flex containers.
+    pub const fn padding(self) -> Padding {
+        self.padding_hv(0, 0)
+    }
+
+    /// Safe-area edge insets plus `extra` logical pixels on every side.
+    pub const fn padding_with(self, extra: i32) -> Padding {
+        self.padding_hv(extra, extra)
+    }
+
+    /// Safe-area edge insets plus `horizontal` (`left`/`right`) and `vertical` (`top`/`bottom`)
+    /// logical pixels.
+    pub const fn padding_hv(self, horizontal: i32, vertical: i32) -> Padding {
+        Padding {
+            top: Dimension::px(self.top + vertical),
+            right: Dimension::px(self.right + horizontal),
+            bottom: Dimension::px(self.bottom + vertical),
+            left: Dimension::px(self.left + horizontal),
+        }
+    }
 }
 
 /// Round inward to keep even the outermost UI pixel clear of the cutout.
@@ -216,5 +257,62 @@ mod tests {
         // Desktop 1280×720 and 960×540 stay non-short.
         assert!(!SafeArea::new((1280, 720), [0; 4]).short_landscape());
         assert!(!SafeArea::new((960, 540), [0; 4]).short_landscape());
+    }
+
+    #[test]
+    fn inset_style_and_padding_helpers_match_safe_edges() {
+        let zero = SafeArea::new((1280, 720), [0; 4]);
+        assert_eq!(zero.padding(), Padding::px(0));
+        assert_eq!(zero.padding_with(12), Padding::px(12));
+        assert_eq!(zero.padding_hv(16, 8), Padding::hv_px(16, 8));
+        assert_eq!(
+            zero.inset_style(),
+            style! {
+                position: Position::Absolute,
+                top: Dimension::px(0),
+                left: Dimension::px(0),
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+            }
+        );
+
+        let cutout = SafeArea::new((710, 369), [20, 12, 16, 60]);
+        assert_eq!(
+            cutout.padding(),
+            Padding {
+                top: Dimension::px(20),
+                right: Dimension::px(12),
+                bottom: Dimension::px(16),
+                left: Dimension::px(60),
+            }
+        );
+        assert_eq!(
+            cutout.padding_with(8),
+            Padding {
+                top: Dimension::px(28),
+                right: Dimension::px(20),
+                bottom: Dimension::px(24),
+                left: Dimension::px(68),
+            }
+        );
+        assert_eq!(
+            cutout.padding_hv(10, 4),
+            Padding {
+                top: Dimension::px(24),
+                right: Dimension::px(22),
+                bottom: Dimension::px(20),
+                left: Dimension::px(70),
+            }
+        );
+        assert_eq!(
+            cutout.inset_style(),
+            style! {
+                position: Position::Absolute,
+                top: Dimension::px(20),
+                left: Dimension::px(60),
+                width: Dimension::px(638),
+                height: Dimension::px(333),
+            }
+        );
     }
 }

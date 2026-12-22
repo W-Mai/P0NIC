@@ -25,6 +25,7 @@ use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextVerticalAlign};
 use crate::i18n;
 use crate::model::{Game, Screen};
 use crate::theme;
+use crate::ui::safe_area;
 use crate::ui::widgets::{is_compact, line_box, pick};
 
 /// Total splash runtime in milliseconds before advancing automatically to Title.
@@ -547,11 +548,7 @@ pub fn splash(game: model!(Game)) -> Entity {
 fn splash_labels(game: model!(Game)) -> Entity {
     ui! {
         View (
-            position: Position::Absolute,
-            top: ${ crate::ui::safe_area::current().top },
-            left: ${ crate::ui::safe_area::current().left },
-            width: ${ crate::ui::safe_area::current().width() },
-            height: ${ crate::ui::safe_area::current().height() },
+            style: ${ safe_area::inset_style() },
             container: true
         ) [
             IgnoreHitTest,
