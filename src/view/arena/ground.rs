@@ -55,7 +55,7 @@ pub fn paint_ground(
     } else {
         game.sim.wave
     };
-    if !is_flat(cam) {
+    let floor_done = if !is_flat(cam) {
         // Yaw or perspective shears the cells, so they go through the
         // projected floor: clipped polygons instead of screen rectangles.
         floor::projected_floor(
@@ -70,6 +70,7 @@ pub fn paint_ground(
             game.clock_ms,
             Some(&optics),
         );
+        true
     } else {
         // Visible world range (+margin) for the floor cells, grid and boundary.
         let half = visible_half(cam, view);
@@ -267,8 +268,8 @@ pub fn paint_ground(
                     let c0 = (x0.to_int() / TILE).max(0) as usize;
                     let c1 = ((x1.to_int() + TILE - 1) / TILE).min(bays as i32) as usize;
                     if let (Some(yb), Some(yt)) = (
-                        project(cam, view, [cam.center[0], Fixed::ZERO, ah]).map(|pt| pt.y.round()),
-                        project(cam, view, [cam.center[0], wall_h, ah]).map(|pt| pt.y.round()),
+                        project(cam, view, [cam.center[0], Fixed::ZERO, ah]).map(|pt| pt.y),
+                        project(cam, view, [cam.center[0], wall_h, ah]).map(|pt| pt.y),
                     ) && yb > yt
                     {
                         for col in c0..c1 {
@@ -278,8 +279,8 @@ pub fn paint_ground(
                                 project(cam, view, [wx0, Fixed::ZERO, ah]),
                                 project(cam, view, [wx1, Fixed::ZERO, ah]),
                             ) {
-                                let rx0 = p0.x.round().min(p1.x.round());
-                                let rx1 = p0.x.round().max(p1.x.round());
+                                let rx0 = p0.x.min(p1.x);
+                                let rx1 = p0.x.max(p1.x);
                                 let rect = Rect::new(rx0, yt, rx1 - rx0, yb - yt);
                                 if rect.w > Fixed::ZERO && rect.h > Fixed::ZERO {
                                     let _ = crate::materials::with_wall_tile(
@@ -313,10 +314,11 @@ pub fn paint_ground(
                 p.line(a, b, theme().edge, edge);
             }
         }
-    }
+        floor_done
+    };
 
     let actors_drawn = if game.sim.tower.active {
-        let drawn = tower_floor_overlay(&mut p, cam, view, game, &cast);
+        let drawn = tower_floor_overlay(&mut p, cam, view, game, &cast, floor_done);
         shutter_damage(&mut p, cam, view, &game.sim.tower);
         drawn
     } else {
@@ -607,6 +609,7 @@ fn tower_floor_overlay(
     view: Rect,
     game: &Game,
     cast: &ActorPass<'_>,
+    floor_done: bool,
 ) -> bool {
     use crate::sim::{RoomKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
     let sim = &game.sim;
@@ -645,12 +648,12 @@ fn tower_floor_overlay(
     let glow_a = (150 + (30 - (pulse - 30).abs()) * 3).clamp(130, 240) as u8;
     // Top-down uses a 55° camera tilt so a 24u wall extrusion aligns
     // mathematically with 3D voxel furniture without obscuring actors behind it;
-    // third-person lifts walls to full 44u corporate partitions.
-    let wall_h = if blueprint_2d {
-        Fixed::from_int(24)
-    } else {
-        Fixed::from_int(super::visibility::WALL_HEIGHT)
-    };
+    // third-person lifts walls smoothly to full 44u corporate partitions as
+    // perspective rises from 0 -> 1 so the transition never snaps on the final frame.
+    let persp_t = super::camera::perspective_weight(cam);
+    let wall_h = Fixed::from_f32(
+        (24.0 + (f64::from(super::visibility::WALL_HEIGHT) - 24.0) * persp_t) as f32,
+    );
     let stripe_h = wall_h * Fixed::from_ratio(45, 100);
     let floor_wall_accent = match tower.floor {
         1 => Color::rgba(86, 152, 232, 175),
@@ -667,7 +670,9 @@ fn tower_floor_overlay(
         )
     };
 
-    // Shared snapped integer grid helpers for flat top-down mode (exact seam alignment).
+    // Shared projected grid helpers for flat top-down mode: pass exact coordinates
+    // to `ArenaPainter` so its voxel `Grid::bounds` snaps once without double-rounding
+    // an odd pixel onto the next 2px voxel cell (keeps exact parity with 3D walls).
     let snap_x = |col: usize| -> Option<Fixed> {
         project(
             cam,
@@ -678,7 +683,7 @@ fn tower_floor_overlay(
                 cam.center[2],
             ],
         )
-        .map(|pt| pt.x.round())
+        .map(|pt| pt.x)
     };
     let snap_y = |row: usize, h: Fixed| -> Option<Fixed> {
         project(
@@ -686,7 +691,7 @@ fn tower_floor_overlay(
             view,
             [cam.center[0], h, Fixed::from_int(row as i32 * TOWER_TILE)],
         )
-        .map(|pt| pt.y.round())
+        .map(|pt| pt.y)
     };
     let rect_from = |x0: Fixed, y0: Fixed, x1: Fixed, y1: Fixed| -> Rect {
         let l = x0.min(x1);
@@ -736,104 +741,105 @@ fn tower_floor_overlay(
                 let tile_rect = rect_from(x0, yb_n, x1, yb_s);
                 match tk {
                     TileKind::Floor | TileKind::DoorOpen => {
-                        if tower.floor == 6
-                            && ((c ^ r) + (clock_ms / 180) as usize).is_multiple_of(7)
-                        {
-                            p.fill(tile_rect, Color::rgba(218, 62, 245, 38), Fixed::ZERO);
-                        } else if tower.floor == 7
-                            && ((c + r * 3) + (clock_ms / 220) as usize).is_multiple_of(9)
-                        {
-                            p.fill(tile_rect, Color::rgba(46, 244, 152, 28), Fixed::ZERO);
-                        }
-                        let room_tint = tower
-                            .rooms
-                            .iter()
-                            .take(usize::from(tower.room_count))
-                            .find(|rm| rm.contains_tile(c, r))
-                            .map(|rm| match rm.kind {
-                                RoomKind::Atrium => Color::rgba(82, 128, 198, 20),
-                                RoomKind::Vault => Color::rgba(255, 206, 86, 36),
-                                RoomKind::CombatPantry => Color::rgba(62, 188, 168, 18),
-                                RoomKind::CombatMeeting => Color::rgba(82, 134, 218, 18),
-                                RoomKind::CombatCubicles => Color::rgba(116, 104, 172, 18),
-                                RoomKind::Secret => Color::rgba(166, 98, 255, 38),
-                                RoomKind::BossHall => Color::rgba(210, 56, 78, 32),
-                                RoomKind::EliteTrial => Color::rgba(246, 134, 52, 34),
-                                RoomKind::ServerRack => Color::rgba(54, 212, 242, 28),
-                                RoomKind::BreakLounge => Color::rgba(86, 222, 148, 30),
-                            });
-                        if let Some(tint) = room_tint {
-                            p.fill(tile_rect, tint, Fixed::ZERO);
-                        }
-                        // Grounded 4-sided 2-step architectural ambient occlusion against adjacent walls.
-                        if r + 1 < TOWER_ROWS
-                            && is_solid_wall(c, r + 1)
-                            && let Some(sh_pt) = project(
-                                cam,
-                                view,
-                                [cam.center[0], Fixed::ZERO, wz1 - Fixed::from_int(18)],
-                            )
-                        {
-                            let cast_y = sh_pt.y.round();
-                            let crease_h =
-                                ((cast_y - yb_n).abs() / 3).max(Fixed::from_int(3)).floor();
-                            p.fill(
-                                rect_from(x0, yb_n, x1, cast_y),
-                                Color::rgba(6, 8, 16, 52),
-                                Fixed::ZERO,
-                            );
-                            p.fill(
-                                rect_from(x0, yb_n, x1, (yb_n + crease_h).min(cast_y)),
-                                Color::rgba(4, 6, 14, 92),
-                                Fixed::ZERO,
-                            );
-                        }
-                        if c > 0 && is_solid_wall(c - 1, r) {
-                            let seam_w = ((x1 - x0) / 8)
-                                .clamp(Fixed::from_int(4), Fixed::from_int(10))
-                                .floor();
-                            p.fill(
-                                rect_from(x0, yb_n, x0 + seam_w, yb_s),
-                                Color::rgba(5, 7, 15, 64),
-                                Fixed::ZERO,
-                            );
-                        }
-                        if c + 1 < TOWER_COLS && is_solid_wall(c + 1, r) {
-                            let seam_w = ((x1 - x0) / 8)
-                                .clamp(Fixed::from_int(4), Fixed::from_int(10))
-                                .floor();
-                            p.fill(
-                                rect_from(x1 - seam_w, yb_n, x1, yb_s),
-                                Color::rgba(5, 7, 15, 72),
-                                Fixed::ZERO,
-                            );
-                        }
-                        if r > 0 && is_solid_wall(c, r - 1) {
-                            let seam_h = ((yb_s - yb_n) / 10)
-                                .clamp(Fixed::from_int(3), Fixed::from_int(8))
-                                .floor();
-                            p.fill(
-                                rect_from(x0, yb_s - seam_h, x1, yb_s),
-                                Color::rgba(5, 7, 15, 58),
-                                Fixed::ZERO,
-                            );
+                        if !floor_done {
+                            if tower.floor == 6
+                                && ((c ^ r) + (clock_ms / 180) as usize).is_multiple_of(7)
+                            {
+                                p.fill(tile_rect, Color::rgba(218, 62, 245, 38), Fixed::ZERO);
+                            } else if tower.floor == 7
+                                && ((c + r * 3) + (clock_ms / 220) as usize).is_multiple_of(9)
+                            {
+                                p.fill(tile_rect, Color::rgba(46, 244, 152, 28), Fixed::ZERO);
+                            }
+                            let room_tint = tower
+                                .rooms
+                                .iter()
+                                .take(usize::from(tower.room_count))
+                                .find(|rm| rm.contains_tile(c, r))
+                                .map(|rm| match rm.kind {
+                                    RoomKind::Atrium => Color::rgba(82, 128, 198, 20),
+                                    RoomKind::Vault => Color::rgba(255, 206, 86, 36),
+                                    RoomKind::CombatPantry => Color::rgba(62, 188, 168, 18),
+                                    RoomKind::CombatMeeting => Color::rgba(82, 134, 218, 18),
+                                    RoomKind::CombatCubicles => Color::rgba(116, 104, 172, 18),
+                                    RoomKind::Secret => Color::rgba(166, 98, 255, 38),
+                                    RoomKind::BossHall => Color::rgba(210, 56, 78, 32),
+                                    RoomKind::EliteTrial => Color::rgba(246, 134, 52, 34),
+                                    RoomKind::ServerRack => Color::rgba(54, 212, 242, 28),
+                                    RoomKind::BreakLounge => Color::rgba(86, 222, 148, 30),
+                                });
+                            if let Some(tint) = room_tint {
+                                p.fill(tile_rect, tint, Fixed::ZERO);
+                            }
+                            // Grounded 4-sided 2-step architectural ambient occlusion against adjacent walls.
+                            if r + 1 < TOWER_ROWS
+                                && is_solid_wall(c, r + 1)
+                                && let Some(sh_pt) = project(
+                                    cam,
+                                    view,
+                                    [cam.center[0], Fixed::ZERO, wz1 - Fixed::from_int(18)],
+                                )
+                            {
+                                let cast_y = sh_pt.y.round();
+                                let crease_h =
+                                    ((cast_y - yb_n).abs() / 3).max(Fixed::from_int(3)).floor();
+                                p.fill(
+                                    rect_from(x0, yb_n, x1, cast_y),
+                                    Color::rgba(6, 8, 16, 52),
+                                    Fixed::ZERO,
+                                );
+                                p.fill(
+                                    rect_from(x0, yb_n, x1, (yb_n + crease_h).min(cast_y)),
+                                    Color::rgba(4, 6, 14, 92),
+                                    Fixed::ZERO,
+                                );
+                            }
+                            if c > 0 && is_solid_wall(c - 1, r) {
+                                let seam_w = ((x1 - x0) / 8)
+                                    .clamp(Fixed::from_int(4), Fixed::from_int(10))
+                                    .floor();
+                                p.fill(
+                                    rect_from(x0, yb_n, x0 + seam_w, yb_s),
+                                    Color::rgba(5, 7, 15, 64),
+                                    Fixed::ZERO,
+                                );
+                            }
+                            if c + 1 < TOWER_COLS && is_solid_wall(c + 1, r) {
+                                let seam_w = ((x1 - x0) / 8)
+                                    .clamp(Fixed::from_int(4), Fixed::from_int(10))
+                                    .floor();
+                                p.fill(
+                                    rect_from(x1 - seam_w, yb_n, x1, yb_s),
+                                    Color::rgba(5, 7, 15, 72),
+                                    Fixed::ZERO,
+                                );
+                            }
+                            if r > 0 && is_solid_wall(c, r - 1) {
+                                let seam_h = ((yb_s - yb_n) / 10)
+                                    .clamp(Fixed::from_int(3), Fixed::from_int(8))
+                                    .floor();
+                                p.fill(
+                                    rect_from(x0, yb_s - seam_h, x1, yb_s),
+                                    Color::rgba(5, 7, 15, 58),
+                                    Fixed::ZERO,
+                                );
+                            }
                         }
                         if tk == TileKind::DoorOpen {
                             let boss_door = tower
                                 .rooms
                                 .get(6)
                                 .is_some_and(|b| b.active && b.contains_tile(c, r));
-                            let door_wash = if boss_door {
-                                Color::rgba(238, 66, 86, 48)
-                            } else {
-                                Color::rgba(86, 224, 198, 28)
-                            };
                             let trim = if boss_door {
                                 Color::rgba(255, 96, 118, 195)
                             } else {
                                 Color::rgba(118, 238, 198, 155)
                             };
-                            p.fill(tile_rect, door_wash, Fixed::ZERO);
+                            if boss_door {
+                                p.fill(tile_rect, Color::rgba(238, 66, 86, 44), Fixed::ZERO);
+                            } else if !floor_done {
+                                p.fill(tile_rect, Color::rgba(86, 224, 198, 28), Fixed::ZERO);
+                            }
                             // Draw threshold trims only on borders adjacent to solid walls
                             // so multi-tile doorways read as one clean entryway.
                             if r + 1 < TOWER_ROWS && is_solid_wall(c, r + 1) {
@@ -870,18 +876,21 @@ fn tower_floor_overlay(
                             }
                         }
                     }
-                    TileKind::WallGlass => {
+                    TileKind::WallGlass if !floor_done => {
                         p.fill(tile_rect, Color::rgba(62, 196, 238, 42), Fixed::ZERO);
                     }
-                    TileKind::DoorLaser => {
+                    TileKind::DoorLaser if !floor_done => {
                         p.fill(tile_rect, Color::rgba(238, 48, 76, 96), Fixed::ZERO);
                     }
-                    TileKind::DoorVault => {
+                    TileKind::DoorVault if !floor_done => {
                         p.fill(tile_rect, Color::rgba(242, 186, 68, 96), Fixed::ZERO);
                     }
                     TileKind::Void
                     | TileKind::WallSolid
                     | TileKind::WallCracked
+                    | TileKind::WallGlass
+                    | TileKind::DoorLaser
+                    | TileKind::DoorVault
                     | TileKind::Pillar
                     | TileKind::Bulkhead
                     | TileKind::ArmoredGlass
@@ -1130,8 +1139,10 @@ fn tower_floor_overlay(
     let (eye_x, eye_z) = if blueprint_2d {
         (cam.center[0], Fixed::MIN)
     } else {
-        let reach =
-            cam.focal_distance.unwrap_or(Fixed::from_int(260)) * Fixed::cos_deg(cam.pitch_deg);
+        let dist = cam
+            .focal_distance
+            .map_or(Fixed::from_int(32_000), |d| d.min(Fixed::from_int(32_000)));
+        let reach = dist * Fixed::cos_deg(cam.pitch_deg);
         (
             cam.center[0] - Fixed::sin_deg(cam.yaw_deg) * reach,
             cam.center[2] - Fixed::cos_deg(cam.yaw_deg) * reach,
@@ -1439,13 +1450,13 @@ fn tower_floor_overlay(
                                         Fixed::from_int(2),
                                     );
                                 }
+                                p.line(
+                                    Point::new(x0, yb_s),
+                                    Point::new(x1, yb_s),
+                                    Color::rgb(12, 14, 26),
+                                    Fixed::from_int(2),
+                                );
                             }
-                            p.line(
-                                Point::new(x0, yb_s),
-                                Point::new(x1, yb_s),
-                                Color::rgb(12, 14, 26),
-                                Fixed::from_int(2),
-                            );
                         }
                         let roof_rect = rect_from(x0, yt_n, x1, yt_s);
                         let roof_blitted =
@@ -1470,38 +1481,41 @@ fn tower_floor_overlay(
                                 Fixed::from_int(2),
                             );
                         }
-                        // Monolithic roof perimeter bevels on exposed edges only.
-                        if south_open {
-                            p.line(
-                                Point::new(x0, yt_s),
-                                Point::new(x1, yt_s),
-                                trim_hi,
-                                Fixed::from_int(2),
-                            );
-                        }
-                        if north_open {
-                            p.line(
-                                Point::new(x0, yt_n),
-                                Point::new(x1, yt_n),
-                                trim_lo,
-                                Fixed::ONE,
-                            );
-                        }
-                        if west_open {
-                            p.line(
-                                Point::new(x0, yt_n),
-                                Point::new(x0, yt_s),
-                                trim_lo,
-                                Fixed::ONE,
-                            );
-                        }
-                        if east_open {
-                            p.line(
-                                Point::new(x1, yt_n),
-                                Point::new(x1, yt_s),
-                                trim_lo,
-                                Fixed::ONE,
-                            );
+                        // Vector perimeter bevels only on untextured fallback or cracked secret walls
+                        // (baked `WALL_ROOF` already ships crisp pixel-art cornice borders, matching 3D).
+                        if !roof_blitted || cracked {
+                            if south_open {
+                                p.line(
+                                    Point::new(x0, yt_s),
+                                    Point::new(x1, yt_s),
+                                    trim_hi,
+                                    Fixed::from_int(2),
+                                );
+                            }
+                            if north_open {
+                                p.line(
+                                    Point::new(x0, yt_n),
+                                    Point::new(x1, yt_n),
+                                    trim_lo,
+                                    Fixed::ONE,
+                                );
+                            }
+                            if west_open {
+                                p.line(
+                                    Point::new(x0, yt_n),
+                                    Point::new(x0, yt_s),
+                                    trim_lo,
+                                    Fixed::ONE,
+                                );
+                            }
+                            if east_open {
+                                p.line(
+                                    Point::new(x1, yt_n),
+                                    Point::new(x1, yt_s),
+                                    trim_lo,
+                                    Fixed::ONE,
+                                );
+                            }
                         }
                     } else if let Some(f) = proj_frame {
                         // Draw only camera-facing exposed vertical sides as 2-tier
@@ -1932,6 +1946,7 @@ fn tower_floor_overlay(
                         let north_glass = r + 1 < TOWER_ROWS && same_glass(c, r + 1);
                         paint_wall_glass_2d_cell(
                             p,
+                            floor::structures::kit(tower.floor),
                             x0,
                             x1,
                             yb_s,
@@ -2264,6 +2279,7 @@ fn tower_floor_overlay(
 #[allow(clippy::too_many_arguments)]
 fn paint_wall_glass_2d_cell(
     p: &mut ArenaPainter<'_, '_>,
+    kit: &floor::structures::Kit,
     x0: Fixed,
     x1: Fixed,
     yb_s: Fixed,
@@ -2279,22 +2295,26 @@ fn paint_wall_glass_2d_cell(
         let bot = b.max(d);
         Rect::new(l, t, (r - l).max(Fixed::ONE), (bot - t).max(Fixed::ONE))
     };
+    let mut front_blitted = false;
     if !south_glass {
         let front_rect = rect_from(x0, yt_s, x1, yb_s);
-        if crate::materials::with_wall_tile(crate::materials::WALL_GLASS, |tex| {
+        front_blitted = crate::materials::with_wall_tile(crate::materials::WALL_GLASS, |tex| {
             p.blit(front_rect, tex);
         })
-        .is_none()
-        {
+        .is_some();
+        if !front_blitted {
             p.fill(front_rect, Color::rgba(76, 224, 255, 76), Fixed::ZERO);
         }
     }
-    p.fill(
-        rect_from(x0, yt_n, x1, yt_s),
-        Color::rgba(128, 238, 255, 96),
-        Fixed::ZERO,
-    );
-    if !south_glass {
+    let cap_rect = rect_from(x0, yt_n, x1, yt_s);
+    let cap_blitted = if let Some(tex) = kit.pane_cap.face() {
+        p.blit(cap_rect, &tex);
+        true
+    } else {
+        p.fill(cap_rect, Color::rgba(128, 238, 255, 96), Fixed::ZERO);
+        false
+    };
+    if !south_glass && !front_blitted {
         p.line(
             Point::new(x0, yb_s),
             Point::new(x1, yt_s),
@@ -2313,20 +2333,24 @@ fn paint_wall_glass_2d_cell(
             Color::rgba(154, 242, 255, 200),
             Fixed::from_int(2),
         );
-        p.line(
-            Point::new(x0, yt_s),
-            Point::new(x1, yt_s),
-            Color::rgba(206, 252, 255, 235),
-            Fixed::from_int(2),
-        );
     }
-    if !north_glass {
-        p.line(
-            Point::new(x0, yt_n),
-            Point::new(x1, yt_n),
-            Color::rgba(206, 252, 255, 220),
-            Fixed::from_int(2),
-        );
+    if !cap_blitted {
+        if !south_glass {
+            p.line(
+                Point::new(x0, yt_s),
+                Point::new(x1, yt_s),
+                Color::rgba(206, 252, 255, 235),
+                Fixed::from_int(2),
+            );
+        }
+        if !north_glass {
+            p.line(
+                Point::new(x0, yt_n),
+                Point::new(x1, yt_n),
+                Color::rgba(206, 252, 255, 220),
+                Fixed::from_int(2),
+            );
+        }
     }
 }
 
@@ -2373,7 +2397,7 @@ fn paint_classic_glass_2d(
                 cam.center[2],
             ],
         )
-        .map(|pt| pt.x.round())
+        .map(|pt| pt.x)
     };
     let snap_y = |row: usize, h: Fixed| -> Option<Fixed> {
         project(
@@ -2381,7 +2405,7 @@ fn paint_classic_glass_2d(
             view,
             [cam.center[0], h, Fixed::from_int(row as i32 * TOWER_TILE)],
         )
-        .map(|pt| pt.y.round())
+        .map(|pt| pt.y)
     };
     // Back-to-front (North -> South) so closer southern faces overlap cleanly.
     for r in (r0..=r1).rev() {
@@ -2407,7 +2431,17 @@ fn paint_classic_glass_2d(
             }
             let south_glass = r > 0 && tower.tile(c, r - 1) == TileKind::WallGlass;
             let north_glass = r + 1 < TOWER_ROWS && tower.tile(c, r + 1) == TileKind::WallGlass;
-            paint_wall_glass_2d_cell(p, x0, x1, yb_s, yt_s, yt_n, south_glass, north_glass);
+            paint_wall_glass_2d_cell(
+                p,
+                floor::structures::kit(0),
+                x0,
+                x1,
+                yb_s,
+                yt_s,
+                yt_n,
+                south_glass,
+                north_glass,
+            );
         }
     }
 }

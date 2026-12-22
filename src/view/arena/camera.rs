@@ -939,6 +939,18 @@ pub fn is_flat(camera: Camera) -> bool {
     camera.yaw_deg.is_zero() && camera.focal_distance.is_none()
 }
 
+/// Continuous `0.0` (orthographic top-down) .. `1.0` (full third-person) weight
+/// derived from `camera.focal_distance`, so wall heights, vertical shading, and
+/// fog ease smoothly into the exact 2D pose without snapping on the last frame.
+pub(super) fn perspective_weight(camera: Camera) -> f64 {
+    match camera.focal_distance {
+        Some(d) if d.is_positive() => {
+            (THIRD_DISTANCE as f64 / f64::from(d.to_f32())).clamp(0.0, 1.0)
+        }
+        _ => 0.0,
+    }
+}
+
 /// Widget y of the horizon: where the ground plane runs off to depth infinity.
 /// `None` without perspective, or when the camera looks level or up.
 pub fn horizon_y(camera: Camera, viewport: Rect) -> Option<Fixed> {

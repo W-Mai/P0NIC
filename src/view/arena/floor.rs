@@ -223,10 +223,10 @@ const UV_QUAD: [[Fixed64; 2]; 4] = [
     [Fixed64::ZERO, Fixed64::ZERO],
 ];
 const UV_ROOF: [[Fixed64; 2]; 4] = [
-    [Fixed64::ZERO, Fixed64::ZERO],
-    [Fixed64::ONE, Fixed64::ZERO],
-    [Fixed64::ONE, Fixed64::ONE],
     [Fixed64::ZERO, Fixed64::ONE],
+    [Fixed64::ONE, Fixed64::ONE],
+    [Fixed64::ONE, Fixed64::ZERO],
+    [Fixed64::ZERO, Fixed64::ZERO],
 ];
 /// Slight closer depth bias (`1/16` world unit) so wall murals blend cleanly
 /// over their own masonry face while remaining occluded by closer actors.
@@ -262,14 +262,16 @@ fn emit_textured_world_quad(
         + corners[2].depth.to_f32()
         + corners[3].depth.to_f32())
         * 0.25;
-    let fog = if avg_depth > 420.0 {
-        (((avg_depth - 420.0) / 960.0).clamp(0.0, 0.56) * 256.0) as i32
+    let persp = proj.perspective.to_bits() as f64 / 65536.0;
+    let persp_t = (persp * 260.0).clamp(0.0, 1.0);
+    let ao_t = (persp_t * 256.0).round() as i32;
+    let fog = if persp > 0.0 && avg_depth > 420.0 {
+        (((f64::from(avg_depth) - 420.0) / 960.0).clamp(0.0, 0.56) * persp_t * 256.0) as i32
     } else {
         0
     };
     let inv_fog = 256 - fog;
     let (fog_r, fog_g, fog_b) = fog_rgb;
-    let persp = proj.perspective.to_bits() as f64 / 65536.0;
     let inv_scale = 1.0 / f64::from(proj.scale.to_f32()).max(1e-4);
     let texels_per_world = 32.0 / f64::from(TILE);
     let mut last_d = i32::MIN;
@@ -291,8 +293,9 @@ fn emit_textured_world_quad(
         if ta <= 0 {
             return 0;
         }
-        let eff_shade = if wall_vert_ao {
-            (shade_256 * WALL_VERT_SHADE[v_q16 >> 11]) >> 8
+        let eff_shade = if wall_vert_ao && ao_t > 0 {
+            let vert = 256 + (((WALL_VERT_SHADE[v_q16 >> 11] - 256) * ao_t) >> 8);
+            (shade_256 * vert) >> 8
         } else {
             shade_256
         };
@@ -380,13 +383,20 @@ fn emit_wall_glass_block_3d(
     wall_h: Fixed,
     eye: [Fixed; 3],
     brightness: i32,
+    shade_t: i32,
     fog_rgb: (i32, i32, i32),
     is_joined: impl Fn(usize, usize) -> bool,
 ) {
     use crate::sim::{TOWER_COLS, TOWER_ROWS};
     let [eye_x, eye_y, eye_z] = eye;
-    let shade = |value: i32| (value * (brightness + 1)) >> 8;
-    let cell_fog = (shade(fog_rgb.0), shade(fog_rgb.1), shade(fog_rgb.2));
+    let tilt = |base: i32| 256 + (((base - 256) * shade_t) >> 8);
+    let shade = |value: i32| (tilt(value) * (brightness + 1)) >> 8;
+    let pane_alpha = 256 - ((36 * shade_t) >> 8);
+    let cell_fog = (
+        (fog_rgb.0 * (brightness + 1)) >> 8,
+        (fog_rgb.1 * (brightness + 1)) >> 8,
+        (fog_rgb.2 * (brightness + 1)) >> 8,
+    );
     let south_open = r == 0 || !is_joined(c, r - 1);
     let north_open = r + 1 >= TOWER_ROWS || !is_joined(c, r + 1);
     let west_open = c == 0 || !is_joined(c - 1, r);
@@ -400,7 +410,7 @@ fn emit_wall_glass_block_3d(
             UV_QUAD,
             &walls[crate::materials::WALL_GLASS],
             shade(s),
-            220,
+            pane_alpha,
             cell_fog,
             false,
             false,
@@ -554,9 +564,13 @@ pub(super) fn paint_actors(
             i32::from(th_void.b),
         );
         let kit = structures::kit(0);
-        let wall_h = Fixed::from_int(super::visibility::WALL_HEIGHT);
+        let persp_t = super::camera::perspective_weight(cam);
+        let shade_t = (persp_t * 256.0).round() as i32;
+        let wall_h = Fixed::from_f32(
+            (24.0 + (f64::from(super::visibility::WALL_HEIGHT) - 24.0) * persp_t) as f32,
+        );
         Some((
-            t, vp, proj, eye, r_order, r_len, c_order, c_len, fog_rgb, kit, wall_h,
+            t, vp, proj, eye, r_order, r_len, c_order, c_len, fog_rgb, kit, wall_h, shade_t,
         ))
     });
 
@@ -565,7 +579,7 @@ pub(super) fn paint_actors(
         tile.depth.fill(Fixed::MAX);
         cast.draw(tile);
         if let (
-            Some((t, vp, proj, eye, r_order, r_len, c_order, c_len, fog_rgb, kit, wall_h)),
+            Some((t, vp, proj, eye, r_order, r_len, c_order, c_len, fog_rgb, kit, wall_h, shade_t)),
             Some(walls),
         ) = (&classic_ctx, walls)
         {
@@ -593,6 +607,7 @@ pub(super) fn paint_actors(
                         *wall_h,
                         *eye,
                         255,
+                        *shade_t,
                         *fog_rgb,
                         |col, row| t.tile(col, row) == TileKind::WallGlass,
                     );
@@ -686,11 +701,14 @@ pub(super) fn rasterize_tower_walls_3d(
     };
     let proj = vp.projection();
     let eye_y = vp.eye_position().map_or(Fixed::MAX, |e| e[1]);
+    let persp_t = super::camera::perspective_weight(cam);
+    let shade_t = (persp_t * 256.0).round() as i32;
     let kit = structures::kit(tower.floor);
     let floor_panel = usize::from(tower.floor.saturating_sub(1)).min(6);
     let fog_rgb = tower_biome_fog(tower.floor);
     let pulse = ((clock_ms / 18) % 60) as i32;
-    let gate_alpha = (180 + (30 - (pulse - 30).abs()) * 2).clamp(160, 255);
+    let raw_gate_alpha = (180 + (30 - (pulse - 30).abs()) * 2).clamp(160, 255);
+    let gate_alpha = 256 + (((raw_gate_alpha - 256) * shade_t) >> 8);
     let record_depth = cam.focal_distance.is_some();
     let section = section::Section::new(&vp, tower, hero);
     let hero_mid = cast.hero_midpoint();
@@ -720,11 +738,22 @@ pub(super) fn rasterize_tower_walls_3d(
                 }
                 let height_of = |col, row| -> f64 {
                     if tower.exposure(col, row) == crate::sim::Exposure::Hidden {
-                        0.0
-                    } else {
-                        section.height(col, row, tower.tile(col, row).opaque_height())
+                        return 0.0;
                     }
+                    let tk = tower.tile(col, row);
+                    let full_3d = tk.opaque_height();
+                    if full_3d <= 0 {
+                        return 0.0;
+                    }
+                    let h_2d = match tk {
+                        TileKind::Pillar => 54.0,
+                        TileKind::Bulkhead => 32.0,
+                        _ => 24.0,
+                    };
+                    let h_blended = h_2d + (f64::from(full_3d) - h_2d) * persp_t;
+                    section.height(col, row, full_3d).min(h_blended)
                 };
+                let tilt_shade = |base: i32| 256 + (((base - 256) * shade_t) >> 8);
                 // Pass 1: Opaque structural walls & roofs (write depth) + murals (biased depth, no depth write).
                 for &r in r_order {
                     let wz0 = Fixed::from_int(r as i32 * TOWER_TILE);
@@ -744,8 +773,12 @@ pub(super) fn rasterize_tower_walls_3d(
                         if brightness == 0 {
                             continue;
                         }
-                        let shade = |value: i32| (value * (brightness + 1)) >> 8;
-                        let cell_fog = (shade(fog_rgb.0), shade(fog_rgb.1), shade(fog_rgb.2));
+                        let shade = |value: i32| (tilt_shade(value) * (brightness + 1)) >> 8;
+                        let cell_fog = (
+                            (fog_rgb.0 * (brightness + 1)) >> 8,
+                            (fog_rgb.1 * (brightness + 1)) >> 8,
+                            (fog_rgb.2 * (brightness + 1)) >> 8,
+                        );
                         let wx0 = Fixed::from_int(c as i32 * TOWER_TILE);
                         let wx1 = Fixed::from_int((c as i32 + 1) * TOWER_TILE);
                         let (tex, roof_tex) = match tk {
@@ -901,14 +934,18 @@ pub(super) fn rasterize_tower_walls_3d(
                         if brightness == 0 {
                             continue;
                         }
-                        let shade = |value: i32| (value * (brightness + 1)) >> 8;
-                        let cell_fog = (shade(fog_rgb.0), shade(fog_rgb.1), shade(fog_rgb.2));
+                        let shade = |value: i32| (tilt_shade(value) * (brightness + 1)) >> 8;
+                        let cell_fog = (
+                            (fog_rgb.0 * (brightness + 1)) >> 8,
+                            (fog_rgb.1 * (brightness + 1)) >> 8,
+                            (fog_rgb.2 * (brightness + 1)) >> 8,
+                        );
                         let wx0 = Fixed::from_int(c as i32 * TOWER_TILE);
                         let wx1 = Fixed::from_int((c as i32 + 1) * TOWER_TILE);
                         match tk {
                             TileKind::ArmoredGlass => {
-                                let wh_f = 62.0;
-                                let wh = Fixed::from_int(62);
+                                let wh_f = 27.0 + (62.0 - 27.0) * persp_t;
+                                let wh = Fixed::from_f32(wh_f as f32);
                                 let is_joined = |col, row| {
                                     height_of(col, row) >= wh_f
                                         || (tower.exposure(col, row)
@@ -1022,6 +1059,7 @@ pub(super) fn rasterize_tower_walls_3d(
                                     wall_h,
                                     [eye_x, eye_y, eye_z],
                                     brightness,
+                                    shade_t,
                                     fog_rgb,
                                     |col, row| {
                                         height_of(col, row) >= wall_h_f
@@ -1170,17 +1208,20 @@ pub(super) fn rasterize_tower_walls_3d(
 
 /// Rasterize Classic Arena 3D perimeter stone brick masonry walls using
 /// `WALL_CLASSIC_BRICK` overlaid with organic multi-size Meme wall murals.
+/// The North wall eases smoothly between its 2D top-down height (`46u`) and
+/// full 3D height (`56u`), while the other 3 walls rise smoothly from `0`.
 #[allow(clippy::too_many_arguments)]
 fn rasterize_classic_walls_3d(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
-    height: Fixed,
+    side_height: Fixed,
+    north_height: Fixed,
     aw: Fixed,
     ah: Fixed,
     wave: u32,
 ) -> bool {
-    if cam.focal_distance.is_none() || height < Fixed::ONE {
+    if side_height < Fixed::ONE && north_height < Fixed::ONE {
         return true;
     }
     let (origin, sx, sy, pixels) = placement(view);
@@ -1189,10 +1230,18 @@ fn rasterize_classic_walls_3d(
     let Ok(vp) = ViewProjection::from_camera(cam, [fw, fh]) else {
         return false;
     };
-    let Some([eye_x, _, eye_z]) = vp.eye_position() else {
-        return true;
-    };
+    let [eye_x, _, eye_z] = vp.eye_position().unwrap_or_else(|| {
+        let reach = Fixed::from_int(32_000) * Fixed::cos_deg(cam.pitch_deg);
+        [
+            cam.center[0] - Fixed::sin_deg(cam.yaw_deg) * reach,
+            Fixed::MAX,
+            cam.center[2] - Fixed::cos_deg(cam.yaw_deg) * reach,
+        ]
+    });
     let proj = vp.projection();
+    let persp_t = super::camera::perspective_weight(cam);
+    let shade_t = (persp_t * 256.0).round() as i32;
+    let tilt_shade = |base: i32| 256 + (((base - 256) * shade_t) >> 8);
     let seg = Fixed::from_int(TILE);
     let x_bays = (aw.to_int() / TILE).max(1) as usize;
     let z_bays = (ah.to_int() / TILE).max(1) as usize;
@@ -1211,6 +1260,7 @@ fn rasterize_classic_walls_3d(
                 tile.depth.fill(Fixed::MAX);
                 let mut emit_wall_bay =
                     |quad: [[Fixed; 3]; 4], bay_shade: i32, decal: Option<&Tile>| {
+                        let s = tilt_shade(bay_shade);
                         emit_textured_world_quad(
                             tile,
                             &vp,
@@ -1218,7 +1268,7 @@ fn rasterize_classic_walls_3d(
                             quad,
                             UV_QUAD,
                             brick,
-                            bay_shade,
+                            s,
                             256,
                             fog_rgb,
                             true,
@@ -1233,7 +1283,7 @@ fn rasterize_classic_walls_3d(
                                 quad,
                                 UV_QUAD,
                                 decal_mip,
-                                bay_shade,
+                                s,
                                 256,
                                 fog_rgb,
                                 true,
@@ -1245,12 +1295,12 @@ fn rasterize_classic_walls_3d(
                 for col in 0..x_bays {
                     let x = Fixed::from_int(col as i32 * TILE);
                     let x2 = (x + seg).min(aw);
-                    if eye_z > Fixed::ZERO {
+                    if side_height >= Fixed::ONE && eye_z > Fixed::ZERO {
                         let quad = [
                             [x2, Fixed::ZERO, Fixed::ZERO],
                             [x, Fixed::ZERO, Fixed::ZERO],
-                            [x, height, Fixed::ZERO],
-                            [x2, height, Fixed::ZERO],
+                            [x, side_height, Fixed::ZERO],
+                            [x2, side_height, Fixed::ZERO],
                         ];
                         emit_wall_bay(
                             quad,
@@ -1259,12 +1309,12 @@ fn rasterize_classic_walls_3d(
                                 .map(|d| &d.mip),
                         );
                     }
-                    if eye_z < ah {
+                    if north_height >= Fixed::ONE && eye_z < ah {
                         let quad = [
                             [x, Fixed::ZERO, ah],
                             [x2, Fixed::ZERO, ah],
-                            [x2, height, ah],
-                            [x, height, ah],
+                            [x2, north_height, ah],
+                            [x, north_height, ah],
                         ];
                         emit_wall_bay(
                             quad,
@@ -1273,35 +1323,37 @@ fn rasterize_classic_walls_3d(
                         );
                     }
                 }
-                for row in 0..z_bays {
-                    let z = Fixed::from_int(row as i32 * TILE);
-                    let z2 = (z + seg).min(ah);
-                    if eye_x > Fixed::ZERO {
-                        let quad = [
-                            [Fixed::ZERO, Fixed::ZERO, z],
-                            [Fixed::ZERO, Fixed::ZERO, z2],
-                            [Fixed::ZERO, height, z2],
-                            [Fixed::ZERO, height, z],
-                        ];
-                        emit_wall_bay(
-                            quad,
-                            256,
-                            murals::classic_wall_decal(wave, 2, z_bays, row).map(|d| &d.mip),
-                        );
-                    }
-                    if eye_x < aw {
-                        let quad = [
-                            [aw, Fixed::ZERO, z2],
-                            [aw, Fixed::ZERO, z],
-                            [aw, height, z],
-                            [aw, height, z2],
-                        ];
-                        emit_wall_bay(
-                            quad,
-                            206,
-                            murals::classic_wall_decal(wave, 3, z_bays, z_bays - 1 - row)
-                                .map(|d| &d.mip),
-                        );
+                if side_height >= Fixed::ONE {
+                    for row in 0..z_bays {
+                        let z = Fixed::from_int(row as i32 * TILE);
+                        let z2 = (z + seg).min(ah);
+                        if eye_x > Fixed::ZERO {
+                            let quad = [
+                                [Fixed::ZERO, Fixed::ZERO, z],
+                                [Fixed::ZERO, Fixed::ZERO, z2],
+                                [Fixed::ZERO, side_height, z2],
+                                [Fixed::ZERO, side_height, z],
+                            ];
+                            emit_wall_bay(
+                                quad,
+                                256,
+                                murals::classic_wall_decal(wave, 2, z_bays, row).map(|d| &d.mip),
+                            );
+                        }
+                        if eye_x < aw {
+                            let quad = [
+                                [aw, Fixed::ZERO, z2],
+                                [aw, Fixed::ZERO, z],
+                                [aw, side_height, z],
+                                [aw, side_height, z2],
+                            ];
+                            emit_wall_bay(
+                                quad,
+                                206,
+                                murals::classic_wall_decal(wave, 3, z_bays, z_bays - 1 - row)
+                                    .map(|d| &d.mip),
+                            );
+                        }
                     }
                 }
                 let Ok(tex) = Texture::from_ref(
@@ -1391,10 +1443,12 @@ pub fn projected_floor(
     // desktop `SwRenderer` and `WebCanvas`, exact pixel lock to `StackViewport`).
     if rasterize_textured_floor(p, cam, view, aw, ah, map, zones, wave, clock, optics) {
         if tower.is_none() {
-            let wall_h = Fixed::from_int(WALL_H) * blend.max(Fixed::ZERO);
-            if !rasterize_classic_walls_3d(p, cam, view, wall_h, aw, ah, wave) {
+            let t = blend.clamp(Fixed::ZERO, Fixed::ONE);
+            let side_h = Fixed::from_int(WALL_H) * t;
+            let north_h = Fixed::from_int(46) + Fixed::from_int(WALL_H - 46) * t;
+            if !rasterize_classic_walls_3d(p, cam, view, side_h, north_h, aw, ah, wave) {
                 let f = Frame::new(cam, view);
-                walls(p, f, wall_h, aw, ah);
+                walls(p, f, side_h, aw, ah);
             }
         }
         return;

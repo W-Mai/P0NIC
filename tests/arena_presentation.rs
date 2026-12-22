@@ -1490,3 +1490,90 @@ fn tower_3d_wall_glass_is_full_block_and_laser_gate_is_crimson() {
         "3D DoorVault must read gold (crimson={vault_crimson}, gold={vault_gold})"
     );
 }
+
+#[test]
+fn tower_3d_to_2d_final_settle_has_no_wall_or_floor_pop() {
+    use sim::{TOWER_TILE, TileKind};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    game.set_mode(sim::RunMode::Tower);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.world_props.clear();
+        g.sim.enemies.clear();
+        let rm = g.sim.tower.rooms[0];
+        let cx = usize::from(rm.x0 + rm.w / 2);
+        let cy = usize::from(rm.y0 + rm.h / 2);
+        // Place Bulkhead, WallGlass, and ArmoredGlass right next to the hero plus North WallSolid.
+        g.sim.tower.set_tile(cx - 2, cy, TileKind::Bulkhead);
+        g.sim.tower.set_tile(cx + 2, cy, TileKind::WallGlass);
+        g.sim.tower.set_tile(cx, cy + 1, TileKind::ArmoredGlass);
+        g.sim.player.x = Fixed::from_int(cx as i32 * TOWER_TILE + TOWER_TILE / 2);
+        g.sim.player.y = Fixed::from_int(cy as i32 * TOWER_TILE + TOWER_TILE / 2);
+        // Enter 3D with a non-zero yaw, settle, then toggle back to 2D.
+        g.fx.rig.toggle(Fixed::ZERO);
+        for _ in 0..120 {
+            g.fx.rig.step(16);
+        }
+        g.fx.rig.toggle(Fixed::ZERO);
+    });
+
+    // Advance frame-by-frame until the exact frame `is_flat(cam)` transitions false -> true.
+    let mut prev_bytes: Option<Vec<u8>> = None;
+    let mut transition_stats: Option<(f64, usize, usize, usize)> = None;
+    for _ in 0..260 {
+        tick(&mut app, 1);
+        let cam = game.read(|g| g.fx.camera());
+        let flat = camera::is_flat(cam);
+        let frame = app.snapshot().unwrap().unwrap();
+        let px = frame.read_pixels().unwrap();
+        let bytes = px.bytes();
+        if flat {
+            if let Some(prev) = &prev_bytes {
+                // Measure across the central arena region (excluding HUD edges),
+                // plus dedicated checks on the floor and North wall bands.
+                let mut total_abs = 0u64;
+                let mut big_jumps = 0usize;
+                let mut floor_jumps = 0usize;
+                let mut north_wall_jumps = 0usize;
+                let mut count = 0u64;
+                for y in 70..290usize {
+                    for x in 150..490usize {
+                        let i = (y * 640 + x) * 4;
+                        let dr = bytes[i].abs_diff(prev[i]) as u64;
+                        let dg = bytes[i + 1].abs_diff(prev[i + 1]) as u64;
+                        let db = bytes[i + 2].abs_diff(prev[i + 2]) as u64;
+                        let sum = dr + dg + db;
+                        total_abs += sum;
+                        if sum > 90 {
+                            big_jumps += 1;
+                            if y >= 220 {
+                                floor_jumps += 1;
+                            } else if y < 86 {
+                                north_wall_jumps += 1;
+                            }
+                        }
+                        count += 1;
+                    }
+                }
+                transition_stats = Some((
+                    total_abs as f64 / (count as f64 * 3.0),
+                    big_jumps,
+                    floor_jumps,
+                    north_wall_jumps,
+                ));
+            }
+            break;
+        }
+        prev_bytes = Some(bytes.to_vec());
+    }
+    let (mean_channel_diff, big_jumps, floor_jumps, north_wall_jumps) =
+        transition_stats.expect("camera must settle from !is_flat to is_flat");
+    assert!(
+        mean_channel_diff < 2.5 && big_jumps < 1800 && floor_jumps == 0 && north_wall_jumps == 0,
+        "3D->2D final settle popped visibly: mean_rgb_diff={mean_channel_diff:.2}, big_jumps={big_jumps}, floor_jumps={floor_jumps}, north_wall_jumps={north_wall_jumps}"
+    );
+}
