@@ -741,6 +741,9 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "foldhash 0.2.0",
+]
 
 [[package]]
 name = "hermit-abi"
@@ -965,12 +968,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
-name = "lazy_static"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1127,9 +1124,9 @@ dependencies = [
 
 [[package]]
 name = "miril"
-version = "0.62.0"
+version = "0.64.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18239bac4ea341074a758c2feeeb7d0df5788a735ad4a7e524edd2610da06964"
+checksum = "dabc07072daabd8329bebf0bc0be4dc21f3005140a866aae8afab541f0d2ceab"
 dependencies = [
  "mirui-schema",
  "proc-macro2",
@@ -1140,15 +1137,16 @@ dependencies = [
 
 [[package]]
 name = "mirui"
-version = "0.62.0"
+version = "0.64.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f983f2e3983e237fb95fa26aeaab731966678bd4ed825d6f72093c11795be137"
+checksum = "1c952701e7c363faf101da13c92783eab1cafc19a54b6229b2f9f9273ab46c4e"
 dependencies = [
  "block2 0.6.2",
  "bytemuck",
+ "cpal",
  "critical-section",
  "futures-channel",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.2",
  "jni",
  "js-sys",
  "libc",
@@ -1182,14 +1180,14 @@ dependencies = [
  "windows-sys 0.61.2",
  "winit",
  "x11-dl",
- "x11rb",
+ "x11rb 0.14.0",
 ]
 
 [[package]]
 name = "mirui-macros"
-version = "0.62.0"
+version = "0.64.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f744980bf73642e54a36e8bec10978560ccc71bbfda3e2df79105f1713c45efc"
+checksum = "d40544ce04f4615fbf4ff588a54c895dbb9e07616323e96c9d4b70a9c7465d20"
 dependencies = [
  "miril",
  "mirui-schema",
@@ -1201,15 +1199,15 @@ dependencies = [
 
 [[package]]
 name = "mirui-schema"
-version = "0.62.0"
+version = "0.64.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ce9bc6b7584149babe7f6fe4f5ed324f47e56cd41de7b5a2fe973250232d45a"
+checksum = "8005dff95cf7a85f03f0eb5b2740f9f480fe335f6378e16e888ce9a68abdd5aa"
 
 [[package]]
 name = "mirui-sprite-stack"
-version = "0.62.0"
+version = "0.64.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "650ed0bc2fbfff84143af52870f29090c2e1be8bf2a89c1e7f66af8ad3cf536e"
+checksum = "51c3ae4f7872ed53de560fbd32e69998b8021af161ae6c16518612adfad93de5"
 dependencies = [
  "mirui",
  "mirx",
@@ -1217,9 +1215,9 @@ dependencies = [
 
 [[package]]
 name = "mirx"
-version = "0.62.0"
+version = "0.64.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16ccf5c5cfbe9c49ebc2dc9c520152b5d0ce48b49e36978eb714e369ac867a4d"
+checksum = "739a836ac6876e9a09f5a6b1faf904eb51aa3058240018e7996743c4c3c68702"
 dependencies = [
  "ttf-parser",
  "wide",
@@ -1828,9 +1826,9 @@ dependencies = [
 
 [[package]]
 name = "pollster"
-version = "0.4.0"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
+checksum = "7e9b9cf600136f5b976fbc5727d58c26e1ecab8ee23088d44ef1c7af793550ab"
 
 [[package]]
 name = "portable-atomic"
@@ -2077,12 +2075,11 @@ dependencies = [
 
 [[package]]
 name = "sdl2"
-version = "0.37.0"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b498da7d14d1ad6c839729bd4ad6fc11d90a57583605f3b4df2cd709a9cd380"
+checksum = "a5208e9a3c291d04897dbbef21bd94b72aec777fa85387980329affa1aa50007"
 dependencies = [
- "bitflags 1.3.2",
- "lazy_static",
+ "bitflags 2.13.2",
  "libc",
  "raw-window-handle",
  "sdl2-sys",
@@ -2090,9 +2087,9 @@ dependencies = [
 
 [[package]]
 name = "sdl2-sys"
-version = "0.37.0"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "951deab27af08ed9c6068b7b0d05a93c91f0a8eb16b6b816a5e73452a43521d3"
+checksum = "7c6f83100927a1ac6c5b7be4b3c570570bde498ab9c1ac7bd389498d422967dd"
 dependencies = [
  "cfg-if",
  "libc",
@@ -3158,7 +3155,7 @@ dependencies = [
  "web-time",
  "windows-sys 0.52.0",
  "x11-dl",
- "x11rb",
+ "x11rb 0.13.2",
  "xkbcommon-dl",
 ]
 
@@ -3210,7 +3207,18 @@ dependencies = [
  "libloading",
  "once_cell",
  "rustix 1.1.6",
- "x11rb-protocol",
+ "x11rb-protocol 0.13.2",
+]
+
+[[package]]
+name = "x11rb"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
+dependencies = [
+ "gethostname",
+ "rustix 1.1.6",
+ "x11rb-protocol 0.14.0",
 ]
 
 [[package]]
@@ -3218,6 +3226,12 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "xcursor"
