@@ -260,16 +260,16 @@ pub(crate) struct MobileBudget {
 impl MobileBudget {
     pub fn record(&mut self, work_ms: f64) {
         let switch = if self.reduced {
-            work_ms < 10.0
+            work_ms < 14.0
         } else {
-            work_ms > 16.0
+            work_ms > 24.0
         };
         if switch {
             self.pressure += 1;
         } else {
             self.pressure = self.pressure.saturating_sub(2);
         }
-        if self.pressure >= if self.reduced { 120 } else { 12 } {
+        if self.pressure >= if self.reduced { 90 } else { 24 } {
             self.reduced = !self.reduced;
             self.pressure = 0;
         }
@@ -296,18 +296,18 @@ mod tests {
             budget.record(8.0);
         }
         assert!(!budget.reduced);
-        for _ in 0..12 {
-            budget.record(20.0);
+        for _ in 0..24 {
+            budget.record(28.0);
         }
         assert!(budget.reduced);
         for _ in 0..180 {
+            budget.record(16.0);
+        }
+        for _ in 0..89 {
             budget.record(12.0);
         }
-        for _ in 0..119 {
-            budget.record(9.0);
-        }
         assert!(budget.reduced);
-        budget.record(9.0);
+        budget.record(12.0);
         assert!(!budget.reduced);
     }
 

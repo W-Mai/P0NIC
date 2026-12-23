@@ -244,15 +244,62 @@ pub fn clamp_camera_to_player_safe_box(
     ]
 }
 
-/// Integer pixel-art resolution: a 640×360 frame at 2× on 1280×720 desktop,
-/// while square `640×640` limits and low `160×112` minimums prevent portrait
-/// (`390×844`) and landscape (`844×390`) phones from overscaling or cropping.
+/// Maximum logical pixel area that uses `1×` world resolution on compact /
+/// mobile viewports (`min(w, h) < 560`), covering phones up to iPhone Pro Max
+/// (`440×956` = 420K px) and modern Android flagships while keeping wide desktop
+/// windows on the `2×` `640×360` pixel-art grid.
+const COMPACT_NATIVE_MAX_SHORT: u16 = 560;
+const COMPACT_NATIVE_MAX_LONG: u16 = 1024;
+const COMPACT_NATIVE_MAX_AREA: u32 = 450_000;
+
+/// Integer pixel-art resolution for wide / desktop viewports: a `640×360` frame
+/// at `2×` on `1280×720` desktop.
 pub fn resolution() -> Resolution {
     Resolution::Integer {
         limit: [NonZeroU16::new(640).unwrap(), NonZeroU16::new(640).unwrap()],
         minimum: [160, 112],
         scale: NonZeroU16::new(2).unwrap(),
     }
+}
+
+/// Viewport-adaptive integer pixel-art resolution:
+/// - Wide / desktop (`min(w, h) >= 560`): `640×360` at `2×` on `1280×720`.
+/// - Compact / mobile (`390×844` portrait, `844×390` landscape, etc.): `1×`
+///   logical pixels (`390×844` / `844×390` ≈ 329K world pixels, 4× more detail
+///   than halving to `195×422`), blitted at exact `2×` integer scale onto
+///   2× Retina mobile canvases with zero fractional resampling.
+/// - When a struggling mobile host activates reduced budget (`reduced == true`),
+///   steps cleanly down to `2×` (`195×422`) directly at the world rasterizer for
+///   genuine 4× CPU savings without any fractional offscreen resample.
+pub fn resolution_for_budget(viewport: [u16; 2], reduced: bool) -> Resolution {
+    let short = viewport[0].min(viewport[1]);
+    let long = viewport[0].max(viewport[1]);
+    let area = u32::from(short) * u32::from(long);
+    if !reduced
+        && short > 0
+        && short < COMPACT_NATIVE_MAX_SHORT
+        && long <= COMPACT_NATIVE_MAX_LONG
+        && area <= COMPACT_NATIVE_MAX_AREA
+    {
+        Resolution::Integer {
+            limit: [
+                NonZeroU16::new(COMPACT_NATIVE_MAX_LONG).unwrap(),
+                NonZeroU16::new(COMPACT_NATIVE_MAX_LONG).unwrap(),
+            ],
+            minimum: [160, 112],
+            scale: NonZeroU16::new(1).unwrap(),
+        }
+    } else {
+        resolution()
+    }
+}
+
+/// Active viewport-adaptive resolution consulting the mobile adaptive budget.
+pub fn resolution_for(viewport: [u16; 2]) -> Resolution {
+    resolution_for_budget(
+        viewport,
+        crate::is_mobile_host() && crate::is_reduced_mobile_budget(),
+    )
 }
 
 /// Adaptive FOV zoom multiplier for small / mobile viewports: returns `1.0` on
@@ -748,7 +795,8 @@ fn viewport_pixels(viewport: Rect) -> [u16; 2] {
 
 /// Frame placement (origin + per-axis frame→widget scale) for a viewport.
 pub(super) fn placement(viewport: Rect) -> (Point, Fixed, Fixed, [u16; 2]) {
-    let frame = resolution().fit(viewport_pixels(viewport));
+    let vp = viewport_pixels(viewport);
+    let frame = resolution_for(vp).fit(vp);
     let pixels = frame.pixels();
     match frame.integer_scale() {
         Some(scale) => {
@@ -844,7 +892,8 @@ pub fn project_camera_space(
 /// Project a stage point (world x/y mapped to x/z, height y) to widget logical
 /// pixels. `None` when the point is behind the camera or the viewport is empty.
 pub fn project(camera: Camera, viewport: Rect, world: [Fixed; 3]) -> Option<Point> {
-    let frame = resolution().fit(viewport_pixels(viewport));
+    let vp = viewport_pixels(viewport);
+    let frame = resolution_for(vp).fit(vp);
     let pixels = frame.pixels();
     if pixels.contains(&0) {
         return None;
@@ -891,7 +940,8 @@ pub(crate) fn pointer_aim(
     if !view.w.is_positive() || !view.h.is_positive() || !cam.scale.is_positive() {
         return None;
     }
-    let frame = resolution().fit(viewport_pixels(view));
+    let vp_px = viewport_pixels(view);
+    let frame = resolution_for(vp_px).fit(vp_px);
     let pixels = frame.pixels();
     if pixels.contains(&0) {
         return None;
@@ -1279,5 +1329,26 @@ mod tests {
         assert_eq!(rig.third_look_up(), Fixed::from_int(THIRD_LOOK_UP));
         assert_eq!(rig.third_look_ahead(), Fixed::from_int(THIRD_LOOK_AHEAD));
         assert_eq!(rig.third_boss_zoom(), Fixed::ONE);
+    }
+
+    #[test]
+    fn resolution_for_budget_uses_crisp_1x_on_mobile_and_steps_to_2x_when_reduced() {
+        let port = resolution_for_budget([390, 844], false).fit([390, 844]);
+        assert_eq!(port.pixels(), [390, 844]);
+        assert_eq!(port.integer_scale().map(NonZeroU16::get), Some(1));
+
+        let land = resolution_for_budget([844, 390], false).fit([844, 390]);
+        assert_eq!(land.pixels(), [844, 390]);
+        assert_eq!(land.integer_scale().map(NonZeroU16::get), Some(1));
+
+        // Struggling mobile host steps down cleanly at the Grid rasterizer (4x fewer pixels).
+        let reduced = resolution_for_budget([390, 844], true).fit([390, 844]);
+        assert_eq!(reduced.pixels(), [195, 422]);
+        assert_eq!(reduced.integer_scale().map(NonZeroU16::get), Some(2));
+
+        // Wide desktop keeps the exact 2x 640x360 pixel-art grid unchanged.
+        let desktop = resolution_for_budget([1280, 720], false).fit([1280, 720]);
+        assert_eq!(desktop.pixels(), [640, 360]);
+        assert_eq!(desktop.integer_scale().map(NonZeroU16::get), Some(2));
     }
 }

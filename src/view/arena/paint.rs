@@ -15,16 +15,44 @@ use mirui::render::texture::Texture;
 use mirui::types::Transform;
 use mirui::ui::view::PaintCtx;
 
-/// Snap an integer coordinate down to the 2px voxel pixel grid.
+/// Snap an integer coordinate down to the active voxel pixel grid (`1px` on
+/// compact mobile viewports, `2px` on wide desktop viewports).
 #[inline]
-const fn snap2(v: i32) -> i32 {
-    v & !1
+const fn snap_grid(v: i32, step: i32) -> i32 {
+    if step <= 1 {
+        v
+    } else if step == 2 {
+        v & !1
+    } else {
+        v.div_euclid(step) * step
+    }
 }
 
-/// Snap a positive half-extent to the nearest even pixel (`>= min_px`).
+/// Snap a positive half-extent to the active voxel grid (`>= min_cells * step`).
+#[inline]
+fn snap_extent(v: Fixed, step: i32, min_cells: i32) -> i32 {
+    let step = step.max(1);
+    let min_px = min_cells.max(1) * step;
+    if step == 1 {
+        v.round().to_int().max(min_px)
+    } else if step == 2 {
+        ((v.to_int() + 1) & !1).max(min_px)
+    } else {
+        let raw = v.to_int() + step - 1;
+        (raw.div_euclid(step) * step).max(min_px)
+    }
+}
+
+#[cfg(test)]
+#[inline]
+const fn snap2(v: i32) -> i32 {
+    snap_grid(v, 2)
+}
+
+#[cfg(test)]
 #[inline]
 fn snap2_extent(v: Fixed, min_px: i32) -> i32 {
-    ((v.to_int() + 1) & !1).max(min_px)
+    snap_extent(v, 2, (min_px / 2).max(1))
 }
 
 /// Liang-Barsky 2D segment clip against `[min_x, max_x] × [min_y, max_y]`.
@@ -81,16 +109,22 @@ pub(super) fn clip_segment(
 }
 
 /// Integer circle half-width at vertical offset `ym` for ellipse radii `(hx, hy)`,
-/// snapped to the 2px voxel grid.
+/// snapped to the active voxel grid step.
 #[inline]
-fn ellipse_span_hw(hx: i32, hy: i32, ym: i32) -> i32 {
+fn ellipse_span_hw(hx: i32, hy: i32, ym: i32, step: i32) -> i32 {
     if ym >= hy || hy <= 0 || hx <= 0 {
         return 0;
     }
     let hy2 = (hy as u128) * (hy as u128);
     let rem = hy2.saturating_sub((ym as u128) * (ym as u128));
     let hw = ((rem * (hx as u128) * (hx as u128)) / hy2).isqrt() as i32;
-    ((hw + 1) & !1).min(hx)
+    if step <= 1 {
+        hw.min(hx)
+    } else if step == 2 {
+        ((hw + 1) & !1).min(hx)
+    } else {
+        ((hw + step - 1) / step * step).min(hx)
+    }
 }
 
 pub struct ArenaPainter<'paint, 'frame> {
@@ -118,6 +152,11 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         let mut painter = Self::new(paint);
         painter.grid = grid::Grid::new(painter.clip);
         painter
+    }
+
+    #[inline]
+    fn grid_step(&self) -> i32 {
+        self.grid.as_ref().map_or(2, |g| g.step().max(1))
     }
 
     pub(super) fn finish(mut self) {
@@ -385,10 +424,14 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         let min_y_f = vy[0].min(vy[1]).min(vy[2]).min(vy[3]);
         let max_y_f = vy[0].max(vy[1]).max(vy[2]).max(vy[3]);
 
-        let clip_x0 = snap2(self.clip.x.to_int()) - 4;
-        let clip_y0 = snap2(self.clip.y.to_int()) - 4;
-        let clip_x1 = snap2((self.clip.x + self.clip.w).to_int() + 1) + 4;
-        let clip_y1 = snap2((self.clip.y + self.clip.h).to_int() + 1) + 4;
+        let step = self.grid_step();
+        let step_f = step as f32;
+        let half_step = step_f * 0.5;
+        let inv_step = 1.0 / step_f;
+        let clip_x0 = snap_grid(self.clip.x.to_int(), step) - step * 2;
+        let clip_y0 = snap_grid(self.clip.y.to_int(), step) - step * 2;
+        let clip_x1 = snap_grid((self.clip.x + self.clip.w).to_int() + step - 1, step) + step * 2;
+        let clip_y1 = snap_grid((self.clip.y + self.clip.h).to_int() + step - 1, step) + step * 2;
 
         if max_x_f < clip_x0 as f32
             || min_x_f > clip_x1 as f32
@@ -398,20 +441,20 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             return;
         }
 
-        let row_start = snap2(min_y_f.floor() as i32).max(clip_y0);
-        let row_end = snap2((max_y_f.ceil() as i32) + 1).min(clip_y1);
-        if max_y_f - min_y_f < 2.0 || row_end <= row_start {
-            let x0 = snap2(min_x_f.floor() as i32).max(clip_x0);
-            let x1 = snap2((max_x_f.ceil() as i32) + 1)
+        let row_start = snap_grid(min_y_f.floor() as i32, step).max(clip_y0);
+        let row_end = snap_grid((max_y_f.ceil() as i32) + step - 1, step).min(clip_y1);
+        if max_y_f - min_y_f < step_f || row_end <= row_start {
+            let x0 = snap_grid(min_x_f.floor() as i32, step).max(clip_x0);
+            let x1 = snap_grid((max_x_f.ceil() as i32) + step - 1, step)
                 .min(clip_x1)
-                .max((x0 + 2).min(clip_x1));
+                .max((x0 + step).min(clip_x1));
             if x1 > x0 {
                 self.fill(
                     Rect::new(
                         Fixed::from_int(x0),
                         Fixed::from_int(row_start),
                         Fixed::from_int(x1 - x0),
-                        Fixed::from_int(2),
+                        Fixed::from_int(step),
                     ),
                     color,
                     Fixed::ZERO,
@@ -428,7 +471,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
 
         let mut y = row_start;
         while y < row_end {
-            let yc = (y as f32) + 1.0;
+            let yc = (y as f32) + half_step;
             let mut xs = [0.0f32; 4];
             let mut n = 0usize;
             for i in 0..4usize {
@@ -449,17 +492,17 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             }
             if n == 2 {
                 let (x_lo, x_hi) = (xs[0], xs[1]);
-                let mut x0 = (((x_lo - 1.0) * 0.5).ceil() as i32) * 2;
-                let mut x1 = (((x_hi - 1.0) * 0.5).ceil() as i32) * 2;
+                let mut x0 = (((x_lo - half_step) * inv_step).ceil() as i32) * step;
+                let mut x1 = (((x_hi - half_step) * inv_step).ceil() as i32) * step;
                 if x1 <= x0 && (x_hi - x_lo) >= 0.35 {
-                    x0 = snap2(((x_lo + x_hi) * 0.5).floor() as i32);
-                    x1 = x0 + 2;
+                    x0 = snap_grid(((x_lo + x_hi) * 0.5).floor() as i32, step);
+                    x1 = x0 + step;
                 }
                 x0 = x0.max(clip_x0);
                 x1 = x1.min(clip_x1);
                 if x1 > x0 {
                     if run_active && run_x0 == x0 && run_x1 == x1 && run_y + run_h == y {
-                        run_h += 2;
+                        run_h += step;
                     } else {
                         if run_active {
                             self.fill(
@@ -475,7 +518,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
                         }
                         run_active = true;
                         run_y = y;
-                        run_h = 2;
+                        run_h = step;
                         run_x0 = x0;
                         run_x1 = x1;
                     }
@@ -496,11 +539,11 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
                 }
                 for pair in 0..2 {
                     let (x_lo, x_hi) = (xs[pair * 2], xs[pair * 2 + 1]);
-                    let mut x0 = (((x_lo - 1.0) * 0.5).ceil() as i32) * 2;
-                    let mut x1 = (((x_hi - 1.0) * 0.5).ceil() as i32) * 2;
+                    let mut x0 = (((x_lo - half_step) * inv_step).ceil() as i32) * step;
+                    let mut x1 = (((x_hi - half_step) * inv_step).ceil() as i32) * step;
                     if x1 <= x0 && (x_hi - x_lo) >= 0.35 {
-                        x0 = snap2(((x_lo + x_hi) * 0.5).floor() as i32);
-                        x1 = x0 + 2;
+                        x0 = snap_grid(((x_lo + x_hi) * 0.5).floor() as i32, step);
+                        x1 = x0 + step;
                     }
                     x0 = x0.max(clip_x0);
                     x1 = x1.min(clip_x1);
@@ -510,7 +553,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
                                 Fixed::from_int(x0),
                                 Fixed::from_int(y),
                                 Fixed::from_int(x1 - x0),
-                                Fixed::from_int(2),
+                                Fixed::from_int(step),
                             ),
                             color,
                             Fixed::ZERO,
@@ -518,7 +561,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
                     }
                 }
             }
-            y += 2;
+            y += step;
         }
         if run_active {
             self.fill(
@@ -539,7 +582,8 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         if color.a == 0 {
             return;
         }
-        let w = Fixed::from_int(snap2_extent(width, 2));
+        let step = self.grid_step();
+        let w = Fixed::from_int(snap_extent(width, step, 1));
         if let Some(grid) = &mut self.grid {
             return grid.fill(area, color, Some(w));
         }
@@ -554,17 +598,18 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         });
     }
 
-    /// Rasterize a segment strictly onto `StackViewport`'s 2px voxel pixel grid:
-    /// - Thin lines (`<= 2px`): run-length-merged integer Bresenham staircase
+    /// Rasterize a segment strictly onto `StackViewport`'s active voxel pixel grid:
+    /// - Thin lines (`<= step`): run-length-merged integer Bresenham staircase
     ///   (1 exact voxel-pixel wide, zero overlap, zero anti-aliasing).
-    /// - Thick lines (`>= 4px`): oriented rectangle delegated to `quad()` so
-    ///   beams, lightning halos, and energy conduits share the exact 2px grid.
+    /// - Thick lines (`>= 2 * step`): oriented rectangle delegated to `quad()` so
+    ///   beams, lightning halos, and energy conduits share the exact grid.
     pub fn line(&mut self, p1: Point, p2: Point, color: Color, width: Fixed) {
         if color.a == 0 {
             return;
         }
-        let w_px = snap2_extent(width, 2);
-        let pad = (w_px as f32) + 4.0;
+        let step = self.grid_step();
+        let w_px = snap_extent(width, step, 1);
+        let pad = (w_px as f32) + (step * 2) as f32;
         let min_x = self.clip.x.to_f32() - pad;
         let min_y = self.clip.y.to_f32() - pad;
         let max_x = (self.clip.x + self.clip.w).to_f32() + pad;
@@ -579,12 +624,13 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             return;
         };
 
-        if w_px <= 2 {
-            self.pixel_line_2px(
-                (x0.floor() as i32) >> 1,
-                (y0.floor() as i32) >> 1,
-                (x1.floor() as i32) >> 1,
-                (y1.floor() as i32) >> 1,
+        if w_px <= step {
+            self.pixel_line_grid(
+                (x0.floor() as i32).div_euclid(step),
+                (y0.floor() as i32).div_euclid(step),
+                (x1.floor() as i32).div_euclid(step),
+                (y1.floor() as i32).div_euclid(step),
+                step,
                 color,
             );
             return;
@@ -594,8 +640,8 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         let dy = y1 - y0;
         let len = (dx * dx + dy * dy).sqrt();
         if len < 1.0 {
-            let cx = snap2(x0.floor() as i32);
-            let cy = snap2(y0.floor() as i32);
+            let cx = snap_grid(x0.floor() as i32, step);
+            let cy = snap_grid(y0.floor() as i32, step);
             self.fill(
                 Rect::new(
                     Fixed::from_int(cx - w_px / 2),
@@ -609,9 +655,9 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             return;
         }
         if dy.abs() < 1.0 {
-            let lx = snap2(x0.min(x1).floor() as i32);
-            let rx = snap2(x0.max(x1).ceil() as i32 + 1).max(lx + 2);
-            let cy = snap2(((y0 + y1) * 0.5).floor() as i32);
+            let lx = snap_grid(x0.min(x1).floor() as i32, step);
+            let rx = snap_grid(x0.max(x1).ceil() as i32 + step - 1, step).max(lx + step);
+            let cy = snap_grid(((y0 + y1) * 0.5).floor() as i32, step);
             self.fill(
                 Rect::new(
                     Fixed::from_int(lx),
@@ -625,9 +671,9 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             return;
         }
         if dx.abs() < 1.0 {
-            let ty = snap2(y0.min(y1).floor() as i32);
-            let by = snap2(y0.max(y1).ceil() as i32 + 1).max(ty + 2);
-            let cx = snap2(((x0 + x1) * 0.5).floor() as i32);
+            let ty = snap_grid(y0.min(y1).floor() as i32, step);
+            let by = snap_grid(y0.max(y1).ceil() as i32 + step - 1, step).max(ty + step);
+            let cx = snap_grid(((x0 + x1) * 0.5).floor() as i32, step);
             self.fill(
                 Rect::new(
                     Fixed::from_int(cx - w_px / 2),
@@ -653,15 +699,16 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         self.quad(corners, color);
     }
 
-    /// Run-length-merged integer Bresenham line in 2px voxel-cell coordinates
-    /// (`gx = x >> 1`, `gy = y >> 1`). Every cell is emitted exactly once with
-    /// zero overlap and minimal draw commands.
-    fn pixel_line_2px(
+    /// Run-length-merged integer Bresenham line in voxel-cell coordinates
+    /// (`gx = x.div_euclid(step)`, `gy = y.div_euclid(step)`). Every cell is
+    /// emitted exactly once with zero overlap and minimal draw commands.
+    fn pixel_line_grid(
         &mut self,
         mut gx0: i32,
         mut gy0: i32,
         mut gx1: i32,
         mut gy1: i32,
+        step: i32,
         color: Color,
     ) {
         let dx = (gx1 - gx0).abs();
@@ -669,10 +716,10 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         if dx == 0 && dy == 0 {
             self.fill(
                 Rect::new(
-                    Fixed::from_int(gx0 * 2),
-                    Fixed::from_int(gy0 * 2),
-                    Fixed::from_int(2),
-                    Fixed::from_int(2),
+                    Fixed::from_int(gx0 * step),
+                    Fixed::from_int(gy0 * step),
+                    Fixed::from_int(step),
+                    Fixed::from_int(step),
                 ),
                 color,
                 Fixed::ZERO,
@@ -693,10 +740,10 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
                 if y != run_y {
                     self.fill(
                         Rect::new(
-                            Fixed::from_int(run_x * 2),
-                            Fixed::from_int(run_y * 2),
-                            Fixed::from_int((x - run_x) * 2),
-                            Fixed::from_int(2),
+                            Fixed::from_int(run_x * step),
+                            Fixed::from_int(run_y * step),
+                            Fixed::from_int((x - run_x) * step),
+                            Fixed::from_int(step),
                         ),
                         color,
                         Fixed::ZERO,
@@ -712,10 +759,10 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             }
             self.fill(
                 Rect::new(
-                    Fixed::from_int(run_x * 2),
-                    Fixed::from_int(run_y * 2),
-                    Fixed::from_int((gx1 + 1 - run_x) * 2),
-                    Fixed::from_int(2),
+                    Fixed::from_int(run_x * step),
+                    Fixed::from_int(run_y * step),
+                    Fixed::from_int((gx1 + 1 - run_x) * step),
+                    Fixed::from_int(step),
                 ),
                 color,
                 Fixed::ZERO,
@@ -734,10 +781,10 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
                 if x != run_x {
                     self.fill(
                         Rect::new(
-                            Fixed::from_int(run_x * 2),
-                            Fixed::from_int(run_y * 2),
-                            Fixed::from_int(2),
-                            Fixed::from_int((y - run_y) * 2),
+                            Fixed::from_int(run_x * step),
+                            Fixed::from_int(run_y * step),
+                            Fixed::from_int(step),
+                            Fixed::from_int((y - run_y) * step),
                         ),
                         color,
                         Fixed::ZERO,
@@ -753,10 +800,10 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             }
             self.fill(
                 Rect::new(
-                    Fixed::from_int(run_x * 2),
-                    Fixed::from_int(run_y * 2),
-                    Fixed::from_int(2),
-                    Fixed::from_int((gy1 + 1 - run_y) * 2),
+                    Fixed::from_int(run_x * step),
+                    Fixed::from_int(run_y * step),
+                    Fixed::from_int(step),
+                    Fixed::from_int((gy1 + 1 - run_y) * step),
                 ),
                 color,
                 Fixed::ZERO,
@@ -764,32 +811,33 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         }
     }
 
-    /// Crisp 2px-stepped pixel-art filled ellipse centred at `center` with
-    /// radii `rx`, `ry`. Strictly non-overlapping horizontal pixel bands keep
-    /// translucent glows completely free of double-alpha seams while locking
-    /// every silhouette to `StackViewport`'s 2px voxel grid.
+    /// Crisp pixel-art filled ellipse centred at `center` with radii `rx`, `ry`.
+    /// Strictly non-overlapping horizontal pixel bands keep translucent glows
+    /// completely free of double-alpha seams while locking every silhouette to
+    /// `StackViewport`'s active voxel grid.
     pub fn ellipse(&mut self, center: Point, rx: Fixed, ry: Fixed, color: Color) {
         if rx <= Fixed::ZERO || ry <= Fixed::ZERO || color.a == 0 {
             return;
         }
-        let cx = snap2(center.x.to_int());
-        let cy = snap2(center.y.to_int());
-        if rx < Fixed::from_int(2) && ry < Fixed::from_int(2) {
+        let step = self.grid_step();
+        let cx = snap_grid(center.x.to_int(), step);
+        let cy = snap_grid(center.y.to_int(), step);
+        if rx < Fixed::from_int(step) && ry < Fixed::from_int(step) {
             self.fill(
                 Rect::new(
                     Fixed::from_int(cx),
                     Fixed::from_int(cy),
-                    Fixed::from_int(2),
-                    Fixed::from_int(2),
+                    Fixed::from_int(step),
+                    Fixed::from_int(step),
                 ),
                 color,
                 Fixed::ZERO,
             );
             return;
         }
-        let hx = snap2_extent(rx, 2);
-        let hy = snap2_extent(ry, 2);
-        if hy <= 2 {
+        let hx = snap_extent(rx, step, 1);
+        let hy = snap_extent(ry, step, 1);
+        if hy <= step {
             self.fill(
                 Rect::new(
                     Fixed::from_int(cx - hx),
@@ -802,21 +850,23 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             );
             return;
         }
-        let step_y = if hy <= 16 {
-            2
-        } else if hy <= 40 {
-            4
-        } else if hy <= 88 {
-            6
-        } else {
-            8
-        };
+        let cells_y = hy / step;
+        let step_y = step
+            * if cells_y <= 8 {
+                1
+            } else if cells_y <= 20 {
+                2
+            } else if cells_y <= 44 {
+                3
+            } else {
+                4
+            };
         let mut y_lo = 0i32;
         while y_lo < hy {
             let y_hi = (y_lo + step_y).min(hy);
             let ym = (y_lo + y_hi) / 2;
-            let hw = ellipse_span_hw(hx, hy, ym).max(if y_lo == 0 { 2 } else { 0 });
-            if hw >= 2 {
+            let hw = ellipse_span_hw(hx, hy, ym, step).max(if y_lo == 0 { step } else { 0 });
+            if hw >= step {
                 let band_h = y_hi - y_lo;
                 if y_lo == 0 {
                     // Combine center upper+lower bands into one seamless strip.
@@ -861,8 +911,8 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         self.ellipse(center, radius, radius, color);
     }
 
-    /// Crisp 2px pixel-art ground splat: a stepped pixel core surrounded by
-    /// detached 4x4/6x4 pixel chunks and 2x2 droplets (no smooth rounded blobs).
+    /// Crisp pixel-art ground splat: a stepped pixel core surrounded by
+    /// detached chunks and droplets (no smooth rounded blobs).
     pub fn stain(
         &mut self,
         center: Point,
@@ -875,6 +925,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         if rx <= Fixed::ZERO || ry <= Fixed::ZERO || life <= Fixed::ZERO {
             return;
         }
+        let step = self.grid_step();
         let s = Fixed::from_ratio(55, 100) + life * Fixed::from_ratio(45, 100);
         let a_outer = (Fixed::from_int(76) * life).to_int().clamp(0, 255) as u8;
         let a_core = (Fixed::from_int(138) * life).to_int().clamp(0, 255) as u8;
@@ -898,10 +949,10 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         for k in 0..4u32 {
             let ang = Fixed::from_int(((seed >> (k * 4)) % 360) as i32 + k as i32 * 90);
             let d = Fixed::from_int(62 + ((seed >> (k * 3)) % 38) as i32) / 100;
-            let bx = snap2((center.x + Fixed::cos_deg(ang) * rx * s * d).to_int());
-            let by = snap2((center.y + Fixed::sin_deg(ang) * ry * s * d).to_int());
-            let bw = if (k & 1) == 0 { 6 } else { 4 };
-            let bh = 4;
+            let bx = snap_grid((center.x + Fixed::cos_deg(ang) * rx * s * d).to_int(), step);
+            let by = snap_grid((center.y + Fixed::sin_deg(ang) * ry * s * d).to_int(), step);
+            let bw = if (k & 1) == 0 { step * 3 } else { step * 2 };
+            let bh = step * 2;
             self.fill(
                 Rect::new(
                     Fixed::from_int(bx - bw / 2),
@@ -915,18 +966,20 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         }
         for k in 0..3u32 {
             let ang = Fixed::from_int(((seed >> (k * 5 + 2)) % 360) as i32);
-            let bx = snap2(
+            let bx = snap_grid(
                 (center.x + Fixed::cos_deg(ang) * rx * s * Fixed::from_ratio(108, 100)).to_int(),
+                step,
             );
-            let by = snap2(
+            let by = snap_grid(
                 (center.y + Fixed::sin_deg(ang) * ry * s * Fixed::from_ratio(108, 100)).to_int(),
+                step,
             );
             self.fill(
                 Rect::new(
                     Fixed::from_int(bx),
                     Fixed::from_int(by),
-                    Fixed::from_int(2),
-                    Fixed::from_int(2),
+                    Fixed::from_int(step),
+                    Fixed::from_int(step),
                 ),
                 drop_col,
                 Fixed::ZERO,
@@ -934,13 +987,13 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         }
     }
 
-    /// Crisp 2px pixel-stepped ring with a subtle outer retro neon pixel rim
+    /// Crisp pixel-stepped ring with a subtle outer retro neon pixel rim
     /// (replaces 3 overlapping smooth anti-aliased vector arcs).
     pub fn soft_ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
         self.soft_ring_ellipse(center, radius, radius, color, width);
     }
 
-    /// Crisp 2px pixel-stepped perspective-squashed elliptical ring with a subtle
+    /// Crisp pixel-stepped perspective-squashed elliptical ring with a subtle
     /// outer pixel halo so ground shockwaves & telegraphs hug the 3D floor plane!
     pub fn soft_ring_ellipse(
         &mut self,
@@ -953,26 +1006,21 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         if rx <= Fixed::ZERO || ry <= Fixed::ZERO || color.a == 0 {
             return;
         }
+        let step = Fixed::from_int(self.grid_step());
         let halo = Color {
             a: color.a / 3,
             ..color
         };
-        self.pixel_ring_ellipse(
-            center,
-            rx + Fixed::from_int(2),
-            ry + Fixed::from_int(2),
-            halo,
-            Fixed::from_int(2),
-        );
+        self.pixel_ring_ellipse(center, rx + step, ry + step, halo, step);
         self.pixel_ring_ellipse(center, rx, ry, color, width);
     }
 
-    /// Crisp 2px pixel-stepped circular ring outline.
+    /// Crisp pixel-stepped circular ring outline.
     pub fn ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
         self.pixel_ring_ellipse(center, radius, radius, color, width);
     }
 
-    /// Crisp 2px pixel-stepped elliptical ring outline built from strictly
+    /// Crisp pixel-stepped elliptical ring outline built from strictly
     /// non-overlapping horizontal pixel spans (zero AA vector arcs, zero
     /// double-alpha corner seams).
     pub fn pixel_ring_ellipse(
@@ -986,34 +1034,37 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         if rx <= Fixed::ZERO || ry <= Fixed::ZERO || color.a == 0 {
             return;
         }
-        let cx = snap2(center.x.to_int());
-        let cy = snap2(center.y.to_int());
-        let hx_out = snap2_extent(rx, 4);
-        let hy_out = snap2_extent(ry, 4);
-        let t = snap2_extent(width, 2);
+        let step = self.grid_step();
+        let cx = snap_grid(center.x.to_int(), step);
+        let cy = snap_grid(center.y.to_int(), step);
+        let hx_out = snap_extent(rx, step, 2);
+        let hy_out = snap_extent(ry, step, 2);
+        let t = snap_extent(width, step, 1);
         let tx = t.min(hx_out);
         let ty = t.min(hy_out);
         let hx_in = (hx_out - tx).max(0);
         let hy_in = (hy_out - ty).max(0);
-        let step_y = if hy_out <= 24 {
-            2
-        } else if hy_out <= 72 {
-            4
-        } else {
-            6
-        };
+        let cells_y = hy_out / step;
+        let step_y = step
+            * if cells_y <= 12 {
+                1
+            } else if cells_y <= 36 {
+                2
+            } else {
+                3
+            };
         let mut y_lo = 0i32;
         while y_lo < hy_out {
             let y_hi = (y_lo + step_y).min(hy_out);
             let ym = (y_lo + y_hi) / 2;
-            let hw_out = ellipse_span_hw(hx_out, hy_out, ym).max(2);
+            let hw_out = ellipse_span_hw(hx_out, hy_out, ym, step).max(step);
             let hw_next = if y_hi < hy_out {
                 let ym_next = (y_hi + (y_hi + step_y).min(hy_out)) / 2;
-                ellipse_span_hw(hx_out, hy_out, ym_next)
+                ellipse_span_hw(hx_out, hy_out, ym_next, step)
             } else {
                 0
             };
-            let mut hw_in = ellipse_span_hw(hx_in, hy_in, ym);
+            let mut hw_in = ellipse_span_hw(hx_in, hy_in, ym, step);
             // Bridge cleanly to the next scanline's outer span so shallow top/bottom
             // curves stay 100% continuous with zero dotted gaps!
             let bridge_w = (hw_out - hw_next).max(tx);

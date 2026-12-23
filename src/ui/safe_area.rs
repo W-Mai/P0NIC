@@ -141,6 +141,10 @@ impl SafeArea {
         self.h
     }
 
+    pub(crate) fn viewport_width(self) -> i32 {
+        self.w + self.left + self.right
+    }
+
     pub(crate) fn viewport_height(self) -> i32 {
         self.h + self.top + self.bottom
     }

@@ -4,7 +4,7 @@
 //!
 //! Both platforms present P0NIC's shared software RGBA voxel & UI pipeline
 //! directly through `mirui`'s native `SoftwareUploadSurface` with
-//! `ScalePolicy::ByteBudget` and `PresentFilter::Nearest`.
+//! `ScalePolicy::integer_capped(2, 1920 * 1080)` and `PresentFilter::Nearest`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,13 +18,11 @@ use winit::window::Window;
 
 use crate::input::InputMode;
 
-/// Bounded 1:1 RGBA software framebuffer (~1.19 MiB = 311,296 px).
-///
-/// Sized so portrait phones up to 21:9 keep logical width >= 360 px
-/// (e.g. `374×831` on 20:9, `365×852` on 21:9) while landscape phones
-/// (`831×374` on 20:9, `743×418` on 16:9) stay in compact mobile layout
-/// with exact `scale = 1.0`.
-const MOBILE_FRAMEBUFFER_BUDGET_BYTES: usize = 1_216 * 1024;
+/// Bounded 2× Retina RGBA software framebuffer budget for native Android / iOS
+/// (`1920×1080` cap matches Web `ScalePolicy::integer_capped(2, 1920 * 1080)` so
+/// UI fonts, HUD, and 1× logical arena blits stay crisp at exact 2× integer scale).
+const MOBILE_FRAMEBUFFER_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+const MOBILE_MAX_PIXELS: u32 = 1920 * 1080;
 
 /// Live physical-pixel safe-area insets pushed from Android's `MainActivity`
 /// `OnApplyWindowInsetsListener`. `NativeActivity::content_rect()` stays
@@ -104,7 +102,7 @@ fn build_mobile_host(
                 .power_preference(PowerPreference::HighPerformance)
                 .maximum_frame_latency(2)
                 .framebuffer_budget(MOBILE_FRAMEBUFFER_BUDGET_BYTES)
-                .scale_policy(ScalePolicy::byte_budget(MOBILE_FRAMEBUFFER_BUDGET_BYTES))
+                .scale_policy(ScalePolicy::integer_capped(2, MOBILE_MAX_PIXELS))
                 .present_filter(PresentFilter::Nearest)
                 .build()
         },

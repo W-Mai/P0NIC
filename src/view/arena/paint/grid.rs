@@ -8,8 +8,9 @@ use mirui::render::texture::{ColorFormat, Texture};
 
 use crate::view::arena::camera::placement;
 
-// Includes the padding at either edge of odd-sized views.
-const MAX_SIDE: usize = 642;
+// Includes the padding at either edge of odd-sized views, plus 1× mobile
+// viewports up to 1024px on the long side (e.g. 440×956 / 956×440).
+const MAX_SIDE: usize = 1026;
 
 thread_local! {
     static BUFFER: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
@@ -207,6 +208,10 @@ impl Grid {
             origin: Point::new(x, y),
             view,
         })
+    }
+
+    pub(super) fn step(&self) -> i32 {
+        self.step
     }
 
     pub(super) fn present(mut self, p: &mut super::ArenaPainter<'_, '_>) {

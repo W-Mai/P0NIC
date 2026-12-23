@@ -982,23 +982,27 @@ fn boss_cine_monotonic_skip_death_focus_and_endings() {
 #[test]
 fn mobile_fov_and_orientation_layout() {
     use p0nic::ui::widgets::{is_compact, is_portrait, publish_viewport_size};
-    use p0nic::view::arena::camera::{camera, resolution, viewport_fov_scale, visible_half};
+    use p0nic::view::arena::camera::{camera, resolution_for, viewport_fov_scale, visible_half};
 
-    // Desktop 1280x720 keeps exact 1.0 zoom and wide layout.
+    // Desktop 1280x720 keeps exact 2x pixel grid (640x360), 1.0 zoom, and wide layout.
     let desktop = Rect::new(0, 0, 1280, 720);
+    let desk_fit = resolution_for([1280, 720]).fit([1280, 720]);
+    assert_eq!(desk_fit.integer_scale().unwrap().get(), 2);
+    assert_eq!(desk_fit.pixels(), [640, 360]);
     assert_eq!(viewport_fov_scale(desktop), Fixed::ONE);
     publish_viewport_size(1280, 720);
     assert!(!is_compact(Fixed::from_int(1280)));
     assert!(!is_portrait());
 
-    // Mobile landscape 844x390 zooms out smoothly so visible world span matches
-    // desktop, and switches to compact vertical layout despite wide width.
+    // Mobile landscape 844x390 renders at 1x logical grid (844x390, 4x more pixels
+    // than 422x195) with crisp 1.0 voxel scale and wide desktop-equivalent FOV,
+    // while switching to compact vertical UI.
     let landscape = Rect::new(0, 0, 844, 390);
+    let land_fit = resolution_for([844, 390]).fit([844, 390]);
+    assert_eq!(land_fit.integer_scale().unwrap().get(), 1);
+    assert_eq!(land_fit.pixels(), [844, 390]);
     let land_fov = viewport_fov_scale(landscape);
-    assert!(
-        land_fov < Fixed::from_ratio(65, 100) && land_fov >= Fixed::from_ratio(52, 100),
-        "landscape mobile fov should zoom out cleanly: {land_fov:?}"
-    );
+    assert_eq!(land_fov, Fixed::ONE);
     let mut land_cam = camera([Fixed::ZERO; 3]);
     land_cam.scale = land_cam.scale * land_fov;
     let land_half = visible_half(land_cam, landscape);
@@ -1016,23 +1020,20 @@ fn mobile_fov_and_orientation_layout() {
         "844x390 landscape phone must not enter portrait layout"
     );
 
-    // Mobile portrait 390x844 fits edge-to-edge without overscaling/cropping
-    // and maintains wide horizontal dodge room.
+    // Mobile portrait 390x844 renders at 1x logical grid (390x844) with crisp 1.0
+    // voxel scale and wide horizontal dodge room without cropping.
     let portrait = Rect::new(0, 0, 390, 844);
-    let fit = resolution().fit([390, 844]);
+    let fit = resolution_for([390, 844]).fit([390, 844]);
     let scale = fit.integer_scale().unwrap().get();
-    assert_eq!(scale, 2, "portrait should not jump to 3x overscale");
-    assert!(
-        fit.pixels()[0] * scale <= 392,
-        "portrait fitted width should not crop horizontally: {:?}",
-        fit.pixels()
-    );
+    assert_eq!(scale, 1, "portrait mobile uses crisp 1x logical grid");
+    assert_eq!(fit.pixels(), [390, 844]);
     let port_fov = viewport_fov_scale(portrait);
+    assert_eq!(port_fov, Fixed::ONE);
     let mut port_cam = camera([Fixed::ZERO; 3]);
     port_cam.scale = port_cam.scale * port_fov;
     let port_half = visible_half(port_cam, portrait);
     assert!(
-        port_half[0] >= Fixed::from_int(160),
+        port_half[0] >= Fixed::from_int(190),
         "portrait visible horizontal half should give dodge room: {port_half:?}"
     );
     publish_viewport_size(390, 844);
@@ -1040,6 +1041,14 @@ fn mobile_fov_and_orientation_layout() {
     assert!(
         is_portrait(),
         "390x844 tall phone must activate portrait layout"
+    );
+
+    // Very small compact viewports (400x225) still zoom out smoothly via viewport_fov_scale.
+    let tiny = Rect::new(0, 0, 400, 225);
+    let tiny_fov = viewport_fov_scale(tiny);
+    assert!(
+        tiny_fov < Fixed::from_ratio(70, 100) && tiny_fov >= Fixed::from_ratio(60, 100),
+        "400x225 compact viewport should still zoom out cleanly: {tiny_fov:?}"
     );
 
     // Restore desktop viewport height for sibling tests on the same thread.

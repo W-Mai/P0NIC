@@ -265,7 +265,7 @@ fn changing_world_quality_preserves_ui_pixels_and_input_coordinates() {
     p0nic::view::arena::resolution::enable(&mut app);
     let game = install(&mut app);
     game.start_run();
-    for (choice, expected) in [(0, (640, 360)), (5, (320, 180)), (0, (640, 360))] {
+    for (choice, expected) in [(0, None), (5, Some((320, 180))), (0, None)] {
         settings::apply_values(0, 0, false, 0, choice);
         for _ in 0..3 {
             mock::advance_ms(16);
@@ -274,17 +274,19 @@ fn changing_world_quality_preserves_ui_pixels_and_input_coordinates() {
         app.render().unwrap();
         assert_eq!(app.viewport().logical_size(), (640, 360));
         assert_eq!(app.viewport().physical_size(), (1280, 720));
-        let (entity, _) = app
-            .world
-            .query::<OffscreenRender>()
-            .iter()
-            .next()
-            .expect("battlefield");
-        let outputs = app.world.resource::<Outputs<WidgetTexture>>().unwrap();
-        let world = outputs.get(entity).expect("published world texture");
-        assert_eq!(
-            (world.texture().width(), world.texture().height()),
-            expected
-        );
+        let offscreens = app.world.query::<OffscreenRender>();
+        let offscreen = offscreens.iter().next();
+        match expected {
+            None => assert!(
+                offscreen.is_none(),
+                "Auto world quality draws Grid directly without redundant OffscreenRender"
+            ),
+            Some(size) => {
+                let (entity, _) = offscreen.expect("battlefield");
+                let outputs = app.world.resource::<Outputs<WidgetTexture>>().unwrap();
+                let world = outputs.get(entity).expect("published world texture");
+                assert_eq!((world.texture().width(), world.texture().height()), size);
+            }
+        }
     }
 }

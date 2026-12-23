@@ -25,13 +25,10 @@ pub fn start() {
     let touch = canvas.has_attribute("data-touch");
     crate::set_mobile_host(touch);
 
-    // Cap mobile Web & ArkWeb backing stores at 2x Retina and keep desktop
-    // bitmap fonts snapped to integer logical scales.
-    let policy = if touch {
-        ScalePolicy::integer_capped(2, 1920 * 1080)
-    } else {
-        ScalePolicy::integer_capped(2, 2560 * 1440)
-    };
+    // Cap mobile Web & ArkWeb backing stores at 2x Retina (with 2560x1440 pixel
+    // cap so iPads and foldables stay at 2x too) and keep desktop bitmap fonts
+    // snapped to integer logical scales.
+    let policy = ScalePolicy::integer_capped(2, 2560 * 1440);
     let surface = WebCanvasSurface::builder(canvas)
         .scale_policy(policy)
         .present_filter(PresentFilter::Nearest)

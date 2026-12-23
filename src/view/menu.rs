@@ -415,7 +415,7 @@ pub fn menu_stage(game: model!(Game)) -> Entity {
                 height: Dimension::FULL,
                 stage: ${ stage_handle() },
                 camera: ${ stage_camera(&game) },
-                resolution: title_resolution()
+                resolution: ${ title_resolution_current() }
             )
         }
     }
@@ -1006,15 +1006,36 @@ fn member_visual(game: &Game, slot: usize) -> SampledVisual {
     )
 }
 
-fn title_resolution() -> mirui_sprite_stack::Resolution {
-    mirui_sprite_stack::Resolution::Integer {
-        limit: [
-            core::num::NonZeroU16::new(480).unwrap(),
-            core::num::NonZeroU16::new(480).unwrap(),
-        ],
-        minimum: [135, 135],
-        scale: core::num::NonZeroU16::new(2).unwrap(),
+fn title_resolution_for(pixels: [u16; 2]) -> mirui_sprite_stack::Resolution {
+    let short = pixels[0].min(pixels[1]);
+    let long = pixels[0].max(pixels[1]);
+    let area = u32::from(short) * u32::from(long);
+    if short > 0 && short < 560 && long <= 1024 && area <= 450_000 {
+        mirui_sprite_stack::Resolution::Integer {
+            limit: [
+                core::num::NonZeroU16::new(1024).unwrap(),
+                core::num::NonZeroU16::new(1024).unwrap(),
+            ],
+            minimum: [135, 135],
+            scale: core::num::NonZeroU16::new(1).unwrap(),
+        }
+    } else {
+        mirui_sprite_stack::Resolution::Integer {
+            limit: [
+                core::num::NonZeroU16::new(480).unwrap(),
+                core::num::NonZeroU16::new(480).unwrap(),
+            ],
+            minimum: [135, 135],
+            scale: core::num::NonZeroU16::new(2).unwrap(),
+        }
     }
+}
+
+fn title_resolution_current() -> mirui_sprite_stack::Resolution {
+    let area = crate::ui::safe_area::current();
+    let w = area.viewport_width().clamp(1, i32::from(u16::MAX)) as u16;
+    let h = area.viewport_height().clamp(1, i32::from(u16::MAX)) as u16;
+    title_resolution_for([w, h])
 }
 
 fn project_title(cam: Camera, rect: Rect, world: [Fixed; 3]) -> Option<Point> {
@@ -1022,7 +1043,7 @@ fn project_title(cam: Camera, rect: Rect, world: [Fixed; 3]) -> Option<Point> {
         rect.w.to_int().clamp(0, u16::MAX as i32) as u16,
         rect.h.to_int().clamp(0, u16::MAX as i32) as u16,
     ];
-    let frame = title_resolution().fit(pixels);
+    let frame = title_resolution_for(pixels).fit(pixels);
     let px = frame.pixels();
     if px.contains(&0) {
         return None;
@@ -1176,7 +1197,7 @@ fn frame_of(rect: Rect) -> (Fixed, Fixed, Fixed) {
         rect.w.to_int().clamp(0, u16::MAX as i32) as u16,
         rect.h.to_int().clamp(0, u16::MAX as i32) as u16,
     ];
-    let frame = title_resolution().fit(pixels);
+    let frame = title_resolution_for(pixels).fit(pixels);
     let px = frame.pixels();
     let scale = match frame.integer_scale() {
         Some(s) => Fixed::from(s.get()),
