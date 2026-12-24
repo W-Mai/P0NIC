@@ -39,8 +39,14 @@ CARGO_PROFILE_RELEASE_STRIP=none "$cargo_bin" build --release --lib --target was
 if command -v wasm-opt >/dev/null 2>&1; then
     # Cap combined inlined function size so WebKit/JavaScriptCore's OMG JIT
     # (`maximumOMGCandidateCost = 100000`) still optimizes hot render loops.
-    wasm-opt -O3 --inline-max-combined-binary-size=40000 --strip-debug --strip-producers \
-        web-dist/p0nic_bg.wasm -o web-dist/p0nic_bg.wasm
+    # Older distro binaryen builds (<117) lack the flag; fall back to -O2.
+    if wasm-opt --help 2>&1 | grep -q -- '--inline-max-combined-binary-size'; then
+        wasm-opt -O3 --inline-max-combined-binary-size=40000 --strip-debug --strip-producers \
+            web-dist/p0nic_bg.wasm -o web-dist/p0nic_bg.wasm
+    else
+        wasm-opt -O2 --strip-debug --strip-producers \
+            web-dist/p0nic_bg.wasm -o web-dist/p0nic_bg.wasm
+    fi
 fi
 
 # Compute a deterministic content hash of the JS glue + WASM binary so index.html

@@ -160,11 +160,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: wasm32-unknown-unknown
-      - name: Install wasm-bindgen-cli 0.2.130, binaryen (wasm-opt) & build web bundle
+      - name: Install wasm-bindgen-cli 0.2.130, binaryen 134 (wasm-opt) & build web bundle
         run: |
-          sudo apt-get update && sudo apt-get install -y binaryen
+          mkdir -p "$HOME/.local/binaryen"
+          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz \
+            | tar -xz --strip-components=1 -C "$HOME/.local/binaryen"
+          export PATH="$HOME/.local/binaryen/bin:$PATH"
           curl -fsSL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
             | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen
+          wasm-opt --version
           sh tools/build_web.sh
           mkdir -p dist
           (cd web-dist && zip -r ../dist/P0NIC-web-wasm.zip .)
@@ -264,11 +268,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: wasm32-unknown-unknown-harmony
-      - name: Install wasm-bindgen-cli 0.2.130, binaryen (wasm-opt) & stage HarmonyOS H1 project
+      - name: Install wasm-bindgen-cli 0.2.130, binaryen 134 (wasm-opt) & stage HarmonyOS H1 project
         run: |
-          sudo apt-get update && sudo apt-get install -y binaryen
+          mkdir -p "$HOME/.local/binaryen"
+          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz \
+            | tar -xz --strip-components=1 -C "$HOME/.local/binaryen"
+          export PATH="$HOME/.local/binaryen/bin:$PATH"
           curl -fsSL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
             | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen
+          wasm-opt --version
           sh tools/build_harmony_h1.sh
       - uses: actions/upload-artifact@v4
         with:

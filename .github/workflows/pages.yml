@@ -61,9 +61,13 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: Install wasm-bindgen-cli 0.2.130 & binaryen (wasm-opt)
+      - name: Install wasm-bindgen-cli 0.2.130 & binaryen 134 (wasm-opt)
         run: |
-          sudo apt-get update && sudo apt-get install -y binaryen
+          mkdir -p "$HOME/.local/binaryen"
+          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz \
+            | tar -xz --strip-components=1 -C "$HOME/.local/binaryen"
+          echo "$HOME/.local/binaryen/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/binaryen/bin:$PATH"
           curl -fsSL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
             | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen
           wasm-bindgen --version
