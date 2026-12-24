@@ -3801,8 +3801,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             )
                             View (
                                 visible: ${
-                                    !compact()
-                                        && game.focus_index() == index as u8
+                                    !compact() && game.focus_index() == index as u8
                                         && game.input_mode() != InputMode::Touch
                                 }
                             ) {
@@ -4275,7 +4274,13 @@ fn route_fork_card(game: model!(Game), idx: usize) -> Entity {
     ui! {
         Surface (
             skin: ${ if usize::from(game.selected_fork()) == idx { Skin::Secondary } else { Skin::Quiet } },
-            accent: ${ if usize::from(game.selected_fork()) == idx { ColorToken::Secondary } else { ColorToken::Primary } },
+            accent: ${
+                if usize::from(game.selected_fork()) == idx {
+                    ColorToken::Secondary
+                } else {
+                    ColorToken::Primary
+                }
+            },
             grow: 1,
             min_width: 0,
             height: Dimension::FULL,

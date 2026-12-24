@@ -1516,7 +1516,13 @@ fn exclusive_chip(game: model!(Game)) -> Entity {
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${ if game.meta_ui().get().exclusive { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                text_color: ${
+                    if game.meta_ui().get().exclusive {
+                        theme::COIN
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
                 text: ${ EXCLUSIVE }
             )
         } on Tap {

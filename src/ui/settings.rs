@@ -475,13 +475,7 @@ fn step(game: model!(Game), action: prop!(Action), up: prop!(bool)) -> Entity {
             width: ${
                 let safe = safe_area::current();
                 let compact_w = is_compact(Fixed::from_int(safe.content_width()));
-                Dimension::px(
-                    if !compact_w || safe.content_height() >= 320 {
-                        28
-                    } else {
-                        20
-                    },
-                )
+                Dimension::px(if !compact_w || safe.content_height() >= 320 { 28 } else { 20 })
             },
             height: ${ Dimension::px(settings_ctrl_h()) },
             align: AlignItems::Center,

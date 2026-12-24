@@ -1652,9 +1652,7 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
                             capacity: 64
                         )
                     }
-                    View (
-                        visible: ${ row_focused(&game, TITLE_FOCUS_QUICK) }
-                    ) {
+                    View (visible: ${ row_focused(&game, TITLE_FOCUS_QUICK) }) {
                         prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                     }
                 }
@@ -1671,13 +1669,7 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
     ui! {
         View (
             width: Dimension::FULL,
-            height: ${
-                if returning_player(&game) {
-                    Dimension::px(38)
-                } else {
-                    Dimension::px(50)
-                }
-            }
+            height: ${ if returning_player(&game) { Dimension::px(38) } else { Dimension::px(50) } }
         ) {
             Surface (
                 skin: ${ if returning_player(&game) { Skin::Secondary } else { Skin::Primary } },
@@ -1701,8 +1693,15 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                     width: Dimension::FULL,
                     height: Dimension::FULL
                 ) [
-                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2200 },
-                    Glint { game: game.clone(), period_ms: 3400 },
+                    Pulse {
+                        game: game.clone(),
+                        accent: ColorToken::Primary,
+                        period_ms: 2200,
+                    },
+                    Glint {
+                        game: game.clone(),
+                        period_ms: 3400,
+                    },
                     IgnoreHitTest,
                 ]
                 View (
@@ -1713,7 +1712,11 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                     width: Dimension::FULL,
                     height: Dimension::FULL
                 ) [
-                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1700 },
+                    Pulse {
+                        game: game.clone(),
+                        accent: ColorToken::Primary,
+                        period_ms: 1700,
+                    },
                     IgnoreHitTest,
                 ]
                 Row (
@@ -1722,26 +1725,24 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween,
                     gap: 8
-                ) [IgnoreHitTest] {
+                ) [
+                    IgnoreHitTest,
+                ] {
                     Row (grow: 1, gap: 6, align: AlignItems::Center) {
                         View (
                             width: Dimension::px(10),
                             height: Dimension::px(12),
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
-                        ) [IgnoreHitTest] {
+                        ) [
+                            IgnoreHitTest,
+                        ] {
                             Text (
                                 visible: ${ row_focused(&game, TITLE_FOCUS_START) },
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: ${
-                                    if returning_player(&game) {
-                                        ColorToken::Primary
-                                    } else {
-                                        ColorToken::OnPrimary
-                                    }
-                                },
+                                text_color: ${ if returning_player(&game) { ColorToken::Primary } else { ColorToken::OnPrimary } },
                                 text: ">"
                             )
                         }
@@ -1755,20 +1756,8 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                                 }
                             },
                             height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                            text_color: ${
-                                if returning_player(&game) {
-                                    ColorToken::OnSurface
-                                } else {
-                                    ColorToken::OnPrimary
-                                }
-                            },
-                            text: ${
-                                if returning_player(&game) {
-                                    i18n::NEW_LOADOUT
-                                } else {
-                                    i18n::START_GAME
-                                }
-                            }
+                            text_color: ${ if returning_player(&game) { ColorToken::OnSurface } else { ColorToken::OnPrimary } },
+                            text: ${ if returning_player(&game) { i18n::NEW_LOADOUT } else { i18n::START_GAME } }
                         )
                     }
                     View (

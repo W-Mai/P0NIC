@@ -125,9 +125,7 @@ pub fn root(game: model!(Game)) -> Entity {
                 }
             }
             if ${
-                game.screen() == Screen::Arena
-                    && game.hud().phase == Phase::Arena
-                    && !game.paused()
+                game.screen() == Screen::Arena && game.hud().phase == Phase::Arena && !game.paused()
                     && game.cine() != Cine::None
             } {
                 cine (game.clone())
@@ -140,8 +138,7 @@ pub fn root(game: model!(Game)) -> Entity {
                 settings (game.clone())
             }
             if ${
-                game.screen() != Screen::Results
-                    && banner_id(&game).is_some()
+                game.screen() != Screen::Results && banner_id(&game).is_some()
                     && !game.meta_ui().get().open
             } {
                 achievement_banner (game.clone())

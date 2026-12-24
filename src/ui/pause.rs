@@ -86,7 +86,13 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                 width: Dimension::px(104),
                 height: ${ compact_tab_height() },
                 border_width: ${ if game.pause_compact_tab().get() == 1 { 2 } else { 1 } },
-                border_color: ${ if game.pause_compact_tab().get() == 1 { theme::METER_SHIELD } else { theme::EDGE_SOFT } },
+                border_color: ${
+                    if game.pause_compact_tab().get() == 1 {
+                        theme::METER_SHIELD
+                    } else {
+                        theme::EDGE_SOFT
+                    }
+                },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
