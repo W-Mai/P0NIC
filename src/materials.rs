@@ -156,7 +156,9 @@ impl IndexedSlice {
     fn to_rgba_texture_with_palette(self, palette: &[u8; 16 * 4]) -> Option<Texture<'static>> {
         let mut rgba = Vec::new();
         self.decode_rgba(palette, &mut rgba);
-        Texture::from_vec(rgba, self.width, self.height, ColorFormat::RGBA8888).ok()
+        Texture::from_vec(rgba, self.width, self.height, ColorFormat::RGBA8888)
+            .ok()
+            .map(|t| t.with_transient(false))
     }
 
     fn to_rgba_texture_soft_outline(
@@ -185,7 +187,9 @@ impl IndexedSlice {
                 }
             }
         }
-        Texture::from_vec(rgba, self.width, self.height, ColorFormat::RGBA8888).ok()
+        Texture::from_vec(rgba, self.width, self.height, ColorFormat::RGBA8888)
+            .ok()
+            .map(|t| t.with_transient(false))
     }
 
     fn to_indexed_texture(self) -> Option<Texture<'static>> {
@@ -197,6 +201,7 @@ impl IndexedSlice {
             self.palette,
         )
         .ok()
+        .map(|t| t.with_transient(false))
     }
 
     fn to_rgba_texture(self) -> Option<Texture<'static>> {
@@ -427,7 +432,9 @@ fn bake_lantern_glow() -> Option<Texture<'static>> {
             px[i..i + 4].copy_from_slice(&[r, g, b, a]);
         }
     }
-    Texture::from_vec(px, SIZE as u16, SIZE as u16, ColorFormat::RGBA8888).ok()
+    Texture::from_vec(px, SIZE as u16, SIZE as u16, ColorFormat::RGBA8888)
+        .ok()
+        .map(|t| t.with_transient(false))
 }
 
 const fn flatten_pal(p: [[u8; 4]; 16]) -> [u8; 16 * 4] {
@@ -564,10 +571,13 @@ const POOF_CYBER_PAL: [u8; 16 * 4] = flatten_pal([
     [0, 0, 0, 0],
 ]);
 
+const LOGO_PULSE_STEPS: usize = 8;
+
 struct ParsedAssets {
     floor_mips: [[mip::Tile; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
     wall_mips: [mip::Tile; WALL_TILE_COUNT],
     logo_tex: [Option<Texture<'static>>; LOGO_GLYPH_COUNT],
+    logo_pulse_palettes: Box<[[[u8; 16 * 4]; LOGO_PULSE_STEPS]; LOGO_GLYPH_COUNT]>,
     floor: Option<IndexedSlice>,
     tower_floors: [[Option<Texture<'static>>; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
     tower_floor_rgba: [[Vec<u8>; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
@@ -587,6 +597,8 @@ impl ParsedAssets {
     fn open() -> Self {
         let mut logo_tex: [Option<Texture<'static>>; LOGO_GLYPH_COUNT] =
             core::array::from_fn(|_| None);
+        let mut logo_pulse_palettes =
+            Box::new([[[0u8; 16 * 4]; LOGO_PULSE_STEPS]; LOGO_GLYPH_COUNT]);
         if let Ok(reader) = mirx::Reader::open(TITLE_LOGO_MIRX) {
             let mut slot = 0usize;
             for entry in reader.chunks() {
@@ -594,8 +606,31 @@ impl ParsedAssets {
                     break;
                 }
                 if let Ok(Some(img)) = entry.image() {
-                    logo_tex[slot] =
-                        IndexedSlice::from_image(img).and_then(IndexedSlice::to_indexed_texture);
+                    if let Some(slice) = IndexedSlice::from_image(img) {
+                        if slice.palette.len() == 16 * 4 {
+                            for (step, pal) in logo_pulse_palettes[slot].iter_mut().enumerate() {
+                                let b = ((step + 1) * 100 / LOGO_PULSE_STEPS) as i32;
+                                pal.copy_from_slice(slice.palette);
+                                for chunk in pal.as_chunks_mut::<4>().0.iter_mut().skip(1) {
+                                    if chunk[3] == 0 {
+                                        continue;
+                                    }
+                                    let r = i32::from(chunk[0]);
+                                    let g = i32::from(chunk[1]);
+                                    let bl = i32::from(chunk[2]);
+                                    if (r - bl).max(0) > 28 {
+                                        chunk[0] =
+                                            (r + (255 - r) * b * 45 / 10_000).clamp(0, 255) as u8;
+                                        chunk[1] =
+                                            (g + (235 - g) * b * 32 / 10_000).clamp(0, 255) as u8;
+                                        chunk[2] =
+                                            (bl + (190 - bl) * b * 22 / 10_000).clamp(0, 255) as u8;
+                                    }
+                                }
+                            }
+                        }
+                        logo_tex[slot] = slice.to_indexed_texture();
+                    }
                     slot += 1;
                 }
             }
@@ -648,7 +683,8 @@ impl ParsedAssets {
                                 FLOOR_TILE_SIZE,
                                 ColorFormat::RGBA8888,
                             )
-                            .ok();
+                            .ok()
+                            .map(|t| t.with_transient(false));
                         }
                     }
                     fl += 1;
@@ -689,7 +725,8 @@ impl ParsedAssets {
                         FLOOR_TILE_SIZE,
                         ColorFormat::RGBA8888,
                     )
-                    .ok();
+                    .ok()
+                    .map(|t| t.with_transient(false));
                 }
             }
         }
@@ -723,7 +760,8 @@ impl ParsedAssets {
                     tower_wall_rgba[idx] = rgba.clone();
                     tower_walls[idx] =
                         Texture::from_vec(rgba, slice.width, slice.height, ColorFormat::RGBA8888)
-                            .ok();
+                            .ok()
+                            .map(|t| t.with_transient(false));
                     idx += 1;
                 }
             }
@@ -751,7 +789,8 @@ impl ParsedAssets {
                     );
                     ui_chrome[idx] =
                         Texture::from_vec(rgba, slice.width, slice.height, ColorFormat::RGBA8888)
-                            .ok();
+                            .ok()
+                            .map(|t| t.with_transient(false));
                     idx += 1;
                 }
             }
@@ -842,6 +881,7 @@ impl ParsedAssets {
 
         Self {
             logo_tex,
+            logo_pulse_palettes,
             floor,
             tower_floors,
             floor_mips: tower_floor_rgba.each_ref().map(|bank| {
@@ -940,29 +980,9 @@ pub fn with_logo_glyph_pulsed<R>(
     }
     with_assets(|assets| {
         let base = assets.logo_tex[index].as_ref()?;
-        let base_pal = base.indexed_palette()?.as_bytes();
-        if base_pal.len() != 16 * 4 {
-            return None;
-        }
-        let mut pal = [0u8; 16 * 4];
-        pal.copy_from_slice(base_pal);
-        for chunk in pal.as_chunks_mut::<4>().0.iter_mut().skip(1) {
-            if chunk[3] == 0 {
-                continue;
-            }
-            // Brighten warm crimson/amber tones strongly while keeping dark iron rim crisp.
-            let r = i32::from(chunk[0]);
-            let g = i32::from(chunk[1]);
-            let bl = i32::from(chunk[2]);
-            let warmth = (r - bl).max(0);
-            if warmth > 28 {
-                chunk[0] = (r + (255 - r) * b * 45 / 10_000).clamp(0, 255) as u8;
-                chunk[1] = (g + (235 - g) * b * 32 / 10_000).clamp(0, 255) as u8;
-                chunk[2] = (bl + (190 - bl) * b * 22 / 10_000).clamp(0, 255) as u8;
-            }
-        }
-        let palette = IndexedPalette::from_rgba_bytes(&pal)?;
-        let repaletted = base.repaletted(palette).ok()?;
+        let step = ((b as usize * LOGO_PULSE_STEPS + 50) / 100).clamp(1, LOGO_PULSE_STEPS) - 1;
+        let palette = IndexedPalette::from_rgba_bytes(&assets.logo_pulse_palettes[index][step])?;
+        let repaletted = base.repaletted(palette).ok()?.with_transient(false);
         Some(f(&repaletted))
     })
 }

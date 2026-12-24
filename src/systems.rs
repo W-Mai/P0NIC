@@ -38,8 +38,9 @@ pub fn sync_host_state(
     if crate::is_mobile_host()
         && let Some(t) = timings.as_deref()
         && t.clock_valid()
+        && let Some(render_ns) = t.render_ns()
     {
-        let cpu_ns = t.layout_ns().unwrap_or(0) + t.render_ns().unwrap_or(0);
+        let cpu_ns = t.systems_ns().unwrap_or(0) + t.layout_ns().unwrap_or(0) + render_ns;
         if cpu_ns > 0 {
             crate::record_mobile_work_ms(cpu_ns as f64 / 1_000_000.0);
         }

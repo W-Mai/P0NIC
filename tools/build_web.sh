@@ -37,7 +37,9 @@ CARGO_PROFILE_RELEASE_STRIP=none "$cargo_bin" build --release --lib --target was
 "$bindgen" --target web --out-dir web-dist \
     target/wasm32-unknown-unknown/release/p0nic.wasm
 if command -v wasm-opt >/dev/null 2>&1; then
-    wasm-opt -O3 --strip-debug --strip-producers \
+    # Cap combined inlined function size so WebKit/JavaScriptCore's OMG JIT
+    # (`maximumOMGCandidateCost = 100000`) still optimizes hot render loops.
+    wasm-opt -O3 --inline-max-combined-binary-size=40000 --strip-debug --strip-producers \
         web-dist/p0nic_bg.wasm -o web-dist/p0nic_bg.wasm
 fi
 

@@ -1247,6 +1247,19 @@ impl Layer {
     }
 }
 
+/// Monotonic revision stamped on baked backdrop textures so `WebCanvasRenderer`
+/// caches them in `TexturePool` (`transient = false`) without pointer-reuse collisions.
+fn next_bake_revision() -> u64 {
+    thread_local! {
+        static REV: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+    }
+    REV.with(|c| {
+        let r = c.get();
+        c.set(r.wrapping_add(1).max(1));
+        r
+    })
+}
+
 /// Rasterise the light shaft's bands into one transparent strip.
 fn bake_shafts(size: (u16, u16)) -> Layer {
     let h = usize::from(size.1);
@@ -1267,7 +1280,9 @@ fn bake_shafts(size: (u16, u16)) -> Layer {
         }
     }
     Layer::from_texture(
-        Texture::from_vec(px, w as u16, size.1, ColorFormat::RGBA8888).ok(),
+        Texture::from_vec(px, w as u16, size.1, ColorFormat::RGBA8888)
+            .ok()
+            .map(|t| t.with_cache_revision(next_bake_revision())),
         !visible,
     )
 }
@@ -1319,7 +1334,9 @@ fn bake_glow(size: (u16, u16), warm: Color) -> Layer {
         }
     }
     Layer::from_texture(
-        Texture::from_vec(px, tw as u16, th as u16, ColorFormat::RGBA8888).ok(),
+        Texture::from_vec(px, tw as u16, th as u16, ColorFormat::RGBA8888)
+            .ok()
+            .map(|t| t.with_cache_revision(next_bake_revision())),
         !visible,
     )
 }
@@ -1357,7 +1374,9 @@ fn bake_vignette(size: (u16, u16)) -> Option<Texture<'static>> {
             px[(y * w + x) * 4 + 3] = ((1.0 - keep) * 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
-    Texture::from_vec(px, size.0, size.1, ColorFormat::RGBA8888).ok()
+    Texture::from_vec(px, size.0, size.1, ColorFormat::RGBA8888)
+        .ok()
+        .map(|t| t.with_cache_revision(next_bake_revision()))
 }
 
 /// Blit the baked glow, scaled by `grow` (percent) and centred on `(gx, gy)`.
