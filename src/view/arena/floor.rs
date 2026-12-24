@@ -1428,6 +1428,7 @@ pub fn projected_floor(
     bounds: [Fixed; 2],
     map: Option<&crate::sim::TowerState>,
     zones: &[crate::sim::FloorZone],
+    input_mode: crate::input::InputMode,
     wave: u32,
     clock: u64,
     optics: Option<&crate::view::arena::optics::OpticsField>,
@@ -1441,7 +1442,9 @@ pub fn projected_floor(
     // baked `.mirx` pixel-art floor textures (`tower_floors.mirx` 1F..6F or
     // `floor_tiles.mirx`) in ONE single aligned blit per frame (fast on both
     // desktop `SwRenderer` and `WebCanvas`, exact pixel lock to `StackViewport`).
-    if rasterize_textured_floor(p, cam, view, aw, ah, map, zones, wave, clock, optics) {
+    if rasterize_textured_floor(
+        p, cam, view, aw, ah, map, zones, input_mode, wave, clock, optics,
+    ) {
         if tower.is_none() {
             let t = blend.clamp(Fixed::ZERO, Fixed::ONE);
             let side_h = Fixed::from_int(WALL_H) * t;
@@ -1528,6 +1531,7 @@ pub(super) fn rasterize_textured_floor(
     ah: Fixed,
     map: Option<&crate::sim::TowerState>,
     zones: &[crate::sim::FloorZone],
+    input_mode: crate::input::InputMode,
     wave: u32,
     clock: u64,
     optics: Option<&crate::view::arena::optics::OpticsField>,
@@ -1653,7 +1657,9 @@ pub(super) fn rasterize_textured_floor(
                     let exposure = t.room_exposure(*rm, c, r);
                     cell_meta[TOWER_CELLS + idx] = exposure.light();
                     if exposure.light() != 0 && exposure != crate::sim::Exposure::Threshold {
-                        cell_meta[TOWER_CELLS * 2 + idx] = plan.stamp_with_zones(t, zones, c, r);
+                        let tutorial = (t.floor == 1 && t.lap == 0).then_some(input_mode);
+                        cell_meta[TOWER_CELLS * 2 + idx] =
+                            plan.stamp_with_zones(t, zones, tutorial, c, r);
                     }
                     // A dark threshold never tells you which room is beyond.
                     cell_meta[idx] = (cell_meta[idx] & !0x07)

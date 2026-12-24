@@ -633,6 +633,9 @@ fn main() {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
             game.update(|g| {
+                if width < 560 {
+                    g.set_input_mode(p0nic::input::InputMode::Touch);
+                }
                 g.sim
                     .equip_active_artifact(p0nic::data::ActiveArtifactId::SudoRmRfTerminal);
                 g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::DockerComposeUp);
@@ -650,6 +653,9 @@ fn main() {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
             game.update(|g| {
+                if scene == "tower1f_3p" && width < 560 {
+                    g.set_input_mode(p0nic::input::InputMode::Touch);
+                }
                 if scene != "tower1f_3p" {
                     g.sim.enter_tower_floor(2, 0);
                 }

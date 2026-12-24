@@ -25,13 +25,50 @@ enum Print {
     Weave,
     Arena,
     Crest,
+    // 1F Atrium zero-text Isaac-style floor tutorial inlays (4 tiles × 3 input modes).
+    TutKeyMove,
+    TutKeyDash,
+    TutKeyAim,
+    TutKeyCam,
+    TutTouchMove,
+    TutTouchDash,
+    TutTouchAim,
+    TutTouchCam,
+    TutPadMove,
+    TutPadDash,
+    TutPadAim,
+    TutPadCam,
 }
 
-const PRINTS: [Print; 14] = {
+const PRINTS: [Print; 26] = {
     use Print::*;
     [
-        Exit, Runner, Velvet, Locker, Coffee, Mosaic, Diagram, Mat, Cable, Circuit, Slalom, Weave,
-        Arena, Crest,
+        Exit,
+        Runner,
+        Velvet,
+        Locker,
+        Coffee,
+        Mosaic,
+        Diagram,
+        Mat,
+        Cable,
+        Circuit,
+        Slalom,
+        Weave,
+        Arena,
+        Crest,
+        TutKeyMove,
+        TutKeyDash,
+        TutKeyAim,
+        TutKeyCam,
+        TutTouchMove,
+        TutTouchDash,
+        TutTouchAim,
+        TutTouchCam,
+        TutPadMove,
+        TutPadDash,
+        TutPadAim,
+        TutPadCam,
     ]
 };
 
@@ -108,6 +145,7 @@ impl Plan {
         &self,
         t: &TowerState,
         zones: &[FloorZone],
+        tutorial: Option<crate::input::InputMode>,
         c: usize,
         r: usize,
     ) -> u8 {
@@ -115,6 +153,45 @@ impl Plan {
         // Never cover doorway Exit arrows (`1..=4`).
         if (1..=4).contains(&base) {
             return base;
+        }
+        // 1F Lap-0 Atrium onboarding: stamp 4 compact 1x1 icon-only floor guides on
+        // the 4 open inner tiles directly above & below the left/right pedestals.
+        // Guaranteed visible on Desktop 16:9, Mobile Landscape, Portrait Phone, and 3D.
+        if let Some(mode) = tutorial
+            && self.room.kind == RoomKind::Atrium
+            && t.floor == 1
+            && t.lap == 0
+            && !self.room.rim(c, r)
+            && t.tile(c, r) == TileKind::Floor
+        {
+            let lx = c as i32 - i32::from(self.room.x0);
+            let ly = r as i32 - i32::from(self.room.y0);
+            let (w, h) = (i32::from(self.room.w), i32::from(self.room.h));
+            let left_col = 3;
+            let right_col = w - 4;
+            let top_row = h - 3;
+            let bot_row = 2;
+            let slot = if lx == left_col && ly == top_row {
+                Some(0usize)
+            } else if lx == left_col && ly == bot_row {
+                Some(1)
+            } else if lx == right_col && ly == top_row {
+                Some(2)
+            } else if lx == right_col && ly == bot_row {
+                Some(3)
+            } else {
+                None
+            };
+            if let Some(slot) = slot {
+                use crate::input::InputMode;
+                use Print::*;
+                let prints = match mode {
+                    InputMode::Keyboard => [TutKeyMove, TutKeyDash, TutKeyAim, TutKeyCam],
+                    InputMode::Touch => [TutTouchMove, TutTouchDash, TutTouchAim, TutTouchCam],
+                    InputMode::Gamepad => [TutPadMove, TutPadDash, TutPadAim, TutPadCam],
+                };
+                return 1 + (prints[slot] as u8) * 4;
+            }
         }
         let cx = (c as i32) * crate::sim::TOWER_TILE + crate::sim::TOWER_TILE / 2;
         let cy = (r as i32) * crate::sim::TOWER_TILE + crate::sim::TOWER_TILE / 2;
@@ -507,7 +584,491 @@ fn draw(p: Print, x: i32, y: i32) -> [u8; 4] {
                 CLEAR
             }
         }
+        TutKeyMove | TutKeyDash | TutKeyAim | TutKeyCam | TutTouchMove | TutTouchDash
+        | TutTouchAim | TutTouchCam | TutPadMove | TutPadDash | TutPadAim | TutPadCam => CLEAR,
     }
+}
+
+/// Tiny 48×48 straight-RGBA pixel canvas for baking crisp 1F Atrium floor tutorial
+/// icons once at startup, then premultiplying into mipmapped `Tile` sheets.
+struct Canvas48 {
+    px: [[u8; 4]; 48 * 48],
+}
+
+impl Canvas48 {
+    fn new() -> Self {
+        Self {
+            px: [[0; 4]; 48 * 48],
+        }
+    }
+
+    /// Plot pixel in visual upright coords (`x = 0..48` left→right, `vy = 0..48` top→bottom).
+    fn set(&mut self, x: i32, vy: i32, c: [u8; 4]) {
+        if !(0..48).contains(&x) || !(0..48).contains(&vy) || c[3] == 0 {
+            return;
+        }
+        // In `floor.rs`, tile `y = 0` is South (bottom in 2D) and `y = 47` is North (top in 2D).
+        let idx = ((47 - vy) as usize) * 48 + (x as usize);
+        let dst = self.px[idx];
+        let sa = u32::from(c[3]);
+        if sa == 255 || dst[3] == 0 {
+            self.px[idx] = c;
+            return;
+        }
+        let da = u32::from(dst[3]);
+        let inv = 255 - sa;
+        let out_a = sa + ((da * inv + 127) / 255);
+        if out_a == 0 {
+            return;
+        }
+        let blend = |sc: u8, dc: u8| -> u8 {
+            ((u32::from(sc) * sa + (u32::from(dc) * da * inv + 127) / 255) / out_a).min(255) as u8
+        };
+        self.px[idx] = [
+            blend(c[0], dst[0]),
+            blend(c[1], dst[1]),
+            blend(c[2], dst[2]),
+            out_a.min(255) as u8,
+        ];
+    }
+
+    fn fill_rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: [u8; 4]) {
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                self.set(x, y, c);
+            }
+        }
+    }
+
+    fn hline(&mut self, x0: i32, x1: i32, y: i32, c: [u8; 4]) {
+        let (a, b) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+        for x in a..=b {
+            self.set(x, y, c);
+        }
+    }
+
+    fn vline(&mut self, x: i32, y0: i32, y1: i32, c: [u8; 4]) {
+        let (a, b) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+        for y in a..=b {
+            self.set(x, y, c);
+        }
+    }
+
+    fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: [u8; 4]) {
+        let (mut x, mut y) = (x0, y0);
+        let dx = (x1 - x0).abs();
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let dy = -(y1 - y0).abs();
+        let sy = if y0 < y1 { 1 } else { -1 };
+        let mut err = dx + dy;
+        loop {
+            self.set(x, y, c);
+            if x == x1 && y == y1 {
+                break;
+            }
+            let e2 = err * 2;
+            if e2 >= dy {
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y += sy;
+            }
+        }
+    }
+
+    fn disc(&mut self, cx: i32, cy: i32, r: i32, c: [u8; 4]) {
+        let r2 = r * r + r;
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx * dx + dy * dy <= r2 {
+                    self.set(cx + dx, cy + dy, c);
+                }
+            }
+        }
+    }
+
+    fn ring(&mut self, cx: i32, cy: i32, r: i32, c: [u8; 4]) {
+        let hi = r * r + r;
+        let lo = (r - 1) * (r - 1);
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let d2 = dx * dx + dy * dy;
+                if d2 <= hi && d2 >= lo {
+                    self.set(cx + dx, cy + dy, c);
+                }
+            }
+        }
+    }
+
+    fn keycap(&mut self, [x, y, w, h]: [i32; 4], label: &str, col: [u8; 4]) {
+        let fill = [18, 23, 42, 95];
+        self.fill_rect(x + 1, y + 1, x + w - 2, y + h - 2, fill);
+        self.hline(x + 1, x + w - 2, y, col);
+        self.hline(x + 1, x + w - 2, y + h - 1, col);
+        self.vline(x, y + 1, y + h - 2, col);
+        self.vline(x + w - 1, y + 1, y + h - 2, col);
+        self.hline(
+            x + 2,
+            x + w - 3,
+            y + h - 2,
+            [col[0], col[1], col[2], col[3] / 2],
+        );
+        if !label.is_empty() {
+            let tw = bitmap_width(label);
+            let tx = x + (w - tw) / 2;
+            let ty = y + (h - 5) / 2;
+            self.text(tx, ty, label, col);
+        }
+    }
+
+    fn text(&mut self, x: i32, y: i32, s: &str, c: [u8; 4]) {
+        let mut cx = x;
+        for ch in s.bytes() {
+            let rows = glyph_5(ch);
+            let gw = glyph_width(ch);
+            for (ry, &bits) in rows.iter().enumerate() {
+                for rx in 0..gw {
+                    if (bits >> (gw - 1 - rx)) & 1 != 0 {
+                        self.set(cx + rx, y + ry as i32, c);
+                    }
+                }
+            }
+            cx += gw + 1;
+        }
+    }
+
+    fn arrow(&mut self, cx: i32, cy: i32, dx: i32, dy: i32, c: [u8; 4]) {
+        match (dx, dy) {
+            (1, 0) => {
+                self.hline(cx - 2, cx + 2, cy, c);
+                self.set(cx, cy - 2, c);
+                self.set(cx + 1, cy - 1, c);
+                self.set(cx + 1, cy + 1, c);
+                self.set(cx, cy + 2, c);
+            }
+            (-1, 0) => {
+                self.hline(cx - 2, cx + 2, cy, c);
+                self.set(cx, cy - 2, c);
+                self.set(cx - 1, cy - 1, c);
+                self.set(cx - 1, cy + 1, c);
+                self.set(cx, cy + 2, c);
+            }
+            (0, -1) => {
+                self.vline(cx, cy - 2, cy + 2, c);
+                self.set(cx - 2, cy, c);
+                self.set(cx - 1, cy - 1, c);
+                self.set(cx + 1, cy - 1, c);
+                self.set(cx + 2, cy, c);
+            }
+            _ => {
+                self.vline(cx, cy - 2, cy + 2, c);
+                self.set(cx - 2, cy, c);
+                self.set(cx - 1, cy + 1, c);
+                self.set(cx + 1, cy + 1, c);
+                self.set(cx + 2, cy, c);
+            }
+        }
+    }
+
+    fn frame(&mut self) {
+        self.fill_rect(2, 2, 45, 45, [14, 18, 34, 62]);
+        let br = [152, 192, 236, 128];
+        for (cx, cy, sx, sy) in [
+            (1, 1, 1, 1),
+            (46, 1, -1, 1),
+            (1, 46, 1, -1),
+            (46, 46, -1, -1),
+        ] {
+            self.hline(cx, cx + sx * 5, cy, br);
+            self.vline(cx, cy, cy + sy * 5, br);
+        }
+        self.hline(7, 40, 25, [148, 186, 232, 72]);
+    }
+
+    fn hero(&mut self, cx: i32, cy: i32) {
+        let gold = [255, 214, 110, 238];
+        let chalk = [232, 242, 255, 235];
+        self.disc(cx, cy, 2, [255, 214, 110, 120]);
+        self.ring(cx, cy, 3, gold);
+        self.set(cx - 1, cy - 1, chalk);
+        self.set(cx + 1, cy - 1, chalk);
+    }
+
+    fn target(&mut self, cx: i32, cy: i32, col: [u8; 4]) {
+        self.ring(cx, cy, 4, col);
+        self.hline(cx - 6, cx - 3, cy, col);
+        self.hline(cx + 3, cx + 6, cy, col);
+        self.vline(cx, cy - 6, cy - 3, col);
+        self.vline(cx, cy + 3, cy + 6, col);
+        self.set(cx, cy, col);
+    }
+
+    fn joystick(&mut self, cx: i32, cy: i32, ring_col: [u8; 4], crosshair: bool) {
+        self.disc(cx, cy, 7, [18, 23, 42, 92]);
+        self.ring(cx, cy, 8, ring_col);
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            self.set(cx + dx * 6, cy + dy * 6, ring_col);
+            self.set(cx + dx * 7, cy + dy * 7, ring_col);
+        }
+        let (kx, ky) = (cx + 3, cy - 2);
+        self.line(cx, cy, kx, ky, ring_col);
+        self.disc(kx, ky, 3, [ring_col[0], ring_col[1], ring_col[2], 150]);
+        self.ring(kx, ky, 3, ring_col);
+        if crosshair {
+            let w = [232, 248, 255, 240];
+            self.hline(kx - 2, kx + 2, ky, w);
+            self.vline(kx, ky - 2, ky + 2, w);
+        }
+    }
+
+    fn bottom_autofire(&mut self) {
+        let cyan = [104, 238, 255, 235];
+        let cyan_soft = [86, 206, 240, 140];
+        let red = [255, 104, 118, 235];
+        self.hero(9, 36);
+        for x in (14..=30).step_by(3) {
+            self.set(x, 36, cyan_soft);
+        }
+        self.disc(17, 36, 1, cyan);
+        self.disc(22, 36, 1, cyan);
+        self.disc(28, 36, 2, cyan);
+        self.target(38, 36, red);
+    }
+
+    fn bottom_dash(&mut self) {
+        let gold = [255, 214, 110, 238];
+        let gold_soft = [246, 186, 72, 130];
+        let red = [255, 104, 118, 238];
+        let green = [118, 244, 170, 235];
+        self.hline(5, 20, 33, gold_soft);
+        self.hline(6, 24, 36, gold_soft);
+        self.hline(5, 20, 39, gold_soft);
+        self.ring(8, 36, 2, [104, 236, 255, 120]);
+        self.ring(15, 36, 2, [104, 236, 255, 195]);
+        // Incoming red bullet + emerald invuln shield ring right around it
+        self.vline(23, 28, 33, [255, 92, 110, 145]);
+        self.disc(23, 36, 2, red);
+        self.ring(23, 36, 5, green);
+        self.hero(34, 36);
+        self.arrow(41, 36, 1, 0, gold);
+    }
+
+    fn bottom_aim(&mut self) {
+        let cyan = [104, 238, 255, 238];
+        let cone = [86, 206, 240, 95];
+        self.line(12, 37, 33, 29, cone);
+        self.line(12, 40, 36, 36, cone);
+        self.line(12, 38, 34, 32, cyan);
+        self.line(12, 39, 34, 33, cyan);
+        self.hero(9, 39);
+        self.target(38, 32, cyan);
+        // Dim ignored secondary enemy below to communicate directional override
+        self.ring(28, 41, 2, [164, 194, 234, 125]);
+    }
+
+    fn bottom_2d3d(&mut self) {
+        let chalk = [224, 238, 255, 220];
+        let dim = [156, 188, 228, 130];
+        let gold = [255, 214, 110, 235];
+        let cyan = [104, 238, 255, 235];
+        // Left: flat 2D 2x2 floor grid
+        self.fill_rect(7, 31, 17, 41, [18, 23, 42, 95]);
+        self.hline(7, 17, 31, chalk);
+        self.hline(7, 17, 41, chalk);
+        self.vline(7, 31, 41, chalk);
+        self.vline(17, 31, 41, chalk);
+        self.hline(8, 16, 36, dim);
+        self.vline(12, 32, 40, dim);
+        self.set(12, 36, gold);
+        // Center: <-> swap arrows
+        self.arrow(23, 34, 1, 0, gold);
+        self.arrow(23, 39, -1, 0, cyan);
+        // Right: isometric 3D voxel cube (cx=35, top_y=29, half_w=6, half_h=3, side_h=7)
+        let (cx, ty) = (35, 29);
+        for dy in 0..=6 {
+            let span = if dy <= 3 { dy * 2 } else { (6 - dy) * 2 };
+            for dx in -span..=span {
+                self.set(cx + dx, ty + dy, [104, 236, 255, 100]);
+            }
+        }
+        for sy in 1..=7 {
+            for dx in -6..=0 {
+                let y0 = ty + 3 + (6 + dx) / 2;
+                self.set(cx + dx, y0 + sy, [72, 130, 196, 82]);
+            }
+            for dx in 1..=6 {
+                let y0 = ty + 3 + (6 - dx) / 2;
+                self.set(cx + dx, y0 + sy, [255, 214, 110, 86]);
+            }
+        }
+        // Crisp cube edges
+        self.line(cx, ty, cx + 6, ty + 3, cyan);
+        self.line(cx, ty, cx - 6, ty + 3, cyan);
+        self.line(cx - 6, ty + 3, cx, ty + 6, cyan);
+        self.line(cx + 6, ty + 3, cx, ty + 6, cyan);
+        self.vline(cx - 6, ty + 3, ty + 10, chalk);
+        self.vline(cx, ty + 6, ty + 13, chalk);
+        self.vline(cx + 6, ty + 3, ty + 10, gold);
+        self.line(cx - 6, ty + 10, cx, ty + 13, chalk);
+        self.line(cx + 6, ty + 10, cx, ty + 13, gold);
+    }
+
+    fn into_premultiplied(self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(48 * 48 * 4);
+        for [r, g, b, a] in self.px {
+            out.extend_from_slice(&ink([r, g, b], a));
+        }
+        out
+    }
+}
+
+fn glyph_width(ch: u8) -> i32 {
+    match ch {
+        b'W' | b'V' | b'Y' => 5,
+        b'Q' => 4,
+        _ => 3,
+    }
+}
+
+fn glyph_5(ch: u8) -> [u8; 5] {
+    match ch {
+        b'W' => [0b10001, 0b10001, 0b10101, 0b11011, 0b10001],
+        b'V' => [0b10001, 0b10001, 0b01010, 0b01010, 0b00100],
+        b'Y' => [0b10001, 0b01010, 0b00100, 0b00100, 0b00100],
+        b'Q' => [0b0110, 0b1001, 0b1001, 0b1011, 0b0111],
+        b'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
+        b'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
+        b'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
+        b'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
+        b'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
+        b'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
+        b'I' => [0b111, 0b010, 0b010, 0b010, 0b111],
+        b'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
+        b'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
+        b'S' => [0b011, 0b100, 0b010, 0b001, 0b110],
+        b'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
+        _ => [0; 5],
+    }
+}
+
+fn bitmap_width(s: &str) -> i32 {
+    let bytes = s.as_bytes();
+    let mut w = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        w += glyph_width(b) + i32::from(i + 1 < bytes.len());
+    }
+    w
+}
+
+fn bake_tutorial(p: Print) -> Option<Vec<u8>> {
+    use Print::*;
+    let gold = [255, 214, 110, 238];
+    let cyan = [104, 238, 255, 238];
+    let chalk = [224, 238, 255, 224];
+    let dim = [164, 194, 234, 155];
+    let mut c = Canvas48::new();
+    match p {
+        TutKeyMove => {
+            c.frame();
+            c.keycap([19, 4, 11, 9], "W", gold);
+            c.keycap([8, 14, 10, 9], "A", gold);
+            c.keycap([19, 14, 10, 9], "S", gold);
+            c.keycap([30, 14, 10, 9], "D", gold);
+            c.bottom_autofire();
+        }
+        TutKeyDash => {
+            c.frame();
+            c.keycap([8, 8, 32, 12], "SHIFT", gold);
+            c.bottom_dash();
+        }
+        TutKeyAim => {
+            c.frame();
+            c.keycap([14, 5, 9, 9], "", cyan);
+            c.arrow(18, 9, 0, -1, cyan);
+            c.keycap([5, 14, 9, 9], "", cyan);
+            c.arrow(9, 18, -1, 0, cyan);
+            c.keycap([14, 14, 9, 9], "", cyan);
+            c.arrow(18, 18, 0, 1, cyan);
+            c.keycap([23, 14, 9, 9], "", cyan);
+            c.arrow(27, 18, 1, 0, cyan);
+            // Tiny pixel mouse beside arrow cluster
+            c.fill_rect(35, 8, 41, 19, [18, 23, 42, 95]);
+            c.hline(36, 40, 7, chalk);
+            c.hline(36, 40, 20, chalk);
+            c.vline(34, 9, 18, chalk);
+            c.vline(42, 9, 18, chalk);
+            c.hline(35, 41, 13, dim);
+            c.vline(38, 8, 13, dim);
+            c.fill_rect(35, 9, 37, 12, cyan);
+            c.bottom_aim();
+        }
+        TutKeyCam => {
+            c.frame();
+            c.keycap([6, 7, 13, 13], "V", gold);
+            c.keycap([22, 9, 10, 10], "Q", dim);
+            c.keycap([33, 9, 10, 10], "E", dim);
+            c.bottom_2d3d();
+        }
+        TutTouchMove => {
+            c.frame();
+            c.joystick(24, 14, gold, false);
+            c.bottom_autofire();
+        }
+        TutTouchDash => {
+            c.frame();
+            c.keycap([14, 7, 20, 14], "", gold);
+            c.arrow(21, 14, 1, 0, gold);
+            c.arrow(26, 14, 1, 0, gold);
+            c.line(11, 8, 14, 5, [246, 186, 72, 150]);
+            c.bottom_dash();
+        }
+        TutTouchAim => {
+            c.frame();
+            c.joystick(24, 14, cyan, true);
+            c.bottom_aim();
+        }
+        TutTouchCam => {
+            c.frame();
+            c.disc(24, 14, 4, [255, 214, 110, 60]);
+            c.ring(24, 14, 5, gold);
+            c.set(24, 14, gold);
+            c.arrow(13, 14, -1, 0, gold);
+            c.arrow(35, 14, 1, 0, gold);
+            c.bottom_2d3d();
+        }
+        TutPadMove => {
+            c.frame();
+            c.disc(24, 14, 7, [18, 23, 42, 95]);
+            c.ring(24, 14, 8, gold);
+            c.text(23, 12, "L", gold);
+            c.bottom_autofire();
+        }
+        TutPadDash => {
+            c.frame();
+            c.disc(24, 14, 7, [18, 23, 42, 95]);
+            c.ring(24, 14, 8, gold);
+            c.text(23, 12, "B", gold);
+            c.bottom_dash();
+        }
+        TutPadAim => {
+            c.frame();
+            c.disc(24, 14, 7, [18, 23, 42, 95]);
+            c.ring(24, 14, 8, cyan);
+            c.text(23, 12, "R", cyan);
+            c.bottom_aim();
+        }
+        TutPadCam => {
+            c.frame();
+            c.disc(24, 14, 7, [18, 23, 42, 95]);
+            c.ring(24, 14, 8, gold);
+            c.text(22, 12, "Y", gold);
+            c.bottom_2d3d();
+        }
+        _ => return None,
+    }
+    Some(c.into_premultiplied())
 }
 
 pub(super) fn sheets() -> &'static [Tile; PRINTS.len()] {
@@ -517,12 +1078,15 @@ pub(super) fn sheets() -> &'static [Tile; PRINTS.len()] {
             const {
                 assert!(FLOOR_TILE_SIZE == 48);
             }
-            let mut rgba = Vec::with_capacity(48 * 48 * 4);
-            for y in 0..48 {
-                for x in 0..48 {
-                    rgba.extend_from_slice(&draw(p, x, y));
+            let rgba = bake_tutorial(p).unwrap_or_else(|| {
+                let mut buf = Vec::with_capacity(48 * 48 * 4);
+                for y in 0..48 {
+                    for x in 0..48 {
+                        buf.extend_from_slice(&draw(p, x, y));
+                    }
                 }
-            }
+                buf
+            });
             let mut mip = Tile::default();
             mip.rebuild(&rgba, FLOOR_TILE_SIZE);
             mip
@@ -554,4 +1118,63 @@ pub(super) fn over(
         back(2).saturating_add(b),
         base[3],
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::InputMode;
+
+    #[test]
+    fn atrium_floor_tutorials_stamp_by_input_mode_only_on_first_floor_lap_zero() {
+        let tower = TowerState::generate(1, 0, 1);
+        let atrium = tower.rooms[0];
+        assert_eq!(atrium.kind, RoomKind::Atrium);
+        let plan = Plan::new(&tower, atrium);
+        let left = usize::from(atrium.x0) + 3;
+        let right = usize::from(atrium.x0 + atrium.w) - 4;
+        let top = usize::from(atrium.y0 + atrium.h) - 3;
+        let bot = usize::from(atrium.y0) + 2;
+        let coords = [(left, top), (left, bot), (right, top), (right, bot)];
+
+        let read = |t: &TowerState, mode: Option<InputMode>| -> [u8; 4] {
+            let p = Plan::new(t, t.rooms[0]);
+            coords.map(|(c, r)| p.stamp_with_zones(t, &[], mode, c, r))
+        };
+
+        let kb = read(&tower, Some(InputMode::Keyboard));
+        let touch = read(&tower, Some(InputMode::Touch));
+        let pad = read(&tower, Some(InputMode::Gamepad));
+        assert!(kb.iter().all(|&id| id > 4));
+        assert!(touch.iter().all(|&id| id > 4));
+        assert!(pad.iter().all(|&id| id > 4));
+        assert_ne!(kb, touch);
+        assert_ne!(kb, pad);
+        assert_ne!(touch, pad);
+
+        // Verify baked tutorial sheets actually paint visible ink via `over`.
+        let s = sheets();
+        let f = Filter::new(FLOOR_TILE_SIZE, 0.5);
+        for id in kb.into_iter().chain(touch).chain(pad) {
+            let mut lit = 0usize;
+            for step in 0..16usize {
+                let uv = (step * 4096 + 2048, step * 4096 + 2048);
+                let px = over(s, id, uv, f, [0, 0, 0, 255]);
+                if px[0] > 0 || px[1] > 0 || px[2] > 0 {
+                    lit += 1;
+                }
+            }
+            assert!(lit > 0, "tutorial stamp {id} must render visible ink");
+        }
+
+        // Disabled on 2F, Lap 1+, or when tutorial is None.
+        let f2 = TowerState::generate(2, 0, 1);
+        let lap1 = TowerState::generate(1, 1, 1);
+        assert_ne!(read(&f2, Some(InputMode::Keyboard)), kb);
+        assert_ne!(read(&lap1, Some(InputMode::Keyboard)), kb);
+        assert_eq!(
+            plan.stamp_with_zones(&tower, &[], None, left, top),
+            plan.stamp(&tower, left, top)
+        );
+    }
 }
