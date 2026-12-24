@@ -225,7 +225,13 @@ impl Game {
             self.sim.active.aim_mode = AimMode::Auto
         }
         let manual = self.sim.active.aim_mode == AimMode::Manual;
-        let turn = self.input.camera_turn(manual);
+        let look_delta = self.input.touch_look_delta_deg();
+        if !look_delta.is_zero() {
+            self.fx.rig.turn_direct(look_delta);
+        } else if self.input.stick.look_pointer_id.is_some() {
+            self.fx.rig.hold_drift();
+        }
+        let turn = self.input.camera_turn_rate(manual);
         if !turn.is_zero() {
             self.fx.rig.turn(turn * Fixed::from_int(TURN_RATE) * dt);
         }

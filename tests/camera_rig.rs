@@ -1240,3 +1240,120 @@ fn third_person_toggle_and_pitch_adapt_dynamically_to_live_boss() {
         "after Boss dies, pitch should ease smoothly back to neutral 22°: {neutral_pitch}"
     );
 }
+
+#[test]
+fn turn_direct_snaps_yaw_immediately_without_spring_lag() {
+    let mut rig = CameraRig::new();
+    rig.toggle(Fixed::ZERO);
+    settle(&mut rig);
+    let before = rig.yaw();
+
+    rig.turn_direct(Fixed::from_int(35));
+    assert_eq!(
+        rig.yaw(),
+        before + Fixed::from_int(35),
+        "turn_direct updates visible yaw on the same frame"
+    );
+    assert_eq!(
+        rig.heading(),
+        before + Fixed::from_int(35),
+        "turn_direct keeps target heading locked to visible yaw"
+    );
+
+    // Stepping afterwards must not overshoot or bounce back.
+    for _ in 0..30 {
+        rig.step(16);
+        assert_eq!(
+            rig.yaw(),
+            before + Fixed::from_int(35),
+            "turn_direct leaves zero spring velocity so yaw never overshoots"
+        );
+    }
+}
+
+#[test]
+fn moving_in_third_person_pauses_auto_drift_until_idle() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.select_weapon(WeaponId::Missile);
+    game.start_run();
+    game.set_autoplay(Autoplay::Off);
+    for _ in 0..8 {
+        mock::advance_ms(33);
+        app.tick();
+    }
+    // Face west so the 3D camera looks west while enemies are held east.
+    game.update(|g| {
+        g.sim.player.facing = Fixed::PI;
+        g.sim.player.max_hp = Fixed::from_int(9999);
+        g.sim.player.hp = Fixed::from_int(9999);
+    });
+    game.toggle_camera();
+    // Let the toggle transition settle while holding movement right.
+    game.update(|g| g.input.set_move(MoveControl::Up, true));
+    for _ in 0..60 {
+        game.update(|g| {
+            let (px, pz) = (g.sim.player.x, g.sim.player.y);
+            for (i, enemy) in g.sim.enemies.iter_mut().enumerate() {
+                if !enemy.alive {
+                    continue;
+                }
+                enemy.x = px + Fixed::from_int(150 + (i % 5) as i32 * 16);
+                enemy.y = pz + Fixed::from_int((i % 7) as i32 * 16 - 48);
+                enemy.hp = enemy.max_hp;
+            }
+        });
+        mock::advance_ms(33);
+        app.tick();
+    }
+    let settled_while_moving = game.read(|g| g.fx.rig.yaw());
+
+    // Continue walking for ~4 seconds: auto-drift must stay paused so steering never swerves.
+    for _ in 0..120 {
+        game.update(|g| {
+            let (px, pz) = (g.sim.player.x, g.sim.player.y);
+            for (i, enemy) in g.sim.enemies.iter_mut().enumerate() {
+                if !enemy.alive {
+                    continue;
+                }
+                enemy.x = px + Fixed::from_int(150 + (i % 5) as i32 * 16);
+                enemy.y = pz + Fixed::from_int((i % 7) as i32 * 16 - 48);
+                enemy.hp = enemy.max_hp;
+            }
+        });
+        mock::advance_ms(33);
+        app.tick();
+    }
+    let after_walking = game.read(|g| g.fx.rig.yaw());
+    assert!(
+        (after_walking - settled_while_moving).abs() <= Fixed::from_int(1),
+        "auto-drift must stay paused while walking: before={settled_while_moving} after={after_walking}"
+    );
+
+    // Release movement: once idle past the quiet window, gentle drift resumes toward the east pack.
+    game.update(|g| g.input.set_move(MoveControl::Up, false));
+    for _ in 0..220 {
+        game.update(|g| {
+            let (px, pz) = (g.sim.player.x, g.sim.player.y);
+            for (i, enemy) in g.sim.enemies.iter_mut().enumerate() {
+                if !enemy.alive {
+                    continue;
+                }
+                enemy.x = px + Fixed::from_int(150 + (i % 5) as i32 * 16);
+                enemy.y = pz + Fixed::from_int((i % 7) as i32 * 16 - 48);
+                enemy.hp = enemy.max_hp;
+            }
+        });
+        mock::advance_ms(33);
+        app.tick();
+    }
+    let yaw = game.read(|g| g.fx.rig.yaw()).to_int();
+    let off = (yaw - 90 + 180).rem_euclid(360) - 180;
+    assert!(
+        off.abs() <= 6,
+        "after releasing movement, idle drift should resume toward east pack: yaw={yaw}"
+    );
+}

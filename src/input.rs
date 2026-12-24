@@ -161,8 +161,13 @@ pub struct TouchStickState {
     /// Right-half swipe pointer for third-person camera rotation.
     pub look_pointer_id: Option<i32>,
     pub look_last_x: Fixed,
-    /// Accumulated horizontal swipe turn for the current frame (`-1..=1`).
+    /// Last touch position of an active 3D look swipe (for tactile HUD cue).
+    pub look_pos: [Fixed; 2],
+    /// Accumulated horizontal swipe turn rate for legacy/combiner callers (`-1..=1`).
     pub look_turn: Fixed,
+    /// Direct 1:1 angular displacement (degrees) accumulated from 3D touch look-drag
+    /// since the last tick, applied without `dt * TURN_RATE` throttling.
+    pub look_delta_deg: Fixed,
     /// True once a 3D look touch has actively dragged past tap threshold.
     pub look_dragging: bool,
     /// Right-half floating twin-stick aim joystick (2D top-down manual bullet steering).
@@ -189,7 +194,9 @@ impl Default for TouchStickState {
             fade_ms: 0,
             look_pointer_id: None,
             look_last_x: Fixed::ZERO,
+            look_pos: [Fixed::ZERO; 2],
             look_turn: Fixed::ZERO,
+            look_delta_deg: Fixed::ZERO,
             look_dragging: false,
             aim_active: false,
             aim_pointer_id: None,
@@ -209,7 +216,9 @@ impl TouchStickState {
         self.pointer_id = None;
         self.axis = [Fixed::ZERO; 2];
         self.look_pointer_id = None;
+        self.look_pos = [Fixed::ZERO; 2];
         self.look_turn = Fixed::ZERO;
+        self.look_delta_deg = Fixed::ZERO;
         self.look_dragging = false;
         self.aim_active = false;
         self.aim_pointer_id = None;
@@ -305,9 +314,32 @@ impl InputState {
         (key + stick + self.stick.look_turn).clamp(-Fixed::ONE, Fixed::ONE)
     }
 
+    /// Direct angular degrees accumulated by touch look-drag since last tick.
+    pub(crate) fn touch_look_delta_deg(&self) -> Fixed {
+        self.stick.look_delta_deg
+    }
+
+    /// Camera turn rate from keyboard/gamepad (plus legacy `look_turn` only when
+    /// direct `look_delta_deg` is not active).
+    pub(crate) fn camera_turn_rate(&self, manual: bool) -> Fixed {
+        let key = Fixed::from_int(i32::from(self.turn_input()));
+        let stick = if manual {
+            Fixed::ZERO
+        } else {
+            self.analog_turn
+        };
+        let touch = if self.stick.look_delta_deg.is_zero() {
+            self.stick.look_turn
+        } else {
+            Fixed::ZERO
+        };
+        (key + stick + touch).clamp(-Fixed::ONE, Fixed::ONE)
+    }
+
     /// Decay single-frame touch swipe turn after the camera consumes it.
     pub fn consume_touch_turn(&mut self) {
         self.stick.look_turn = Fixed::ZERO;
+        self.stick.look_delta_deg = Fixed::ZERO;
     }
 
     pub fn clear(&mut self) {
@@ -341,15 +373,11 @@ impl InputState {
     pub(crate) fn aim_axis(&self, mode: InputMode) -> Option<MoveInput> {
         match mode {
             InputMode::Touch => {
+                // Dedicated 360° cyan aim stick works identically in 2D and 3D.
+                // Open right-half 3D camera look-swipes never hijack auto-aim.
                 let [ax, ay] = self.stick.aim_axis;
                 if !ax.is_zero() || !ay.is_zero() {
                     Some(MoveInput { x: ax, y: ay })
-                } else if self.stick.look_pointer_id.is_some() && self.stick.look_dragging {
-                    // While actively steering the 3D camera on touch, guide shots forward.
-                    Some(MoveInput {
-                        x: Fixed::ZERO,
-                        y: Fixed::ONE,
-                    })
                 } else {
                     None
                 }

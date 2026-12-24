@@ -177,7 +177,8 @@ fn sight_bounds(view: Rect) -> [f32; 4] {
 
 /// Two short chevrons show the requested sector even when the nearest
 /// available target is elsewhere. In touch twin-stick steering mode, adds a
-/// crisp cyan trajectory beam so mobile players can guide bullets with precision.
+/// crisp cyan trajectory beam projected onto the true 3D ground/reticle plane
+/// so both 2D top-down and 3D over-the-shoulder shots match the exact bullet path.
 fn priority_sight(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
@@ -187,30 +188,87 @@ fn priority_sight(
     touch_steer: bool,
 ) {
     let f = Fixed::from_int;
-    let [x, y, depth] = to_camera(cam, [hero.x, f(14), hero.y]);
-    let Some((center, scale)) = project_camera_space(cam, view, x, y, depth) else {
-        return;
-    };
-    let reach = if touch_steer {
-        (scale * 44 + f(26)).clamp(f(58), f(144))
+    let (start, tip, dx, dy) = if cam.focal_distance.is_some() || !cam.yaw_deg.is_zero() {
+        // Rotate screen-relative aim `(right, forward)` into world `(x, z)` matching
+        // `Game::camera_relative` so the 3D ground laser points along the real shot ray.
+        let (sy, cy) = (Fixed::sin_deg(cam.yaw_deg), Fixed::cos_deg(cam.yaw_deg));
+        let wx = dir.x * cy + dir.y * sy;
+        let wz = -dir.x * sy + dir.y * cy;
+        let len = (wx * wx + wz * wz).sqrt();
+        if len <= Fixed::ZERO {
+            return;
+        }
+        let ux = wx / len;
+        let uz = wz / len;
+        let world_start = f(18);
+        let world_reach = f(if touch_steer { 165 } else { 115 });
+        let y_plane = super::camera::AIM_HEIGHT;
+        let a = [
+            hero.x + ux * world_start,
+            y_plane,
+            hero.y + uz * world_start,
+        ];
+        let b = [
+            hero.x + ux * world_reach,
+            y_plane,
+            hero.y + uz * world_reach,
+        ];
+        let Some((pa, pb)) = super::camera::project_segment(cam, view, a, b) else {
+            return;
+        };
+        let Some((sx, sy_c, ex, ey)) = super::paint::clip_segment(
+            pa.x.to_f32(),
+            pa.y.to_f32(),
+            pb.x.to_f32(),
+            pb.y.to_f32(),
+            sight_bounds(view),
+        ) else {
+            return;
+        };
+        let sdx = ex - sx;
+        let sdy = ey - sy_c;
+        let slen = sdx.hypot(sdy);
+        if slen < 4.0 {
+            return;
+        }
+        (
+            Point::new(Fixed::from_f32(sx), Fixed::from_f32(sy_c)),
+            Point::new(Fixed::from_f32(ex), Fixed::from_f32(ey)),
+            Fixed::from_f32(sdx / slen),
+            Fixed::from_f32(sdy / slen),
+        )
     } else {
-        (scale * 32 + f(18)).clamp(f(42), f(112))
+        let [x, y, depth] = to_camera(cam, [hero.x, f(14), hero.y]);
+        let Some((center, scale)) = project_camera_space(cam, view, x, y, depth) else {
+            return;
+        };
+        let reach = if touch_steer {
+            (scale * 44 + f(26)).clamp(f(58), f(144))
+        } else {
+            (scale * 32 + f(18)).clamp(f(42), f(112))
+        };
+        let (dx, dy) = (dir.x, -dir.y);
+        let Some((_, _, x, y)) = super::paint::clip_segment(
+            center.x.to_f32(),
+            center.y.to_f32(),
+            (center.x + dx * reach).to_f32(),
+            (center.y + dy * reach).to_f32(),
+            sight_bounds(view),
+        ) else {
+            return;
+        };
+        (
+            Point::new(center.x + dx * f(14), center.y + dy * f(14)),
+            Point::new(Fixed::from_f32(x), Fixed::from_f32(y)),
+            dx,
+            dy,
+        )
     };
-    let (dx, dy) = (dir.x, -dir.y);
-    let Some((_, _, x, y)) = super::paint::clip_segment(
-        center.x.to_f32(),
-        center.y.to_f32(),
-        (center.x + dx * reach).to_f32(),
-        (center.y + dy * reach).to_f32(),
-        sight_bounds(view),
-    ) else {
-        return;
-    };
-    let tip = Point::new(Fixed::from_f32(x), Fixed::from_f32(y));
     if touch_steer {
-        let start = Point::new(center.x + dx * f(14), center.y + dy * f(14));
-        p.line(start, tip, Color::rgba(20, 48, 72, 130), f(4));
-        p.line(start, tip, Color::rgba(92, 238, 255, 165), f(2));
+        p.line(start, tip, Color::rgba(20, 48, 72, 145), f(4));
+        p.line(start, tip, Color::rgba(92, 238, 255, 185), f(2));
+        // Small ground reticle ring at the end of the 3D/2D trajectory beam.
+        p.soft_ring(tip, f(6), Color::rgba(148, 246, 255, 210), f(2));
     }
     let at = |back, side| Point::new(tip.x - dx * back - dy * side, tip.y - dy * back + dx * side);
     let palette = if touch_steer {

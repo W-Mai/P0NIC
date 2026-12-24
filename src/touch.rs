@@ -20,8 +20,17 @@ const RADIUS_COMPACT: i32 = 36;
 /// Safe margin keeping the floating base away from viewport edges.
 const EDGE_MARGIN_WIDE: i32 = 64;
 const EDGE_MARGIN_COMPACT: i32 = 42;
-/// Pixels of horizontal right-half drag that equal full turn speed for a frame.
+/// Pixels of horizontal right-half drag that equal full turn speed for legacy callers.
 const LOOK_SENSITIVITY_PX: i32 = 12;
+/// Direct 1:1 touch look-swipe sensitivity in degrees per logical pixel.
+/// Portrait/compact phones (~180px right-half width) turn ~110° in one swipe;
+/// landscape/wide screens turn ~90° across ~200px without dt throttling.
+const LOOK_DEG_PER_PX_COMPACT: (i32, i32) = (62, 100);
+const LOOK_DEG_PER_PX_WIDE: (i32, i32) = (45, 100);
+/// Per-tick cap on direct touch look degrees so synthetic jumps stay smooth.
+const LOOK_MAX_STEP_DEG: i32 = 45;
+/// Extra ergonomic hit margin around the cyan aim joystick anchor in 3D mode.
+const AIM_HIT_PAD_PX: i32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TouchPhase {
@@ -57,6 +66,52 @@ pub fn in_look_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
     let bottom_clear = Fixed::from_int(if compact { 52 } else { 76 });
     let x_frac = if vh > vw { 52 } else { 50 };
     x >= vw * Fixed::from_ratio(x_frac, 100) && y > top_clear && y < vh - bottom_clear
+}
+
+/// Resting centre and ring radius `(cx, cy, radius)` of the right-side 360°
+/// cyan Aim Joystick in canvas coordinates (matching `VirtualJoystick`).
+/// Shared by rendering (`ui::touch_hud`) and 3D hit-testing (`touch::apply_sample`)
+/// so the visual anchor and touch zone stay pixel-identical across every screen size.
+pub fn aim_anchor(rect: mirui::types::Rect, has_active_artifact: bool) -> (Fixed, Fixed, Fixed) {
+    let compact = crate::ui::widgets::is_compact(rect.w);
+    let portrait = rect.h > rect.w;
+    let short_land = !portrait && rect.h < Fixed::from_int(500);
+    let r = Fixed::from_int(if compact || short_land { 28 } else { 36 });
+    let right_inset = if compact {
+        62
+    } else if short_land {
+        68
+    } else {
+        92
+    };
+    let ax = rect.x + rect.w - Fixed::from_int(right_inset);
+    let bottom_offset = if portrait {
+        if has_active_artifact { 238 } else { 182 }
+    } else if short_land {
+        if compact { 180 } else { 204 }
+    } else if compact {
+        156
+    } else {
+        210
+    };
+    let top_min = rect.y + Fixed::from_int(if compact || short_land { 84 } else { 120 });
+    let ay = (rect.y + rect.h - Fixed::from_int(bottom_offset)).max(top_min);
+    (ax, ay, r)
+}
+
+/// Whether a canvas-space touch lands on the dedicated 360° Aim Joystick anchor
+/// in 3D mode (generous ergonomic hit circle, staying well clear of open look-swipe).
+pub fn in_aim_anchor(
+    px: Fixed,
+    py: Fixed,
+    rect: mirui::types::Rect,
+    has_active_artifact: bool,
+) -> bool {
+    let (ax, ay, r) = aim_anchor(rect, has_active_artifact);
+    let hit_r = r + Fixed::from_int(AIM_HIT_PAD_PX);
+    let dx = px - ax;
+    let dy = py - ay;
+    dx * dx + dy * dy <= hit_r * hit_r
 }
 
 /// Keep samples and stick positions in full-canvas coordinates. Only the
@@ -133,19 +188,30 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
                 game.input.stick.axis = [Fixed::ZERO; 2];
                 return true;
             }
-            if game.fx.rig.third_person
-                && game.input.stick.look_pointer_id.is_none()
-                && in_look_zone(x, y, vw, vh)
-            {
-                game.input.stick.look_pointer_id = Some(sample.id);
-                game.input.stick.look_last_x = sample.x;
-                game.input.stick.look_dragging = false;
-                return true;
-            }
-            if !game.fx.rig.third_person
-                && game.input.stick.aim_pointer_id.is_none()
-                && in_look_zone(x, y, vw, vh)
-            {
+            if game.fx.rig.third_person {
+                // Dedicated 360° cyan aim stick on the right side lets 3D mobile
+                // players force-aim in ANY direction without hijacking camera look.
+                if game.input.stick.aim_pointer_id.is_none()
+                    && in_aim_anchor(sample.x, sample.y, rect, game.hud.active_artifact.is_some())
+                {
+                    let ox = clamp_x(sample.x);
+                    let oy = clamp_y(sample.y);
+                    game.input.stick.aim_active = true;
+                    game.input.stick.aim_pointer_id = Some(sample.id);
+                    game.input.stick.aim_origin = [ox, oy];
+                    game.input.stick.aim_current = [ox, oy];
+                    game.input.stick.aim_radius = radius;
+                    game.input.stick.aim_axis = [Fixed::ZERO; 2];
+                    return true;
+                }
+                if game.input.stick.look_pointer_id.is_none() && in_look_zone(x, y, vw, vh) {
+                    game.input.stick.look_pointer_id = Some(sample.id);
+                    game.input.stick.look_last_x = sample.x;
+                    game.input.stick.look_pos = [sample.x, sample.y];
+                    game.input.stick.look_dragging = false;
+                    return true;
+                }
+            } else if game.input.stick.aim_pointer_id.is_none() && in_look_zone(x, y, vw, vh) {
                 let ox = clamp_x(sample.x);
                 let oy = clamp_y(sample.y);
                 game.input.stick.aim_active = true;
@@ -227,6 +293,16 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             if game.input.stick.look_pointer_id == Some(sample.id) {
                 let delta = sample.x - game.input.stick.look_last_x;
                 game.input.stick.look_last_x = sample.x;
+                game.input.stick.look_pos = [sample.x, sample.y];
+                let deg_per_px = if compact {
+                    Fixed::from_ratio(LOOK_DEG_PER_PX_COMPACT.0, LOOK_DEG_PER_PX_COMPACT.1)
+                } else {
+                    Fixed::from_ratio(LOOK_DEG_PER_PX_WIDE.0, LOOK_DEG_PER_PX_WIDE.1)
+                };
+                let max_step = Fixed::from_int(LOOK_MAX_STEP_DEG);
+                game.input.stick.look_delta_deg = (game.input.stick.look_delta_deg
+                    + delta * deg_per_px)
+                    .clamp(-max_step, max_step);
                 let turn =
                     (delta / Fixed::from_int(LOOK_SENSITIVITY_PX)).clamp(-Fixed::ONE, Fixed::ONE);
                 game.input.stick.look_turn =
@@ -266,6 +342,7 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             if game.input.stick.look_pointer_id == Some(sample.id) {
                 game.input.stick.look_pointer_id = None;
                 game.input.stick.look_turn = Fixed::ZERO;
+                game.input.stick.look_delta_deg = Fixed::ZERO;
                 game.input.stick.look_dragging = false;
                 claimed = true;
             }
@@ -658,50 +735,101 @@ mod tests {
     }
 
     #[test]
-    fn third_person_right_swipe_turns_camera_and_steers_forward() {
+    fn third_person_right_swipe_turns_camera_directly_and_aim_stick_steers_360() {
         let mut game = test_game();
         game.cine = crate::model::Cine::None;
         game.fx.rig.restore(true, Fixed::ZERO);
         let f = Fixed::from_int;
+
+        // 1. Swiping the open right playfield produces direct 1:1 angular turn
+        // without hijacking auto-aim (`held_aim()` stays `None`).
         assert!(apply_sample(
             &mut game,
             TouchSample {
                 phase: TouchPhase::Down,
                 id: 7,
                 x: f(960),
-                y: f(400)
+                y: f(360)
             },
             100,
         ));
-        assert!(
-            game.held_aim().is_none(),
-            "initial touch down before drag should not fire"
-        );
+        assert!(game.input.stick.look_pointer_id == Some(7));
+        assert!(game.held_aim().is_none());
         assert!(apply_sample(
             &mut game,
             TouchSample {
                 phase: TouchPhase::Move,
                 id: 7,
-                x: f(992),
-                y: f(400)
+                x: f(1040),
+                y: f(360)
             },
             120,
         ));
-        assert!(game.input.stick.look_turn > Fixed::ZERO);
-        let aim = game
-            .held_aim()
-            .expect("active 3D look drag should steer forward");
-        assert_eq!((aim.x, aim.y), (Fixed::ZERO, Fixed::ONE));
+        // 80px * 0.45 deg/px = 36° direct turn in one swipe (not 2.3°/frame!).
+        assert!(
+            game.input.stick.look_delta_deg >= f(30),
+            "expected smooth 1:1 3D camera turn, got {} deg",
+            game.input.stick.look_delta_deg
+        );
+        assert!(
+            game.held_aim().is_none(),
+            "3D camera look swipe must not hijack auto-aim"
+        );
         assert!(apply_sample(
             &mut game,
             TouchSample {
                 phase: TouchPhase::Up,
                 id: 7,
-                x: f(992),
-                y: f(400)
+                x: f(1040),
+                y: f(360)
             },
             160,
         ));
+        assert!(game.input.stick.look_pointer_id.is_none());
+
+        // 2. Touching the dedicated cyan Aim Joystick anchor in 3D gives independent
+        // 360° manual aim without rotating the camera.
+        let rect = controls(&game);
+        let (ax, ay, _) = aim_anchor(rect, game.hud.active_artifact.is_some());
+        assert!(apply_sample(
+            &mut game,
+            TouchSample {
+                phase: TouchPhase::Down,
+                id: 8,
+                x: ax,
+                y: ay,
+            },
+            200,
+        ));
+        assert!(game.input.stick.aim_active);
+        assert!(game.input.stick.look_pointer_id.is_none());
+        // Drag left-down on the 3D aim stick: steers independently in 360°.
+        assert!(apply_sample(
+            &mut game,
+            TouchSample {
+                phase: TouchPhase::Move,
+                id: 8,
+                x: ax - f(40),
+                y: ay + f(20),
+            },
+            220,
+        ));
+        let aim = game
+            .held_aim()
+            .expect("3D aim joystick should produce 360° held_aim");
+        assert!(aim.x < Fixed::ZERO && aim.y < Fixed::ZERO);
+        assert_eq!(game.input.stick.look_delta_deg, Fixed::ZERO);
+        assert!(apply_sample(
+            &mut game,
+            TouchSample {
+                phase: TouchPhase::Up,
+                id: 8,
+                x: ax - f(40),
+                y: ay + f(20),
+            },
+            260,
+        ));
+        assert!(!game.input.stick.aim_active);
         assert!(game.held_aim().is_none());
     }
 }

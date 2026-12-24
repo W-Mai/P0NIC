@@ -254,9 +254,10 @@ pub fn paint_virtual_joystick(
         },
     );
 
-    // 6. Right-side Twin-Stick Floating Aim Joystick (2D top-down manual bullet steering).
-    // Renders crisp cyan while active/fading, or a subtle breathing crosshair anchor above
-    // the right-hand Dash/Active buttons in 2D touch mode so players discover right-thumb aim.
+    // 6. Right-side Twin-Stick Floating Aim Joystick (active in BOTH 2D and 3D!).
+    // In 2D, touching anywhere in the open right playfield spawns it; in 3D,
+    // touching this cyan crosshair anchor aims 360° while swiping open right space
+    // rotates the 3D camera 1:1 without interrupting auto-aim.
     let aim_visual = if st.aim_active {
         Some((
             st.aim_origin[0],
@@ -277,29 +278,13 @@ pub fn paint_virtual_joystick(
             st.aim_radius,
             pct.clamp(0, 100),
         ))
-    } else if !game.fx.rig.third_person {
-        let r = Fixed::from_int(if compact { 26 } else { 36 });
-        let ax = rect.x + rect.w - Fixed::from_int(if compact { 52 } else { 92 });
-        let portrait = rect.h > rect.w;
-        let bottom_offset = if portrait {
-            if game.hud.active_artifact.is_some() {
-                238
-            } else {
-                182
-            }
-        } else if compact {
-            156
-        } else {
-            210
-        };
-        let ay = (rect.y + rect.h - Fixed::from_int(bottom_offset))
-            .max(rect.y + Fixed::from_int(if compact { 84 } else { 120 }));
+    } else {
+        let (ax, ay, r) = crate::touch::aim_anchor(rect, game.hud.active_artifact.is_some());
         let phase = Fixed::from_ratio(((game.clock_ms + 700) % 2400) as i32, 2400);
         let pulse = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
-        let pct = 38 + (pulse * Fixed::from_int(16)).to_int();
+        let base_pct = if game.fx.rig.third_person { 48 } else { 38 };
+        let pct = base_pct + (pulse * Fixed::from_int(16)).to_int();
         Some((ax, ay, ax, ay, r, pct))
-    } else {
-        None
     };
 
     if let Some((acx, acy, atx, aty, ar, a_pct)) = aim_visual {
@@ -415,6 +400,36 @@ pub fn paint_virtual_joystick(
                 Color::rgba(116, 206, 240, a_scale(185))
             },
         );
+    }
+
+    // 7. Subtle horizontal pan chevrons `< · >` under the thumb while actively
+    // rotating the 3D camera so look-swipes feel distinct from the aim stick.
+    if game.fx.rig.third_person && st.look_pointer_id.is_some() && st.look_dragging {
+        let [lx, ly] = st.look_pos;
+        let col = Color::rgb(246, 214, 134);
+        draw_ring(
+            &mut *paint,
+            transform,
+            lx,
+            ly,
+            Fixed::from_int(14),
+            Fixed::from_int(2),
+            Color::rgba(246, 214, 134, 150),
+        );
+        for side in [-1, 1] {
+            let s = Fixed::from_int(side);
+            let tip = Point::new(lx + s * Fixed::from_int(24), ly);
+            for dy in [-5, 5] {
+                paint.draw(&DrawCommand::Line {
+                    p1: tip,
+                    p2: Point::new(lx + s * Fixed::from_int(18), ly + Fixed::from_int(dy)),
+                    transform,
+                    color: col,
+                    width: Fixed::from_int(2),
+                    opa: 185,
+                });
+            }
+        }
     }
 }
 

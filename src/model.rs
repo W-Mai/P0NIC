@@ -1379,7 +1379,13 @@ impl Game {
                     self.sim.active.aim_mode = AimMode::Auto;
                 }
                 let manual = self.sim.active.aim_mode == AimMode::Manual;
-                let turn = self.input.camera_turn(manual);
+                let look_delta = self.input.touch_look_delta_deg();
+                if !look_delta.is_zero() {
+                    self.fx.rig.turn_direct(look_delta);
+                } else if self.input.stick.look_pointer_id.is_some() {
+                    self.fx.rig.hold_drift();
+                }
+                let turn = self.input.camera_turn_rate(manual);
                 if !turn.is_zero() {
                     self.fx.rig.turn(turn * Fixed::from_int(TURN_RATE) * dt);
                 }
@@ -1620,9 +1626,18 @@ impl Game {
             // Auto and Manual aim modes and during Boss cinematics).
             let boss_framing = self.boss_framing_3d();
             self.fx.rig.update_boss_framing(elapsed_ms, boss_framing);
-            // Left alone, the camera turns toward wherever the fight is.
+            // Left alone (and not actively steering movement or holding look),
+            // the camera eases gently toward wherever the fight is.
             if !self.has_camera_cine() {
-                if self.sim.active.aim_mode == AimMode::Auto
+                let raw_move = self.input.move_input();
+                let player_moving = self.autoplay == Autoplay::Off
+                    && (!raw_move.x.is_zero() || !raw_move.y.is_zero() || self.input.stick.active);
+                let holding_look = self.input.stick.look_pointer_id.is_some();
+                if player_moving || holding_look {
+                    // Pause auto-drift while moving or touching look so the 3D
+                    // camera never swerves the player's left-stick direction mid-dodge.
+                    self.fx.rig.hold_drift();
+                } else if self.sim.active.aim_mode == AimMode::Auto
                     && !matches!(
                         self.aim_input(),
                         AimInput::Direction(_) | AimInput::Steer(_)
@@ -1825,6 +1840,7 @@ impl Game {
         self.input.stick.aim_axis = [Fixed::ZERO; 2];
         self.input.stick.look_pointer_id = None;
         self.input.stick.look_turn = Fixed::ZERO;
+        self.input.stick.look_delta_deg = Fixed::ZERO;
         self.input.stick.look_dragging = false;
         self.sync_camera();
         if self.screen == Screen::Arena && self.sim.phase == Phase::Arena && !self.paused {

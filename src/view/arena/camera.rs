@@ -461,6 +461,28 @@ impl CameraRig {
         }
     }
 
+    /// Direct 1:1 touch look-drag rotation: moves both heading and yaw immediately
+    /// without under-damped spring lag or overshoot, while resetting auto-drift.
+    pub fn turn_direct(&mut self, degrees: Fixed) {
+        if self.third_person {
+            let delta = Fixed64::from(degrees);
+            self.heading += delta;
+            self.yaw.value = self.heading;
+            self.yaw.velocity = Fixed64::ZERO;
+            self.idle_ms = 0;
+            self.aim_hold_ms = 0;
+        }
+    }
+
+    /// Keep auto-drift paused while a player is holding a look finger or
+    /// actively steering movement so the camera never hijacks their heading.
+    pub fn hold_drift(&mut self) {
+        if self.third_person {
+            self.idle_ms = 0;
+            self.aim_hold_ms = 0;
+        }
+    }
+
     /// Ease the heading toward `threat` once the player has left the camera
     /// alone for [`AUTO_AIM_DELAY_MS`] (or [`BOSS_AUTO_AIM_DELAY_MS`] when a
     /// live Boss dominates the fight). The drift never pauses: a rival sector
