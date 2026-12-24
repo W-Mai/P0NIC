@@ -216,11 +216,17 @@ impl Sim {
         damage: Fixed,
         weapon: Option<super::WeaponId>,
     ) {
+        let speed_mult = if from_player {
+            Fixed::ONE
+        } else {
+            super::stats::enemy_bullet_speed_for_danger(self.config.danger)
+        };
         for c in &buf.cmds[..buf.n] {
             if self.projectiles.len() >= MAX_PROJECTILES {
                 return;
             }
             let (cs, sn) = (Fixed::cos_rad(c.angle), Fixed::sin_rad(c.angle));
+            let speed = c.speed * speed_mult;
             let void_pierce =
                 if from_player && self.has_transformation(crate::data::TransformTag::VoidKernel) {
                     1
@@ -230,8 +236,8 @@ impl Sim {
             self.projectiles.push(Projectile {
                 x: x + cs * Fixed::from_int(14),
                 y: y + sn * Fixed::from_int(14),
-                vx: cs * c.speed,
-                vy: sn * c.speed,
+                vx: cs * speed,
+                vy: sn * speed,
                 radius: c.size,
                 damage,
                 crit: false,

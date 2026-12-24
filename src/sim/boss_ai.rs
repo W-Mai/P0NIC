@@ -926,7 +926,7 @@ impl Sim {
         let repeat_scale =
             Fixed::ONE + Fixed::from_ratio(55 * i32::from(self.debt.collectors_defeated), 100);
         let hp = (Fixed::from_int(2400) * wave_scale * repeat_scale)
-            * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
+            * super::stats::boss_hp_for_danger(self.config.danger)
             * self.boss_gear_factor();
         let radius = Fixed::from_int(56);
         let (sx, sy) = if self.tower.active {
@@ -1048,7 +1048,7 @@ impl Sim {
         let hp = Fixed::from_int(16500)
             * floor_mult
             * lap_mult
-            * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
+            * super::stats::boss_hp_for_danger(self.config.danger)
             * self.boss_gear_factor();
         let uid = self.next_uid;
         self.next_uid += 1;
@@ -1123,7 +1123,7 @@ impl Sim {
         let hp = Fixed::from_int(21000)
             * floor_mult
             * lap_mult
-            * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
+            * super::stats::boss_hp_for_danger(self.config.danger)
             * self.boss_gear_factor();
         let uid = self.next_uid;
         self.next_uid += 1;
@@ -1194,7 +1194,7 @@ impl Sim {
         let hp = Fixed::from_int(18500)
             * floor_mult
             * lap_mult
-            * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
+            * super::stats::boss_hp_for_danger(self.config.danger)
             * self.boss_gear_factor();
         let uid = self.next_uid;
         self.next_uid += 1;
@@ -2007,7 +2007,7 @@ impl Sim {
         if self.enemies.len() >= MAX_ENEMIES {
             return;
         }
-        let hp = Fixed::from_int(3200) * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100));
+        let hp = Fixed::from_int(3200) * super::stats::boss_hp_for_danger(self.config.danger);
         let uid = self.next_uid;
         self.next_uid += 1;
         let (rx0, _, rw, _) = self.boss_arena_rect();
@@ -2056,7 +2056,7 @@ impl Sim {
         if self.enemies.len() >= MAX_ENEMIES {
             return;
         }
-        let hp = Fixed::from_int(420) * (Fixed::ONE + self.danger() * Fixed::from_ratio(18, 100));
+        let hp = Fixed::from_int(420) * super::stats::mob_hp_for_danger(self.config.danger);
         let (sx, sy) = self.snap_spawn_to_tower_room(x, y);
         let uid = self.next_uid;
         self.next_uid += 1;

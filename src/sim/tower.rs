@@ -741,7 +741,13 @@ impl Sim {
         self.debt.buck_pass_used = false;
         self.undo_used = false;
         self.active.revert_ring = [super::active::RevertSnapshot::default(); 5];
-        self.wave = u32::from(floor) * 4;
+        // Align each Tower floor with its real player power curve instead of
+        // jumping 1F starter kits straight onto Classic Wave 4 multipliers:
+        // 1F -> wave 1 (1.00x), 2F -> wave 5, 3F -> wave 9, 4F -> wave 13, 5F -> wave 17.
+        self.wave = match floor {
+            0 | 1 => 1,
+            f => (u32::from(f - 1) * 4 + 1).min(super::WAVE_COUNT),
+        };
         self.wave_time = Fixed::ZERO;
         self.meme_on_wave_start();
         self.recompute_stats();
@@ -1639,6 +1645,16 @@ impl Sim {
                     }
                     self.gain_active_charge(1);
                     self.gain_materials(6 + i32::from(self.tower.floor) * 2);
+                    if self.tower.rooms[ri].kind != RoomKind::BossHall {
+                        let (shield_ratio, hp_heal) =
+                            super::stats::tower_room_clear_recovery(self.config.danger);
+                        if shield_ratio > Fixed::ZERO {
+                            self.add_shield(self.player.max_shield * shield_ratio);
+                        }
+                        if hp_heal > Fixed::ZERO && self.player.hp < self.player.max_hp {
+                            self.player.hp = (self.player.hp + hp_heal).min(self.player.max_hp);
+                        }
+                    }
                     self.settle_wave_economy(true);
                     self.tainted_wave_or_room_hook();
                     if self.tower.rooms[ri].kind == RoomKind::BossHall {
@@ -1831,13 +1847,34 @@ impl Sim {
             }
             return;
         }
-        // Curated floor-themed tactical rosters + controlled late-floor density!
-        // 1F (Lap 0) stays welcoming at 7 foes; 2F..B2 & Victory Laps escalate
-        // cleanly into richer squads without turning rooms into unreadable spam.
+        // Curated floor-themed tactical rosters + danger-scaled onboarding!
+        // On 1F (Lap 0), the very first combat room acts as a fair warm-up for
+        // single-weapon starter kits (D0: 4 melee-biased foes/wave, D1: 5, D2+: 6),
+        // then subsequent 1F rooms step up smoothly (D0: 5, D1: 6, D2+: 7).
+        let first_room_warmup =
+            self.tower.floor == 1 && self.tower.lap == 0 && self.tower.rooms_cleared_count == 0;
         let base_count = if self.tower.floor == 1 && self.tower.lap == 0 {
-            7
+            if first_room_warmup {
+                match self.config.danger {
+                    0 => 4,
+                    1 => 5,
+                    _ => 6,
+                }
+            } else {
+                match self.config.danger {
+                    0 => 5,
+                    1 => 6,
+                    _ => 7,
+                }
+            }
         } else {
-            (6 + usize::from(self.tower.floor) * 3 + usize::from(self.tower.lap) * 4).min(28)
+            let raw =
+                (6 + usize::from(self.tower.floor) * 3 + usize::from(self.tower.lap) * 4).min(28);
+            if self.config.danger == 0 {
+                raw.saturating_sub(1).max(7)
+            } else {
+                raw
+            }
         };
         let count = if room.kind == RoomKind::EliteTrial {
             (base_count + 3).min(30)
@@ -1845,6 +1882,13 @@ impl Sim {
             base_count
         };
         let pool: &[EnemyId] = match self.tower.floor {
+            1 if first_room_warmup && self.config.danger <= 1 => &[
+                EnemyId::Chaser,
+                EnemyId::Chaser,
+                EnemyId::Malou,
+                EnemyId::Malou,
+                EnemyId::Runner,
+            ],
             1 => &[
                 EnemyId::Chaser,
                 EnemyId::Runner,

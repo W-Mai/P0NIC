@@ -128,7 +128,7 @@ impl Sim {
         } else {
             Fixed::ONE
         };
-        let danger_mult = Fixed::ONE + self.danger() * Fixed::from_ratio(1, 10);
+        let danger_mult = super::stats::spawn_rate_for_danger(self.config.danger);
         let climax_mult = if self.wave >= 6
             && self.wave_len > Fixed::ZERO
             && self.wave_time >= self.wave_len * Fixed::from_ratio(65, 100)

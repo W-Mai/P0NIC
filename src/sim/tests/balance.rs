@@ -441,3 +441,122 @@ fn tower_economy_inflation_and_late_floor_scaling_stay_tight() {
     assert!(stacked_gear > base_gear);
     assert!(stacked_gear <= Fixed::from_ratio(265, 100));
 }
+
+#[test]
+fn danger_curve_scales_smoothly_from_d0_onboarding_to_d5_ceiling() {
+    use super::stats::{
+        boss_hp_for_danger, enemy_bullet_speed_for_danger, enemy_dmg_for_danger, mob_hp_for_danger,
+        spawn_rate_for_danger, tower_room_clear_recovery,
+    };
+
+    assert!(mob_hp_for_danger(0) < Fixed::ONE);
+    assert!(boss_hp_for_danger(0) < Fixed::ONE);
+    assert!(enemy_dmg_for_danger(0) < Fixed::ONE);
+    assert!(enemy_bullet_speed_for_danger(0) < Fixed::ONE);
+    assert!(spawn_rate_for_danger(0) < Fixed::ONE);
+    assert_eq!(mob_hp_for_danger(5), Fixed::from_ratio(9, 4));
+    assert_eq!(enemy_dmg_for_danger(5), Fixed::from_int(2));
+
+    for d in 0..5u8 {
+        assert!(mob_hp_for_danger(d) < mob_hp_for_danger(d + 1));
+        assert!(boss_hp_for_danger(d) < boss_hp_for_danger(d + 1));
+        assert!(enemy_dmg_for_danger(d) < enemy_dmg_for_danger(d + 1));
+        assert!(enemy_bullet_speed_for_danger(d) < enemy_bullet_speed_for_danger(d + 1));
+        assert!(spawn_rate_for_danger(d) < spawn_rate_for_danger(d + 1));
+    }
+
+    assert!(tower_room_clear_recovery(0).0 > Fixed::ZERO);
+    assert!(tower_room_clear_recovery(0).1 > Fixed::ZERO);
+    assert!(tower_room_clear_recovery(1).0 > Fixed::ZERO);
+    assert_eq!(tower_room_clear_recovery(2), (Fixed::ZERO, Fixed::ZERO));
+    assert_eq!(tower_room_clear_recovery(5), (Fixed::ZERO, Fixed::ZERO));
+}
+
+#[test]
+fn tower_floor_one_first_room_onboarding_is_fair_for_starter_kits() {
+    // 1. D0 1F aligns with wave 1 (no Wave 4 premium) and softens starter room 1.
+    let mut d0 = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+    assert_eq!(d0.tower.floor, 1);
+    assert_eq!(d0.wave, 1);
+
+    let uid = d0.spawn_enemy(EnemyId::Chaser, d0.player.x, d0.player.y, false);
+    let chaser = *d0.enemies.iter().find(|e| e.uid == uid).unwrap();
+    let chaser_dmg = d0.enemy_damage(&chaser);
+    assert!(
+        chaser.max_hp < Fixed::from_int(15),
+        "D0 1F Chaser HP ({}) should die in <=3 ShortArrow hits",
+        chaser.max_hp
+    );
+    assert!(
+        chaser_dmg < Fixed::from_int(10),
+        "D0 1F Chaser damage ({chaser_dmg}) should not two-shot fragile starters"
+    );
+    d0.enemies.clear();
+
+    // Entering the very first combat room on D0 spawns 4 melee-friendly foes (no Shooters).
+    let first_ri = d0
+        .tower
+        .rooms
+        .iter()
+        .position(|r| r.active && r.kind == RoomKind::CombatPantry)
+        .unwrap();
+    (d0.player.x, d0.player.y) = d0.tower.rooms[first_ri].center_world();
+    d0.update_tower(Fixed::ZERO);
+    assert_eq!(d0.enemies.len(), 4);
+    assert!(
+        d0.enemies.iter().all(|e| e.kind != EnemyId::Shooter),
+        "D0 1F warm-up room must not spawn ranged Shooters"
+    );
+
+    // Clearing a non-boss room on D0 restores partial blue shield & red HP.
+    d0.player.hp = Fixed::from_int(10);
+    d0.player.shield = Fixed::ZERO;
+    d0.tower.rooms[first_ri].combat_waves_left = 0;
+    d0.enemies.clear();
+    d0.update_tower(Fixed::ZERO);
+    assert!(d0.tower.rooms[first_ri].cleared);
+    assert_eq!(d0.player.hp, Fixed::from_int(14));
+    assert!(d0.player.shield > Fixed::ZERO);
+
+    // Second 1F room steps up cleanly from 4 -> 5 foes on D0.
+    let second_ri = d0
+        .tower
+        .rooms
+        .iter()
+        .position(|r| r.active && r.kind == RoomKind::CombatCubicles)
+        .unwrap();
+    (d0.player.x, d0.player.y) = d0.tower.rooms[second_ri].center_world();
+    d0.update_tower(Fixed::ZERO);
+    assert_eq!(d0.enemies.len(), 5);
+
+    // 2. D2 preserves full standard density (6 warm-up -> 7 normal) and 0 free room-clear heal.
+    let mut c2 = cfg(WeaponId::ShortArrow);
+    c2.danger = 2;
+    let mut d2 = Sim::new_with_mode(c2, RunMode::Tower);
+    let r1 = d2
+        .tower
+        .rooms
+        .iter()
+        .position(|r| r.active && r.kind == RoomKind::CombatPantry)
+        .unwrap();
+    (d2.player.x, d2.player.y) = d2.tower.rooms[r1].center_world();
+    d2.update_tower(Fixed::ZERO);
+    assert_eq!(d2.enemies.len(), 6);
+    d2.player.hp = Fixed::from_int(10);
+    d2.player.shield = Fixed::ZERO;
+    d2.tower.rooms[r1].combat_waves_left = 0;
+    d2.enemies.clear();
+    d2.update_tower(Fixed::ZERO);
+    assert_eq!(d2.player.hp, Fixed::from_int(10));
+    assert_eq!(d2.player.shield, Fixed::ZERO);
+
+    let r2 = d2
+        .tower
+        .rooms
+        .iter()
+        .position(|r| r.active && r.kind == RoomKind::CombatCubicles)
+        .unwrap();
+    (d2.player.x, d2.player.y) = d2.tower.rooms[r2].center_world();
+    d2.update_tower(Fixed::ZERO);
+    assert_eq!(d2.enemies.len(), 7);
+}

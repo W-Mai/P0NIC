@@ -263,9 +263,9 @@ fn tower_replaces_slots_without_stacking_sentries_or_disturbing_elites() {
         (s.player.x, s.player.y) = room.center_world();
         s.update_tower(Fixed::ZERO);
         let count = if floor == 1 {
-            7
+            4
         } else {
-            6 + 3 * floor as usize
+            (6 + 3 * floor as usize) - 1
         };
         assert_eq!(s.enemies.len(), count);
         assert_eq!(

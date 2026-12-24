@@ -285,7 +285,7 @@ fn camera_turns_toward_the_biggest_cluster() {
                     continue;
                 }
                 enemy.x = px + Fixed::from_int(150 + (i % 5) as i32 * 16);
-                enemy.y = pz + Fixed::from_int((i % 7) as i32 * 16 - 48);
+                enemy.y = pz + Fixed::from_int([0, 16, -16, 32, -32, 48, -48][i % 7]);
                 enemy.hp = enemy.max_hp;
             }
         });
@@ -1302,7 +1302,7 @@ fn moving_in_third_person_pauses_auto_drift_until_idle() {
                     continue;
                 }
                 enemy.x = px + Fixed::from_int(150 + (i % 5) as i32 * 16);
-                enemy.y = pz + Fixed::from_int((i % 7) as i32 * 16 - 48);
+                enemy.y = pz + Fixed::from_int([0, 16, -16, 32, -32, 48, -48][i % 7]);
                 enemy.hp = enemy.max_hp;
             }
         });
@@ -1320,7 +1320,7 @@ fn moving_in_third_person_pauses_auto_drift_until_idle() {
                     continue;
                 }
                 enemy.x = px + Fixed::from_int(150 + (i % 5) as i32 * 16);
-                enemy.y = pz + Fixed::from_int((i % 7) as i32 * 16 - 48);
+                enemy.y = pz + Fixed::from_int([0, 16, -16, 32, -32, 48, -48][i % 7]);
                 enemy.hp = enemy.max_hp;
             }
         });
@@ -1343,7 +1343,7 @@ fn moving_in_third_person_pauses_auto_drift_until_idle() {
                     continue;
                 }
                 enemy.x = px + Fixed::from_int(150 + (i % 5) as i32 * 16);
-                enemy.y = pz + Fixed::from_int((i % 7) as i32 * 16 - 48);
+                enemy.y = pz + Fixed::from_int([0, 16, -16, 32, -32, 48, -48][i % 7]);
                 enemy.hp = enemy.max_hp;
             }
         });

@@ -647,6 +647,7 @@ impl Sim {
         if self.projectiles.len() >= super::MAX_PROJECTILES {
             return;
         }
+        let speed = speed * super::stats::enemy_bullet_speed_for_danger(self.config.danger);
         self.push_enemy_projectile(
             x,
             y,
@@ -671,6 +672,7 @@ impl Sim {
         if self.projectiles.len() >= super::MAX_PROJECTILES {
             return;
         }
+        let speed = speed * super::stats::enemy_bullet_speed_for_danger(self.config.danger);
         self.push_enemy_projectile(
             x,
             y,
@@ -729,6 +731,7 @@ impl Sim {
         if self.projectiles.len() >= super::MAX_PROJECTILES {
             return;
         }
+        let speed = speed * super::stats::enemy_bullet_speed_for_danger(self.config.danger);
         self.push_enemy_projectile(
             x,
             y,

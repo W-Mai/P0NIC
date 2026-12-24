@@ -487,7 +487,7 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
         let (cx6, cy6) = sim.tower.rooms[5].center_world();
         walk_and_fight_to(&mut sim, cx6, cy6, 6400, "404 Cubicles");
         let (bx6, by6) = sim.tower.rooms[6].center_world();
-        walk_and_fight_to(&mut sim, bx6, by6, 18000, "404 Undefined Boss");
+        walk_and_fight_to(&mut sim, bx6, by6, 24000, "404 Undefined Boss");
         assert!(sim.tower.void_404_defeated);
 
         // Also test B2 Core Prod Database (floor 7) end-to-end with LegacyMonolith!
@@ -495,7 +495,7 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
         let (cx7, cy7) = sim.tower.rooms[5].center_world();
         walk_and_fight_to(&mut sim, cx7, cy7, 6400, "B2 Cubicles");
         let (bx7, by7) = sim.tower.rooms[6].center_world();
-        walk_and_fight_to(&mut sim, bx7, by7, 18000, "B2 LegacyMonolith Boss");
+        walk_and_fight_to(&mut sim, bx7, by7, 24000, "B2 LegacyMonolith Boss");
         assert!(sim.tower.prod_b2_defeated);
         assert!(sim.take_tower_elevator(false));
         assert_eq!(sim.phase, Phase::Victory);

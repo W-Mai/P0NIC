@@ -135,7 +135,7 @@ impl Sim {
         self.meta.record_enemy_seen(kind);
         let def = kind.def();
         let wdef = self.wave_def();
-        let danger = self.danger();
+        let danger = self.config.danger;
         let gamble_hp = if !self.tower.active
             && self.route_fork.progress.enabled
             && self.route_fork.active == super::RouteForkKind::CapitalGamble
@@ -195,7 +195,7 @@ impl Sim {
             def.hp
                 * classic
                 * lap_hp
-                * (Fixed::ONE + danger * Fixed::from_ratio(22, 100))
+                * super::stats::boss_hp_for_danger(danger)
                 * self.boss_gear_factor()
         } else {
             def.hp
@@ -203,7 +203,7 @@ impl Sim {
                 * tower_mob_hp
                 * lap_hp
                 * gamble_hp
-                * (Fixed::ONE + danger * Fixed::from_ratio(1, 4))
+                * super::stats::mob_hp_for_danger(danger)
                 * if elite {
                     Fixed::from_ratio(5, 2)
                 } else {
@@ -300,7 +300,7 @@ impl Sim {
             * wdef.dmg_mult
             * tower_dmg
             * lap_dmg
-            * (Fixed::ONE + self.danger() * Fixed::from_ratio(1, 5))
+            * super::stats::enemy_dmg_for_danger(self.config.danger)
             * if e.elite {
                 Fixed::from_ratio(3, 2)
             } else {
@@ -2930,9 +2930,8 @@ impl Sim {
             return;
         }
         let wdef = self.wave_def();
-        let hp = Fixed::from_int(8)
-            * wdef.hp_mult
-            * (Fixed::ONE + self.danger() * Fixed::from_ratio(1, 4));
+        let hp =
+            Fixed::from_int(8) * wdef.hp_mult * super::stats::mob_hp_for_danger(self.config.danger);
         let (x, y) = self.snap_spawn_to_tower_room(x, y);
         let uid = self.next_uid;
         self.next_uid += 1;
