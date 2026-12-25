@@ -1850,9 +1850,27 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
                     })
             })
         };
+        let touch_dash_visible = |app: &App<_, _>| {
+            app.world
+                .query::<p0nic::ui::touch_hud::TouchHudButton>()
+                .iter()
+                .any(|(e, b)| {
+                    b.role == p0nic::ui::touch_hud::TouchHudRole::Dash
+                        && !mirui::ui::branch::is_hidden_in_tree(&app.world, e)
+                        && app.world.get::<ComputedRect>(e).is_some_and(|c| {
+                            let r = c.0;
+                            r.w > Fixed::ZERO
+                                && r.h > Fixed::ZERO
+                                && r.x >= Fixed::ZERO
+                                && r.y >= Fixed::ZERO
+                                && r.x + r.w <= Fixed::from(width)
+                                && r.y + r.h <= Fixed::from(height)
+                        })
+                })
+        };
         frames(&mut app, 8);
         if width < 500 {
-            assert!(visible(&app, "Dash"));
+            assert!(touch_dash_visible(&app));
         }
         for sec in [3, 2, 1] {
             assert_eq!(game.hud().collector_eta, Some(sec));
@@ -1867,14 +1885,14 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
         assert!(!visible(&app, "Audit 1s"));
         assert!(game.read(|g| matches!(g.cine, Cine::BossIntro { .. })));
         if width < 500 {
-            assert!(!visible(&app, "Dash"));
+            assert!(!touch_dash_visible(&app));
         }
         game.update(|g| {
             g.skip_cine();
         });
         frames(&mut app, 35);
         if width < 500 {
-            assert!(visible(&app, "Dash"));
+            assert!(touch_dash_visible(&app));
         }
         assert!(visible(
             &app,
@@ -1917,7 +1935,7 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
         assert_eq!(game.audit_reward(), None);
         assert!(!visible(&app, "DEBT CLEARED"));
         if width < 500 {
-            assert!(visible(&app, "Dash"));
+            assert!(touch_dash_visible(&app));
         }
     }
 }

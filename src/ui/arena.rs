@@ -31,10 +31,108 @@ use crate::ui::shop::shop;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::touch_hud::{touch_action_arc, touch_quick_turn_button, virtual_joystick};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, FIGURE, LABEL, METER, METER_BAR, PROMPT_ACTIVE, PROMPT_AIM,
-    PROMPT_CAMERA, PROMPT_DASH, PROMPT_MACRO, PROMPT_PAUSE, PROMPT_STATS, PromptKind, TITLE,
-    TechIcon, is_compact, line_box, pad, pick, prompt_cap, prompt_text, ratio, tier_pips,
+    CAPTION, CAPTION_START, FIGURE, HudGlyph, HudGlyphKind, HudGlyphStyle, LABEL, METER, METER_BAR,
+    PROMPT_ACTIVE, PROMPT_AIM, PROMPT_CAMERA, PROMPT_DASH, PROMPT_MACRO, PROMPT_PAUSE,
+    PROMPT_STATS, PromptKind, TITLE, TechIcon, is_compact, line_box, pad, pick, prompt_cap,
+    prompt_text, ratio, tier_pips,
 };
+
+fn hud_pause_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let fg = theme.resolve(ColorToken::OnSurface);
+    HudGlyphStyle {
+        kind: if game.practice.is_some() {
+            HudGlyphKind::Exit
+        } else {
+            HudGlyphKind::Pause
+        },
+        primary: fg,
+        highlight: Color::rgb(255, 248, 224),
+        shade: fg,
+        shadow: Some(Color::rgba(8, 8, 18, 160)),
+    }
+}
+
+fn hud_stats_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let fg = theme.resolve(if game.stats_panel {
+        ColorToken::Primary
+    } else {
+        ColorToken::OnSurface
+    });
+    let hi = theme.resolve(if game.stats_panel {
+        theme::COIN
+    } else {
+        theme::METER_SHIELD
+    });
+    HudGlyphStyle {
+        kind: HudGlyphKind::Stats,
+        primary: fg,
+        highlight: hi,
+        shade: fg,
+        shadow: Some(Color::rgba(8, 8, 18, 160)),
+    }
+}
+
+fn hud_camera_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    if game.fx.rig.third_person {
+        let cyan = theme.resolve(theme::METER_SHIELD);
+        HudGlyphStyle {
+            kind: HudGlyphKind::Camera3d,
+            primary: cyan,
+            highlight: Color::rgb(232, 252, 255),
+            shade: Color::rgb(46, 128, 168),
+            shadow: Some(Color::rgba(8, 10, 22, 170)),
+        }
+    } else {
+        let fg = theme.resolve(ColorToken::OnSurface);
+        let gold = theme.resolve(theme::COIN);
+        HudGlyphStyle {
+            kind: HudGlyphKind::Camera2d,
+            primary: fg,
+            highlight: gold,
+            shade: Color::rgba(148, 164, 212, 160),
+            shadow: Some(Color::rgba(8, 10, 22, 170)),
+        }
+    }
+}
+
+fn hud_aim_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    if game.hud.aim_manual {
+        let gold = theme.resolve(ColorToken::Primary);
+        HudGlyphStyle {
+            kind: HudGlyphKind::AimManual,
+            primary: gold,
+            highlight: Color::rgb(255, 248, 200),
+            shade: gold,
+            shadow: Some(Color::rgba(8, 8, 18, 160)),
+        }
+    } else {
+        let dim = theme.resolve(ColorToken::OnSurfaceVariant);
+        let cyan = theme.resolve(theme::METER_SHIELD);
+        HudGlyphStyle {
+            kind: HudGlyphKind::AimAuto,
+            primary: dim,
+            highlight: cyan,
+            shade: dim,
+            shadow: Some(Color::rgba(8, 8, 18, 160)),
+        }
+    }
+}
+
+fn hud_dash_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let ready = game.hud.dash_ready_pct >= 100;
+    let col = theme.resolve(if ready {
+        theme::COIN
+    } else {
+        ColorToken::OnSurfaceVariant
+    });
+    HudGlyphStyle {
+        kind: HudGlyphKind::Dash,
+        primary: col,
+        highlight: Color::rgb(255, 248, 204),
+        shade: col,
+        shadow: Some(Color::rgba(8, 8, 18, 160)),
+    }
+}
 
 fn hud_active_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
     game.hud
@@ -573,12 +671,17 @@ fn hud_top(game: model!(Game)) -> Entity {
                             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                             InteractionFeedback,
                         ] on Tap { game.toggle_pause(); } {
-                            Text (
-                                style: LABEL,
-                                font_size: theme::TEXT_CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: ${ if game.practice().is_some(){Phrase::new("Exit", "返回")}else{i18n::PAUSE} }
-                            )
+                            View (
+                                width: Dimension::px(12),
+                                height: Dimension::px(12),
+                                shrink: 0
+                            ) [
+                                HudGlyph {
+                                    game: game.clone(),
+                                    resolve: hud_pause_glyph,
+                                },
+                                IgnoreHitTest,
+                            ]
                             View (visible: @width { !compact_header(width) }) {
                                 prompt_cap (game.clone(), PROMPT_PAUSE)
                             }
@@ -608,12 +711,17 @@ fn hud_top(game: model!(Game)) -> Entity {
                             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                             InteractionFeedback,
                         ] on Tap { game.toggle_stats(); } {
-                            Text (
-                                style: LABEL,
-                                font_size: theme::TEXT_CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: ${ i18n::STATS }
-                            )
+                            View (
+                                width: Dimension::px(14),
+                                height: Dimension::px(12),
+                                shrink: 0
+                            ) [
+                                HudGlyph {
+                                    game: game.clone(),
+                                    resolve: hud_stats_glyph,
+                                },
+                                IgnoreHitTest,
+                            ]
                             View (visible: @width { !compact_header(width) }) {
                                 prompt_cap (game.clone(), PROMPT_STATS)
                             }
@@ -1870,7 +1978,7 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     shrink: 0
                 ) {
-                    // Hotfix Macro chip (R / RB, auto-hidden when empty or in Touch mode).
+                    // Hotfix Macro icon chip (R / RB, auto-hidden when empty or in Touch mode).
                     View (
                         visible: ${ game.input_mode() != InputMode::Touch && game.hud().macro_slot.is_some() },
                         height: @width { pick(width, 22, 24) },
@@ -1884,8 +1992,8 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     ] on Tap { game.use_macro(); } {
                         Row (gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
                             View (
-                                width: @width { Dimension::px(pick(width, 14, 16)) },
-                                height: @width { Dimension::px(pick(width, 14, 16)) },
+                                width: @width { Dimension::px(pick(width, 16, 18)) },
+                                height: @width { Dimension::px(pick(width, 16, 18)) },
                                 shrink: 0
                             ) [
                                 TechIcon {
@@ -1895,25 +2003,12 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                                 },
                                 IgnoreHitTest,
                             ]
-                            Text (
-                                visible: ${ !narrow_dock(&game) },
-                                style: CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: ColorToken::Tertiary,
-                                text: ${
-                                    game.hud()
-                                        .macro_slot
-                                        .map(|m| i18n::phrase(m.def().name))
-                                        .unwrap_or(i18n::MACRO_LABEL)
-                                },
-                                shrink: 0
-                            )
                             View (visible: @width { !is_compact(width) }, shrink: 0) {
                                 prompt_cap (game.clone(), PROMPT_MACRO)
                             }
                         }
                     }
-                    // Auto / Manual Aim toggle (F / R3, hidden in Touch mode).
+                    // Auto / Manual Aim icon toggle (F / R3, hidden in Touch mode).
                     View (
                         visible: ${ game.input_mode() != InputMode::Touch },
                         shrink: 0
@@ -1929,16 +2024,18 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                             InteractionFeedback,
                         ] on Tap { game.toggle_aim(); } {
-                            Row (gap: 4, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
-                                Text (
-                                    style: CAPTION,
-                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                    text_color: ${
-                                        if game.hud().aim_manual { ColorToken::Primary } else { ColorToken::OnSurfaceVariant }
-                                    },
-                                    text: ${ if game.hud().aim_manual { i18n::AIM_MANUAL } else { i18n::AIM_AUTO } },
+                            Row (gap: 5, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+                                View (
+                                    width: Dimension::px(14),
+                                    height: Dimension::px(14),
                                     shrink: 0
-                                )
+                                ) [
+                                    HudGlyph {
+                                        game: game.clone(),
+                                        resolve: hud_aim_glyph,
+                                    },
+                                    IgnoreHitTest,
+                                ]
                                 prompt_cap (game.clone(), PROMPT_AIM)
                             }
                         }
@@ -1952,7 +2049,7 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     shrink: 0
                 ) {
-                    // Panic Dash chip (Shift / RT).
+                    // Panic Dash icon chip + micro cooldown bar (Shift / RT).
                     View (
                         height: @width { pick(width, 22, 26) },
                         padding: @width { Padding::hv_px(pick(width, 6, 8), 0) },
@@ -1963,23 +2060,34 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                         Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                         InteractionFeedback,
                     ] on Tap { game.dash(); } {
-                        Row (gap: 4, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
-                            Text (
-                                style: CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: ${
+                        Row (gap: 5, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+                            View (
+                                width: Dimension::px(14),
+                                height: Dimension::px(10),
+                                shrink: 0
+                            ) [
+                                HudGlyph {
+                                    game: game.clone(),
+                                    resolve: hud_dash_glyph,
+                                },
+                                IgnoreHitTest,
+                            ]
+                            PixelBar (
+                                width: Dimension::px(26),
+                                height: Dimension::px(4),
+                                border_radius: Fixed::ZERO,
+                                track_color: theme::TRACK,
+                                fill_color: ${
                                     if game.hud().dash_ready_pct >= 100 { theme::COIN } else { ColorToken::OnSurfaceVariant }
                                 },
-                                text: ${ format_args!("{} {}%", i18n::DASH_LABEL.get(), game.hud().dash_ready_pct) },
-                                capacity: 18,
-                                shrink: 0
+                                value: ${ ratio(game.hud().dash_ready_pct, 100) }
                             )
                             View (visible: @width { !is_compact(width) }, shrink: 0) {
                                 prompt_cap (game.clone(), PROMPT_DASH)
                             }
                         }
                     }
-                    // Chargeable Active Artifact chip (Space / LB).
+                    // Chargeable Active Artifact icon chip (Space / LB).
                     View (
                         visible: ${ game.hud().active_artifact.is_some() },
                         height: @width { pick(width, 22, 26) },
@@ -2014,8 +2122,8 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                                         ColorToken::OnSurfaceVariant
                                     }
                                 },
-                                text: ${ format_args!("{} {}/{}", if narrow_dock(&game) { "" } else { i18n::ACTIVE_LABEL.get() }, game.hud().active_charge, game.hud().active_max_charge) },
-                                capacity: 24,
+                                text: ${ format_args!("{}/{}", game.hud().active_charge, game.hud().active_max_charge) },
+                                capacity: 8,
                                 shrink: 0
                             )
                             View (visible: @width { !is_compact(width) }, shrink: 0) {
@@ -2087,25 +2195,20 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                 },
                 InteractionFeedback,
             ] {
-                Row (gap: 4, align: AlignItems::Center, shrink: 0) [
+                Row (gap: 5, align: AlignItems::Center, shrink: 0) [
                     IgnoreHitTest,
                 ] {
-                    Text (
-                        style: CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::OnSurface,
-                        text: ${
-                            {
-                                let _ = game.revision();
-                                if game.read(|g| g.fx.rig.third_person) {
-                                    i18n::THIRD_PERSON
-                                } else {
-                                    i18n::TOP_DOWN
-                                }
-                            }
-                        },
+                    View (
+                        width: Dimension::px(14),
+                        height: Dimension::px(14),
                         shrink: 0
-                    )
+                    ) [
+                        HudGlyph {
+                            game: game.clone(),
+                            resolve: hud_camera_glyph,
+                        },
+                        IgnoreHitTest,
+                    ]
                     View (visible: @width { !is_compact(width) }, shrink: 0) {
                         prompt_cap (game.clone(), PROMPT_CAMERA)
                     }

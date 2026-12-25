@@ -1179,7 +1179,6 @@ pub const STICK_FLOATING: Phrase = Phrase::new("Floating", "浮动");
 pub const STICK_FIXED: Phrase = Phrase::new("Fixed", "固定");
 pub const RESET_TOUCH_DEFAULTS: Phrase = Phrase::new("Reset Touch Defaults", "恢复触屏默认");
 pub const RESET_KEYBINDS: Phrase = Phrase::new("Reset Default Keys", "恢复默认按键");
-pub const QUICK_TURN_180: Phrase = Phrase::new("180°", "180°");
 
 // v1.6 Seeds, receipts, clipboard, 6-ring damage telemetry, and Office Rumors.
 pub const SEED_LABEL: Phrase = Phrase::new("Seed", "种子");

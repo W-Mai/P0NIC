@@ -97,7 +97,7 @@ pub const COMBAT_ACTION_LABELS: [(Phrase, &str); 16] = [
     (Phrase::new("Active Artifact", "主动神器"), "Space"),
     (Phrase::new("Hotfix Macro", "热修宏"), "R"),
     (Phrase::new("2D / 3D View", "切换视角"), "V"),
-    (Phrase::new("3D 180° Turn", "3D 快速转身"), "X"),
+    (Phrase::new("3D Quick Turn", "3D 快速转身"), "X"),
     (Phrase::new("Auto / Manual Aim", "切换瞄准"), "F"),
     (Phrase::new("3D Turn Left", "3D 左转镜头"), "Q"),
     (Phrase::new("3D Turn Right", "3D 右转镜头"), "E"),

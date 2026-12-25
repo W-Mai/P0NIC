@@ -13,15 +13,59 @@ use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
-use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, Screen};
 use crate::sim::Phase;
 use crate::theme;
 use crate::ui::pixel_bar::PixelBar;
 use crate::ui::surface::{Skin, Surface};
-use crate::ui::widgets::{CAPTION, LABEL, TechIcon, line_box, pick, ratio};
+use crate::ui::widgets::{
+    CAPTION, HudGlyph, HudGlyphKind, HudGlyphStyle, TechIcon, line_box, pick, ratio,
+};
 use crate::view::arena::paint::ArenaPainter;
+
+/// Role tag attached to each interactive touch HUD button for clean geometric
+/// lookup in tests without requiring prose text labels on icon buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchHudRole {
+    Dash,
+    Active,
+    Macro,
+    QuickTurn,
+}
+
+#[component]
+pub struct TouchHudButton {
+    pub role: TouchHudRole,
+}
+
+fn touch_dash_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let ready = game.hud.dash_ready_pct >= 100;
+    let ink = theme.resolve(ColorToken::OnPrimary);
+    let primary = if ready {
+        ink
+    } else {
+        Color::rgba(ink.r, ink.g, ink.b, 145)
+    };
+    HudGlyphStyle {
+        kind: HudGlyphKind::Dash,
+        primary,
+        highlight: primary,
+        shade: primary,
+        shadow: Some(Color::rgba(255, 236, 168, if ready { 72 } else { 32 })),
+    }
+}
+
+fn touch_quick_turn_glyph(_game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let cyan = theme.resolve(theme::METER_SHIELD);
+    HudGlyphStyle {
+        kind: HudGlyphKind::QuickTurn,
+        primary: cyan,
+        highlight: Color::rgb(232, 252, 255),
+        shade: cyan,
+        shadow: Some(Color::rgba(6, 10, 20, 190)),
+    }
+}
 
 fn touch_active_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
     game.hud
@@ -609,7 +653,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
         ) [
             IgnoreHitTest,
         ] {
-            // Satellite #2: Single-use Hotfix Macro pixel arcade button (auto-hidden when empty).
+            // Satellite #2: Single-use Hotfix Macro pixel arcade icon button (auto-hidden when empty).
             View (
                 position: Position::Absolute,
                 visible: ${ game.hud().macro_slot.is_some() },
@@ -622,28 +666,21 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
+                TouchHudButton { role: TouchHudRole::Macro },
                 InteractionFeedback,
             ] on Tap { game.use_macro(); } {
-                Column (align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
-                    View (
-                        width: @width { Dimension::px(pick(width, 20, 24)) },
-                        height: @width { Dimension::px(pick(width, 20, 24)) },
-                        shrink: 0
-                    ) [
-                        TechIcon {
-                            game: game.clone(),
-                            slot: 0,
-                            resolve: touch_macro_tech_icon,
-                        },
-                        IgnoreHitTest,
-                    ]
-                    Text (
-                        style: CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::Tertiary,
-                        text: ${ i18n::MACRO_LABEL }
-                    )
-                }
+                View (
+                    width: @width { Dimension::px(pick(width, 28, 32)) },
+                    height: @width { Dimension::px(pick(width, 28, 32)) },
+                    shrink: 0
+                ) [
+                    TechIcon {
+                        game: game.clone(),
+                        slot: 0,
+                        resolve: touch_macro_tech_icon,
+                    },
+                    IgnoreHitTest,
+                ]
             }
             // Satellite #1: Chargeable Active Artifact pixel arcade button + charge meter.
             View (
@@ -658,12 +695,13 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                TouchHudButton { role: TouchHudRole::Active },
                 InteractionFeedback,
             ] on Tap { game.use_active(); } {
                 Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
                     View (
-                        width: @width { Dimension::px(pick(width, 20, 24)) },
-                        height: @width { Dimension::px(pick(width, 20, 24)) },
+                        width: @width { Dimension::px(pick(width, 22, 26)) },
+                        height: @width { Dimension::px(pick(width, 22, 26)) },
                         shrink: 0
                     ) [
                         TechIcon {
@@ -702,7 +740,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                     )
                 }
             }
-            // Primary large Panic Dash pixel arcade keycap button + cooldown bar.
+            // Primary large Panic Dash pixel-art icon arcade button + cooldown bar.
             View (
                 position: Position::Absolute,
                 left: ${ Dimension::px(touch_hud_placement(&game).dash.x) },
@@ -714,26 +752,24 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                TouchHudButton { role: TouchHudRole::Dash },
                 InteractionFeedback,
             ] on Tap { game.dash(); } {
-                Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::OnPrimary,
-                        text: ${ i18n::DASH_LABEL }
-                    )
-                    Text (
-                        style: CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::OnPrimary,
-                        text: ${ format_args!("{}%", game.hud().dash_ready_pct) },
-                        capacity: 8
-                    )
+                Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 6, column_gap: 0) [IgnoreHitTest] {
+                    View (
+                        width: Dimension::px(26),
+                        height: Dimension::px(18),
+                        shrink: 0
+                    ) [
+                        HudGlyph {
+                            game: game.clone(),
+                            resolve: touch_dash_glyph,
+                        },
+                        IgnoreHitTest,
+                    ]
                     PixelBar (
                         width: Dimension::FULL,
-                        height: Dimension::px(4),
+                        height: Dimension::px(5),
                         border_radius: Fixed::ZERO,
                         track_color: ColorToken::Surface,
                         fill_color: ColorToken::OnPrimary,
@@ -745,7 +781,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
     }
 }
 
-/// Machined 3D 180-degree Quick-Turn touch pill, visible ONLY in third-person
+/// Machined 3D Quick-Turn U-turn icon button, visible ONLY in third-person
 /// combat when no context prompt is active, anchored strictly inside the
 /// thumb action zone (zero overlap across all 5 viewports and touch settings).
 #[compose]
@@ -781,15 +817,22 @@ pub fn touch_quick_turn_button(game: model!(Game)) -> Entity {
                     skin: Skin::Quiet,
                     accent: theme::METER_SHIELD,
                 },
+                TouchHudButton {
+                    role: TouchHudRole::QuickTurn,
+                },
                 InteractionFeedback,
             ] {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: theme::METER_SHIELD,
-                    text: ${ i18n::QUICK_TURN_180 }
-                )
+                View (
+                    width: Dimension::px(20),
+                    height: Dimension::px(18),
+                    shrink: 0
+                ) [
+                    HudGlyph {
+                        game: game.clone(),
+                        resolve: touch_quick_turn_glyph,
+                    },
+                    IgnoreHitTest,
+                ]
             } on Tap { game.trigger_quick_turn(); }
         }
     }

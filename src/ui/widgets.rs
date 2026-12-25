@@ -1066,6 +1066,242 @@ pub fn paint_tech_icon(
     let _ = crate::materials::with_tech_icon(idx, |tex| paint.blit(tex, dst, 255));
 }
 
+/// Crisp integer-scaled pixel-art HUD glyph kinds (zero-text combat controls).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudGlyphKind {
+    /// U-turn turnaround arrow for 3D quick-turn.
+    QuickTurn,
+    /// Kinetic speed-trail double-chevron forward dash.
+    Dash,
+    /// Isometric 3D cube for third-person perspective.
+    Camera3d,
+    /// Top-down 2D tactical grid with center hero pip.
+    Camera2d,
+    /// Manual crosshair target reticle.
+    AimManual,
+    /// Smart corner-bracket auto-lock reticle.
+    AimAuto,
+    /// Classic twin vertical pause bars.
+    Pause,
+    /// Left-arrow doorway exit icon for practice mode.
+    Exit,
+    /// Three-bar RPG stat equalizer sliders.
+    Stats,
+}
+
+/// Resolved visual style for a [`HudGlyph`]: pixel bitmap kind + 3-tone palette.
+#[derive(Clone, Copy, Debug)]
+pub struct HudGlyphStyle {
+    pub kind: HudGlyphKind,
+    pub primary: Color,
+    pub highlight: Color,
+    pub shade: Color,
+    pub shadow: Option<Color>,
+}
+
+/// Zero-allocation pixel-art HUD icon widget replacing prose text labels on
+/// combat buttons (Quick-Turn, Dash, 2D/3D Camera, Aim, Pause, Stats).
+#[component]
+pub struct HudGlyph {
+    pub game: model!(Game),
+    pub resolve: fn(&Game, &Theme) -> HudGlyphStyle,
+}
+
+fn hud_glyph_bitmap(kind: HudGlyphKind) -> &'static [&'static [u8]] {
+    match kind {
+        // 10x9 bold U-turn turnaround arrow (rises on right, arches top, drops into downward arrowhead).
+        HudGlyphKind::QuickTurn => &[
+            b"...#####..",
+            b"..#+++++#.",
+            b"..##...##.",
+            b"..##...##.",
+            b"..##...##.",
+            b"######.##.",
+            b".####..##.",
+            b"..##...##.",
+            b".......##.",
+        ],
+        // 13x9 kinetic speed streaks + forward double-chevron dash (`>>`).
+        HudGlyphKind::Dash => &[
+            b"...##..##....",
+            b"....##..##...",
+            b".##..##..##..",
+            b"......##..##.",
+            b"####...##..##",
+            b"......##..##.",
+            b".##..##..##..",
+            b"....##..##...",
+            b"...##..##....",
+        ],
+        // 11x11 3-tone isometric 3D cube.
+        HudGlyphKind::Camera3d => &[
+            b".....+.....",
+            b"...+++++...",
+            b".+++++++++.",
+            b".##+++++::.",
+            b".####+::::.",
+            b".#####::::.",
+            b".#####::::.",
+            b".#####::::.",
+            b".#####::::.",
+            b"...###::...",
+            b".....#.....",
+        ],
+        // 11x11 flat 2D tactical top-down blueprint grid + glowing hero center.
+        HudGlyphKind::Camera2d => &[
+            b"###########",
+            b"#....:....#",
+            b"#....:....#",
+            b"#....:....#",
+            b"#...+++...#",
+            b"#:::+++:::#",
+            b"#...+++...#",
+            b"#....:....#",
+            b"#....:....#",
+            b"#....:....#",
+            b"###########",
+        ],
+        // 11x11 manual crosshair reticle.
+        HudGlyphKind::AimManual => &[
+            b".....#.....",
+            b"...#####...",
+            b"..#..#..#..",
+            b".#.......#.",
+            b".#.......#.",
+            b"###..+..###",
+            b".#.......#.",
+            b".#.......#.",
+            b"..#..#..#..",
+            b"...#####...",
+            b".....#.....",
+        ],
+        // 11x11 smart auto-lock corner brackets + center diamond.
+        HudGlyphKind::AimAuto => &[
+            b"###.....###",
+            b"#.........#",
+            b"#.........#",
+            b".....+.....",
+            b"....+++....",
+            b"...++#++...",
+            b"....+++....",
+            b".....+.....",
+            b"#.........#",
+            b"#.........#",
+            b"###.....###",
+        ],
+        // 9x9 bold twin pause bars.
+        HudGlyphKind::Pause => &[
+            b".##...##.",
+            b".#+...#+.",
+            b".#+...#+.",
+            b".##...##.",
+            b".##...##.",
+            b".##...##.",
+            b".##...##.",
+            b".##...##.",
+            b".##...##.",
+        ],
+        // 9x9 left-pointing exit door arrow.
+        HudGlyphKind::Exit => &[
+            b"....#####",
+            b"...#....#",
+            b"..##....#",
+            b".##.....#",
+            b"#######.#",
+            b".##.....#",
+            b"..##....#",
+            b"...#....#",
+            b"....#####",
+        ],
+        // 11x9 RPG 3-bar stat equalizer sliders.
+        HudGlyphKind::Stats => &[
+            b"...++......",
+            b"###++######",
+            b"...++......",
+            b".......++..",
+            b"#######++##",
+            b".......++..",
+            b"..++.......",
+            b"##++#######",
+            b"..++.......",
+        ],
+    }
+}
+
+#[view(component = HudGlyph, invalidation = Visual)]
+pub fn paint_hud_glyph(
+    glyph: component!(),
+    game: model!(component.game, watch(revision)),
+    theme: res!(Theme),
+    paint: paint!(),
+) {
+    let rect = paint.rect();
+    let rw = rect.w.round().to_int();
+    let rh = rect.h.round().to_int();
+    if rw <= 0 || rh <= 0 {
+        return;
+    }
+    let style = (glyph.resolve)(game, &theme);
+    let rows = hud_glyph_bitmap(style.kind);
+    let nrows = rows.len() as i32;
+    let ncols = rows.first().map_or(0, |r| r.len()) as i32;
+    if nrows == 0 || ncols == 0 {
+        return;
+    }
+    let scale = (rw / ncols).min(rh / nrows).max(1);
+    let ox = rect.x.round().to_int() + (rw - ncols * scale) / 2;
+    let oy = rect.y.round().to_int() + (rh - nrows * scale) / 2;
+    let transform = paint.transform();
+    let ps = Fixed::from_int(scale);
+
+    // Optional crisp 1px-grid drop shadow for separation against bright/dark chrome.
+    if let Some(sh) = style.shadow {
+        let dy = scale.min(2);
+        for (ry, row) in rows.iter().enumerate() {
+            for (rx, &cell) in row.iter().enumerate() {
+                if cell == b'.' {
+                    continue;
+                }
+                crate::ui::surface::fill(
+                    &mut *paint,
+                    transform,
+                    Rect::new(
+                        Fixed::from_int(ox + rx as i32 * scale),
+                        Fixed::from_int(oy + ry as i32 * scale + dy),
+                        ps,
+                        ps,
+                    ),
+                    sh,
+                    Fixed::ZERO,
+                );
+            }
+        }
+    }
+
+    for (ry, row) in rows.iter().enumerate() {
+        for (rx, &cell) in row.iter().enumerate() {
+            let color = match cell {
+                b'#' => style.primary,
+                b'+' => style.highlight,
+                b':' => style.shade,
+                _ => continue,
+            };
+            crate::ui::surface::fill(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    Fixed::from_int(ox + rx as i32 * scale),
+                    Fixed::from_int(oy + ry as i32 * scale),
+                    ps,
+                    ps,
+                ),
+                color,
+                Fixed::ZERO,
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

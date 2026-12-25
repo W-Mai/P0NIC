@@ -472,24 +472,18 @@ fn touch_interaction_stays_below_skills_and_is_tappable() {
         );
         assert!(button.x >= Fixed::ZERO && button.x + button.w <= Fixed::from(w));
         assert!(button.y >= Fixed::ZERO);
-        let dash = app
-            .world
-            .query::<Text>()
-            .iter()
-            .find_map(|(e, t)| {
-                let rect = app.world.get::<ComputedRect>(e)?.0;
-                (rect.w > Fixed::ZERO && t.resolve(None) == "Dash").then_some(rect)
-            })
-            .expect("touch dash button");
-        let macro_btn = app
-            .world
-            .query::<Text>()
-            .iter()
-            .find_map(|(e, t)| {
-                let rect = app.world.get::<ComputedRect>(e)?.0;
-                (rect.w > Fixed::ZERO && t.resolve(None) == "Macro").then_some(rect)
-            })
-            .expect("touch macro button");
+        let touch_btn = |role: p0nic::ui::touch_hud::TouchHudRole| {
+            app.world
+                .query::<p0nic::ui::touch_hud::TouchHudButton>()
+                .iter()
+                .find_map(|(e, b)| {
+                    let rect = app.world.get::<ComputedRect>(e)?.0;
+                    (b.role == role && rect.w > Fixed::ZERO).then_some(rect)
+                })
+                .unwrap_or_else(|| panic!("{w}x{h}: missing touch button {role:?}"))
+        };
+        let dash = touch_btn(p0nic::ui::touch_hud::TouchHudRole::Dash);
+        let macro_btn = touch_btn(p0nic::ui::touch_hud::TouchHudRole::Macro);
         for other in [dash, macro_btn] {
             let disjoint = button.x + button.w <= other.x
                 || other.x + other.w <= button.x
@@ -769,11 +763,21 @@ fn third_person_taps_on_hud_controls_never_grab_a_swipe() {
                     .then(|| app.world.get::<ComputedRect>(e).unwrap().0)
             })
             .expect("visible minimap");
-        let dash = label(&app.world, "Dash");
+        let touch_btn = |role: p0nic::ui::touch_hud::TouchHudRole| {
+            app.world
+                .query::<p0nic::ui::touch_hud::TouchHudButton>()
+                .iter()
+                .find_map(|(e, b)| {
+                    (b.role == role && !is_hidden_in_tree(&app.world, e))
+                        .then(|| app.world.get::<ComputedRect>(e).unwrap().0)
+                })
+                .unwrap_or_else(|| panic!("{w}x{h}: missing touch button {role:?}"))
+        };
+        let dash = touch_btn(p0nic::ui::touch_hud::TouchHudRole::Dash);
         let buttons = [
             dash,
             label(&app.world, "4/4"),
-            label(&app.world, "Macro"),
+            touch_btn(p0nic::ui::touch_hud::TouchHudRole::Macro),
             map,
         ];
         // Tapping any visible HUD button hits the HUD control, never the playfield look swipe.
