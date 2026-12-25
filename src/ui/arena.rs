@@ -83,29 +83,6 @@ fn hud_debt_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
     }
 }
 
-fn hud_emblem_level_border(game: &Game) -> Color {
-    let hud = &game.hud;
-    if (hud.max_hp > 0 && hud.hp * 10 < hud.max_hp * 3) || hud.collector_eta.is_some() {
-        return Color::rgb(255, 76, 104);
-    }
-    if hud.ring_closed_loop {
-        return Color::rgb(255, 214, 78);
-    }
-    if hud.tower_active {
-        match hud.tower_floor {
-            2 => Color::rgb(72, 220, 236),
-            3 => Color::rgb(184, 126, 255),
-            4 => Color::rgb(255, 162, 72),
-            5 => Color::rgb(255, 214, 78),
-            6 => Color::rgb(92, 244, 255),
-            7 => Color::rgb(82, 244, 154),
-            _ => Color::rgb(246, 186, 66),
-        }
-    } else {
-        Color::rgb(246, 186, 66)
-    }
-}
-
 fn hud_wave_glyph(_game: &Game, theme: &Theme) -> HudGlyphStyle {
     let fg = theme.resolve(ColorToken::OnSurfaceVariant);
     HudGlyphStyle {
@@ -721,7 +698,13 @@ fn hud_top(game: model!(Game)) -> Entity {
                         height: @width { Dimension::px(header_pick(width, 28, 32)) },
                         padding: @width { Padding::hv_px(header_pick(width, 6, 8), 0) },
                         border_width: 1,
-                        border_color: ${ if game.fast_speed() { theme::COIN } else { theme::EDGE_SOFT } },
+                        border_color: ${
+                            if game.fast_speed() {
+                                Color::rgb(246, 186, 66)
+                            } else {
+                                Color::rgb(90, 98, 142)
+                            }
+                        },
                         gap: 4,
                         shrink: 0,
                         align: AlignItems::Center,
@@ -748,10 +731,10 @@ fn hud_top(game: model!(Game)) -> Entity {
                         }
                     }
                     // Concept-B single-row floor/state-themed riveted metallic capsule:
-                    // inline icon counters + integrated square [||] Pause & [≡] Stats buttons!
+                    // inline icon counters + engraved steel divider + integrated [||] Pause & [≡] Stats buttons!
                     Row (
                         height: @width { Dimension::px(header_pick(width, 28, 32)) },
-                        padding: @width { Padding::hv_px(header_pick(width, 7, 10), 0) },
+                        padding: @width { Padding::hv_px(header_pick(width, 8, 11), 0) },
                         column_gap: @width { header_pick(width, 6, 9) },
                         row_gap: 0,
                         align: AlignItems::Center,
@@ -760,6 +743,31 @@ fn hud_top(game: model!(Game)) -> Entity {
                         GoldCapsule { game: game.clone() },
                     ] {
                         run_state (game.clone())
+                        // Crisp 2px engraved metallic divider separating live counters from action buttons.
+                        Row (
+                            height: @width { Dimension::px(header_pick(width, 16, 19)) },
+                            align: AlignItems::Stretch,
+                            shrink: 0
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            View (
+                                width: Dimension::px(1),
+                                height: Dimension::FULL,
+                                bg_color: Color::rgba(7, 8, 16, 235),
+                                shrink: 0
+                            ) [
+                                IgnoreHitTest,
+                            ]
+                            View (
+                                width: Dimension::px(1),
+                                height: Dimension::FULL,
+                                bg_color: Color::rgba(118, 128, 174, 175),
+                                shrink: 0
+                            ) [
+                                IgnoreHitTest,
+                            ]
+                        }
                         Row (gap: 4, align: AlignItems::Center, shrink: 0) {
                             View (
                                 height: @width { Dimension::px(header_pick(width, 20, 22)) },
@@ -909,56 +917,35 @@ fn vitals(game: model!(Game)) -> Entity {
             Row (gap: 3, align: AlignItems::FlexStart, shrink: 0) [
                 IgnoreHitTest,
             ] {
-                // Left Column: Riveted Dynamic Emblem Dock + Corner Level + Bottom XP Bar.
+                // Left Column: Riveted Dynamic Emblem Dock (+ bolted corner Level plaque) + Bottom XP Bar.
                 Column (row_gap: 2, column_gap: 0, align: AlignItems::Center, shrink: 0) [
                     IgnoreHitTest,
                 ] {
                     View (
                         width: @width { Dimension::px(header_pick(width, 34, 52)) },
                         height: @width { Dimension::px(header_pick(width, 34, 52)) },
-                        padding: Padding::px(2),
-                        align: AlignItems::FlexEnd,
-                        justify: JustifyContent::FlexEnd,
                         shrink: 0
                     ) [
                         EmblemDock { game: game.clone() },
                         IgnoreHitTest,
-                    ] {
-                        // Docked corner level plate (`1` / `12`) matching Concept B!
-                        View (
-                            padding: Padding::hv_px(3, 0),
-                            bg_color: Color::rgb(16, 16, 32),
-                            border_width: 1,
-                            border_color: ${
-                                let _ = game.revision();
-                                game.read(hud_emblem_level_border)
-                            },
-                            align: AlignItems::Center,
-                            justify: JustifyContent::Center
-                        ) [
-                            IgnoreHitTest,
-                        ] {
-                            Text (
-                                style: LABEL,
-                                font_size: theme::TEXT_CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: theme::COIN,
-                                text: ${ format_args!("{}", game.hud().level) },
-                                capacity: 6
-                            )
-                        }
-                    }
+                    ]
                     // Slim recessed XP bar hugging the bottom of the emblem dock.
-                    GaugeRail (
+                    View (
                         width: @width { Dimension::px(header_pick(width, 34, 52)) },
                         height: @width { Dimension::px(header_pick(width, 6, 8)) },
-                        value: ${ ratio(game.hud().xp, game.hud().xp_next) },
-                        kind: GaugeStyle::Xp,
-                        has_socket: false
-                    )
+                        shrink: 0
+                    ) [
+                        GaugeRail {
+                            game: game.clone(),
+                            kind: GaugeStyle::Xp,
+                            has_socket: false,
+                        },
+                        IgnoreHitTest,
+                    ]
                 }
 
-                // Right Column: 3 tightly stacked interlocking pixel gauge rails.
+                // Right Column: 3 tightly stacked interlocking pixel gauge rails with full-width
+                // bars and crisp 1px-outlined ArkPixel readouts painted straight over the fill!
                 Column (
                     row_gap: @width { header_pick(width, 2, 3) },
                     column_gap: 0,
@@ -973,20 +960,13 @@ fn vitals(game: model!(Game)) -> Entity {
                         height: @width { Dimension::px(header_pick(width, 16, 20)) },
                         shrink: 0
                     ) [
+                        GaugeRail {
+                            game: game.clone(),
+                            kind: GaugeStyle::SegmentedHp,
+                            has_socket: true,
+                        },
                         IgnoreHitTest,
                     ] {
-                        GaugeRail (
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL,
-                            value: ${ ratio(game.hud().hp, game.hud().max_hp) },
-                            kind: GaugeStyle::SegmentedHp,
-                            has_socket: true
-                        ) [
-                            IgnoreHitTest,
-                        ]
                         View (
                             position: Position::Absolute,
                             top: 0,
@@ -1031,27 +1011,6 @@ fn vitals(game: model!(Game)) -> Entity {
                                     IgnoreHitTest,
                                 ]
                             }
-                            View (grow: 1) [
-                                IgnoreHitTest,
-                            ]
-                            View (
-                                padding: Padding::hv_px(4, 0),
-                                bg_color: Color::rgba(10, 12, 22, 185),
-                                align: AlignItems::Center,
-                                justify: JustifyContent::Center,
-                                shrink: 0
-                            ) [
-                                IgnoreHitTest,
-                            ] {
-                                Text (
-                                    style: LABEL,
-                                    font_size: theme::TEXT_CAPTION,
-                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                    text_color: ColorToken::OnSurface,
-                                    text: ${ format_args!("{}/{}", game.hud().hp, game.hud().max_hp) },
-                                    capacity: 16
-                                )
-                            }
                         }
                     }
 
@@ -1062,20 +1021,13 @@ fn vitals(game: model!(Game)) -> Entity {
                         height: @width { Dimension::px(header_pick(width, 16, 18)) },
                         shrink: 0
                     ) [
+                        GaugeRail {
+                            game: game.clone(),
+                            kind: GaugeStyle::Shield,
+                            has_socket: true,
+                        },
                         IgnoreHitTest,
                     ] {
-                        GaugeRail (
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL,
-                            value: ${ ratio(game.hud().shield, game.hud().max_shield) },
-                            kind: GaugeStyle::Shield,
-                            has_socket: true
-                        ) [
-                            IgnoreHitTest,
-                        ]
                         Row (
                             width: Dimension::FULL,
                             height: Dimension::FULL,
@@ -1105,27 +1057,6 @@ fn vitals(game: model!(Game)) -> Entity {
                                     IgnoreHitTest,
                                 ]
                             }
-                            View (grow: 1) [
-                                IgnoreHitTest,
-                            ]
-                            View (
-                                padding: Padding::hv_px(4, 0),
-                                bg_color: Color::rgba(10, 12, 22, 185),
-                                align: AlignItems::Center,
-                                justify: JustifyContent::Center,
-                                shrink: 0
-                            ) [
-                                IgnoreHitTest,
-                            ] {
-                                Text (
-                                    style: LABEL,
-                                    font_size: theme::TEXT_CAPTION,
-                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                    text_color: ColorToken::OnSurface,
-                                    text: ${ format_args!("{}/{}", game.hud().shield, game.hud().max_shield) },
-                                    capacity: 14
-                                )
-                            }
                         }
                     }
 
@@ -1136,20 +1067,13 @@ fn vitals(game: model!(Game)) -> Entity {
                         height: @width { Dimension::px(header_pick(width, 16, 18)) },
                         shrink: 0
                     ) [
+                        GaugeRail {
+                            game: game.clone(),
+                            kind: GaugeStyle::HazardDebt,
+                            has_socket: true,
+                        },
                         IgnoreHitTest,
                     ] {
-                        GaugeRail (
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL,
-                            value: ${ ratio(i32::from(game.hud().debt_pct), 100) },
-                            kind: GaugeStyle::HazardDebt,
-                            has_socket: true
-                        ) [
-                            IgnoreHitTest,
-                        ]
                         Row (
                             width: Dimension::FULL,
                             height: Dimension::FULL,
@@ -1179,20 +1103,24 @@ fn vitals(game: model!(Game)) -> Entity {
                                     IgnoreHitTest,
                                 ]
                             }
-                            View (grow: 1) [
+                            View (
+                                visible: ${ game.hud().collector_eta.is_some() },
+                                width: Dimension::px(4),
+                                shrink: 0
+                            ) [
                                 IgnoreHitTest,
                             ]
-                            Row (
-                                gap: 4,
-                                padding: Padding::hv_px(4, 0),
-                                bg_color: Color::rgba(10, 12, 22, 195),
+                            View (
+                                visible: ${ game.hud().collector_eta.is_some() },
+                                padding: Padding::hv_px(3, 0),
+                                bg_color: Color::rgba(20, 8, 18, 215),
                                 align: AlignItems::Center,
+                                justify: JustifyContent::Center,
                                 shrink: 0
                             ) [
                                 IgnoreHitTest,
                             ] {
                                 Text (
-                                    visible: ${ game.hud().collector_eta.is_some() },
                                     style: CAPTION,
                                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                     text_color: ColorToken::Error,
@@ -1204,14 +1132,6 @@ fn vitals(game: model!(Game)) -> Entity {
                                         }
                                     },
                                     capacity: 20
-                                )
-                                Text (
-                                    style: LABEL,
-                                    font_size: theme::TEXT_CAPTION,
-                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                    text_color: ${ if game.hud().debt_pct >= 70 { ColorToken::Error } else { ColorToken::OnSurface } },
-                                    text: ${ format_args!("{}%", game.hud().debt_pct) },
-                                    capacity: 8
                                 )
                             }
                         }
