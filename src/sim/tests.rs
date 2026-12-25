@@ -5397,3 +5397,224 @@ fn first_floor_discovery_clusters_respect_pantry_switch_and_wall_cracked_across_
         }
     }
 }
+
+#[test]
+fn tower_facilities_are_indestructible_under_mech_breach_and_guarded_in_combat() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+    sim.enter_tower_floor(2, 0);
+    let (px, py) = (sim.player.x, sim.player.y);
+    assert!(sim.spawn_prop(PropKind::PerformanceRoulette, px + f(40), py, 0));
+    let fidx = sim
+        .world_props
+        .props
+        .iter()
+        .position(|p| p.active && p.kind == PropKind::PerformanceRoulette)
+        .expect("facility spawned");
+    let fp = sim.world_props.props[fidx];
+    assert!(fp.is_facility());
+    assert!(fp.blocks_actor());
+    assert!(!fp.destructible());
+    assert!(!fp.kind.furnishing());
+
+    // Even with P0 Mech transformation + Root mode + active Dash right on top of the facility,
+    // it MUST survive completely intact.
+    sim.transformations |= crate::data::TransformTag::HardwareOps.bit();
+    sim.active.root_mode_timer = f(5);
+    sim.dash.timer = Fixed::HALF;
+    sim.player.x = fp.x + f(4);
+    sim.player.y = fp.y;
+    sim.player.vx = f(100);
+    sim.update_world_props(FIXED_DT);
+    assert!(sim.world_props.props[fidx].active);
+
+    // Combat guard: spawning an enemy hides near_facility() immediately.
+    assert_eq!(sim.near_facility(), Some(fidx));
+    sim.spawn_enemy(EnemyId::Swarm, px + f(90), py, false);
+    assert_eq!(sim.near_facility(), None);
+}
+
+#[test]
+fn performance_roulette_guards_1hp_zero_margin_debt_cap_and_upgrades_ring() {
+    let f = Fixed::from_int;
+    // 1. Standard hero at 1 HP cannot pay vital cost; with full HP can spin twice max.
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+    sim.enter_tower_floor(2, 0);
+    let (px, py) = (sim.player.x, sim.player.y);
+    assert!(sim.spawn_prop(PropKind::PerformanceRoulette, px + f(40), py, 0));
+    let fidx = sim.near_facility().expect("near roulette");
+    sim.player.hp = Fixed::ONE;
+    assert!(!sim.performance_roulette_terms(fidx).2);
+    assert!(!sim.use_performance_roulette(false));
+
+    // Restore HP, seed SlotDamageLedger on two T1 ShortArrows -> in-place upgrade merges & conserves damage!
+    sim.player.hp = sim.player.max_hp;
+    assert!(sim.grant_weapon(WeaponId::ShortArrow, 2)); // now has T1 (slot 0) and T2 (slot 1)
+    sim.damage_ledger.slot_total[0] = 4096;
+    sim.damage_ledger.slot_total[1] = 8192;
+    let total_before = sim.damage_ledger.total_q8();
+    assert!(sim.upgrade_ring_weapon_in_place());
+    assert_eq!(
+        sim.damage_ledger.total_q8(),
+        total_before,
+        "in-place ring weapon upgrade + cascade merge must conserve SlotDamageLedger"
+    );
+
+    // 2. ZeroMarginIntern pays 50% max_shield (never free) & respects 89% debt cap.
+    let mut zmi = Sim::new_with_seeded(
+        RunConfig {
+            character: CharacterId::Allrounder,
+            weapon: WeaponId::ShortArrow,
+            danger: 0,
+            seed: 99,
+        },
+        RunMode::Tower,
+        true,
+        false,
+    );
+    zmi.enter_tower_floor(2, 0);
+    let (zx, zy) = (zmi.player.x, zmi.player.y);
+    assert!(zmi.spawn_prop(PropKind::PerformanceRoulette, zx + f(40), zy, 0));
+    let zidx = zmi.near_facility().expect("near zmi roulette");
+    zmi.player.shield = Fixed::ZERO;
+    assert!(zmi.performance_roulette_terms(zidx).0, "uses_shield");
+    assert!(
+        !zmi.performance_roulette_terms(zidx).2,
+        "blocked at 0 shield"
+    );
+    zmi.debt.pct = 80;
+    assert!(
+        !zmi.performance_roulette_terms(zidx).4,
+        "ZeroMarginIntern at 80% debt must not exceed 89% cap on +15% spin"
+    );
+    assert!(!zmi.use_performance_roulette(true));
+}
+
+#[test]
+fn refactor_terminal_protects_unique_and_incomplete_set_pieces_and_guards_abyss() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+    sim.enter_tower_floor(2, 0);
+    let (px, py) = (sim.player.x, sim.player.y);
+    assert!(sim.spawn_prop(PropKind::RefactorTerminal, px + f(40), py, 0));
+
+    // Only protected relics + 1 incomplete set piece -> NO eligible candidate!
+    sim.items.clear();
+    sim.grant_item(ItemId::Disclaimer, 4);
+    sim.grant_item(ItemId::DropDb, 4);
+    sim.grant_item(ItemId::SkyCity, 2);
+    sim.grant_item(ItemId::VaultScanner, 1);
+    sim.grant_item(ItemId::Yolo, 1); // 1/3 MemeCat -> protected!
+    assert_eq!(sim.refactor_candidate(), None);
+    assert!(!sim.use_refactor_terminal(false));
+    assert!(!sim.use_refactor_terminal(true));
+
+    // Add a generic low-tier passive -> selected cleanly; 0% debt blocks [G], allows [H].
+    sim.grant_item(ItemId::LifeStone, 1);
+    let cand = sim.refactor_candidate().expect("LifeStone eligible");
+    assert_eq!(cand.1, ItemId::LifeStone);
+    sim.debt.pct = 0;
+    assert!(!sim.use_refactor_terminal(false), "0% debt blocks Cut Debt");
+    let dmg_before = sim.upgrade_bonus[Stat::Damage as usize];
+    assert!(sim.use_refactor_terminal(true), "Extract succeeds");
+    assert_eq!(sim.upgrade_bonus[Stat::Damage as usize], dmg_before + 8);
+    assert!(!sim.items.iter().any(|it| it.def == ItemId::LifeStone));
+}
+
+#[test]
+fn intern_ally_lifecycle_aggro_no_bullet_eat_revive_invuln_rehearse_and_graduation() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+    sim.enter_tower_floor(2, 0);
+    let (px, py) = (sim.player.x, sim.player.y);
+    assert!(sim.spawn_prop(PropKind::InternDesk, px + f(40), py, 0));
+    let didx = sim.near_facility().expect("near intern desk");
+    assert_eq!(sim.intern_desk_status(didx).1, 0, "first hire is free");
+    assert!(sim.use_intern_desk());
+    assert!(sim.intern.active && sim.intern.level == 1);
+
+    // Non-boss mob within 140u aggros Intern; Boss NEVER aggros Intern.
+    sim.intern.x = px + f(80);
+    sim.intern.y = py;
+    assert_eq!(
+        sim.enemy_target_for(px + f(110), py, false),
+        (sim.intern.x, sim.intern.y)
+    );
+    assert_eq!(
+        sim.enemy_target_for(px + f(110), py, true),
+        (sim.player.x, sim.player.y)
+    );
+
+    // Enemy projectile damages Intern WITHOUT being eaten!
+    sim.intern.hurt_cd = Fixed::ZERO;
+    let hp_before = sim.intern.hp;
+    sim.spawn_enemy_shot(
+        sim.intern.x,
+        sim.intern.y,
+        Fixed::ZERO,
+        f(10),
+        f(10),
+        projectiles::ProjStyle::Orb,
+    );
+    let projs_before = sim.projectiles.len();
+    sim.update_projectiles(FIXED_DT, AimInput::Free);
+    assert!(sim.intern.hp < hp_before, "intern took damage");
+    assert_eq!(
+        sim.projectiles.len(),
+        projs_before,
+        "intern must NEVER consume enemy bullets"
+    );
+
+    // Hotfix Revive grants intern >= 2s hurt_cd protection.
+    sim.intern.hurt_cd = Fixed::ZERO;
+    sim.phase = Phase::Defeat;
+    sim.debt.pct = 20;
+    assert!(sim.hotfix_revive());
+    assert!(sim.intern.hurt_cd >= f(2));
+
+    // Max-level full-HP Intern refuses to waste 25 materials on another InternDesk.
+    sim.intern.level = 3;
+    sim.intern.max_hp = intern_max_hp(3);
+    sim.intern.hp = sim.intern.max_hp;
+    sim.player.materials = 100;
+    assert!(sim.spawn_prop(PropKind::InternDesk, px - f(40), py, 0));
+    let d2 = sim
+        .world_props
+        .props
+        .iter()
+        .rposition(|p| p.active && p.kind == PropKind::InternDesk)
+        .unwrap();
+    assert!(
+        !sim.intern_desk_status(d2).2,
+        "maxed full-HP intern blocked"
+    );
+    assert!(sim.intern_desk_status(d2).3, "already_maxed flag set");
+
+    // BossHall clear graduates intern (+5% AttackSpeed + free pedestal at ey + 110),
+    // and entering next floor disbands the graduated intern!
+    let aspd_before = sim.upgrade_bonus[Stat::AttackSpeed as usize];
+    let boss_ri = 6usize;
+    sim.tower.active_combat_room = Some(boss_ri as u8);
+    sim.tower.rooms[boss_ri].combat_waves_left = 0;
+    sim.enemies.clear();
+    sim.update_tower(FIXED_DT);
+    assert!(sim.intern.graduated);
+    assert_eq!(
+        sim.upgrade_bonus[Stat::AttackSpeed as usize],
+        aspd_before + 5
+    );
+    assert!(
+        sim.world_props
+            .pedestals
+            .iter()
+            .any(|p| p.active && p.price == 0 && p.room_id == 6)
+    );
+
+    // Training floor clears intern; entering next floor disbands graduated intern!
+    let mut train = sim.fork_run();
+    train.prepare_training_floor();
+    assert!(!train.intern.active);
+
+    sim.enter_tower_floor(3, 0);
+    assert!(!sim.intern.active, "graduated intern departs on next floor");
+}

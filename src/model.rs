@@ -251,6 +251,28 @@ pub enum ContextPrompt {
         cost: i32,
         can_afford: bool,
     },
+    PerformanceRoulette {
+        uses_left: u8,
+        uses_shield: bool,
+        vital_cost: i32,
+        can_vital: bool,
+        debt_cost: u8,
+        can_debt: bool,
+    },
+    RefactorTerminal {
+        uses_left: u8,
+        candidate: Option<(ItemId, u8)>,
+        can_debt: bool,
+        can_extract: bool,
+    },
+    InternDesk {
+        uses_left: u8,
+        cost: i32,
+        can_use: bool,
+        already_maxed: bool,
+        graduated: bool,
+        has_intern: bool,
+    },
     ShopBench,
     ShopBenchRobbed,
 }
@@ -290,6 +312,10 @@ pub enum ToastKind {
     VoidAbsorbed(ActiveArtifactId),
     VoidBoosted(u8),
     PropSurprise(PropSurpriseKind),
+    InternBeat {
+        kind: crate::sim::InternEventKind,
+        level: u8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1689,6 +1715,13 @@ impl Game {
                             SimEvent::TaintedUnlocked { character } => {
                                 self.tainted_unlock_ms = self.clock_ms.max(1);
                                 self.tainted_unlock_char = Some(character);
+                            }
+                            SimEvent::InternEvent { kind, level, .. }
+                                if pending_toast_n < pending_toasts.len() =>
+                            {
+                                pending_toasts[pending_toast_n] =
+                                    ToastKind::InternBeat { kind, level };
+                                pending_toast_n += 1;
                             }
                             _ => {}
                         }
@@ -4311,6 +4344,9 @@ impl Game {
             }
             ContextPrompt::BlackMarketRift => self.sim.open_black_market_rift(),
             ContextPrompt::VendingShredder { .. } => self.sim.use_vending_shredder(),
+            ContextPrompt::PerformanceRoulette { .. } => self.sim.use_performance_roulette(false),
+            ContextPrompt::RefactorTerminal { .. } => self.sim.use_refactor_terminal(false),
+            ContextPrompt::InternDesk { .. } => self.sim.use_intern_desk(),
             ContextPrompt::ShopBench => {
                 let opened = self.sim.open_tower_workbench();
                 if opened {
@@ -4337,6 +4373,8 @@ impl Game {
         let ok = match self.hud.context_prompt {
             ContextPrompt::Pedestal { .. } => self.sim.interact_nearest_pedestal(true),
             ContextPrompt::VaultGate { .. } => self.sim.open_vault_debt(),
+            ContextPrompt::PerformanceRoulette { .. } => self.sim.use_performance_roulette(true),
+            ContextPrompt::RefactorTerminal { .. } => self.sim.use_refactor_terminal(true),
             ContextPrompt::Elevator { floor, .. } if floor >= 4 => {
                 self.sim.take_tower_elevator(true)
             }
@@ -5559,6 +5597,46 @@ impl Game {
                 }
             } else if self.sim.near_black_market_rift() {
                 ContextPrompt::BlackMarketRift
+            } else if let Some(fidx) = self.sim.near_facility() {
+                let prop = self.sim.world_props.props[fidx];
+                match prop.kind {
+                    crate::sim::PropKind::PerformanceRoulette => {
+                        let (uses_shield, vital_cost, can_vital, debt_cost, can_debt, uses_left) =
+                            self.sim.performance_roulette_terms(fidx);
+                        ContextPrompt::PerformanceRoulette {
+                            uses_left,
+                            uses_shield,
+                            vital_cost,
+                            can_vital,
+                            debt_cost,
+                            can_debt,
+                        }
+                    }
+                    crate::sim::PropKind::RefactorTerminal => {
+                        let uses_left = 2u8.saturating_sub(prop.hits);
+                        let candidate = self.sim.refactor_candidate().map(|(_, id, t)| (id, t));
+                        let has_item = candidate.is_some();
+                        ContextPrompt::RefactorTerminal {
+                            uses_left,
+                            candidate,
+                            can_debt: uses_left > 0 && has_item && self.sim.debt.pct > 0,
+                            can_extract: uses_left > 0 && has_item,
+                        }
+                    }
+                    crate::sim::PropKind::InternDesk => {
+                        let (uses_left, cost, can_use, already_maxed, graduated) =
+                            self.sim.intern_desk_status(fidx);
+                        ContextPrompt::InternDesk {
+                            uses_left,
+                            cost,
+                            can_use,
+                            already_maxed,
+                            graduated,
+                            has_intern: self.sim.intern.active,
+                        }
+                    }
+                    _ => ContextPrompt::None,
+                }
             } else if self.sim.near_vending_shredder().is_some() {
                 ContextPrompt::VendingShredder {
                     cost: 20,

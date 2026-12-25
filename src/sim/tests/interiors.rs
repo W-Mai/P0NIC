@@ -110,7 +110,14 @@ fn interior_sets_keep_door_approaches_switches_and_loot_reachable_before_breakin
                 }
                 for p in props.iter().filter(|p| {
                     s.is_switch(p)
-                        || matches!(p.kind, PropKind::TaintedCloset | PropKind::VendingShredder)
+                        || matches!(
+                            p.kind,
+                            PropKind::TaintedCloset
+                                | PropKind::VendingShredder
+                                | PropKind::PerformanceRoulette
+                                | PropKind::RefactorTerminal
+                                | PropKind::InternDesk
+                        )
                 }) {
                     assert!(
                         reachable(p.x, p.y),

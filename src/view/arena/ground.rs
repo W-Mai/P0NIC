@@ -525,6 +525,19 @@ fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
             }
             continue;
         }
+        if uid == crate::view::arena::stage::ALLY_UID_BASE {
+            if game.sim.intern.active {
+                shadow(
+                    p,
+                    cam,
+                    view,
+                    game.sim.intern.x,
+                    game.sim.intern.y,
+                    Fixed::from_int(13),
+                );
+            }
+            continue;
+        }
         let (x, y, radius, head, shadow_pct) = if matches!(
             uid,
             crate::view::arena::stage::PLAYER_UID | crate::view::arena::stage::MUTATED_UID

@@ -529,6 +529,34 @@ pub const CTX_SHREDDER_DESC: Phrase = Phrase::new(
     "Rerolls every unclaimed 3D pedestal in this room cleanly",
     "无损重随本房内所有未拾取的 3D 底座奖励",
 );
+pub const CTX_ROULETTE_TITLE: Phrase = Phrase::new("KPI Roulette", "绩效摇号机");
+pub const CTX_ROULETTE_DESC: Phrase = Phrase::new(
+    "Upgrade a ring weapon +1 tier (25% bonus plugin, 10% +40c)",
+    "随机武器直升+1阶（25%附赠插件底座，10%保底+40经费）",
+);
+pub const CTX_ROULETTE_DONE: Phrase = Phrase::new("Spins exhausted", "本机次数已用尽");
+pub const CTX_ROULETTE_HP: Phrase = Phrase::new("Crunch [G]", "拼命冲刺 [G]");
+pub const CTX_ROULETTE_DEBT: Phrase = Phrase::new("Bluff [H]", "挂账吹牛 [H]");
+pub const CTX_REFACTOR_TITLE: Phrase = Phrase::new("Refactor CLI", "代码重构终端");
+pub const CTX_REFACTOR_EMPTY: Phrase =
+    Phrase::new("No eligible passive item", "无可重构的非核心道具");
+pub const CTX_REFACTOR_DONE: Phrase = Phrase::new("Terminal exhausted", "本终端次数已用尽");
+pub const CTX_REFACTOR_DEBT: Phrase = Phrase::new("Cut Debt [G]", "重构减债 [G]");
+pub const CTX_REFACTOR_STAT: Phrase = Phrase::new("Extract [H]", "压榨提纯 [H]");
+pub const CTX_INTERN_TITLE: Phrase = Phrase::new("Intern Desk", "实习生工位");
+pub const CTX_INTERN_DESC_NEW: Phrase = Phrase::new(
+    "Recruit a 3D Intern ally; clear Boss together for T3/T4 reward",
+    "招募3D随行实习生，带其打赢本层Boss解锁转正T3/T4奖励",
+);
+pub const CTX_INTERN_DESC_UP: Phrase = Phrase::new(
+    "Promote +1 Lv and heal your Intern to full HP",
+    "花费25经费为在场实习生升1级并回满血",
+);
+pub const CTX_INTERN_RECRUIT: Phrase = Phrase::new("Hire Free [G]", "免费签约 [G]");
+pub const CTX_INTERN_PROMOTE: Phrase = Phrase::new("Train [G]", "培训升级 [G]");
+pub const CTX_INTERN_MAXED: Phrase = Phrase::new("Max Level", "已满级");
+pub const CTX_INTERN_GRADUATED: Phrase = Phrase::new("Graduated", "已转正");
+pub const CTX_INTERN_DONE: Phrase = Phrase::new("Desk claimed", "本工位已签约");
 pub const TAINTED_UNLOCK_BADGE: Phrase = Phrase::new("DARK FORM AWAKENED", "里世界形态已觉醒");
 pub const TAINTED_UNLOCK_DESC: Phrase = Phrase::new(
     "Tainted kit permanently unlocked in Hero Select!",

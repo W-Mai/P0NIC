@@ -212,6 +212,7 @@ impl Sim {
         s.cam_shift_slow = Fixed::ZERO;
         s.focus = None;
         s.room_task = Default::default();
+        s.intern = Default::default();
         s.route_fork.progress.enabled = false;
         s.enemies.clear();
         s.projectiles.clear();

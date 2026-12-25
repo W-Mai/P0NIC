@@ -81,7 +81,7 @@ pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
 pub use enemies::{AiState, Enemy};
 pub(crate) use events::{Contact, Surface};
-pub use events::{ElementReactionKind, PropSurpriseKind, SimEvent};
+pub use events::{ElementReactionKind, InternEventKind, PropSurpriseKind, SimEvent};
 pub use meta::{
     DailySpec, HIST_FLAG_DAILY, HIST_FLAG_TAINTED, HIST_FLAG_TOWER, HIST_FLAG_VICTORY, HISTORY_CAP,
     MetaState, RunCtx, RunHistoryEntry, UNLOCKS_SHOWN, Unlock, Unlocks, daily_challenge_spec,
@@ -224,6 +224,45 @@ impl EndingId {
                 | Self::OvertimeLegend
                 | Self::InfiniteLap
         )
+    }
+}
+
+/// Zero-alloc `Copy` 3D Tower companion recruited from an `InternDesk`.
+/// Survives with the player through combat rooms (upgrading to Lv.3) and
+/// graduates upon clearing the floor BossHall for a permanent +5% AtkSpd boost
+/// plus a free T3/T4 pedestal before proudly departing on the next floor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InternAlly {
+    pub active: bool,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub vx: Fixed,
+    pub vy: Fixed,
+    pub facing: Fixed,
+    pub hp: Fixed,
+    pub max_hp: Fixed,
+    pub level: u8,
+    pub rooms_cleared: u8,
+    pub shoot_cd: Fixed,
+    pub hurt_cd: Fixed,
+    pub graduated: bool,
+}
+
+#[inline]
+pub(crate) const fn intern_max_hp(level: u8) -> Fixed {
+    match level {
+        0 | 1 => Fixed::from_int(60),
+        2 => Fixed::from_int(90),
+        _ => Fixed::from_int(125),
+    }
+}
+
+#[inline]
+pub(crate) const fn intern_fire_cd(level: u8) -> Fixed {
+    match level {
+        0 | 1 => Fixed::from_ratio(75, 100),
+        2 => Fixed::from_ratio(55, 100),
+        _ => Fixed::from_ratio(40, 100),
     }
 }
 
@@ -510,6 +549,8 @@ pub struct Sim {
     pub custom_seed: bool,
     /// Zero-alloc 6-Ring per-slot damage & encounter DPS telemetry ledger.
     pub damage_ledger: SlotDamageLedger,
+    /// Zero-alloc 3D companion recruited from `PropKind::InternDesk` in Tower mode.
+    pub intern: InternAlly,
     /// Transient per-tick flag: true while player actively steers aim
     /// (`AimInput::Steer` / `AimInput::Direction`), enabling touch Shopkeeper robbery.
     pub(crate) explicit_aim_shot: bool,
@@ -679,6 +720,7 @@ impl Sim {
             daily_started_on: None,
             custom_seed: false,
             damage_ledger: SlotDamageLedger::default(),
+            intern: InternAlly::default(),
             explicit_aim_shot: false,
             feats: feats::RunFeats::default(),
         };
@@ -823,6 +865,7 @@ impl Sim {
         self.update_tower(dt);
         self.update_tainted(dt);
         self.update_active(dt);
+        self.update_intern(dt);
         // Don't spend a charged shot while a camera beat protects both sides.
         if !self.cinematic || self.boss_uid.is_none() {
             self.update_synergy(dt);
@@ -1178,6 +1221,194 @@ impl Sim {
         self.meta.record_weapon(id, tier);
         self.compile_ring();
         slot
+    }
+
+    /// Atomically upgrade one random `< T4` weapon on the 6-Ring by `+1` tier,
+    /// updating `cooldown_total`, cascading any same-(id, tier) merges while
+    /// folding `SlotDamageLedger`, updating `meta`/`RunStat::Merged`, and
+    /// recompiling the ring. Returns `false` when all ring weapons are already T4
+    /// (or no weapons exist) so callers can apply the `+12%` damage fallback.
+    pub(crate) fn upgrade_ring_weapon_in_place(&mut self) -> bool {
+        self.normalize_ring_slots();
+        let mut eligible = [0usize; MAX_WEAPONS];
+        let mut n = 0usize;
+        for (i, w) in self.weapons.iter().enumerate() {
+            if w.tier < 4 && n < eligible.len() {
+                eligible[n] = i;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return false;
+        }
+        let mut idx = eligible[self.rng.below(n as u32) as usize];
+        let def = self.weapons[idx].def;
+        let mut tier = (self.weapons[idx].tier + 1).min(4);
+        self.weapons[idx].tier = tier;
+        self.weapons[idx].cooldown_total =
+            def.def().cooldown[(tier.saturating_sub(1) as usize).min(3)];
+        self.meta.record_weapon(def, tier);
+        self.emit(SimEvent::WeaponMerged { weapon: def, tier });
+
+        // Cascade any same-(def, tier) merge into `idx` while conserving SlotDamageLedger.
+        while tier < 4 {
+            let Some(other) = self
+                .weapons
+                .iter()
+                .enumerate()
+                .position(|(i, w)| i != idx && w.def == def && w.tier == tier)
+            else {
+                break;
+            };
+            let other_slot = usize::from(self.weapons[other].ring_slot);
+            let keep_slot = usize::from(self.weapons[idx].ring_slot);
+            let (t, e) = self.damage_ledger.take_slot(other_slot);
+            self.damage_ledger.fold_into(keep_slot, t, e);
+            let last = self.weapons.len() - 1;
+            self.weapons.swap_remove(other);
+            if idx == last {
+                idx = other;
+            }
+            tier = (tier + 1).min(4);
+            self.weapons[idx].tier = tier;
+            self.weapons[idx].cooldown_total =
+                def.def().cooldown[(tier.saturating_sub(1) as usize).min(3)];
+            self.meta.record_weapon(def, tier);
+            self.emit(SimEvent::WeaponMerged { weapon: def, tier });
+        }
+        self.compile_ring();
+        true
+    }
+
+    /// Tick the active 3D `InternAlly` companion: follows `48u` beside the hero
+    /// with wall sliding (teleporting across rooms or `> 260u`) and fires support
+    /// bolts tagged `NO_RING_SLOT` so Shopkeeper robbery and 6-Ring attribution
+    /// stay cleanly isolated.
+    pub(crate) fn update_intern(&mut self, dt: Fixed) {
+        if !self.tower.active || self.cinematic || !self.intern.active {
+            return;
+        }
+        self.intern.hurt_cd = (self.intern.hurt_cd - dt).max(Fixed::ZERO);
+        self.intern.shoot_cd = (self.intern.shoot_cd - dt).max(Fixed::ZERO);
+
+        let (px, py) = (self.player.x, self.player.y);
+        let ally_r = Fixed::from_int(14);
+        let d_hero = dist(self.intern.x, self.intern.y, px, py);
+        let same_room =
+            self.tower.room_at(self.intern.x, self.intern.y) == self.tower.room_at(px, py);
+        if d_hero > Fixed::from_int(260) || !same_room {
+            let (sx, sy) = self.safe_floor_near(px, py, ally_r, Mobility::Ground, false);
+            self.intern.x = sx;
+            self.intern.y = sy;
+            self.intern.vx = Fixed::ZERO;
+            self.intern.vy = Fixed::ZERO;
+        } else {
+            let side_ang = self.player.facing + Fixed::from_ratio(12, 10);
+            let tx = px - Fixed::cos_rad(side_ang) * Fixed::from_int(48);
+            let ty = py - Fixed::sin_rad(side_ang) * Fixed::from_int(48);
+            let td = dist(self.intern.x, self.intern.y, tx, ty);
+            if td > Fixed::from_int(10) {
+                let speed = Fixed::from_int(215);
+                let step = (speed * dt).min(td);
+                let vx = (tx - self.intern.x) / td * speed;
+                let vy = (ty - self.intern.y) / td * speed;
+                let nx = self.intern.x + (tx - self.intern.x) / td * step;
+                let ny = self.intern.y + (ty - self.intern.y) / td * step;
+                if self.tower.fits(nx, ny, ally_r, Mobility::Ground) {
+                    self.intern.x = nx;
+                    self.intern.y = ny;
+                } else if self.tower.fits(nx, self.intern.y, ally_r, Mobility::Ground) {
+                    self.intern.x = nx;
+                } else if self.tower.fits(self.intern.x, ny, ally_r, Mobility::Ground) {
+                    self.intern.y = ny;
+                }
+                self.intern.vx = vx;
+                self.intern.vy = vy;
+                self.intern.facing = Fixed::atan2(vy, vx);
+            } else {
+                self.intern.vx = Fixed::ZERO;
+                self.intern.vy = Fixed::ZERO;
+            }
+        }
+
+        // Fire support bolts at nearest visible live enemy within 360u.
+        if self.intern.shoot_cd <= Fixed::ZERO && self.projectiles.len() < MAX_PROJECTILES {
+            let (ix, iy) = (self.intern.x, self.intern.y);
+            let mut target: Option<(Fixed, Fixed)> = None;
+            let mut best_d = Fixed::from_int(360);
+            for e in &self.enemies {
+                if !e.alive || e.state == AiState::Spawning || !self.tower.live_at(e.x, e.y) {
+                    continue;
+                }
+                let d = dist(ix, iy, e.x, e.y);
+                if d < best_d && self.tower.shot_path_clear(ix, iy, e.x, e.y) {
+                    best_d = d;
+                    target = Some((e.x, e.y));
+                }
+            }
+            if let Some((tx, ty)) = target {
+                let aim = Fixed::atan2(ty - iy, tx - ix);
+                self.intern.facing = aim;
+                let speed = Fixed::from_int(460);
+                let dmg = Fixed::from_int(
+                    10 + i32::from(self.intern.level) * 5 + i32::from(self.tower.floor) * 2,
+                );
+                self.projectiles.push(Projectile {
+                    x: ix,
+                    y: iy,
+                    vx: Fixed::cos_rad(aim) * speed,
+                    vy: Fixed::sin_rad(aim) * speed,
+                    radius: Fixed::from_int(5),
+                    damage: dmg,
+                    crit: false,
+                    pierce_left: 0,
+                    life: Fixed::from_ratio(9, 10),
+                    from_player: true,
+                    weapon: Some(WeaponId::ShortArrow),
+                    style: ProjStyle::Bolt,
+                    explosion: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    chain: 0,
+                    last_hit: 0,
+                    hit_count: 0,
+                    len: Fixed::from_int(14),
+                    path: Default::default(),
+                    path_n: 0,
+                    accel: Fixed::ZERO,
+                    sway: Fixed::ZERO,
+                    delay: Fixed::ZERO,
+                    ast: Default::default(),
+                    slot: NO_RING_SLOT,
+                    recurse_depth: 0,
+                    bounce_left: 0,
+                    orbit_timer: Fixed::ZERO,
+                    orbit_angle: Fixed::ZERO,
+                });
+                self.intern.shoot_cd = intern_fire_cd(self.intern.level);
+            }
+        }
+    }
+
+    /// Damage the 3D `InternAlly` companion cleanly (never deducts player HP and
+    /// never consumes enemy bullets).
+    pub(crate) fn hurt_intern(&mut self, amount: Fixed) {
+        if !self.intern.active || self.intern.hurt_cd > Fixed::ZERO || self.cinematic {
+            return;
+        }
+        let dmg = amount.max(Fixed::ONE);
+        self.intern.hp = (self.intern.hp - dmg).max(Fixed::ZERO);
+        self.intern.hurt_cd = Fixed::from_ratio(6, 10);
+        if self.intern.hp <= Fixed::ZERO {
+            let (ix, iy, lv) = (self.intern.x, self.intern.y, self.intern.level);
+            self.intern.active = false;
+            self.emit(SimEvent::InternEvent {
+                kind: InternEventKind::Resigned,
+                x: ix,
+                y: iy,
+                level: lv,
+            });
+        }
     }
 
     /// Remove the inventory entry and its consumable effects together.

@@ -759,6 +759,26 @@ impl Sim {
         // Replenish 50% blue Slack Shield on entering a new floor.
         let refill = self.player.max_shield * Fixed::HALF;
         self.add_shield(refill);
+        // One-contract graduation: a graduated Intern proudly departs on the next
+        // floor; an active non-graduated Intern rides the elevator alongside the hero.
+        if self.intern.active {
+            if self.intern.graduated {
+                self.intern = super::InternAlly::default();
+            } else {
+                let (ix, iy) = self.safe_floor_near(
+                    sx - Fixed::from_int(36),
+                    sy,
+                    Fixed::from_int(14),
+                    super::Mobility::Ground,
+                    false,
+                );
+                self.intern.x = ix;
+                self.intern.y = iy;
+                self.intern.vx = Fixed::ZERO;
+                self.intern.vy = Fixed::ZERO;
+                self.intern.hurt_cd = Fixed::ONE;
+            }
+        }
         self.tainted_wave_or_room_hook();
         self.populate_tower_floor_props();
         self.emit(SimEvent::FloorEntered { floor, lap });
@@ -1031,6 +1051,219 @@ impl Sim {
         if floor == 1 && self.tower.lap == 0 {
             self.place_first_floor_discovery_clusters();
         }
+        if floor >= 2 {
+            self.place_tower_facilities();
+        }
+    }
+
+    /// Place up to 3 indestructible interactive Tower facilities (`PerformanceRoulette`,
+    /// `RefactorTerminal`, `InternDesk`) on `2F+` strictly AFTER `dress_rooms()`, using a
+    /// private deterministic RNG and full player-footprint clearance (`>= p.radius + 58`).
+    fn place_tower_facilities(&mut self) {
+        let floor = self.tower.floor;
+        let mut frng = Rng::new(
+            self.config.seed
+                ^ 0x4641_4349_4C49_5459
+                ^ (u64::from(floor) << 8)
+                ^ u64::from(self.tower.lap),
+        );
+        let room_count = usize::from(self.tower.room_count);
+        let find_rooms = |sim: &Self, kind: RoomKind| -> [Option<usize>; MAX_ROOMS] {
+            let mut out = [None; MAX_ROOMS];
+            let mut n = 0;
+            for (ri, room) in sim.tower.rooms.iter().enumerate().take(room_count) {
+                if room.active && room.kind == kind {
+                    out[n] = Some(ri);
+                    n += 1;
+                }
+            }
+            out
+        };
+
+        // 1. PerformanceRoulette (`2F+`): CombatMeeting or CombatCubicles (max 1/floor).
+        let roulette_order = if frng.below(2) == 0 {
+            [RoomKind::CombatMeeting, RoomKind::CombatCubicles]
+        } else {
+            [RoomKind::CombatCubicles, RoomKind::CombatMeeting]
+        };
+        'roulette: for rk in roulette_order {
+            for ri in find_rooms(self, rk).into_iter().flatten() {
+                if self.try_place_facility(PropKind::PerformanceRoulette, ri, &mut frng) {
+                    break 'roulette;
+                }
+            }
+        }
+
+        // 2. RefactorTerminal (`2F`: ServerRack; `3F+`: BreakLounge -> ServerRack -> Atrium corner).
+        let refactor_order: &[RoomKind] = if floor == 2 {
+            &[RoomKind::ServerRack, RoomKind::Atrium]
+        } else {
+            &[
+                RoomKind::BreakLounge,
+                RoomKind::ServerRack,
+                RoomKind::Atrium,
+            ]
+        };
+        'refactor: for &rk in refactor_order {
+            for ri in find_rooms(self, rk).into_iter().flatten() {
+                if self.try_place_facility(PropKind::RefactorTerminal, ri, &mut frng) {
+                    break 'refactor;
+                }
+            }
+        }
+
+        // 3. InternDesk (`2F`: 100%, `3F+`: 45%): CombatCubicles or BreakLounge.
+        let want_intern = floor == 2 || frng.below(100) < 45;
+        if want_intern {
+            let intern_order: &[RoomKind] = if floor == 2 || frng.below(2) == 0 {
+                &[RoomKind::CombatCubicles, RoomKind::BreakLounge]
+            } else {
+                &[RoomKind::BreakLounge, RoomKind::CombatCubicles]
+            };
+            'intern: for &rk in intern_order {
+                for ri in find_rooms(self, rk).into_iter().flatten() {
+                    if self.try_place_facility(PropKind::InternDesk, ri, &mut frng) {
+                        break 'intern;
+                    }
+                }
+            }
+        }
+    }
+
+    fn try_place_facility(&mut self, kind: PropKind, room_idx: usize, frng: &mut Rng) -> bool {
+        use super::{MAX_PROPS, Mobility, dist};
+        let free = self.world_props.props.iter().filter(|p| !p.active).count();
+        if free <= MAX_PROPS / 8 {
+            return false;
+        }
+        let room = self.tower.rooms[room_idx];
+        let (rcx, rcy) = room.center_world();
+        let f = Fixed::from_int;
+        let r = f(22);
+
+        // Collect interior tile candidates and iterate from a deterministic rotated offset
+        // so facilities sit naturally in varied open corners/bays with guaranteed reachability.
+        let mut cands = [(0u8, 0u8); 128];
+        let mut cand_n = 0usize;
+        for tr in (room.y0 + 1)..(room.y0 + room.h).saturating_sub(1) {
+            for tc in (room.x0 + 1)..(room.x0 + room.w).saturating_sub(1) {
+                if cand_n < cands.len() {
+                    cands[cand_n] = (tc, tr);
+                    cand_n += 1;
+                }
+            }
+        }
+        if cand_n == 0 {
+            return false;
+        }
+        let start = frng.below(cand_n as u32) as usize;
+        for step in 0..cand_n {
+            let (tc, tr) = cands[(start + step) % cand_n];
+            if self.tower.tile(usize::from(tc), usize::from(tr)) != TileKind::Floor {
+                continue;
+            }
+            let x = f(i32::from(tc) * TOWER_TILE + TOWER_TILE / 2);
+            let y = f(i32::from(tr) * TOWER_TILE + TOWER_TILE / 2);
+            if !self.tower.fits(x, y, r, Mobility::Ground) {
+                continue;
+            }
+            // Keep clear of interior architectural obstacles (`Gap`, `Pillar`, `Bulkhead`,
+            // `WallGlass`) so the facility never pinches a walkable corridor.
+            let mut near_interior_obstacle = false;
+            for dr in -1..=1i32 {
+                for dc in -1..=1i32 {
+                    if dr == 0 && dc == 0 {
+                        continue;
+                    }
+                    let nc = (i32::from(tc) + dc) as usize;
+                    let nr = (i32::from(tr) + dr) as usize;
+                    let in_interior = nc > usize::from(room.x0)
+                        && nc + 1 < usize::from(room.x0 + room.w)
+                        && nr > usize::from(room.y0)
+                        && nr + 1 < usize::from(room.y0 + room.h);
+                    if in_interior && self.tower.tile(nc, nr) != TileKind::Floor {
+                        near_interior_obstacle = true;
+                    }
+                }
+            }
+            if near_interior_obstacle {
+                continue;
+            }
+            if dist(x, y, rcx, rcy) < f(90) {
+                continue;
+            }
+            if room.kind == RoomKind::CombatPantry && dist(x, y, rcx, rcy + f(96)) < f(96) {
+                continue;
+            }
+            // Keep >= p.radius + 68u from every prop (ensures wide open walkway on
+            // the 16px player-footprint flood grid) and >= 155u from the Atrium Shopkeeper.
+            let prop_blocked = self.world_props.props.iter().any(|p| {
+                if !p.active {
+                    return false;
+                }
+                let min_gap = if p.kind == PropKind::Shopkeeper {
+                    f(155)
+                } else {
+                    p.radius + f(68)
+                };
+                dist(x, y, p.x, p.y) < min_gap
+            });
+            if prop_blocked {
+                continue;
+            }
+            if self
+                .world_props
+                .pedestals
+                .iter()
+                .any(|ped| ped.active && dist(x, y, ped.x, ped.y) < f(68))
+            {
+                continue;
+            }
+            // Keep >= 128u from every doorway / vault gate / cracked wall around the room perimeter.
+            let mut near_door = false;
+            let ry0 = usize::from(room.y0);
+            let ry1 = usize::from(room.y0 + room.h - 1);
+            let rx0 = usize::from(room.x0);
+            let rx1 = usize::from(room.x0 + room.w - 1);
+            'door_scan: for pr in ry0..=ry1 {
+                for pc in rx0..=rx1 {
+                    let on_edge = pr == ry0 || pr == ry1 || pc == rx0 || pc == rx1;
+                    if !on_edge {
+                        continue;
+                    }
+                    let tk = self.tower.tile(pc, pr);
+                    if matches!(
+                        tk,
+                        TileKind::DoorOpen
+                            | TileKind::DoorVault
+                            | TileKind::DoorLaser
+                            | TileKind::WallCracked
+                    ) {
+                        let dx = f(pc as i32 * TOWER_TILE + TOWER_TILE / 2);
+                        let dy = f(pr as i32 * TOWER_TILE + TOWER_TILE / 2);
+                        if dist(x, y, dx, dy) < f(128) {
+                            near_door = true;
+                            break 'door_scan;
+                        }
+                    }
+                }
+            }
+            if near_door {
+                continue;
+            }
+            // Face the machine's interactive front toward the room center.
+            let dx = rcx - x;
+            let dy = rcy - y;
+            let facing = if dx.abs() > dy.abs() {
+                if dx > Fixed::ZERO { 4 } else { 2 }
+            } else if dy > Fixed::ZERO {
+                1
+            } else {
+                3
+            };
+            return self.spawn_prop_faced(kind, x, y, room.id, facing);
+        }
+        false
     }
 
     /// 1F natural discovery micro-moments (strictly `floor == 1 && lap == 0`,
@@ -1869,6 +2102,7 @@ impl Sim {
     /// Rehearse in the next unvisited room. On a cleared floor replay an
     /// ordinary room without changing the original door or rewards.
     pub(crate) fn prepare_training_floor(&mut self) {
+        self.intern = super::InternAlly::default();
         let rooms = &self.tower.rooms[..usize::from(self.tower.room_count)];
         let open = |r: &&RoomDef| {
             r.active
@@ -2048,6 +2282,21 @@ impl Sim {
                         }
                         self.tower.rooms_cleared_count =
                             self.tower.rooms_cleared_count.saturating_add(1);
+                        if self.intern.active {
+                            self.intern.rooms_cleared = self.intern.rooms_cleared.saturating_add(1);
+                            if self.intern.level < 3 {
+                                self.intern.level += 1;
+                                self.intern.max_hp = super::intern_max_hp(self.intern.level);
+                                self.intern.hp =
+                                    (self.intern.hp + Fixed::from_int(25)).min(self.intern.max_hp);
+                                self.emit(SimEvent::InternEvent {
+                                    kind: super::InternEventKind::Promoted,
+                                    x: self.intern.x,
+                                    y: self.intern.y,
+                                    level: self.intern.level,
+                                });
+                            }
+                        }
                         // Tech Debt 70%–99%+ (Red-Hot):
                         // 1) Tear open a Black-Market Middleware Glitch Rift once per floor;
                         // 2) Every 2 cleared rooms, ambush with a high-speed Code Auditor hunter!
@@ -2386,6 +2635,37 @@ impl Sim {
         self.tower.elevator_ready = true;
         let (ex, ey) = (self.tower.elevator_x, self.tower.elevator_y);
         self.spawn_prop(PropKind::ElevatorPortal, ex, ey, 6);
+        // Surviving InternAlly graduates on clearing the floor BossHall!
+        // Grants permanent +5% AttackSpeed + 1 free T3/T4 pedestal at `(ex, ey + 110)`
+        // (south of the elevator, clear of the `(ex, ey - 110)` Angel Pantry pedestals).
+        if self.intern.active && !self.intern.graduated {
+            self.intern.graduated = true;
+            self.upgrade_bonus[crate::data::Stat::AttackSpeed as usize] += 5;
+            self.recompute_stats();
+            let tier = if self.intern.level >= 3 || self.tower.floor >= 3 {
+                4
+            } else {
+                3
+            };
+            let grad_y = ey + Fixed::from_int(110);
+            let offer = if self.rng.below(2) == 0 {
+                let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+                OfferKind::Middleware(mw, tier)
+            } else {
+                let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                OfferKind::Item(it, tier)
+            };
+            if !self.spawn_pedestal(offer, ex, grad_y, 0, 6, false, false) {
+                let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                self.grant_crate(it, tier);
+            }
+            self.emit(SimEvent::InternEvent {
+                kind: super::InternEventKind::Graduated,
+                x: self.intern.x,
+                y: self.intern.y,
+                level: self.intern.level,
+            });
+        }
         // On 4F Boss clear: open Hidden Endgame Glitch Rift to 5F Nasdaq / 404 Void / B2 Prod DB!
         if self.tower.floor == 4 {
             if self.debt_history_complete() && self.peak_debt() < 30 {

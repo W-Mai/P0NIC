@@ -585,6 +585,14 @@ impl Sim {
             } else {
                 let damage = self.projectiles[i].damage;
                 let style = self.projectiles[i].style;
+                // Enemy bullets damage an active InternAlly on touch WITHOUT
+                // being consumed (`removed` stays false -> zero bullet-shield abuse!).
+                if self.intern.active
+                    && self.intern.hurt_cd <= Fixed::ZERO
+                    && dist(x, y, self.intern.x, self.intern.y) <= radius + Fixed::from_int(14)
+                {
+                    self.hurt_intern(damage * Fixed::from_ratio(3, 5));
+                }
                 if dist(x, y, px, py) <= radius + self.player.radius {
                     let chain = style == ProjStyle::InterestChain;
                     if self.dash.just_window > Fixed::ZERO {

@@ -5,15 +5,19 @@
 
 use mirui::types::Fixed;
 
-use super::events::{ElementReactionKind, PropSurpriseKind};
+use super::events::{ElementReactionKind, InternEventKind, PropSurpriseKind};
 use super::pickups::{Hazard, HazardKind, PickupKind};
 use super::projectiles::{ProjStyle, Projectile};
 use super::shop::{OfferKind, debt_cost_for_tier, offer_effective_tier};
 use super::synergy::AstFlags;
 use super::{
-    MAX_ENEMIES, MAX_HAZARDS, MAX_PICKUPS, MAX_PROJECTILES, Phase, RoomKind, Sim, SimEvent, dist,
+    InternAlly, MAX_ENEMIES, MAX_HAZARDS, MAX_PICKUPS, MAX_PROJECTILES, Mobility, Phase, RoomKind,
+    Sim, SimEvent, TaintedKind, dist, intern_max_hp,
 };
-use crate::data::{ActiveArtifactId, EnemyId, HotfixMacroId, ItemPool, MiddlewareId, TransformTag};
+use crate::data::{
+    ActiveArtifactId, EnemyId, HotfixMacroId, ItemEffect, ItemId, ItemPool, MiddlewareId, Stat,
+    TransformTag, item_pool, item_transform_tag,
+};
 
 pub const MAX_PROPS: usize = 512;
 pub const MAX_FLOOR_ZONES: usize = 64;
@@ -51,6 +55,9 @@ pub enum PropKind {
     ConferenceTable = 21,
     ReceptionDesk = 22,
     WaterDispenser = 23,
+    PerformanceRoulette = 24,
+    RefactorTerminal = 25,
+    InternDesk = 26,
 }
 
 impl PropKind {
@@ -100,6 +107,13 @@ pub struct Prop {
 }
 
 impl Prop {
+    pub const fn is_facility(self) -> bool {
+        matches!(
+            self.kind,
+            PropKind::PerformanceRoulette | PropKind::RefactorTerminal | PropKind::InternDesk
+        )
+    }
+
     pub const fn blocks_actor(self) -> bool {
         self.active
             && (self.kind.furnishing()
@@ -114,12 +128,17 @@ impl Prop {
                         | PropKind::StonePillar
                         | PropKind::VendingShredder
                         | PropKind::WaterDispenser
+                        | PropKind::PerformanceRoulette
+                        | PropKind::RefactorTerminal
+                        | PropKind::InternDesk
                 ))
     }
 
     pub const fn destructible(self) -> bool {
-        self.blocks_actor()
-            || self.active && matches!(self.kind, PropKind::Shopkeeper | PropKind::TaintedCloset)
+        !self.is_facility()
+            && (self.blocks_actor()
+                || self.active
+                    && matches!(self.kind, PropKind::Shopkeeper | PropKind::TaintedCloset))
     }
 }
 
@@ -378,6 +397,9 @@ impl Sim {
             PropKind::ConferenceTable => (Fixed::from_int(55), Fixed::from_int(22)),
             PropKind::ReceptionDesk => (Fixed::from_int(70), Fixed::from_int(26)),
             PropKind::WaterDispenser => (Fixed::from_int(28), Fixed::from_int(16)),
+            PropKind::PerformanceRoulette | PropKind::RefactorTerminal | PropKind::InternDesk => {
+                (Fixed::from_int(999), Fixed::from_int(22))
+            }
         }
     }
 
@@ -1855,7 +1877,10 @@ impl Sim {
             | PropKind::Shopkeeper
             | PropKind::GlitchRift
             | PropKind::ElevatorPortal
-            | PropKind::TaintedCloset => return,
+            | PropKind::TaintedCloset
+            | PropKind::PerformanceRoulette
+            | PropKind::RefactorTerminal
+            | PropKind::InternDesk => return,
         };
         if self.rng.below(100) >= trigger_pct {
             return;
@@ -2009,6 +2034,357 @@ impl Sim {
         self.reroll_room_pedestals(prop.room_id);
         self.emit(SimEvent::ShopRerolled);
         true
+    }
+
+    /// Strict combat-free guard shared by all 3 interactive Tower facilities.
+    pub fn facility_interaction_allowed(&self) -> bool {
+        self.tower.active
+            && self.phase == Phase::Arena
+            && self.tower.active_combat_room.is_none()
+            && self.boss_uid.is_none()
+            && self.enemies.is_empty()
+    }
+
+    /// Nearest active Tower facility (`PerformanceRoulette` / `RefactorTerminal` /
+    /// `InternDesk`) within `<= 100u` when the room is completely free of combat.
+    pub fn near_facility(&self) -> Option<usize> {
+        if !self.facility_interaction_allowed() {
+            return None;
+        }
+        let (px, py) = (self.player.x, self.player.y);
+        let mut best = None;
+        let mut best_d = Fixed::from_int(100);
+        for (i, prop) in self.world_props.props.iter().enumerate() {
+            if !prop.active || !prop.is_facility() {
+                continue;
+            }
+            let d = dist(px, py, prop.x, prop.y);
+            if d <= best_d {
+                best_d = d;
+                best = Some(i);
+            }
+        }
+        best
+    }
+
+    /// Quote `(uses_shield, cost_amount, can_vital, debt_cost, can_debt, uses_left)`
+    /// for a `PerformanceRoulette` prop.
+    pub fn performance_roulette_terms(&self, prop_idx: usize) -> (bool, i32, bool, u8, bool, u8) {
+        let uses_left = self
+            .world_props
+            .props
+            .get(prop_idx)
+            .filter(|p| p.active && p.kind == PropKind::PerformanceRoulette)
+            .map_or(0, |p| 2u8.saturating_sub(p.hits));
+        let uses_shield = self.tainted_kind() == Some(TaintedKind::ZeroMarginIntern)
+            || self.player.max_hp <= Fixed::ONE;
+        let (vital_cost, can_vital) = if uses_shield {
+            let cost = (self.player.max_shield * Fixed::HALF).max(Fixed::ONE);
+            (
+                cost.round().to_int().max(1),
+                uses_left > 0 && self.player.shield >= cost,
+            )
+        } else {
+            let cost = (self.player.max_hp * Fixed::from_ratio(20, 100)).max(Fixed::ONE);
+            (
+                cost.round().to_int().max(1),
+                uses_left > 0 && self.player.hp > Fixed::ONE,
+            )
+        };
+        let (debt_cost, limit, _) = self.debt_terms(15, true);
+        let can_debt = uses_left > 0 && debt_cost <= limit;
+        (
+            uses_shield,
+            vital_cost,
+            can_vital,
+            debt_cost,
+            can_debt,
+            uses_left,
+        )
+    }
+
+    /// Spin the nearby `PerformanceRoulette` (`with_debt = false` -> `[G]` HP/Shield,
+    /// `with_debt = true` -> `[H]` `debt_terms(15, true)`). Max 2 spins per machine.
+    pub fn use_performance_roulette(&mut self, with_debt: bool) -> bool {
+        let Some(idx) = self.near_facility() else {
+            return false;
+        };
+        let prop = self.world_props.props[idx];
+        if prop.kind != PropKind::PerformanceRoulette {
+            return false;
+        }
+        let (uses_shield, _, can_vital, _, can_debt, uses_left) =
+            self.performance_roulette_terms(idx);
+        if uses_left == 0 {
+            return false;
+        }
+        if with_debt {
+            if !can_debt {
+                return false;
+            }
+            self.add_tech_debt(15, true);
+            self.debt.borrowed_count = self.debt.borrowed_count.saturating_add(1);
+        } else {
+            if !can_vital {
+                return false;
+            }
+            if uses_shield {
+                let cost = (self.player.max_shield * Fixed::HALF).max(Fixed::ONE);
+                self.player.shield = (self.player.shield - cost).max(Fixed::ZERO);
+            } else {
+                let cost = (self.player.max_hp * Fixed::from_ratio(20, 100)).max(Fixed::ONE);
+                self.player.hp = (self.player.hp - cost).max(Fixed::ONE);
+            }
+        }
+        self.world_props.props[idx].hits = self.world_props.props[idx].hits.saturating_add(1);
+
+        let roll = self.rng.below(100);
+        let outcome = if roll < 65 {
+            if self.upgrade_ring_weapon_in_place() {
+                0
+            } else {
+                self.upgrade_bonus[Stat::Damage as usize] += 12;
+                self.recompute_stats();
+                1
+            }
+        } else if roll < 90 {
+            if !self.upgrade_ring_weapon_in_place() {
+                self.upgrade_bonus[Stat::Damage as usize] += 12;
+                self.recompute_stats();
+            }
+            let tier = (self.tower.floor + 1 + self.tower.lap).clamp(2, 4);
+            let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+            if !self.spawn_pedestal(
+                OfferKind::Middleware(mw, tier),
+                prop.x,
+                prop.y + Fixed::from_int(52),
+                0,
+                prop.room_id,
+                false,
+                false,
+            ) && !self.grant_middleware(mw, tier)
+            {
+                let it = self.meta_pick_item_pool(ItemPool::CoreUtility);
+                self.grant_crate(it, tier);
+            }
+            2
+        } else {
+            self.gain_materials(40);
+            if self.active.macro_slot.is_none() {
+                let m = HotfixMacroId::ALL[self.rng.below(HotfixMacroId::COUNT as u32) as usize];
+                self.active.macro_slot = Some(m);
+                self.emit(SimEvent::MacroGained { macro_id: m });
+            } else {
+                self.gain_materials(15);
+            }
+            3
+        };
+        self.emit(SimEvent::FacilityUsed {
+            kind: PropKind::PerformanceRoulette,
+            outcome,
+            x: prop.x,
+            y: prop.y,
+        });
+        true
+    }
+
+    /// Pick the lowest-priority non-protected passive item eligible for `RefactorTerminal`.
+    /// Protects unique utility/relic items (`Disclaimer`, `DropDb`, `SkyCity`, `Revive`,
+    /// `VaultScanner`, `ThermalScope`, `FloorPlan`) and the last piece of any incomplete
+    /// 3-piece transformation set.
+    pub fn refactor_candidate(&self) -> Option<(usize, ItemId, u8)> {
+        let mut best: Option<((u8, u8, usize), ItemId, u8)> = None;
+        for (idx, it) in self.items.iter().enumerate() {
+            if matches!(
+                it.def,
+                ItemId::Disclaimer
+                    | ItemId::DropDb
+                    | ItemId::SkyCity
+                    | ItemId::VaultScanner
+                    | ItemId::ThermalScope
+                    | ItemId::FloorPlan
+            ) || it.def.def().effects.contains(&ItemEffect::Revive)
+            {
+                continue;
+            }
+            if let Some(tag) = item_transform_tag(it.def)
+                && (self.transformations & tag.bit()) == 0
+            {
+                let same_tag = self
+                    .items
+                    .iter()
+                    .filter(|other| item_transform_tag(other.def) == Some(tag))
+                    .count();
+                if same_tag <= 1 {
+                    continue;
+                }
+            }
+            let pool_rank = match item_pool(it.def) {
+                ItemPool::CatalogMicro => 0u8,
+                ItemPool::CoreUtility => 1u8,
+                ItemPool::RuleBreaker => 2u8,
+            };
+            let key = (pool_rank, it.tier, idx);
+            if best.is_none_or(|(bk, _, _)| key < bk) {
+                best = Some((key, it.def, it.tier));
+            }
+        }
+        best.map(|((_, _, idx), id, tier)| (idx, id, tier))
+    }
+
+    /// Operate the nearby `RefactorTerminal` (`extract_stats = false` -> `[G]` -25% Debt + +10 Shield,
+    /// `extract_stats = true` -> `[H]` +8% DMG & +6% SPD). Max 2 uses per terminal; anti-abyss guarded.
+    pub fn use_refactor_terminal(&mut self, extract_stats: bool) -> bool {
+        let Some(idx) = self.near_facility() else {
+            return false;
+        };
+        let prop = self.world_props.props[idx];
+        if prop.kind != PropKind::RefactorTerminal || prop.hits >= 2 {
+            return false;
+        }
+        if !extract_stats && self.debt.pct == 0 {
+            return false;
+        }
+        let Some((item_idx, _, _)) = self.refactor_candidate() else {
+            return false;
+        };
+        self.remove_item(item_idx);
+        if extract_stats {
+            self.upgrade_bonus[Stat::Damage as usize] += 8;
+            self.upgrade_bonus[Stat::Speed as usize] += 6;
+            self.recompute_stats();
+        } else {
+            self.recompute_stats();
+            self.reduce_tech_debt(25);
+            self.add_shield(Fixed::from_int(10));
+        }
+        // Anti-abyss guard: if removing a passive dropped hover/flight over a gap,
+        // snap cleanly back onto safe floor.
+        if !self.tower.fits(
+            self.player.x,
+            self.player.y,
+            self.player.radius,
+            self.mobility(),
+        ) {
+            let (sx, sy) = self.safe_floor_near(
+                self.player.x,
+                self.player.y,
+                self.player.radius,
+                self.mobility(),
+                false,
+            );
+            self.player.x = sx;
+            self.player.y = sy;
+        }
+        self.world_props.props[idx].hits = self.world_props.props[idx].hits.saturating_add(1);
+        self.emit(SimEvent::FacilityUsed {
+            kind: PropKind::RefactorTerminal,
+            outcome: u8::from(extract_stats),
+            x: prop.x,
+            y: prop.y,
+        });
+        true
+    }
+
+    /// Status tuple `(uses_left, cost, can_use, already_maxed, graduated)` for `InternDesk`.
+    pub fn intern_desk_status(&self, prop_idx: usize) -> (u8, i32, bool, bool, bool) {
+        let uses_left = self
+            .world_props
+            .props
+            .get(prop_idx)
+            .filter(|p| p.active && p.kind == PropKind::InternDesk)
+            .map_or(0, |p| 1u8.saturating_sub(p.hits));
+        if !self.intern.active {
+            return (uses_left, 0, uses_left > 0, false, false);
+        }
+        if self.intern.graduated {
+            return (uses_left, 25, false, true, true);
+        }
+        if self.intern.level >= 3 && self.intern.hp >= self.intern.max_hp {
+            return (uses_left, 25, false, true, false);
+        }
+        (
+            uses_left,
+            25,
+            uses_left > 0 && self.player.materials >= 25,
+            false,
+            false,
+        )
+    }
+
+    /// Recruit a free Lv.1 `InternAlly` or pay 25 materials to promote/heal an active one.
+    pub fn use_intern_desk(&mut self) -> bool {
+        let Some(idx) = self.near_facility() else {
+            return false;
+        };
+        let prop = self.world_props.props[idx];
+        if prop.kind != PropKind::InternDesk {
+            return false;
+        }
+        let (_, cost, can_use, _, _) = self.intern_desk_status(idx);
+        if !can_use {
+            return false;
+        }
+        if !self.intern.active {
+            let (sx, sy) = self.safe_floor_near(
+                prop.x,
+                prop.y + Fixed::from_int(38),
+                Fixed::from_int(14),
+                Mobility::Ground,
+                false,
+            );
+            let max_hp = intern_max_hp(1);
+            self.intern = InternAlly {
+                active: true,
+                x: sx,
+                y: sy,
+                vx: Fixed::ZERO,
+                vy: Fixed::ZERO,
+                facing: Fixed::ZERO,
+                hp: max_hp,
+                max_hp,
+                level: 1,
+                rooms_cleared: 0,
+                shoot_cd: Fixed::from_ratio(3, 10),
+                hurt_cd: Fixed::ONE,
+                graduated: false,
+            };
+            self.world_props.props[idx].hits = 1;
+            self.emit(SimEvent::InternEvent {
+                kind: InternEventKind::Recruited,
+                x: sx,
+                y: sy,
+                level: 1,
+            });
+            self.emit(SimEvent::FacilityUsed {
+                kind: PropKind::InternDesk,
+                outcome: 0,
+                x: prop.x,
+                y: prop.y,
+            });
+            true
+        } else {
+            self.spend_materials(cost);
+            let next_lv = (self.intern.level + 1).min(3);
+            let max_hp = intern_max_hp(next_lv);
+            self.intern.level = next_lv;
+            self.intern.max_hp = max_hp;
+            self.intern.hp = max_hp;
+            self.world_props.props[idx].hits = 1;
+            self.emit(SimEvent::InternEvent {
+                kind: InternEventKind::Promoted,
+                x: self.intern.x,
+                y: self.intern.y,
+                level: next_lv,
+            });
+            self.emit(SimEvent::FacilityUsed {
+                kind: PropKind::InternDesk,
+                outcome: 1,
+                x: prop.x,
+                y: prop.y,
+            });
+            true
+        }
     }
 
     /// Reroll all unpicked 3D pedestals in `room_id` (used by `CtrlZDice` & `VendingShredder`).
@@ -2222,7 +2598,7 @@ impl Sim {
                 let d = dist(px, py, prop.x, prop.y);
                 let min_d = pr + prop.radius;
                 if d < min_d {
-                    if dash_breach {
+                    if dash_breach && prop.destructible() {
                         self.world_props.props[i].active = false;
                         self.on_prop_destroyed(prop.kind, prop.x, prop.y, prop.room_id);
                         if self.has_transformation(TransformTag::HardwareOps) {

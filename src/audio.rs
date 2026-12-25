@@ -213,7 +213,11 @@ const ALL_COUNT: usize = SFX_CUES.len()
     + music::a1::CUES.len()
     + music::a2::CUES.len()
     + music::a3::CUES.len()
-    + music::a4::CUES.len();
+    + music::a4::CUES.len()
+    + music::e0::CUES.len()
+    + music::e1::CUES.len()
+    + music::e2::CUES.len()
+    + music::e3::CUES.len();
 static ALL: [AudioCue; ALL_COUNT] = {
     let mut all = [SFX_CUES[0]; ALL_COUNT];
     let mut at = 0;
@@ -228,6 +232,10 @@ static ALL: [AudioCue; ALL_COUNT] = {
     at = append(&mut all, at, music::a2::CUES);
     at = append(&mut all, at, music::a3::CUES);
     at = append(&mut all, at, music::a4::CUES);
+    at = append(&mut all, at, music::e0::CUES);
+    at = append(&mut all, at, music::e1::CUES);
+    at = append(&mut all, at, music::e2::CUES);
+    at = append(&mut all, at, music::e3::CUES);
     assert!(at == ALL_COUNT, "bank: cue count mismatch");
     all
 };
@@ -402,6 +410,14 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
             crate::sim::PropSurpriseKind::AmbushElite => WEAKPOINT,
         },
         SimEvent::PedestalClaimed { .. } => SHOP_BUY,
+        SimEvent::FacilityUsed { .. } => SHOP_BUY,
+        SimEvent::InternEvent { kind, .. } => match kind {
+            crate::sim::InternEventKind::Recruited => SHOP_BUY,
+            crate::sim::InternEventKind::Promoted | crate::sim::InternEventKind::Graduated => {
+                LEVEL_UP
+            }
+            crate::sim::InternEventKind::Resigned => SHOP_SELL,
+        },
         SimEvent::FloorEntered { .. } => WAVE_START,
         SimEvent::VaultEntered => VAULT_ENTER,
         SimEvent::SecretWallBreached { .. } | SimEvent::TaintedUnlocked { .. } => {

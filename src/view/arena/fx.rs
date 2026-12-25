@@ -2393,6 +2393,32 @@ impl Fx {
                 self.burst(x, y, top, 5, fixed(115.0));
                 self.add_shake(0.45);
             }
+            SimEvent::FacilityUsed { kind, x, y, .. } => {
+                use crate::sim::PropKind;
+                let (x, y) = (fixed(x), fixed(y));
+                let col = match kind {
+                    PropKind::PerformanceRoulette => Color::rgb(255, 206, 72),
+                    PropKind::RefactorTerminal => Color::rgb(78, 242, 216),
+                    PropKind::InternDesk => Color::rgb(112, 248, 174),
+                    _ => Color::rgb(224, 168, 255),
+                };
+                self.ring(x, y, fixed(62.0), col, Fixed::from_ratio(45, 100));
+                self.burst(x, y, col, 10, fixed(155.0));
+                self.add_shake(0.5);
+            }
+            SimEvent::InternEvent { kind, x, y, .. } => {
+                use crate::sim::InternEventKind;
+                let (x, y) = (fixed(x), fixed(y));
+                let col = match kind {
+                    InternEventKind::Recruited | InternEventKind::Promoted => {
+                        Color::rgb(104, 248, 174)
+                    }
+                    InternEventKind::Graduated => Color::rgb(255, 224, 96),
+                    InternEventKind::Resigned => Color::rgb(246, 118, 118),
+                };
+                self.ring(x, y, fixed(48.0), col, Fixed::from_ratio(4, 10));
+                self.burst(x, y, col, 8, fixed(130.0));
+            }
             SimEvent::PropSurprise { kind, x, y } => {
                 let (x, y) = (fixed(x), fixed(y));
                 match kind {

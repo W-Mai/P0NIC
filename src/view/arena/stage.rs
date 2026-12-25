@@ -38,6 +38,8 @@ pub const PEDESTAL_PLINTH_UID_BASE: u32 = PROP_UID_BASE - MAX_PEDESTALS as u32;
 pub const PEDESTAL_REWARD_UID_BASE: u32 = PEDESTAL_PLINTH_UID_BASE - MAX_PEDESTALS as u32;
 /// Sentinel uids for solid 3D BossArena structures (`StonePillar`, `SupportPillar`, `ServerRack`, `CryoCooler`).
 pub const BOSS_NODE_UID_BASE: u32 = PEDESTAL_REWARD_UID_BASE - crate::sim::MAX_BOSS_NODES as u32;
+/// Sentinel uid for the active 3D companion `InternAlly`.
+pub const ALLY_UID_BASE: u32 = BOSS_NODE_UID_BASE - 1;
 /// Maximum visible 3D world props mounted concurrently inside `CAP`.
 const MAX_VISIBLE_PROPS: usize = 96;
 /// Maximum visible 3D pedestals mounted concurrently (2 members each: plinth + reward).
@@ -510,7 +512,21 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         bnode_cands[bnode_n] = idx;
         bnode_n += 1;
     }
-    let prop_slots = keep_props + keep_peds * 2 + bnode_n;
+    let has_ally = game.sim.tower.active
+        && game.sim.intern.active
+        && game.sim.tower.live_at(game.sim.intern.x, game.sim.intern.y)
+        && {
+            let ax = fixed(game.sim.intern.x);
+            let az = fixed(game.sim.intern.y);
+            if flat {
+                let margin = Fixed::from_int(72);
+                (ax - cam.center[0]).abs() <= half[0] + margin
+                    && (az - cam.center[2]).abs() <= half[1] + margin
+            } else {
+                actor_in_view(cam, game.fx.view_rect, ax, az, Fixed::from_int(26))
+            }
+        };
+    let prop_slots = keep_props + keep_peds * 2 + bnode_n + usize::from(has_ally);
     let enemy_budget = ACTOR_CAP.saturating_sub(prop_slots);
 
     for &(uid, _) in &candidates[..n] {
@@ -540,6 +556,10 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
             break;
         }
         out[count] = BOSS_NODE_UID_BASE + idx as u32;
+        count += 1;
+    }
+    if has_ally && count < ACTOR_CAP {
+        out[count] = ALLY_UID_BASE;
         count += 1;
     }
     // The hero's parts are members too, and every member has a uid in the list
@@ -596,6 +616,9 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
     }
     if (BOSS_NODE_UID_BASE..PEDESTAL_REWARD_UID_BASE).contains(&uid) {
         return boss_node_visual(game, (uid - BOSS_NODE_UID_BASE) as usize);
+    }
+    if uid == ALLY_UID_BASE {
+        return intern_ally_visual(game);
     }
     let Some(e) = game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
         return retired_part_visual(0);
@@ -698,6 +721,40 @@ fn world_prop_visual(game: &Game, slot: usize) -> Actor {
             pitch: Fixed::ZERO,
             roll: Fixed::ZERO,
             scale: [Fixed::ONE; 3],
+        },
+    )
+    .with_flash(flash)
+}
+
+/// 3D companion `InternAlly`: reuses `ModelKind::Player(CharacterId::Intern)` at
+/// `0.78×` scale with zero extra voxel memory.
+fn intern_ally_visual(game: &Game) -> Actor {
+    let ally = game.sim.intern;
+    if !ally.active {
+        return retired_part_visual(0);
+    }
+    let model = models::model(ModelKind::Player(CharacterId::Intern));
+    let moving = !ally.vx.is_zero() || !ally.vy.is_zero();
+    let bob = if moving {
+        let phase = Fixed::from_int(((game.clock_ms / 55) as i32 * 36) % 360);
+        Fixed::sin_deg(phase).abs() * Fixed::from_int(2)
+    } else {
+        Fixed::ZERO
+    };
+    let flash = if ally.hurt_cd > Fixed::from_ratio(45, 100) {
+        FLASH_STRENGTH
+    } else {
+        Fixed::ZERO
+    };
+    let scale = Fixed::from_ratio(78, 100);
+    Actor::new(
+        model.stack,
+        Pose {
+            position: [fixed(ally.x), bob, fixed(ally.y)],
+            yaw: facing_yaw(ally.facing),
+            pitch: Fixed::ZERO,
+            roll: Fixed::ZERO,
+            scale: [scale; 3],
         },
     )
     .with_flash(flash)

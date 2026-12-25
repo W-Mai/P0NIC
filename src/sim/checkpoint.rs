@@ -41,7 +41,8 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // glitch_morph_flash, void_rifts, void_rift_tick_cd, sql_grid, shard_break_flash/origin).
 // v22 appends custom_seed, SlotDamageLedger, BlackHole::origin_slot, and Enemy::burn_slot,
 // and accepts NO_RING_SLOT (0xFF) for non-weapon projectiles/black-holes/burns/last_hit_slot.
-const VERSION: u16 = 22;
+// v23 adds PropKind 24/25/26 (Tower facilities) and appends InternAlly (39B).
+const VERSION: u16 = 23;
 const V17_MAX_FLOOR_ZONES: usize = 32;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
@@ -423,6 +424,9 @@ tags!(PropKind {
     ConferenceTable = 21,
     ReceptionDesk = 22,
     WaterDispenser = 23,
+    PerformanceRoulette = 24,
+    RefactorTerminal = 25,
+    InternDesk = 26,
 });
 
 tags!(RoomKind {
@@ -750,6 +754,21 @@ record!(Hazard {
     palm,
 } reset {
     prop_ambush: false,
+});
+record!(InternAlly {
+    active,
+    x,
+    y,
+    vx,
+    vy,
+    facing,
+    hp,
+    max_hp,
+    level,
+    rooms_cleared,
+    shoot_cd,
+    hurt_cd,
+    graduated,
 });
 record!(ItemInst { def, tier });
 record!(MiddlewareInst { id, tier });
@@ -1159,6 +1178,7 @@ record!(Sim {
     pie_visual_safe_span_deg: Fixed::from_int(120),
     custom_seed: false,
     damage_ledger: SlotDamageLedger::default(),
+    intern: InternAlly::default(),
     explicit_aim_shot: false,
 });
 
@@ -1271,6 +1291,7 @@ impl Sim {
         for e in &self.enemies {
             e.burn_slot.put(out);
         }
+        self.intern.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1455,6 +1476,9 @@ impl Sim {
                 e.burn_slot = u8::get(&mut payload)?;
             }
         }
+        if version >= 23 {
+            sim.intern = InternAlly::get(&mut payload)?;
+        }
         // Pre-v21 saves may still hold LegacyMonolith's retired rotating BossLaser.
         if version < 21
             && sim.boss_arena.laser.active
@@ -1580,6 +1604,15 @@ impl Sim {
             && self.player.x <= w
             && self.player.y >= Fixed::ZERO
             && self.player.y <= h
+            && (!self.intern.active
+                || (t.active
+                    && (1..=3).contains(&self.intern.level)
+                    && self.intern.max_hp > Fixed::ZERO
+                    && self.intern.hp > Fixed::ZERO
+                    && self.intern.x >= Fixed::ZERO
+                    && self.intern.x <= w
+                    && self.intern.y >= Fixed::ZERO
+                    && self.intern.y <= h))
             && self.player.xp_next > 0
             && self.vuln_n <= self.vulnerable_uids.len()
             && self.active.revert_idx < self.active.revert_ring.len()
@@ -1772,6 +1805,10 @@ mod tests {
         for e in &s.enemies {
             e.burn_slot.put(out);
         }
+        put_v23_tail(s, out);
+    }
+    fn put_v23_tail(s: &Sim, out: &mut Vec<u8>) {
+        s.intern.put(out);
     }
 
     #[test]
@@ -3073,5 +3110,70 @@ mod tests {
         assert_eq!(from_v21.damage_ledger, SlotDamageLedger::default());
         assert_eq!(from_v21.black_holes[0].origin_slot, NO_RING_SLOT);
         assert_eq!(from_v21.enemies[0].burn_slot, NO_RING_SLOT);
+    }
+
+    #[test]
+    fn v23_roundtrips_intern_and_facilities_and_loads_v22_checkpoints() {
+        let mut s = run(RunMode::Tower);
+        s.enter_tower_floor(2, 0);
+        let (px, py) = (s.player.x, s.player.y);
+        assert!(s.spawn_prop(
+            PropKind::PerformanceRoulette,
+            px + Fixed::from_int(80),
+            py,
+            0
+        ));
+        assert!(s.spawn_prop(PropKind::RefactorTerminal, px - Fixed::from_int(80), py, 0));
+        assert!(s.spawn_prop(PropKind::InternDesk, px, py + Fixed::from_int(80), 0));
+        s.intern = InternAlly {
+            active: true,
+            x: px + Fixed::from_int(24),
+            y: py,
+            vx: Fixed::from_int(12),
+            vy: Fixed::from_int(-8),
+            facing: Fixed::HALF,
+            hp: Fixed::from_int(75),
+            max_hp: Fixed::from_int(90),
+            level: 2,
+            rooms_cleared: 1,
+            shoot_cd: Fixed::from_ratio(2, 5),
+            hurt_cd: Fixed::from_ratio(3, 10),
+            graduated: false,
+        };
+
+        let loaded = resume(&s);
+        assert_eq!(loaded.intern, s.intern);
+        assert!(
+            loaded
+                .world_props
+                .props
+                .iter()
+                .any(|p| p.active && p.kind == PropKind::PerformanceRoulette)
+        );
+        assert!(
+            loaded
+                .world_props
+                .props
+                .iter()
+                .any(|p| p.active && p.kind == PropKind::RefactorTerminal)
+        );
+        assert!(
+            loaded
+                .world_props
+                .props
+                .iter()
+                .any(|p| p.active && p.kind == PropKind::InternDesk)
+        );
+
+        // Downgrade to v22 by stripping the 40B v23 intern tail.
+        let mut saved22 = bytes(&s);
+        let mut v23_tail = Vec::new();
+        put_v23_tail(&s, &mut v23_tail);
+        assert_eq!(v23_tail.len(), 40);
+        saved22.truncate(saved22.len() - v23_tail.len() - 8);
+        saved22[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&22u16.to_le_bytes());
+        checksum(&saved22).put(&mut saved22);
+        let from_v22 = Sim::load_checkpoint(&saved22).expect("v22 checkpoint must load cleanly");
+        assert_eq!(from_v22.intern, InternAlly::default());
     }
 }

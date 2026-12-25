@@ -774,6 +774,9 @@ impl Sim {
         self.player.hp = (self.player.max_hp * Fixed::from_ratio(2, 5)).max(Fixed::ONE);
         self.player.shield = self.player.max_shield;
         self.player.invuln = Fixed::from_int(2);
+        if self.intern.active {
+            self.intern.hurt_cd = self.intern.hurt_cd.max(Fixed::from_int(2));
+        }
         self.revives_used = self.revives_used.saturating_add(1);
         self.phase = Phase::Arena;
         // Clear nearby enemy bullets for a fair recovery window.

@@ -234,10 +234,7 @@ fn effects() -> impl Iterator<Item = &'static AudioCue> {
 }
 
 fn loops() -> impl Iterator<Item = &'static AudioCue> {
-    synth_bank()
-        .cues()
-        .iter()
-        .filter(|cue| cue.score.looping && cue.id.get() < 256)
+    synth_bank().cues().iter().filter(|cue| cue.score.looping)
 }
 
 fn notes_of(cue: CueId) -> &'static [mirui::audio::NoteEvent] {
@@ -264,9 +261,9 @@ fn the_legacy_bank_is_the_original_eighteen() {
 #[test]
 fn the_full_bank_holds_playable_monophonic_scores() {
     let bank = synth_bank();
-    // 101 music layers + 90 one-shot effects + 1 looping achievement phrase.
+    // 141 music layers (101 base/roster + 40 endgame BossRole) + 90 one-shot effects + 1 looping achievement phrase.
     // Gain scaling is applied live via `MixBus` instead of duplicating cues.
-    assert_eq!(bank.cues().len(), 101 + ONE_SHOTS + 1);
+    assert_eq!(bank.cues().len(), 141 + ONE_SHOTS + 1);
     let mut ids: Vec<u16> = bank.cues().iter().map(|cue| cue.id.get()).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -602,7 +599,7 @@ fn loops_repeat_without_a_seam() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 102);
+    assert_eq!(checked, 142);
 }
 
 #[test]
@@ -1024,7 +1021,7 @@ fn boss_sets(index: u8) -> [Set; 3] {
 /// The sets the tests that only need the structure look at.
 fn all_sets() -> Vec<Set> {
     let mut sets = vec![Set::MENU, Set::BATTLE, Set::SHOP];
-    for index in [0, 4] {
+    for index in [0, 4, 9, 10, 11, 12] {
         sets.extend(boss_sets(index));
     }
     sets
@@ -1097,7 +1094,7 @@ fn sets_have_the_layers_they_should() {
     assert_eq!(layers_of(Set::MENU).len(), 5);
     assert_eq!(layers_of(Set::BATTLE).len(), 2);
     assert_eq!(layers_of(Set::SHOP).len(), 4);
-    for index in 0..9 {
+    for index in 0..13 {
         let [one, two, three] = boss_sets(index);
         let (one, two, three) = (layers_of(one), layers_of(two), layers_of(three));
         assert_eq!((one.len(), two.len(), three.len()), (3, 4, 5));
@@ -1147,7 +1144,7 @@ fn nine_bosses_map_to_nine_variants() {
         roots.dedup();
         assert_eq!(roots.len(), count);
     }
-    for variant in 0..9 {
+    for variant in 0..13 {
         let low: Vec<u8> = notes_of(boss(variant, 0)).iter().map(|n| n.pitch).collect();
         let high: Vec<u8> = notes_of(boss(variant, 6)).iter().map(|n| n.pitch).collect();
         assert_eq!(high, low.iter().map(|p| p + 2).collect::<Vec<u8>>());
@@ -1192,7 +1189,7 @@ fn the_boss_themes_differ_from_each_other_and_from_battle() {
 
 #[test]
 fn a_boss_set_grows_with_the_phase() {
-    for index in [0, 4] {
+    for index in [0, 4, 9, 10, 11, 12] {
         let levels: Vec<f64> = boss_sets(index)
             .iter()
             .map(|set| dba(&render_set(*set)))
@@ -1295,7 +1292,7 @@ fn loops_are_whole_bars_and_rest_on_every_bar_line() {
         }
         checked += 1;
     }
-    assert_eq!(checked, 101);
+    assert_eq!(checked, 141);
 }
 
 #[test]
@@ -2035,9 +2032,16 @@ fn the_harmony_holds() {
     for note in music::BATTLE_LEAD_NOTES.iter() {
         assert!(BATTLE_SCALE.contains(&(note.pitch % 12)));
     }
-    // The Boss themes, each in its own key: variant 0 and variant 4 are
-    // unshifted. The bass may lean on the flat second and the fifth.
-    for (index, spec, scale) in [(0_u8, &MID, &MID_SCALE[..]), (4, &MAIN, &MAIN_SCALE[..])] {
+    // The Boss themes, each in its own key: variants 0, 4, 9, 10, 11, 12 are
+    // unshifted. The bass may lean on the flat second, tritone, and fifth.
+    for (index, spec, scale) in [
+        (0_u8, &MID, &MID_SCALE[..]),
+        (4, &MAIN, &MAIN_SCALE[..]),
+        (9, &music::AUDIT, &music::AUDIT_SCALE[..]),
+        (10, &music::NASDAQ, &music::NASDAQ_SCALE[..]),
+        (11, &music::VOID404, &music::VOID404_SCALE[..]),
+        (12, &music::MONOLITH, &music::MONOLITH_SCALE[..]),
+    ] {
         let bar = u64::from(spec.bar_ticks);
         for slot in [0, 4, 5] {
             for note in notes_of(boss(index, slot)) {
@@ -2094,6 +2098,25 @@ fn the_target_sets_follow_the_screen() {
         ..calm
     };
     assert_eq!(target_set(Screen::Arena, &boss, false), Set::boss(3, 2));
+    // Endgame BossRole routing overrides underlying hull (`Tyrant`, `Golem`, `Undefined404` morphs).
+    for (role, hull, expected) in [
+        (crate::sim::BossRole::DebtCollector, EnemyId::Tyrant, 9),
+        (crate::sim::BossRole::NasdaqBehemoth, EnemyId::Tyrant, 10),
+        (crate::sim::BossRole::Undefined404, EnemyId::Butcher, 11),
+        (crate::sim::BossRole::Undefined404, EnemyId::Golem, 11),
+        (crate::sim::BossRole::LegacyMonolith, EnemyId::Golem, 12),
+    ] {
+        let special = HudView {
+            boss_name: Some(hull),
+            boss_role: role,
+            boss_hp_pct: 80,
+            ..calm
+        };
+        assert_eq!(
+            target_set(Screen::Arena, &special, false),
+            Set::boss(expected, 1)
+        );
+    }
     assert_eq!(results_cue(Screen::Results, true), Some(RESULTS_WIN));
     assert_eq!(results_cue(Screen::Results, false), Some(RESULTS_LOSE));
     assert_eq!(results_cue(Screen::Arena, true), None);
@@ -2363,6 +2386,56 @@ fn a_camera_phase_beat_stands_in_for_the_directors_stinger() {
     mock::set_ms(1_000 + 16);
     app.tick();
     assert!(!cue_ids(&trace.0.borrow(), true).contains(&BOSS_PHASE));
+}
+
+#[test]
+fn concurrent_boss_handoff_never_falsely_fires_boss_phase_stinger() {
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::boss(9, 1), 0);
+    // DebtCollector (`variant 9`, Phase 1) is currently tracked by the director.
+    let collector = HudView {
+        boss_name: Some(EnemyId::Tyrant),
+        boss_role: crate::sim::BossRole::DebtCollector,
+        boss_phase: 1,
+        boss_hp_pct: 80,
+        ..arena()
+    };
+    set_fight(&game, collector, false);
+    mock::set_ms(100);
+    app.tick();
+    trace.0.borrow_mut().clear();
+
+    // DebtCollector dies and HUD immediately hands off to a surviving Butcher
+    // already in Phase 2 (`variant 0`, `phase 2`): must NOT fire `BOSS_PHASE`!
+    let survivor = HudView {
+        boss_name: Some(EnemyId::Butcher),
+        boss_role: crate::sim::BossRole::Standard,
+        boss_phase: 2,
+        boss_hp_pct: 55,
+        ..arena()
+    };
+    set_fight(&game, survivor, false);
+    mock::set_ms(116);
+    app.tick();
+    assert!(
+        !cue_ids(&trace.0.borrow(), true).contains(&BOSS_PHASE),
+        "handoff from variant 9 -> variant 0 must not trigger a false BOSS_PHASE stinger"
+    );
+
+    // Later, when the SAME surviving Butcher enters Phase 3, `BOSS_PHASE` fires cleanly.
+    trace.0.borrow_mut().clear();
+    set_fight(
+        &game,
+        HudView {
+            boss_phase: 3,
+            boss_hp_pct: 25,
+            ..survivor
+        },
+        false,
+    );
+    mock::set_ms(132);
+    app.tick();
+    assert!(cue_ids(&trace.0.borrow(), true).contains(&BOSS_PHASE));
 }
 
 #[test]

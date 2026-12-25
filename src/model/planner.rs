@@ -469,6 +469,7 @@ impl Game {
             return;
         };
         let mut trial = next.fork_run();
+        trial.intern = Default::default();
         trial.drain_events().for_each(drop);
         if !trial.next_wave() {
             return;

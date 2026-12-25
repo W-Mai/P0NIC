@@ -494,6 +494,156 @@ const fn tainted_closet() -> Scratch {
     g
 }
 
+/// PerformanceRoulette: retro-cyber KPI slot arcade cabinet with stepped
+/// hazard plinth, glowing 3-reel jackpot display window, brass side pull lever
+/// with ruby knob, crimson/cyan arcade deck buttons, and crowned neon marquee.
+const fn performance_roulette() -> Scratch {
+    let mut g = blank();
+    // Stepped armored base plinth + coin payout hopper tray (z = 0..5)
+    block(&mut g, [16, 17, 0], [39, 36, 2], STEEL_LO);
+    block(&mut g, [17, 18, 2], [38, 35, 5], TRIM);
+    block(&mut g, [22, 17, 2], [33, 19, 4], INK);
+    block(&mut g, [24, 17, 2], [31, 18, 2], GOLD);
+    // Main crimson-lacquer cabinet body with brushed corner pilasters (z = 5..24)
+    block(&mut g, [17, 19, 5], [38, 35, 24], BODY);
+    block(&mut g, [18, 20, 6], [37, 34, 23], BODY_HI);
+    block(&mut g, [17, 19, 5], [18, 20, 24], STEEL);
+    block(&mut g, [37, 19, 5], [38, 20, 24], STEEL);
+    block(&mut g, [17, 34, 5], [18, 35, 24], STEEL_LO);
+    block(&mut g, [37, 34, 5], [38, 35, 24], STEEL_LO);
+    // Protruding ergonomic button deck (z = 10..12) with twin [G]/[H] arcade caps
+    block(&mut g, [18, 16, 10], [37, 19, 12], STEEL_LO);
+    paint_top(&mut g, 19, 36, 17, 19, 0, TRIM);
+    block(&mut g, [21, 17, 13], [24, 18, 13], EMBER);
+    block(&mut g, [31, 17, 13], [34, 18, 13], GLOW);
+    put(&mut g, 27, 17, 13, GOLD);
+    put(&mut g, 28, 17, 13, GOLD);
+    // Recessed 3-reel KPI display window (z = 14..21) framed in gold trim
+    block(&mut g, [19, 18, 13], [36, 20, 22], GOLD);
+    carve(&mut g, [20, 18, 14], [35, 20, 21]);
+    block(&mut g, [20, 20, 14], [35, 21, 21], INK);
+    // Three luminous slot drums with crisp dark dividers and glowing jackpot pips
+    block(&mut g, [21, 19, 15], [24, 20, 20], BONE);
+    block(&mut g, [26, 19, 15], [29, 20, 20], BONE);
+    block(&mut g, [31, 19, 15], [34, 20, 20], BONE);
+    block(&mut g, [22, 19, 17], [23, 19, 18], ACCENT);
+    block(&mut g, [27, 19, 17], [28, 19, 18], GOLD);
+    block(&mut g, [32, 19, 17], [33, 19, 18], GLOW);
+    // Center payline laser pips on left & right bezel
+    put(&mut g, 19, 18, 17, EMBER);
+    put(&mut g, 36, 18, 17, EMBER);
+    // Iconic right-flank brass pull lever + raised crimson-gold handle sphere!
+    block(&mut g, [39, 24, 13], [40, 27, 16], STEEL);
+    block(&mut g, [40, 25, 14], [42, 26, 15], GOLD);
+    block(&mut g, [41, 25, 15], [42, 26, 21], STEEL);
+    blob(&mut g, [42, 26, 23], [2, 2, 2], 2, EMBER);
+    put(&mut g, 42, 25, 24, GOLD);
+    // Crowned neon KPI marquee arch + twin beacon studs (z = 24..29)
+    block(&mut g, [17, 18, 24], [38, 35, 26], TRIM);
+    block(&mut g, [19, 17, 25], [36, 19, 28], GOLD);
+    block(&mut g, [20, 17, 26], [35, 18, 27], ACCENT_HI);
+    put(&mut g, 23, 17, 26, GLOW);
+    put(&mut g, 27, 17, 27, EYE);
+    put(&mut g, 28, 17, 27, EYE);
+    put(&mut g, 32, 17, 26, GLOW);
+    block(&mut g, [20, 22, 26], [35, 33, 27], BODY_LO);
+    put(&mut g, 21, 20, 28, GLOW);
+    put(&mut g, 34, 20, 28, GLOW);
+    g
+}
+
+/// RefactorTerminal: heavy dual-CRT retro-cyber mainframe CLI console with
+/// ventilated base, glowing amber/cyan keyboard deck, angled twin code displays,
+/// top magnetic tape reel, and cooling fins.
+const fn refactor_terminal() -> Scratch {
+    let mut g = blank();
+    // Industrial ventilated pedestal base (z = 0..10)
+    block(&mut g, [15, 18, 0], [40, 36, 2], STEEL_LO);
+    block(&mut g, [16, 19, 2], [39, 35, 10], BODY_LO);
+    block(&mut g, [18, 18, 3], [37, 19, 8], INK);
+    block(&mut g, [20, 18, 4], [35, 18, 4], STEEL);
+    block(&mut g, [20, 18, 6], [35, 18, 6], STEEL);
+    block(&mut g, [20, 18, 8], [35, 18, 8], TRIM_HI);
+    // Protruding angled CLI keyboard console deck (z = 10..13)
+    block(&mut g, [15, 15, 10], [40, 22, 12], BODY);
+    block(&mut g, [16, 16, 12], [39, 21, 12], STEEL_LO);
+    // Mechanical keycap rows + glowing cyan trackball + amber execute key
+    block(&mut g, [18, 17, 13], [31, 20, 13], STEEL);
+    paint_top(&mut g, 19, 30, 18, 19, 0, BONE);
+    block(&mut g, [33, 17, 13], [35, 19, 13], GOLD);
+    put(&mut g, 37, 18, 13, GLOW);
+    // Wide armored dual-CRT hood housing (z = 12..24)
+    block(&mut g, [15, 21, 12], [40, 36, 24], BODY);
+    block(&mut g, [16, 22, 13], [39, 35, 23], TRIM);
+    block(&mut g, [15, 21, 12], [16, 22, 24], STEEL);
+    block(&mut g, [39, 21, 12], [40, 22, 24], STEEL);
+    // Left CRT: main glowing cyan CLI code refactor screen (`> git rebase`)
+    block(&mut g, [17, 20, 14], [28, 22, 22], INK);
+    block(&mut g, [18, 20, 15], [27, 21, 21], ACCENT);
+    paint_front(&mut g, 19, 25, 20, 20, 1, GLOW);
+    paint_front(&mut g, 19, 26, 18, 18, 1, EYE);
+    paint_front(&mut g, 19, 23, 16, 16, 1, GLOW);
+    // Right CRT: compact telemetry / diff purifier gauge
+    block(&mut g, [30, 20, 14], [38, 22, 22], INK);
+    block(&mut g, [31, 20, 15], [37, 21, 21], TRIM_HI);
+    block(&mut g, [32, 20, 16], [33, 20, 19], GLOW);
+    block(&mut g, [35, 20, 16], [36, 20, 20], GOLD);
+    put(&mut g, 32, 20, 21, EYE);
+    // Top roof heat-sink fins + spinning magnetic tape spool reel (z = 24..28)
+    block(&mut g, [16, 22, 24], [39, 35, 25], STEEL_LO);
+    let mut fx = 18;
+    while fx <= 28 {
+        block(&mut g, [fx, 24, 25], [fx + 1, 33, 27], STEEL);
+        fx += 3;
+    }
+    ring(&mut g, [34, 29], [2, 2], [5, 5], 25, 28, GOLD);
+    blob(&mut g, [34, 29, 26], [2, 2, 2], 2, GLOW);
+    g
+}
+
+/// InternDesk: warm honey-oak junior workstation with steel legs, glowing open
+/// mint-code laptop, articulated emerald banker desk lamp, a precarious stack of
+/// 3 white coffee cups, and a bright front welcome nameplate.
+const fn intern_desk() -> Scratch {
+    let mut g = blank();
+    // Four brushed-steel desk legs + rear privacy rail (z = 0..8)
+    block(&mut g, [15, 20, 0], [17, 22, 8], STEEL_LO);
+    block(&mut g, [38, 20, 0], [40, 22, 8], STEEL_LO);
+    block(&mut g, [15, 34, 0], [17, 36, 8], STEEL_LO);
+    block(&mut g, [38, 34, 0], [40, 36, 8], STEEL_LO);
+    block(&mut g, [17, 34, 2], [38, 35, 8], BODY_LO);
+    // Warm honey-oak tabletop (z = 9..11) + glowing emerald front badge plate
+    block(&mut g, [14, 19, 9], [41, 37, 11], BODY);
+    paint_top(&mut g, 15, 40, 20, 36, 0, BODY_HI);
+    block(&mut g, [23, 18, 9], [32, 19, 11], TRIM);
+    block(&mut g, [24, 18, 10], [31, 18, 10], ACCENT_HI);
+    put(&mut g, 25, 18, 10, GOLD);
+    put(&mut g, 30, 18, 10, GOLD);
+    // Center open glowing laptop (base + angled glowing mint-green screen)
+    block(&mut g, [23, 22, 12], [33, 28, 12], STEEL);
+    paint_top(&mut g, 24, 32, 23, 26, 0, STEEL_LO);
+    block(&mut g, [23, 28, 13], [33, 30, 20], STEEL_LO);
+    block(&mut g, [24, 27, 14], [32, 28, 19], ACCENT);
+    paint_front(&mut g, 25, 30, 18, 18, 1, GLOW);
+    paint_front(&mut g, 25, 31, 16, 16, 1, EYE);
+    paint_front(&mut g, 25, 28, 15, 15, 1, GLOW);
+    // Articulated emerald banker desk lamp on the left corner (z = 12..24)
+    block(&mut g, [16, 28, 12], [20, 32, 13], GOLD);
+    block(&mut g, [17, 30, 14], [18, 31, 21], STEEL);
+    block(&mut g, [18, 28, 21], [21, 30, 22], STEEL);
+    block(&mut g, [18, 25, 21], [22, 29, 24], TRIM);
+    paint_top(&mut g, 19, 21, 26, 28, 0, TRIM_HI);
+    block(&mut g, [19, 26, 20], [21, 28, 20], GOLD);
+    put(&mut g, 20, 27, 19, EYE);
+    // Stack of 3 white coffee cups + sticky note pad on the right corner!
+    block(&mut g, [35, 29, 12], [38, 32, 14], BONE);
+    block(&mut g, [36, 30, 15], [38, 32, 16], BONE);
+    block(&mut g, [35, 29, 17], [37, 31, 18], BONE);
+    put(&mut g, 36, 30, 18, EMBER);
+    block(&mut g, [35, 22, 12], [38, 25, 12], GOLD);
+    g
+}
+
 /// TowerWallSolid: chunky 3D architectural office wall pillar/block for
 /// 3D wall corners and accents (compact 24×24×24 voxel module).
 const fn tower_wall_block() -> Scratch {
@@ -627,6 +777,28 @@ voxel_model!(
     400,
     slots(Palette::new([54, 58, 92], [96, 108, 154], [118, 222, 255]))
 );
+voxel_model!(
+    PERFORMANCE_ROULETTE,
+    performance_roulette(),
+    396,
+    slots(Palette::new([148, 42, 68], [46, 38, 64], [255, 198, 56]))
+);
+voxel_model!(
+    REFACTOR_TERMINAL,
+    refactor_terminal(),
+    396,
+    slots(Palette::new([42, 74, 98], [58, 114, 152], [76, 242, 212]))
+);
+voxel_model!(
+    INTERN_DESK,
+    intern_desk(),
+    396,
+    slots(Palette::new(
+        [166, 122, 78],
+        [52, 168, 116],
+        [118, 250, 176]
+    ))
+);
 
 /// Compile-time 3D voxel model for any interactive arena/tower prop.
 pub fn prop_model(kind: PropKind) -> &'static VoxelModel {
@@ -665,6 +837,9 @@ pub fn prop_model_variant(kind: PropKind, variant: u8) -> &'static VoxelModel {
         PropKind::ConferenceTable => &office::CONFERENCE_TABLE,
         PropKind::ReceptionDesk => &office::RECEPTION_DESK,
         PropKind::WaterDispenser => &office::WATER_DISPENSER,
+        PropKind::PerformanceRoulette => &PERFORMANCE_ROULETTE,
+        PropKind::RefactorTerminal => &REFACTOR_TERMINAL,
+        PropKind::InternDesk => &INTERN_DESK,
     }
 }
 
@@ -690,7 +865,7 @@ pub fn server_rack_online_model() -> &'static VoxelModel {
 
 /// All furniture models, for unit-test invariant verification.
 #[cfg(test)]
-pub fn all_furniture() -> [&'static VoxelModel; 30] {
+pub fn all_furniture() -> [&'static VoxelModel; 33] {
     [
         &CUBICLE_DESK,
         &LOOT_SERVER_BLUE,
@@ -710,6 +885,9 @@ pub fn all_furniture() -> [&'static VoxelModel; 30] {
         &GLITCH_RIFT,
         &TAINTED_CLOSET,
         &TOWER_WALL_BLOCK,
+        &PERFORMANCE_ROULETTE,
+        &REFACTOR_TERMINAL,
+        &INTERN_DESK,
         &office::PLANTER,
         &office::TASK_CHAIR,
         &office::WHITEBOARD,

@@ -324,10 +324,26 @@ impl Sim {
     /// While `DecoyDummy` is active, enemies within `460u` of the decoy switch
     /// aggro and ranged aim onto the decoy instead of the stealthed player.
     pub(crate) fn enemy_target(&self, ex: Fixed, ey: Fixed) -> (Fixed, Fixed) {
+        self.enemy_target_for(ex, ey, true)
+    }
+
+    /// World position enemies chase, route toward, and aim at.
+    /// Non-boss mobs within `140u` of an active `InternAlly` (when closer than
+    /// the player) draw slight aggro; bosses always stay locked onto the player
+    /// (unless decoyed by `DecoyDummy`).
+    pub(crate) fn enemy_target_for(&self, ex: Fixed, ey: Fixed, is_boss: bool) -> (Fixed, Fixed) {
         if self.active.decoy.active {
             let (dx, dy) = (self.active.decoy.x, self.active.decoy.y);
             if dist(ex, ey, dx, dy) <= Fixed::from_int(460) {
                 return (dx, dy);
+            }
+        }
+        if !is_boss && self.tower.active && self.intern.active {
+            let d_intern = dist(ex, ey, self.intern.x, self.intern.y);
+            if d_intern <= Fixed::from_int(140)
+                && d_intern < dist(ex, ey, self.player.x, self.player.y)
+            {
+                return (self.intern.x, self.intern.y);
             }
         }
         (self.player.x, self.player.y)
@@ -480,7 +496,7 @@ impl Sim {
                     Fixed::ONE
                 };
             let (ex, ey, er) = (self.enemies[i].x, self.enemies[i].y, self.enemies[i].radius);
-            let (px, py) = self.enemy_target(ex, ey);
+            let (px, py) = self.enemy_target_for(ex, ey, is_boss);
             let d = dist(ex, ey, px, py).max(Fixed::from_ratio(1, 256));
             let route = if clock
                 || matches!(def.behavior, EnemyBehavior::Turret)
@@ -1959,6 +1975,17 @@ impl Sim {
                     ..self.enemies[i]
                 };
                 self.hurt_from(super::Threat::Body(e), dmg, ex, ey);
+            }
+            if contact
+                && self.intern.active
+                && self.intern.hurt_cd <= Fixed::ZERO
+                && dist(ex, ey, self.intern.x, self.intern.y) < er + Fixed::from_int(14)
+                && self
+                    .tower
+                    .shot_path_clear(ex, ey, self.intern.x, self.intern.y)
+            {
+                let dmg = self.enemy_damage(&self.enemies[i]) * Fixed::HALF;
+                self.hurt_intern(dmg);
             }
         }
         self.feats.scores.high(super::RunStat::Crowd, alive);

@@ -707,6 +707,63 @@ fn world_props_ground_fx(
                     2,
                 );
             }
+            PropKind::PerformanceRoulette => {
+                let pr = r * Fixed::from_ratio(128, 100) + bob * Fixed::HALF;
+                let col = if prop.hits >= 2 {
+                    Color::rgba(148, 128, 118, 95)
+                } else {
+                    Color::rgba(255, 198, 56, 185)
+                };
+                pixel_floor_pad(p, c, pr, pr * pad_squash, col, 2);
+                if prop.hits < 2 {
+                    pixel_floor_pad(
+                        p,
+                        c,
+                        r * Fixed::from_ratio(96, 100),
+                        r * Fixed::from_ratio(96, 100) * pad_squash,
+                        Color::rgba(242, 74, 108, 125),
+                        1,
+                    );
+                }
+            }
+            PropKind::RefactorTerminal => {
+                let pr = r * Fixed::from_ratio(126, 100) + bob * Fixed::HALF;
+                let col = if prop.hits >= 2 {
+                    Color::rgba(116, 138, 152, 95)
+                } else {
+                    Color::rgba(76, 242, 212, 180)
+                };
+                pixel_floor_pad(p, c, pr, pr * pad_squash, col, 2);
+                if prop.hits < 2 {
+                    pixel_floor_pad(
+                        p,
+                        c,
+                        r * Fixed::from_ratio(92, 100),
+                        r * Fixed::from_ratio(92, 100) * pad_squash,
+                        Color::rgba(128, 214, 255, 118),
+                        1,
+                    );
+                }
+            }
+            PropKind::InternDesk => {
+                let pr = r * Fixed::from_ratio(126, 100) + bob * Fixed::HALF;
+                let col = if prop.hits >= 1 {
+                    Color::rgba(126, 148, 132, 95)
+                } else {
+                    Color::rgba(104, 246, 168, 185)
+                };
+                pixel_floor_pad(p, c, pr, pr * pad_squash, col, 2);
+                if prop.hits == 0 {
+                    pixel_floor_pad(
+                        p,
+                        c,
+                        r * Fixed::from_ratio(94, 100),
+                        r * Fixed::from_ratio(94, 100) * pad_squash,
+                        Color::rgba(255, 224, 118, 120),
+                        1,
+                    );
+                }
+            }
             PropKind::Shopkeeper => {
                 let pr = r * Fixed::from_ratio(13, 10);
                 pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(92, 236, 224, 180), 2);
@@ -13416,6 +13473,75 @@ fn health_bars(
             }
         }
     }
+
+    // Companion `InternAlly` overhead Lv.1/2/3 micro HP bar + star pips.
+    if sim.tower.active && sim.intern.active && sim.tower.live_at(sim.intern.x, sim.intern.y) {
+        let ally = sim.intern;
+        if !p.occluded([ally.x, Fixed::from_int(20), ally.y])
+            && let Some(pt) = project(
+                cam,
+                view,
+                [fixed(ally.x), Fixed::from_int(34), fixed(ally.y)],
+            )
+            && on_screen(view, pt)
+        {
+            let bw = 28i32;
+            let bh = 4i32;
+            let x_i = pt.x.round().to_int() - bw / 2;
+            let y_i = pt.y.round().to_int() - bh - 4;
+            let frac = (ally.hp / ally.max_hp.max(Fixed::ONE)).clamp(Fixed::ZERO, Fixed::ONE);
+            let fill_w = (Fixed::from_int(bw) * frac).round().to_int().clamp(0, bw);
+            // Dark crisp outer border + track
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(x_i - 1),
+                    Fixed::from_int(y_i - 1),
+                    Fixed::from_int(bw + 2),
+                    Fixed::from_int(bh + 2),
+                ),
+                Color::rgba(10, 14, 22, 225),
+                Fixed::ZERO,
+            );
+            // Emerald-mint ally fill (golden once graduated!)
+            let fill_col = if ally.graduated {
+                Color::rgb(255, 218, 92)
+            } else {
+                Color::rgb(98, 246, 174)
+            };
+            if fill_w > 0 {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(x_i),
+                        Fixed::from_int(y_i),
+                        Fixed::from_int(fill_w),
+                        Fixed::from_int(bh),
+                    ),
+                    fill_col,
+                    Fixed::ZERO,
+                );
+            }
+            // Level pips (1..=3 crisp 3x3 gold/mint studs perched right above the bar).
+            let lv = ally.level.clamp(1, 3) as i32;
+            let total_pip_w = lv * 4 - 1;
+            let px0 = x_i + (bw - total_pip_w) / 2;
+            for k in 0..lv {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(px0 + k * 4),
+                        Fixed::from_int(y_i - 4),
+                        Fixed::from_int(3),
+                        Fixed::from_int(2),
+                    ),
+                    if ally.graduated {
+                        Color::rgb(255, 232, 128)
+                    } else {
+                        Color::rgb(168, 255, 214)
+                    },
+                    Fixed::ZERO,
+                );
+            }
+        }
+    }
 }
 
 /// World-space bobbing pixel-art beacon (`▼` chevron + accent ping) hovered
@@ -13537,6 +13663,27 @@ fn interactable_beacon(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
             (
                 [fixed(pr.x), Fixed::from_int(40), fixed(pr.y)],
                 Color::rgb(224, 152, 255),
+            )
+        }),
+        ContextPrompt::PerformanceRoulette { .. } => sim.near_facility().map(|idx| {
+            let pr = sim.world_props.props[idx];
+            (
+                [fixed(pr.x), Fixed::from_int(44), fixed(pr.y)],
+                Color::rgb(255, 206, 72),
+            )
+        }),
+        ContextPrompt::RefactorTerminal { .. } => sim.near_facility().map(|idx| {
+            let pr = sim.world_props.props[idx];
+            (
+                [fixed(pr.x), Fixed::from_int(44), fixed(pr.y)],
+                Color::rgb(86, 242, 218),
+            )
+        }),
+        ContextPrompt::InternDesk { .. } => sim.near_facility().map(|idx| {
+            let pr = sim.world_props.props[idx];
+            (
+                [fixed(pr.x), Fixed::from_int(42), fixed(pr.y)],
+                Color::rgb(112, 248, 174),
             )
         }),
         ContextPrompt::TrialWave | ContextPrompt::None => None,

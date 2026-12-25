@@ -3398,32 +3398,79 @@ fn context_title(prompt: ContextPrompt) -> Phrase {
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_TITLE,
         ContextPrompt::BlackMarketRift => i18n::CTX_BLACK_RIFT_TITLE,
         ContextPrompt::VendingShredder { .. } => i18n::CTX_SHREDDER_TITLE,
+        ContextPrompt::PerformanceRoulette { .. } => i18n::CTX_ROULETTE_TITLE,
+        ContextPrompt::RefactorTerminal { .. } => i18n::CTX_REFACTOR_TITLE,
+        ContextPrompt::InternDesk { .. } => i18n::CTX_INTERN_TITLE,
         ContextPrompt::ShopBench => i18n::CTX_BENCH_TITLE,
         ContextPrompt::ShopBenchRobbed => i18n::CTX_BENCH_ROBBED_TITLE,
         ContextPrompt::None => Phrase::new("", ""),
     }
 }
 
-fn context_subtitle(prompt: ContextPrompt) -> Option<Phrase> {
+fn context_subtitle(prompt: ContextPrompt, lang: Lang) -> String {
     match prompt {
-        ContextPrompt::Pedestal { kind, .. } => Some(match kind {
-            crate::sim::OfferKind::Weapon(w, _) => i18n::phrase(w.def().desc),
-            crate::sim::OfferKind::Item(it, _) => i18n::phrase(it.def().desc),
-            crate::sim::OfferKind::Middleware(m, _) => i18n::phrase(m.def().desc),
-            crate::sim::OfferKind::ActiveArtifact(a) => i18n::phrase(a.def().desc),
-        }),
-        ContextPrompt::TrialWave => Some(Phrase::new(
-            "Walk out to bank this round",
-            "离开房间，保留本轮收益",
-        )),
-        ContextPrompt::VaultGate { .. } => None,
-        ContextPrompt::BlackMarketRift => Some(i18n::CTX_BLACK_RIFT_DESC),
-        ContextPrompt::VendingShredder { .. } => Some(i18n::CTX_SHREDDER_DESC),
-        ContextPrompt::ShopBenchRobbed => Some(i18n::CTX_BENCH_ROBBED_DESC),
-        ContextPrompt::Elevator { .. }
+        ContextPrompt::Pedestal { kind, .. } => match kind {
+            crate::sim::OfferKind::Weapon(w, _) => i18n::phrase(w.def().desc).get().to_owned(),
+            crate::sim::OfferKind::Item(it, _) => i18n::phrase(it.def().desc).get().to_owned(),
+            crate::sim::OfferKind::Middleware(m, _) => i18n::phrase(m.def().desc).get().to_owned(),
+            crate::sim::OfferKind::ActiveArtifact(a) => i18n::phrase(a.def().desc).get().to_owned(),
+        },
+        ContextPrompt::TrialWave => {
+            Phrase::new("Walk out to bank this round", "离开房间，保留本轮收益")
+                .get()
+                .to_owned()
+        }
+        ContextPrompt::BlackMarketRift => i18n::CTX_BLACK_RIFT_DESC.get().to_owned(),
+        ContextPrompt::VendingShredder { .. } => i18n::CTX_SHREDDER_DESC.get().to_owned(),
+        ContextPrompt::PerformanceRoulette { uses_left, .. } => {
+            if uses_left == 0 {
+                i18n::CTX_ROULETTE_DONE.get().to_owned()
+            } else {
+                format!("{} ({uses_left}/2)", i18n::CTX_ROULETTE_DESC.get())
+            }
+        }
+        ContextPrompt::RefactorTerminal {
+            uses_left,
+            candidate,
+            ..
+        } => {
+            if uses_left == 0 {
+                i18n::CTX_REFACTOR_DONE.get().to_owned()
+            } else if let Some((id, tier)) = candidate {
+                let name = i18n::phrase(id.def().name).get();
+                match lang {
+                    Lang::Zh => format!("目标: {name} T{tier} ({uses_left}/2)"),
+                    Lang::En => format!("Target: {name} T{tier} ({uses_left}/2)"),
+                }
+            } else {
+                i18n::CTX_REFACTOR_EMPTY.get().to_owned()
+            }
+        }
+        ContextPrompt::InternDesk {
+            uses_left,
+            already_maxed,
+            graduated,
+            has_intern,
+            ..
+        } => {
+            if uses_left == 0 {
+                i18n::CTX_INTERN_DONE.get().to_owned()
+            } else if graduated {
+                i18n::CTX_INTERN_GRADUATED.get().to_owned()
+            } else if already_maxed {
+                i18n::CTX_INTERN_MAXED.get().to_owned()
+            } else if has_intern {
+                i18n::CTX_INTERN_DESC_UP.get().to_owned()
+            } else {
+                i18n::CTX_INTERN_DESC_NEW.get().to_owned()
+            }
+        }
+        ContextPrompt::ShopBenchRobbed => i18n::CTX_BENCH_ROBBED_DESC.get().to_owned(),
+        ContextPrompt::VaultGate { .. }
+        | ContextPrompt::Elevator { .. }
         | ContextPrompt::GlitchRift { .. }
         | ContextPrompt::ShopBench
-        | ContextPrompt::None => None,
+        | ContextPrompt::None => String::new(),
     }
 }
 
@@ -3487,6 +3534,8 @@ fn context_accent(prompt: ContextPrompt) -> ColorToken {
             }
         },
         ContextPrompt::BlackMarketRift | ContextPrompt::ShopBenchRobbed => ColorToken::Error,
+        ContextPrompt::RefactorTerminal { .. } => theme::METER_SHIELD,
+        ContextPrompt::InternDesk { .. } => ColorToken::Success,
         _ => theme::COIN,
     }
 }
@@ -3548,6 +3597,34 @@ fn context_primary_label(prompt: ContextPrompt, mode: InputMode, keybinds: &[u8;
         ContextPrompt::VendingShredder { cost, .. } => {
             format!("{} ({cost})", i18n::CTX_SHREDDER_USE.get())
         }
+        ContextPrompt::PerformanceRoulette {
+            uses_shield,
+            vital_cost,
+            ..
+        } => {
+            let unit = if uses_shield { "SHD" } else { "HP" };
+            format!("{} (-{vital_cost} {unit})", i18n::CTX_ROULETTE_HP.get())
+        }
+        ContextPrompt::RefactorTerminal { .. } => {
+            format!("{} (-25%)", i18n::CTX_REFACTOR_DEBT.get())
+        }
+        ContextPrompt::InternDesk {
+            cost,
+            already_maxed,
+            graduated,
+            has_intern,
+            ..
+        } => {
+            if graduated {
+                i18n::CTX_INTERN_GRADUATED.get().to_string()
+            } else if already_maxed {
+                i18n::CTX_INTERN_MAXED.get().to_string()
+            } else if has_intern {
+                format!("{} ({cost})", i18n::CTX_INTERN_PROMOTE.get())
+            } else {
+                i18n::CTX_INTERN_RECRUIT.get().to_string()
+            }
+        }
         ContextPrompt::TrialWave => Phrase::new("Next wave [G]", "下一拨 [G]").get().to_string(),
         ContextPrompt::ShopBench => i18n::CTX_BENCH_OPEN.get().to_string(),
         ContextPrompt::ShopBenchRobbed | ContextPrompt::None => String::new(),
@@ -3571,9 +3648,24 @@ fn context_secondary_label(prompt: ContextPrompt, mode: InputMode, keybinds: &[u
             can_void_404: true, ..
         } => i18n::CTX_RIFT_VOID.get().to_string(),
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_B2.get().to_string(),
+        ContextPrompt::PerformanceRoulette {
+            debt_cost,
+            can_debt,
+            ..
+        } => {
+            if can_debt {
+                format!("{} (+{debt_cost}%)", i18n::CTX_ROULETTE_DEBT.get())
+            } else {
+                Phrase::new("No credit", "额度不足").get().to_owned()
+            }
+        }
+        ContextPrompt::RefactorTerminal { .. } => {
+            format!("{} (+8%D/+6%S)", i18n::CTX_REFACTOR_STAT.get())
+        }
         ContextPrompt::TrialWave
         | ContextPrompt::BlackMarketRift
         | ContextPrompt::VendingShredder { .. }
+        | ContextPrompt::InternDesk { .. }
         | ContextPrompt::ShopBench
         | ContextPrompt::ShopBenchRobbed
         | ContextPrompt::None => String::new(),
@@ -3585,6 +3677,16 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
     match prompt {
         ContextPrompt::Pedestal { can_debt, .. } => can_debt,
         ContextPrompt::VaultGate { can_debt, .. } => can_debt,
+        ContextPrompt::PerformanceRoulette {
+            uses_left,
+            can_debt,
+            ..
+        } => uses_left > 0 && can_debt,
+        ContextPrompt::RefactorTerminal {
+            uses_left,
+            can_extract,
+            ..
+        } => uses_left > 0 && can_extract,
         ContextPrompt::Elevator { floor, .. } => floor >= 4,
         ContextPrompt::GlitchRift {
             can_nasdaq,
@@ -3594,6 +3696,7 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
         ContextPrompt::TrialWave
         | ContextPrompt::BlackMarketRift
         | ContextPrompt::VendingShredder { .. }
+        | ContextPrompt::InternDesk { .. }
         | ContextPrompt::ShopBench
         | ContextPrompt::ShopBenchRobbed
         | ContextPrompt::None => false,
@@ -3892,9 +3995,10 @@ fn context_dock(game: model!(Game)) -> Entity {
                         Text (
                             style: CAPTION_START,
                             paragraph: dock_paragraph(),
-                            visible: ${ context_subtitle(game.hud().context_prompt).is_some() },
+                            visible: ${ !context_subtitle(game.hud().context_prompt, game.lang()).is_empty() },
                             text_color: ColorToken::OnSurface,
-                            text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
+                            text: ${ context_subtitle(game.hud().context_prompt, game.lang()) },
+                            capacity: 96
                         )
                     }
                 }
@@ -3997,12 +4101,13 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                     )
                 }
                 Text (
-                    visible: ${ context_subtitle(game.hud().context_prompt).is_some() },
+                    visible: ${ !context_subtitle(game.hud().context_prompt, game.lang()).is_empty() },
                     style: CAPTION,
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurface,
-                    text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
+                    text: ${ context_subtitle(game.hud().context_prompt, game.lang()) },
+                    capacity: 96
                 )
                 context_actions (game.clone(), false)
             }
@@ -4085,8 +4190,46 @@ fn gate_slot_locked(prompt: ContextPrompt, index: u8) -> bool {
                 !can_debt
             }
         }
+        ContextPrompt::PerformanceRoulette {
+            uses_left,
+            can_vital,
+            can_debt,
+            ..
+        } => {
+            if index == 0 {
+                uses_left > 0 && !can_vital
+            } else {
+                uses_left > 0 && !can_debt
+            }
+        }
+        ContextPrompt::RefactorTerminal {
+            uses_left,
+            can_debt,
+            can_extract,
+            ..
+        } => {
+            if index == 0 {
+                uses_left > 0 && !can_debt
+            } else {
+                uses_left > 0 && !can_extract
+            }
+        }
+        ContextPrompt::InternDesk {
+            uses_left, can_use, ..
+        } => index == 0 && uses_left > 0 && !can_use,
         _ => false,
     }
+}
+
+fn context_actions_visible(prompt: ContextPrompt) -> bool {
+    !matches!(
+        prompt,
+        ContextPrompt::ShopBenchRobbed
+            | ContextPrompt::None
+            | ContextPrompt::PerformanceRoulette { uses_left: 0, .. }
+            | ContextPrompt::RefactorTerminal { uses_left: 0, .. }
+            | ContextPrompt::InternDesk { uses_left: 0, .. }
+    )
 }
 
 #[compose]
@@ -4134,11 +4277,7 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
     let button_padding = Padding::hv_px(if docked { 5 } else { 10 }, 0);
     ui! {
         Row (
-            visible: ${
-                !matches!(
-                    game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None
-                )
-            },
+            visible: ${ context_actions_visible(game.hud().context_prompt) },
             shrink: 0,
             gap: if docked { 4 } else { theme::GAP_SM },
             align: AlignItems::Center
@@ -4290,11 +4429,7 @@ fn touch_locked_gate_slot(game: model!(Game), index: u8) -> Entity {
 fn touch_context_actions(game: model!(Game)) -> Entity {
     ui! {
         Row (
-            visible: ${
-                !matches!(
-                    game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None
-                )
-            },
+            visible: ${ context_actions_visible(game.hud().context_prompt) },
             shrink: 0,
             gap: theme::GAP_SM,
             align: AlignItems::Center,
@@ -4505,12 +4640,13 @@ fn touch_context_card(game: model!(Game)) -> Entity {
                 Text (
                     visible: ${
                         touch_prompt_box(&game).show_subtitle
-                            && context_subtitle(game.hud().context_prompt).is_some()
+                            && !context_subtitle(game.hud().context_prompt, game.lang()).is_empty()
                     },
                     style: CAPTION,
                     font_size: theme::TEXT_CAPTION,
                     text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
+                    text: ${ context_subtitle(game.hud().context_prompt, game.lang()) },
+                    capacity: 96
                 )
                 touch_context_actions (game.clone())
             }
@@ -5267,6 +5403,60 @@ pub(super) fn toast_parts(
                     String::new(),
                     String::new(),
                     theme::COIN,
+                ),
+            };
+            (badge.to_string(), title, desc, col)
+        }
+        ToastKind::InternBeat { kind, level } => {
+            use crate::sim::InternEventKind;
+            let (badge, title, desc, col) = match (kind, lang) {
+                (InternEventKind::Recruited, Lang::Zh) => (
+                    "实习生",
+                    format!("实习生入队 Lv.{level}"),
+                    String::from("带他过本层Boss拿转正T3/T4奖励!"),
+                    ColorToken::Success,
+                ),
+                (InternEventKind::Recruited, Lang::En) => (
+                    "INTERN",
+                    format!("Intern Joined Lv.{level}"),
+                    String::from("Clear floor Boss together for T3/T4 loot!"),
+                    ColorToken::Success,
+                ),
+                (InternEventKind::Promoted, Lang::Zh) => (
+                    "晋升",
+                    format!("实习生升至 Lv.{level}"),
+                    String::from("射速与血量已提升!"),
+                    ColorToken::Success,
+                ),
+                (InternEventKind::Promoted, Lang::En) => (
+                    "PROMOTED",
+                    format!("Intern Lv.{level}"),
+                    String::from("Fire rate & max HP increased!"),
+                    ColorToken::Success,
+                ),
+                (InternEventKind::Graduated, Lang::Zh) => (
+                    "转正!",
+                    String::from("实习生顺利转正"),
+                    String::from("永久 +5% 攻速 + 免费 T3/T4 底座!"),
+                    theme::COIN,
+                ),
+                (InternEventKind::Graduated, Lang::En) => (
+                    "GRADUATED",
+                    String::from("Intern Graduated!"),
+                    String::from("Permanent +5% AtkSpd + Free T3/T4 Pedestal!"),
+                    theme::COIN,
+                ),
+                (InternEventKind::Resigned, Lang::Zh) => (
+                    "提桶",
+                    String::from("实习生提桶跑路了"),
+                    String::from("已安全撤离，未扣除主角生命"),
+                    ColorToken::Error,
+                ),
+                (InternEventKind::Resigned, Lang::En) => (
+                    "RESIGNED",
+                    String::from("Intern Rage-Quit!"),
+                    String::from("Bailed safely; no hero HP lost"),
+                    ColorToken::Error,
                 ),
             };
             (badge.to_string(), title, desc, col)

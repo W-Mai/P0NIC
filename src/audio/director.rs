@@ -18,7 +18,7 @@ use mirui::prelude::*;
 
 use super::music::{
     BATTLE_TONE_LAYERS, HEARTBEAT, Layer, MAX_LAYERS, Set, SetKind, TONE_GAINS, ToneLayer,
-    boss_variant, set_layers, set_timing,
+    boss_variant_for, set_layers, set_timing,
 };
 use super::{ACHIEVEMENT, BOSS_PHASE, Beat, PAUSE, RESULTS_LOSE, RESULTS_WIN, RESUME, SHOP_ENTER};
 use crate::data::{WAVE_COUNT, WAVES};
@@ -75,6 +75,9 @@ struct Director {
     started: bool,
     /// The Boss phase the director last saw, 0 when no Boss is up.
     boss_phase: u8,
+    /// Per-frame active Boss variant (`None` outside `SetKind::Boss`), preventing
+    /// concurrent boss-death handoffs from falsely firing `BOSS_PHASE`.
+    last_boss_variant: Option<u8>,
     /// The host, for the camera beats that start between two frames.
     audio: Option<AudioHandle>,
     /// Last `MixBus::MUSIC` gain sent to the host (`0..=255`).
@@ -105,6 +108,7 @@ impl Director {
             in_shop: false,
             started: false,
             boss_phase: 0,
+            last_boss_variant: None,
             audio: None,
             music_bus: u8::MAX,
             sfx_bus: u8::MAX,
@@ -319,23 +323,28 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
 
         // A Boss that enters its second or third phase gets a stinger at
         // once; its layers change on the bar line. A camera beat that
-        // announced the phase itself has already played one.
-        let phase = match target_set(screen, &hud, paused) {
+        // announced the phase itself has already played one, and a concurrent
+        // boss-death handoff to a different variant must never falsely stinger.
+        let (variant_now, phase) = match target_set(screen, &hud, paused) {
             Set {
                 kind: SetKind::Boss,
+                variant,
                 phase,
-                ..
-            } => phase,
-            _ => 0,
+            } => (Some(variant), phase),
+            _ => (None, 0),
         };
-        if phase >= 2 && phase != director.boss_phase {
+        let prev_variant = director.last_boss_variant;
+        let prev_phase = director.boss_phase;
+        director.last_boss_variant = variant_now;
+        director.boss_phase = phase;
+        let handed_over = variant_now.is_some_and(|v| prev_variant.is_some_and(|p| p != v));
+        if !dying && !handed_over && phase >= 2 && phase != prev_phase {
             let (raised, for_phase) = director.cine_phase;
             let camera = for_phase == phase && now_ms.saturating_sub(raised) < CINE_PHASE_MS;
             if !camera {
                 audio.play_on_bus(BOSS_PHASE, MixBus::SFX);
             }
         }
-        director.boss_phase = phase;
 
         // Transitions the game does not announce with a cue of its own.
         if paused != director.paused {
@@ -435,7 +444,7 @@ pub(super) fn target_set(screen: Screen, hud: &HudView, paused: bool) -> Set {
                         } else {
                             boss_phase(hud.boss_hp_pct)
                         };
-                        Set::boss(boss_variant(kind), phase)
+                        Set::boss(boss_variant_for(hud.boss_role, kind), phase)
                     }
                     None => Set::BATTLE,
                 },

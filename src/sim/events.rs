@@ -76,6 +76,16 @@ pub enum PropSurpriseKind {
     AmbushElite,
 }
 
+/// Lifecycle beat emitted by the 3D companion `InternAlly`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum InternEventKind {
+    Recruited = 0,
+    Promoted = 1,
+    Graduated = 2,
+    Resigned = 3,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SimEvent {
     WaveStarted {
@@ -411,4 +421,18 @@ pub enum SimEvent {
     },
     /// `KunIdol` basketball launched via `CourtBank` or ricocheted off an arena wall.
     BossBallBounce,
+    /// Interactive 3D Tower facility used (`outcome` encodes facility-specific branch).
+    FacilityUsed {
+        kind: PropKind,
+        outcome: u8,
+        x: Fixed,
+        y: Fixed,
+    },
+    /// 3D companion `InternAlly` recruited, promoted, graduated, or resigned.
+    InternEvent {
+        kind: InternEventKind,
+        x: Fixed,
+        y: Fixed,
+        level: u8,
+    },
 }

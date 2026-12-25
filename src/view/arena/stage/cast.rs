@@ -223,7 +223,7 @@ pub(super) fn prepare(game: &mut Game) {
     }
     for i in 0..visible_count {
         let uid = game.fx.visible[i];
-        if uid < super::BOSS_NODE_UID_BASE
+        if uid < super::ALLY_UID_BASE
             && let Some(e) = game.sim.enemies.iter().find(|e| e.uid == uid && e.alive)
         {
             super::rig::emit_enemy_attachments(game, e, &mut scratch);
