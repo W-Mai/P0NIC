@@ -30,7 +30,9 @@ const LOOK_DEG_PER_PX_WIDE: (i32, i32) = (45, 100);
 /// Per-tick cap on direct touch look degrees so synthetic jumps stay smooth.
 const LOOK_MAX_STEP_DEG: i32 = 45;
 /// Extra ergonomic hit margin around the cyan aim joystick anchor in 3D mode.
-const AIM_HIT_PAD_PX: i32 = 16;
+const AIM_HIT_PAD_WIDE_PX: i32 = 16;
+const AIM_HIT_PAD_MID_PX: i32 = 10;
+const AIM_HIT_PAD_SHORT_PX: i32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TouchPhase {
@@ -48,70 +50,366 @@ pub struct TouchSample {
     pub y: Fixed,
 }
 
-/// Whether the current viewport point lies in the left combat playfield where
-/// the floating virtual movement joystick may spawn (clear of top/bottom HUD).
-pub fn in_joystick_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
+/// Adaptive scale cap ensuring touch controls stay roomy on portrait phones
+/// (`80/100/120%`), bounded on normal landscape (`<= 110%`), and never crowd
+/// short landscape phones (`<= 100%`).
+pub fn effective_touch_scale(area: crate::ui::safe_area::SafeArea, saved: u8) -> u8 {
+    let base = crate::settings::clamp_touch_scale(saved);
+    let ch = area.content_height();
+    if ch < 340 {
+        base.min(100)
+    } else if ch < 420 {
+        base.min(110)
+    } else {
+        base
+    }
+}
+
+/// Scale a logical pixel dimension by an effective percentage (`80..=120`).
+#[inline]
+pub const fn scale_px(px: i32, scale_pct: u8) -> i32 {
+    let v = (px * scale_pct as i32 + 50) / 100;
+    if v < 1 { 1 } else { v }
+}
+
+/// Computed touch action arc sizing shared by `touch.rs`, `ui::touch_hud`, and `ui::arena`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActionArcMetrics {
+    pub edge_pad: i32,
+    pub bottom: i32,
+    pub gap: i32,
+    pub row_arc: bool,
+    pub dash_w: i32,
+    pub dash_h: i32,
+    pub active_w: i32,
+    pub active_h: i32,
+    pub macro_w: i32,
+    pub macro_h: i32,
+    pub total_w: i32,
+    pub total_h: i32,
+}
+
+/// Deterministic layout metrics for the touch action arc given viewport `rect`,
+/// active slot occupancy, and effective scale percentage.
+pub fn action_arc_metrics(
+    rect: mirui::types::Rect,
+    has_active_artifact: bool,
+    has_macro: bool,
+    scale_pct: u8,
+) -> ActionArcMetrics {
+    let cw = rect.w.to_int().max(1);
+    let ch = rect.h.to_int().max(1);
+    let portrait = ch > cw;
+    let compact = crate::ui::widgets::is_compact(rect.w);
+    let short_land = !portrait && ch < 420;
+    let narrow_arc = short_land && cw < 410;
+    let edge_pad = if compact { 10 } else { 20 };
+    let gap = if narrow_arc { 4 } else { 8 };
+    let bottom = if !compact && !short_land {
+        78
+    } else if ch >= 340 {
+        66
+    } else {
+        54
+    };
+    let use_compact_sizes = compact || short_land;
+    let dash_w = scale_px(
+        if !use_compact_sizes {
+            78
+        } else if narrow_arc {
+            56
+        } else {
+            66
+        },
+        scale_pct,
+    );
+    let dash_h = scale_px(if !use_compact_sizes { 78 } else { 66 }, scale_pct);
+    let active_w = scale_px(
+        if !use_compact_sizes {
+            64
+        } else if narrow_arc {
+            50
+        } else {
+            54
+        },
+        scale_pct,
+    );
+    let active_h = scale_px(if !use_compact_sizes { 64 } else { 54 }, scale_pct);
+    let macro_w = scale_px(
+        if !use_compact_sizes {
+            58
+        } else if narrow_arc {
+            44
+        } else {
+            48
+        },
+        scale_pct,
+    );
+    let macro_h = scale_px(if !use_compact_sizes { 58 } else { 48 }, scale_pct);
+    let row_arc = short_land;
+    let (total_w, total_h) = if row_arc {
+        let w = dash_w
+            + if has_active_artifact {
+                gap + active_w
+            } else {
+                0
+            }
+            + if has_macro { gap + macro_w } else { 0 };
+        (w, dash_h)
+    } else {
+        let col_w = dash_w.max(if has_active_artifact { active_w } else { 0 });
+        let col_h = dash_h
+            + if has_active_artifact {
+                gap + active_h
+            } else {
+                0
+            };
+        let w = col_w + if has_macro { gap + macro_w } else { 0 };
+        (w, col_h.max(if has_macro { macro_h } else { 0 }))
+    };
+    ActionArcMetrics {
+        edge_pad,
+        bottom,
+        gap,
+        row_arc,
+        dash_w,
+        dash_h,
+        active_w,
+        active_h,
+        macro_w,
+        macro_h,
+        total_w,
+        total_h,
+    }
+}
+
+/// Shared resting centre and ring radius `(cx, cy, radius)` for the movement
+/// virtual joystick (used by BOTH fixed-stick input in `touch.rs` and idle/fixed
+/// painting in `ui::touch_hud`). Strictly enforces `ay <= rect.y + rect.h - 54 - r - 6`.
+pub fn move_rest_anchor(
+    rect: mirui::types::Rect,
+    scale_pct: u8,
+    left_handed: bool,
+) -> (Fixed, Fixed, Fixed) {
+    let compact = crate::ui::widgets::is_compact(rect.w) || rect.h < Fixed::from_int(420);
+    let base_r = if compact { 32 } else { 44 };
+    let r_px = scale_px(base_r, scale_pct);
+    let side_inset = scale_px(if compact { 58 } else { 96 }, scale_pct).max(r_px + 10);
+    let ax = if left_handed {
+        rect.x + rect.w - Fixed::from_int(side_inset)
+    } else {
+        rect.x + Fixed::from_int(side_inset)
+    };
+    let bottom_offset = if compact {
+        if rect.h >= Fixed::from_int(340) {
+            104
+        } else {
+            88
+        }
+    } else {
+        124
+    };
+    let max_ay = rect.y + rect.h - Fixed::from_int(54 + r_px + 6);
+    let min_ay = rect.y + Fixed::from_int(68 + r_px);
+    let ay = (rect.y + rect.h - Fixed::from_int(bottom_offset))
+        .min(max_ay)
+        .max(min_ay);
+    (ax, ay, Fixed::from_int(r_px))
+}
+
+/// Whether the current viewport point lies in the movement joystick half
+/// (honoring `left_handed` mirror; portrait flips `52% -> 48%`).
+pub fn in_joystick_zone_for(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed, left_handed: bool) -> bool {
     let compact = vw < Fixed::from_int(560) || vh < Fixed::from_int(540);
     let top_clear = Fixed::from_int(if compact { 60 } else { 96 });
     let bottom_clear = Fixed::from_int(if compact { 52 } else { 72 });
-    let x_frac = if vh > vw { 52 } else { 50 };
-    x < vw * Fixed::from_ratio(x_frac, 100) && y > top_clear && y < vh - bottom_clear
+    if y <= top_clear || y >= vh - bottom_clear {
+        return false;
+    }
+    if left_handed {
+        let split = if vh > vw { 48 } else { 50 };
+        x >= vw * Fixed::from_ratio(split, 100)
+    } else {
+        let split = if vh > vw { 52 } else { 50 };
+        x < vw * Fixed::from_ratio(split, 100)
+    }
+}
+
+/// Whether the current viewport point lies in the look/aim half
+/// (honoring `left_handed` mirror; portrait flips `52% -> 48%`).
+pub fn in_look_zone_for(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed, left_handed: bool) -> bool {
+    let compact = vw < Fixed::from_int(560) || vh < Fixed::from_int(540);
+    let top_clear = Fixed::from_int(if compact { 60 } else { 96 });
+    let bottom_clear = Fixed::from_int(if compact { 52 } else { 76 });
+    if y <= top_clear || y >= vh - bottom_clear {
+        return false;
+    }
+    if left_handed {
+        let split = if vh > vw { 48 } else { 50 };
+        x < vw * Fixed::from_ratio(split, 100)
+    } else {
+        let split = if vh > vw { 52 } else { 50 };
+        x >= vw * Fixed::from_ratio(split, 100)
+    }
+}
+
+/// Whether the current viewport point lies in the left combat playfield where
+/// the floating virtual movement joystick may spawn (clear of top/bottom HUD).
+pub fn in_joystick_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
+    in_joystick_zone_for(x, y, vw, vh, crate::settings::touch_left_handed())
 }
 
 /// Whether the point lies in the right-side playfield (clear of HUD buttons)
 /// for twin-stick bullet aiming (2D top-down) or camera look + forward aim (3D).
 pub fn in_look_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
-    let compact = vw < Fixed::from_int(560) || vh < Fixed::from_int(540);
-    let top_clear = Fixed::from_int(if compact { 60 } else { 96 });
-    let bottom_clear = Fixed::from_int(if compact { 52 } else { 76 });
-    let x_frac = if vh > vw { 52 } else { 50 };
-    x >= vw * Fixed::from_ratio(x_frac, 100) && y > top_clear && y < vh - bottom_clear
+    in_look_zone_for(x, y, vw, vh, crate::settings::touch_left_handed())
 }
 
-/// Resting centre and ring radius `(cx, cy, radius)` of the right-side 360°
-/// cyan Aim Joystick in canvas coordinates (matching `VirtualJoystick`).
-/// Shared by rendering (`ui::touch_hud`) and 3D hit-testing (`touch::apply_sample`)
-/// so the visual anchor and touch zone stay pixel-identical across every screen size.
+/// Extra hit pad around the 3D cyan Aim Joystick anchor.
+pub fn aim_hit_pad_px(rect: mirui::types::Rect) -> i32 {
+    let ch = rect.h.to_int();
+    let cw = rect.w.to_int();
+    if ch < 340 && cw >= ch {
+        AIM_HIT_PAD_SHORT_PX
+    } else if ch < 420 && cw >= ch {
+        AIM_HIT_PAD_MID_PX
+    } else {
+        AIM_HIT_PAD_WIDE_PX
+    }
+}
+
+/// Resting centre and ring radius `(cx, cy, radius)` of the 360° cyan Aim
+/// Joystick in canvas coordinates, honoring scale, left-handed mirror, and
+/// zero-overlap placement across all portrait / normal / short landscape viewports.
+pub fn aim_anchor_for(
+    rect: mirui::types::Rect,
+    has_active_artifact: bool,
+    has_macro: bool,
+    scale_pct: u8,
+    left_handed: bool,
+) -> (Fixed, Fixed, Fixed) {
+    let cw = rect.w.to_int().max(1);
+    let ch = rect.h.to_int().max(1);
+    let portrait = ch > cw;
+    let short_land = !portrait && ch < 340;
+    let compact = crate::ui::widgets::is_compact(rect.w) || ch < 420;
+    let arc = action_arc_metrics(rect, has_active_artifact, has_macro, scale_pct);
+    let r_px = scale_px(if compact || short_land { 28 } else { 36 }, scale_pct);
+    let hit_r = r_px + aim_hit_pad_px(rect);
+
+    if short_land {
+        // Short landscape (`640×294` / `594×278` / `548×278`): shift aim stick
+        // horizontally inward right beside the action arc, staying completely below
+        // the `180°` button (`y <= 150`) and clear of `hud_bottom` (`ch - 54`).
+        let inner_offset = arc.edge_pad + arc.total_w + 8 + r_px;
+        let ax = if left_handed {
+            rect.x + Fixed::from_int(inner_offset)
+        } else {
+            rect.x + rect.w - Fixed::from_int(inner_offset)
+        };
+        let ay = rect.y + rect.h - Fixed::from_int(arc.bottom + r_px + 2);
+        return (ax, ay, Fixed::from_int(r_px));
+    }
+
+    let side_inset = (arc.edge_pad + arc.dash_w / 2).max(r_px + 12);
+    let ax = if left_handed {
+        rect.x + Fixed::from_int(side_inset)
+    } else {
+        rect.x + rect.w - Fixed::from_int(side_inset)
+    };
+    let arc_top = ch - arc.bottom - arc.total_h;
+    let ay_rel = (arc_top - hit_r - 6).max(if compact { 120 } else { 150 });
+    (ax, rect.y + Fixed::from_int(ay_rel), Fixed::from_int(r_px))
+}
+
+/// Resting centre and ring radius `(cx, cy, radius)` of the 360° cyan Aim Joystick.
 pub fn aim_anchor(rect: mirui::types::Rect, has_active_artifact: bool) -> (Fixed, Fixed, Fixed) {
-    let compact = crate::ui::widgets::is_compact(rect.w);
-    let portrait = rect.h > rect.w;
-    let short_land = !portrait && rect.h < Fixed::from_int(500);
-    let r = Fixed::from_int(if compact || short_land { 28 } else { 36 });
-    let right_inset = if compact {
-        62
-    } else if short_land {
-        68
-    } else {
-        92
-    };
-    let ax = rect.x + rect.w - Fixed::from_int(right_inset);
-    let bottom_offset = if portrait {
-        if has_active_artifact { 238 } else { 182 }
-    } else if short_land {
-        if compact { 180 } else { 204 }
-    } else if compact {
-        156
-    } else {
-        210
-    };
-    let top_min = rect.y + Fixed::from_int(if compact || short_land { 84 } else { 120 });
-    let ay = (rect.y + rect.h - Fixed::from_int(bottom_offset)).max(top_min);
-    (ax, ay, r)
+    let area = crate::ui::safe_area::current();
+    let scale = effective_touch_scale(area, crate::settings::touch_scale());
+    aim_anchor_for(
+        rect,
+        has_active_artifact,
+        false,
+        scale,
+        crate::settings::touch_left_handed(),
+    )
+}
+
+/// Exact dimensions and offsets `(width, height, bottom_pad, side_pad)` for the
+/// 3D `180°` Quick-Turn touch button, verified zero-overlap across all 5 viewports.
+pub fn quick_turn_metrics(
+    rect: mirui::types::Rect,
+    has_active_artifact: bool,
+    has_macro: bool,
+    scale_pct: u8,
+) -> (i32, i32, i32, i32) {
+    let cw = rect.w.to_int().max(1);
+    let ch = rect.h.to_int().max(1);
+    let portrait = ch > cw;
+    let arc = action_arc_metrics(rect, has_active_artifact, has_macro, scale_pct);
+    if !portrait && ch < 340 {
+        // Short landscape: sits directly above outer Dash button (`54 + dash_h + 8`).
+        let bottom = arc.bottom + arc.dash_h + 8;
+        return (38, 28, bottom, arc.edge_pad);
+    }
+    if !portrait && ch < 420 {
+        // Normal landscape (`844×390`): `y in [122, 150]` strictly below Combo/buffs
+        // (`<= 116`) and above `aim_anchor` (`>= 163`).
+        let h = 28;
+        let bottom = (ch - 150).max(arc.bottom + arc.dash_h + 8);
+        return (44, h, bottom, arc.edge_pad);
+    }
+    // Portrait (`390×844`) & wide tablet: cleanly above `aim_anchor` hit circle.
+    let (_, aim_cy, aim_r) = aim_anchor_for(rect, has_active_artifact, has_macro, scale_pct, false);
+    let aim_hit_top = (aim_cy - rect.y).to_int() - aim_r.to_int() - aim_hit_pad_px(rect);
+    let bottom = (ch - (aim_hit_top - 8)).max(arc.bottom + arc.total_h + 64);
+    (44, 32, bottom, arc.edge_pad)
 }
 
 /// Whether a canvas-space touch lands on the dedicated 360° Aim Joystick anchor
-/// in 3D mode (generous ergonomic hit circle, staying well clear of open look-swipe).
+/// in 3D mode (hidden on short landscape when a context prompt is open).
+#[allow(clippy::too_many_arguments)]
+pub fn in_aim_anchor_for(
+    px: Fixed,
+    py: Fixed,
+    rect: mirui::types::Rect,
+    has_active_artifact: bool,
+    has_macro: bool,
+    has_context_prompt: bool,
+    scale_pct: u8,
+    left_handed: bool,
+) -> bool {
+    let ch = rect.h.to_int();
+    let cw = rect.w.to_int();
+    if has_context_prompt && ch < 340 && cw >= ch {
+        return false;
+    }
+    let (ax, ay, r) = aim_anchor_for(rect, has_active_artifact, has_macro, scale_pct, left_handed);
+    let hit_r = r + Fixed::from_int(aim_hit_pad_px(rect));
+    let dx = px - ax;
+    let dy = py - ay;
+    dx * dx + dy * dy <= hit_r * hit_r
+}
+
+/// Whether a canvas-space touch lands on the dedicated 360° Aim Joystick anchor.
 pub fn in_aim_anchor(
     px: Fixed,
     py: Fixed,
     rect: mirui::types::Rect,
     has_active_artifact: bool,
 ) -> bool {
-    let (ax, ay, r) = aim_anchor(rect, has_active_artifact);
-    let hit_r = r + Fixed::from_int(AIM_HIT_PAD_PX);
-    let dx = px - ax;
-    let dy = py - ay;
-    dx * dx + dy * dy <= hit_r * hit_r
+    let area = crate::ui::safe_area::current();
+    let scale = effective_touch_scale(area, crate::settings::touch_scale());
+    in_aim_anchor_for(
+        px,
+        py,
+        rect,
+        has_active_artifact,
+        false,
+        false,
+        scale,
+        crate::settings::touch_left_handed(),
+    )
 }
 
 /// Keep samples and stick positions in full-canvas coordinates. Only the
@@ -151,10 +449,15 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
         return false;
     }
 
+    let area = crate::ui::safe_area::current();
+    let eff_scale = effective_touch_scale(area, crate::settings::touch_scale());
+    let left_handed = crate::settings::touch_left_handed();
+    let fixed_stick = crate::settings::touch_fixed_stick();
     let rect = controls(game);
     let (vw, vh) = (rect.w, rect.h);
     let compact = vw < Fixed::from_int(560) || vh < Fixed::from_int(540);
-    let radius = Fixed::from_int(if compact { RADIUS_COMPACT } else { RADIUS_WIDE });
+    let base_radius = if compact { RADIUS_COMPACT } else { RADIUS_WIDE };
+    let radius = Fixed::from_int(scale_px(base_radius, eff_scale));
     let margin = Fixed::from_int(if compact {
         EDGE_MARGIN_COMPACT
     } else {
@@ -177,22 +480,61 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             if y >= Fixed::ZERO && y < vh {
                 game.input.stick.tap = Some(Tap::begin(sample.id, sample.x, sample.y, now_ms));
             }
-            if game.input.stick.pointer_id.is_none() && in_joystick_zone(x, y, vw, vh) {
-                let ox = clamp_x(sample.x);
-                let oy = clamp_y(sample.y);
-                game.input.stick.active = true;
-                game.input.stick.pointer_id = Some(sample.id);
-                game.input.stick.origin = [ox, oy];
-                game.input.stick.current = [ox, oy];
-                game.input.stick.radius = radius;
-                game.input.stick.axis = [Fixed::ZERO; 2];
-                return true;
+            if game.input.stick.pointer_id.is_none() {
+                if fixed_stick {
+                    let (rx, ry, rr) = move_rest_anchor(rect, eff_scale, left_handed);
+                    let claim_r = rr * Fixed::from_ratio(16, 10);
+                    let dx = sample.x - rx;
+                    let dy = sample.y - ry;
+                    if dx * dx + dy * dy <= claim_r * claim_r {
+                        let d = (dx * dx + dy * dy).sqrt();
+                        let deadzone = rr * Fixed::from_ratio(DEADZONE_RATIO.0, DEADZONE_RATIO.1);
+                        let cur = if d > rr && d > Fixed::ZERO {
+                            [rx + dx * rr / d, ry + dy * rr / d]
+                        } else {
+                            [sample.x, sample.y]
+                        };
+                        let axis = if d <= deadzone || d.is_zero() {
+                            [Fixed::ZERO; 2]
+                        } else {
+                            let span = (rr - deadzone).max(Fixed::ONE);
+                            let mag = ((d - deadzone) / span).clamp(Fixed::ZERO, Fixed::ONE);
+                            [dx * mag / d, -(dy * mag / d)]
+                        };
+                        game.input.stick.active = true;
+                        game.input.stick.pointer_id = Some(sample.id);
+                        game.input.stick.origin = [rx, ry];
+                        game.input.stick.current = cur;
+                        game.input.stick.radius = rr;
+                        game.input.stick.axis = axis;
+                        return true;
+                    }
+                } else if in_joystick_zone_for(x, y, vw, vh, left_handed) {
+                    let ox = clamp_x(sample.x);
+                    let oy = clamp_y(sample.y);
+                    game.input.stick.active = true;
+                    game.input.stick.pointer_id = Some(sample.id);
+                    game.input.stick.origin = [ox, oy];
+                    game.input.stick.current = [ox, oy];
+                    game.input.stick.radius = radius;
+                    game.input.stick.axis = [Fixed::ZERO; 2];
+                    return true;
+                }
             }
             if game.fx.rig.third_person {
-                // Dedicated 360° cyan aim stick on the right side lets 3D mobile
-                // players force-aim in ANY direction without hijacking camera look.
+                // Dedicated 360° cyan aim stick lets 3D mobile players force-aim
+                // in ANY direction without hijacking camera look.
                 if game.input.stick.aim_pointer_id.is_none()
-                    && in_aim_anchor(sample.x, sample.y, rect, game.hud.active_artifact.is_some())
+                    && in_aim_anchor_for(
+                        sample.x,
+                        sample.y,
+                        rect,
+                        game.hud.active_artifact.is_some(),
+                        game.hud.macro_slot.is_some(),
+                        game.hud.context_prompt != crate::model::ContextPrompt::None,
+                        eff_scale,
+                        left_handed,
+                    )
                 {
                     let ox = clamp_x(sample.x);
                     let oy = clamp_y(sample.y);
@@ -204,14 +546,18 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
                     game.input.stick.aim_axis = [Fixed::ZERO; 2];
                     return true;
                 }
-                if game.input.stick.look_pointer_id.is_none() && in_look_zone(x, y, vw, vh) {
+                if game.input.stick.look_pointer_id.is_none()
+                    && in_look_zone_for(x, y, vw, vh, left_handed)
+                {
                     game.input.stick.look_pointer_id = Some(sample.id);
                     game.input.stick.look_last_x = sample.x;
                     game.input.stick.look_pos = [sample.x, sample.y];
                     game.input.stick.look_dragging = false;
                     return true;
                 }
-            } else if game.input.stick.aim_pointer_id.is_none() && in_look_zone(x, y, vw, vh) {
+            } else if game.input.stick.aim_pointer_id.is_none()
+                && in_look_zone_for(x, y, vw, vh, left_handed)
+            {
                 let ox = clamp_x(sample.x);
                 let oy = clamp_y(sample.y);
                 game.input.stick.aim_active = true;
@@ -227,32 +573,35 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
         TouchPhase::Move => {
             Tap::cancel_drag(&mut game.input.stick.tap, sample.id, sample.x, sample.y);
             if game.input.stick.pointer_id == Some(sample.id) {
+                let stick_r = game.input.stick.radius.max(Fixed::ONE);
                 let mut ox = game.input.stick.origin[0];
                 let mut oy = game.input.stick.origin[1];
-                let dx = sample.x - ox;
-                let dy = sample.y - oy;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let follow = radius * Fixed::from_ratio(FOLLOW_RATIO.0, FOLLOW_RATIO.1);
-                if dist > follow && dist > Fixed::ZERO {
-                    // Gently pull the floating base toward the dragging thumb.
-                    let shift = dist - follow;
-                    ox = clamp_x(ox + dx * shift / dist);
-                    oy = clamp_y(oy + dy * shift / dist);
-                    game.input.stick.origin = [ox, oy];
+                if !fixed_stick {
+                    let dx = sample.x - ox;
+                    let dy = sample.y - oy;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let follow = stick_r * Fixed::from_ratio(FOLLOW_RATIO.0, FOLLOW_RATIO.1);
+                    if dist > follow && dist > Fixed::ZERO {
+                        // Gently pull the floating base toward the dragging thumb.
+                        let shift = dist - follow;
+                        ox = clamp_x(ox + dx * shift / dist);
+                        oy = clamp_y(oy + dy * shift / dist);
+                        game.input.stick.origin = [ox, oy];
+                    }
                 }
                 let dx = sample.x - ox;
                 let dy = sample.y - oy;
                 let dist = (dx * dx + dy * dy).sqrt();
-                let deadzone = radius * Fixed::from_ratio(DEADZONE_RATIO.0, DEADZONE_RATIO.1);
-                if dist > radius && dist > Fixed::ZERO {
-                    game.input.stick.current = [ox + dx * radius / dist, oy + dy * radius / dist];
+                let deadzone = stick_r * Fixed::from_ratio(DEADZONE_RATIO.0, DEADZONE_RATIO.1);
+                if dist > stick_r && dist > Fixed::ZERO {
+                    game.input.stick.current = [ox + dx * stick_r / dist, oy + dy * stick_r / dist];
                 } else {
                     game.input.stick.current = [sample.x, sample.y];
                 }
                 if dist <= deadzone || dist.is_zero() {
                     game.input.stick.axis = [Fixed::ZERO; 2];
                 } else {
-                    let span = (radius - deadzone).max(Fixed::ONE);
+                    let span = (stick_r - deadzone).max(Fixed::ONE);
                     let mag = ((dist - deadzone) / span).clamp(Fixed::ZERO, Fixed::ONE);
                     // Screen +y is down; sim +y is up, so invert dy.
                     game.input.stick.axis = [dx * mag / dist, -(dy * mag / dist)];
@@ -831,5 +1180,234 @@ mod tests {
         ));
         assert!(!game.input.stick.aim_active);
         assert!(game.held_aim().is_none());
+    }
+
+    #[test]
+    fn fixed_stick_only_claims_near_rest_anchor_and_leaves_upper_field_for_taps() {
+        let mut game = test_game();
+        game.cine = crate::model::Cine::None;
+        let f = Fixed::from_int;
+        crate::ui::safe_area::publish((390, 844), [0; 4]);
+        game.input.viewport = [f(390), f(844)];
+        crate::settings::apply_extended(100, false, true, false, 100, 100, true, [0; 16]);
+        let rect = controls(&game);
+        let (rx, ry, rr) = move_rest_anchor(rect, 100, false);
+
+        // Tap high on the left playfield (far from fixed pad): must NOT claim move stick.
+        assert!(!apply_sample(
+            &mut game,
+            TouchSample {
+                phase: TouchPhase::Down,
+                id: 10,
+                x: rx,
+                y: f(220),
+            },
+            100,
+        ));
+        assert!(!game.input.stick.active);
+
+        // Touch right inside fixed pad radius: locks origin to rest anchor and outputs axis.
+        assert!(apply_sample(
+            &mut game,
+            TouchSample {
+                phase: TouchPhase::Down,
+                id: 11,
+                x: rx + rr,
+                y: ry,
+            },
+            120,
+        ));
+        assert!(game.input.stick.active);
+        assert_eq!(game.input.stick.origin, [rx, ry]);
+        assert!(game.input.stick.axis[0] > Fixed::ZERO);
+
+        // Dragging past FOLLOW_RATIO must NEVER pull the fixed stick origin.
+        assert!(apply_sample(
+            &mut game,
+            TouchSample {
+                phase: TouchPhase::Move,
+                id: 11,
+                x: rx + rr * 3,
+                y: ry,
+            },
+            140,
+        ));
+        assert_eq!(game.input.stick.origin, [rx, ry]);
+
+        // Restore defaults for sibling tests.
+        crate::settings::apply_extended(100, false, true, false, 100, 100, false, [0; 16]);
+    }
+
+    #[test]
+    fn all_five_viewports_and_touch_customizations_have_zero_region_overlap() {
+        #[derive(Clone, Copy, Debug)]
+        struct Box2 {
+            name: &'static str,
+            x0: i32,
+            y0: i32,
+            x1: i32,
+            y1: i32,
+        }
+        impl Box2 {
+            fn overlaps(self, other: Self) -> bool {
+                self.x0 < other.x1 && self.x1 > other.x0 && self.y0 < other.y1 && self.y1 > other.y0
+            }
+        }
+
+        let viewports = [
+            (390u16, 844u16),
+            (844, 390),
+            (640, 294),
+            (594, 278),
+            (548, 278),
+        ];
+        for (vw, vh) in viewports {
+            crate::ui::safe_area::publish((vw, vh), [0; 4]);
+            let area = crate::ui::safe_area::current();
+            let cw = area.content_width();
+            let ch = area.content_height();
+            let rect = mirui::types::Rect::new(
+                Fixed::ZERO,
+                Fixed::ZERO,
+                Fixed::from_int(cw),
+                Fixed::from_int(ch),
+            );
+            let portrait = ch > cw;
+            let short_land = !portrait && ch < 340;
+            let hud_top_h = if portrait {
+                172
+            } else if ch < 420 {
+                116
+            } else {
+                112
+            };
+            let hud_top = Box2 {
+                name: "hud_top",
+                x0: 0,
+                y0: 0,
+                x1: cw,
+                y1: hud_top_h,
+            };
+            let hud_bottom = Box2 {
+                name: "hud_bottom",
+                x0: 0,
+                y0: ch - 52,
+                x1: cw,
+                y1: ch,
+            };
+
+            for left_handed in [false, true] {
+                for saved_scale in [80u8, 100, 120] {
+                    let eff_scale = effective_touch_scale(area, saved_scale);
+                    for fixed_stick in [false, true] {
+                        let _ = fixed_stick;
+                        for has_prompt in [false, true] {
+                            for has_active in [false, true] {
+                                for has_macro in [false, true] {
+                                    let mut boxes = vec![hud_top, hud_bottom];
+
+                                    // 1. Move stick resting anchor (used by idle + fixed stick).
+                                    let (mx, my, mr) =
+                                        move_rest_anchor(rect, eff_scale, left_handed);
+                                    let (mx, my, mr) = (mx.to_int(), my.to_int(), mr.to_int());
+                                    assert!(
+                                        my <= ch - 54 - mr - 6,
+                                        "{vw}x{vh} scale={eff_scale} move stick below bottom clear"
+                                    );
+                                    boxes.push(Box2 {
+                                        name: "move_stick",
+                                        x0: mx - mr,
+                                        y0: my - mr,
+                                        x1: mx + mr,
+                                        y1: my + mr,
+                                    });
+
+                                    // 2. Touch action arc.
+                                    let arc =
+                                        action_arc_metrics(rect, has_active, has_macro, eff_scale);
+                                    let (arc_x0, arc_x1) = if left_handed {
+                                        (arc.edge_pad, arc.edge_pad + arc.total_w)
+                                    } else {
+                                        (cw - arc.edge_pad - arc.total_w, cw - arc.edge_pad)
+                                    };
+                                    let arc_y1 = ch - arc.bottom;
+                                    let arc_y0 = arc_y1 - arc.total_h;
+                                    boxes.push(Box2 {
+                                        name: "action_arc",
+                                        x0: arc_x0,
+                                        y0: arc_y0,
+                                        x1: arc_x1,
+                                        y1: arc_y1,
+                                    });
+
+                                    // 3. 3D aim stick anchor (hidden on short landscape when context prompt open).
+                                    let show_aim = !(has_prompt && short_land);
+                                    if show_aim {
+                                        let (ax, ay, ar) = aim_anchor_for(
+                                            rect,
+                                            has_active,
+                                            has_macro,
+                                            eff_scale,
+                                            left_handed,
+                                        );
+                                        let (ax, ay, ar) = (ax.to_int(), ay.to_int(), ar.to_int());
+                                        boxes.push(Box2 {
+                                            name: "aim_anchor",
+                                            x0: ax - ar,
+                                            y0: ay - ar,
+                                            x1: ax + ar,
+                                            y1: ay + ar,
+                                        });
+                                    }
+
+                                    // 4. 3D 180° Quick-Turn button (visible only when context_prompt == None).
+                                    if !has_prompt {
+                                        let (qtw, qth, qt_bot, qt_side) = quick_turn_metrics(
+                                            rect, has_active, has_macro, eff_scale,
+                                        );
+                                        let (qx0, qx1) = if left_handed {
+                                            (qt_side, qt_side + qtw)
+                                        } else {
+                                            (cw - qt_side - qtw, cw - qt_side)
+                                        };
+                                        let qy1 = ch - qt_bot;
+                                        let qy0 = qy1 - qth;
+                                        boxes.push(Box2 {
+                                            name: "quick_turn_180",
+                                            x0: qx0,
+                                            y0: qy0,
+                                            x1: qx1,
+                                            y1: qy1,
+                                        });
+                                    }
+
+                                    // Verify all regions sit inside safe_area and have zero pairwise overlap.
+                                    for b in &boxes {
+                                        assert!(
+                                            b.x0 >= 0 && b.y0 >= 0 && b.x1 <= cw && b.y1 <= ch,
+                                            "{vw}x{vh} lh={left_handed} sc={saved_scale}->{eff_scale} prompt={has_prompt} act={has_active} mac={has_macro}: {b:?} outside safe area"
+                                        );
+                                    }
+                                    for i in 0..boxes.len() {
+                                        for j in (i + 1)..boxes.len() {
+                                            assert!(
+                                                !boxes[i].overlaps(boxes[j]),
+                                                "{vw}x{vh} lh={left_handed} sc={saved_scale}->{eff_scale} prompt={has_prompt} act={has_active} mac={has_macro}: {} ({:?}) overlaps {} ({:?})",
+                                                boxes[i].name,
+                                                boxes[i],
+                                                boxes[j].name,
+                                                boxes[j]
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Reset safe area to desktop default.
+        crate::ui::safe_area::publish((1280, 720), [0; 4]);
     }
 }

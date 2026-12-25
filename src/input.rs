@@ -470,7 +470,11 @@ pub fn key(
                     }
                     _ => false,
                 };
-                if is_skip_key && game.pending_run_change.is_none() && game.skip_cine() {
+                if is_skip_key
+                    && game.pending_run_change.is_none()
+                    && !game.settings_ui().get().open
+                    && game.skip_cine()
+                {
                     handled = true;
                     return;
                 }

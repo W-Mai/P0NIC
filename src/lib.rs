@@ -4,6 +4,7 @@
 pub mod audio;
 pub mod data;
 pub mod gamepad;
+pub mod haptics;
 pub mod i18n;
 pub mod input;
 pub mod materials;
@@ -134,6 +135,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
         .world
         .resource::<HostCapabilities>()
         .is_some_and(|c| c.headless);
+    haptics::set_disabled(headless || std::env::var_os("P0NIC_SILENT").is_some());
     #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
     {
         if headless {

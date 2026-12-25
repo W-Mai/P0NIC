@@ -320,3 +320,92 @@ fn changing_world_quality_preserves_ui_pixels_and_input_coordinates() {
         }
     }
 }
+
+#[test]
+fn keybind_capture_swap_cancel_and_live_combat_routing() {
+    use mirui::input::event::input::PhysicalKey;
+    use p0nic::input::InputMode;
+    use p0nic::settings::{self, CombatAction};
+    use p0nic::ui::widgets::{PromptKind, prompt_text_for};
+
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    let save = game.read(|g| g.save.clone());
+
+    game.open_settings();
+    game.settings_ui().update(|s| {
+        s.tab = 2;
+        s.controls_sub = p0nic::ui::settings::CONTROLS_SUB_KEYS;
+        s.keybind_page = 1; // Actions 4..8 -> row 1 is Dash (idx 4), row 2 is Active (idx 5)
+    });
+
+    // Confirm row 1 arms capture for Dash (idx 4).
+    game.update(|g| p0nic::ui::settings::confirm_row(g, 1));
+    assert_eq!(game.settings_ui().get().capture_action, Some(4));
+
+    // Escape cancels capture WITHOUT closing Settings.
+    game.update(|g| {
+        g.on_key(PhysicalKey::Escape, true, false);
+    });
+    assert!(game.settings_ui().get().open);
+    assert_eq!(game.settings_ui().get().capture_action, None);
+
+    // Re-arm Dash capture, press forbidden key (F1) -> stays armed; then press KeyZ -> binds cleanly.
+    game.update(|g| p0nic::ui::settings::confirm_row(g, 1));
+    game.update(|g| {
+        g.on_key(PhysicalKey::F1, true, false);
+    });
+    assert_eq!(game.settings_ui().get().capture_action, Some(4));
+    game.update(|g| {
+        g.on_key(PhysicalKey::KeyZ, true, false);
+    });
+    assert_eq!(game.settings_ui().get().capture_action, None);
+    let kb = save.keybinds();
+    assert_eq!(settings::action_key_label(&kb, CombatAction::Dash), "Z");
+    assert_eq!(
+        prompt_text_for(InputMode::Keyboard, PromptKind::Dash, &kb),
+        "Z"
+    );
+
+    // Rebind Dash onto Space (conflicts with Active) -> auto-swaps Active to Z!
+    game.update(|g| p0nic::ui::settings::confirm_row(g, 1));
+    game.update(|g| {
+        g.on_key(PhysicalKey::Space, true, false);
+    });
+    let kb2 = save.keybinds();
+    assert_eq!(
+        settings::action_key_label(&kb2, CombatAction::Dash),
+        "Space"
+    );
+    assert_eq!(settings::action_key_label(&kb2, CombatAction::Active), "Z");
+
+    // Start a run and verify rebound Space triggers Dash in live combat while unbound ShiftLeft does not.
+    game.close_settings();
+    game.start_run();
+    game.update(|g| {
+        assert!(g.sim.dash.cooldown == Fixed::ZERO);
+        // Unbound default ShiftLeft must NOT dash.
+        g.on_key(PhysicalKey::ShiftLeft, true, false);
+        assert_eq!(g.sim.dash.timer, Fixed::ZERO);
+        // Bound Space MUST trigger Dash.
+        g.on_key(PhysicalKey::Space, true, false);
+        assert!(g.sim.dash.timer > Fixed::ZERO);
+    });
+
+    // Reset Keybinds on Row 5 restores defaults.
+    game.open_settings();
+    game.settings_ui().update(|s| {
+        s.tab = 2;
+        s.controls_sub = p0nic::ui::settings::CONTROLS_SUB_KEYS;
+    });
+    game.update(|g| p0nic::ui::settings::confirm_row(g, 5));
+    let kb3 = save.keybinds();
+    assert_eq!(
+        settings::action_key_label(&kb3, CombatAction::Dash),
+        "Shift"
+    );
+    assert_eq!(
+        settings::action_key_label(&kb3, CombatAction::Active),
+        "Space"
+    );
+}

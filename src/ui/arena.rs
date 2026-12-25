@@ -2044,8 +2044,14 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                         }
                     },
                     style: CAPTION,
-                    text: ${ prompt_text(game.input_mode(), PromptKind::Turn) },
-                    capacity: 8,
+                    text: ${
+                        crate::ui::widgets::prompt_text_for(
+                            game.input_mode(),
+                            PromptKind::Turn,
+                            &game.read(|g| g.save.clone()).keybinds(),
+                        )
+                    },
+                    capacity: 16,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     shrink: 0
                 ) [
@@ -3485,9 +3491,20 @@ fn context_accent(prompt: ContextPrompt) -> ColorToken {
     }
 }
 
-fn adapt_prompt_key(text: String, mode: InputMode) -> String {
+fn adapt_prompt_key(text: String, mode: InputMode, keybinds: &[u8; 16]) -> String {
     match mode {
-        InputMode::Keyboard => text,
+        InputMode::Keyboard => {
+            let k1 = crate::settings::action_key_label(
+                keybinds,
+                crate::settings::CombatAction::Interact1,
+            );
+            let k2 = crate::settings::action_key_label(
+                keybinds,
+                crate::settings::CombatAction::Interact2,
+            );
+            text.replace("[G]", &format!("[{k1}]"))
+                .replace("[H]", &format!("[{k2}]"))
+        }
         InputMode::Gamepad => text.replace("[G]", "[A]").replace("[H]", "[X]"),
         InputMode::Touch => text
             .replace(" [G]", "")
@@ -3496,7 +3513,7 @@ fn adapt_prompt_key(text: String, mode: InputMode) -> String {
     }
 }
 
-fn context_primary_label(prompt: ContextPrompt, mode: InputMode) -> String {
+fn context_primary_label(prompt: ContextPrompt, mode: InputMode, keybinds: &[u8; 16]) -> String {
     let raw = match prompt {
         ContextPrompt::Pedestal {
             vault_choice: true, ..
@@ -3535,10 +3552,10 @@ fn context_primary_label(prompt: ContextPrompt, mode: InputMode) -> String {
         ContextPrompt::ShopBench => i18n::CTX_BENCH_OPEN.get().to_string(),
         ContextPrompt::ShopBenchRobbed | ContextPrompt::None => String::new(),
     };
-    adapt_prompt_key(raw, mode)
+    adapt_prompt_key(raw, mode, keybinds)
 }
 
-fn context_secondary_label(prompt: ContextPrompt, mode: InputMode) -> String {
+fn context_secondary_label(prompt: ContextPrompt, mode: InputMode, keybinds: &[u8; 16]) -> String {
     let raw = match prompt {
         ContextPrompt::Pedestal { debt_cost, .. } => {
             format!("{} (+{debt_cost}%)", i18n::CTX_DEBT_BUY.get())
@@ -3561,7 +3578,7 @@ fn context_secondary_label(prompt: ContextPrompt, mode: InputMode) -> String {
         | ContextPrompt::ShopBenchRobbed
         | ContextPrompt::None => String::new(),
     };
-    adapt_prompt_key(raw, mode)
+    adapt_prompt_key(raw, mode, keybinds)
 }
 
 fn context_has_secondary(prompt: ContextPrompt) -> bool {
@@ -3632,18 +3649,26 @@ fn touch_prompt_box(game: &crate::model::GameHandle) -> TouchPromptBox {
     let cw = area.content_width().max(240);
     let ch = area.content_height().max(200);
     let hud = game.hud();
+    let save = game.read(|g| g.save.clone());
+    let left_handed = save.touch_left_handed();
+    let eff_scale = crate::touch::effective_touch_scale(area, save.touch_scale());
+    let rect = Rect::new(
+        Fixed::ZERO,
+        Fixed::ZERO,
+        Fixed::from_int(cw),
+        Fixed::from_int(ch),
+    );
+    let arc = crate::touch::action_arc_metrics(
+        rect,
+        hud.active_artifact.is_some(),
+        hud.macro_slot.is_some(),
+        eff_scale,
+    );
 
     if area.portrait() {
         // Float prominently in the lower-mid focal zone directly below the hero
-        // and cleanly above the Touch Action Arc (Dash + Artifact) & Joystick.
-        let arc_bottom = if ch >= 340 { 66 } else { 54 };
-        let arc_h = 66
-            + if hud.active_artifact.is_some() {
-                8 + 54
-            } else {
-                0
-            };
-        let bottom_clear = (arc_bottom + arc_h + 10).min(ch - 140).max(140);
+        // and cleanly above the scaled Touch Action Arc & Joystick.
+        let bottom_clear = (arc.bottom + arc.total_h + 10).min(ch - 140).max(140);
         let side = 12;
         return TouchPromptBox {
             left: side,
@@ -3654,44 +3679,23 @@ fn touch_prompt_box(game: &crate::model::GameHandle) -> TouchPromptBox {
         };
     }
 
-    // Landscape: float right inside the open thumb corridor between the left
-    // Virtual Joystick and right Touch Action Arc, elevated above `hud_bottom`.
-    let compact_arc = is_compact(Fixed::from_int(cw));
-    let narrow_arc = area.short_landscape() && cw < 410;
-    let right_margin = if compact_arc { 10 } else { 20 };
-    let gap = if narrow_arc { 4 } else { 8 };
-    let dash_w = if !compact_arc {
-        78
-    } else if narrow_arc {
-        56
+    // Landscape: float right inside the open thumb corridor between the movement
+    // Virtual Joystick and scaled Touch Action Arc (mirrored when left-handed;
+    // on short landscape `aim_anchor` is hidden while this card is visible).
+    let compact_arc = is_compact(Fixed::from_int(cw)) || ch < 420;
+    let (_, _, move_r) = crate::touch::move_rest_anchor(rect, eff_scale, false);
+    let stick_clear = if compact_arc {
+        crate::touch::scale_px(96, eff_scale)
     } else {
-        66
-    };
-    let row_arc = area.short_landscape() || (cw >= 500 && crate::ui::widgets::viewport_is_short());
-    let active_w = if hud.active_artifact.is_some() && row_arc {
-        (if !compact_arc {
-            64
-        } else if narrow_arc {
-            50
-        } else {
-            54
-        }) + gap
+        crate::touch::scale_px(148, eff_scale)
+    }
+    .max(move_r.to_int() * 2 + 24);
+    let arc_clear = arc.edge_pad + arc.total_w + 8;
+    let (left_clear, right_clear) = if left_handed {
+        (arc_clear, stick_clear)
     } else {
-        0
+        (stick_clear, arc_clear)
     };
-    let macro_w = if hud.macro_slot.is_some() {
-        (if !compact_arc {
-            58
-        } else if narrow_arc {
-            44
-        } else {
-            48
-        }) + gap
-    } else {
-        0
-    };
-    let left_clear = if compact_arc { 96 } else { 148 };
-    let right_clear = right_margin + dash_w + active_w + macro_w + 8;
     let corridor = cw - left_clear - right_clear;
 
     if corridor >= 220 {
@@ -3736,7 +3740,7 @@ fn touch_gate_slot_width(prompt: ContextPrompt, index: u8, tight: bool) -> Dimen
 
 fn touch_action_label(prompt: ContextPrompt, index: u8) -> String {
     let short_rift = matches!(prompt, ContextPrompt::GlitchRift { .. });
-    context_action_label(prompt, InputMode::Touch, index, short_rift)
+    context_action_label(prompt, InputMode::Touch, index, short_rift, &[0u8; 16])
 }
 
 fn touch_primary_min_width(prompt: ContextPrompt, tight: bool) -> Dimension {
@@ -4006,7 +4010,13 @@ fn context_hover_card(game: model!(Game)) -> Entity {
     }
 }
 
-fn context_action_label(prompt: ContextPrompt, mode: InputMode, index: u8, docked: bool) -> String {
+fn context_action_label(
+    prompt: ContextPrompt,
+    mode: InputMode,
+    index: u8,
+    docked: bool,
+    keybinds: &[u8; 16],
+) -> String {
     if docked
         && mode != InputMode::Touch
         && let ContextPrompt::VaultGate {
@@ -4017,7 +4027,8 @@ fn context_action_label(prompt: ContextPrompt, mode: InputMode, index: u8, docke
         } = prompt
     {
         // A short keyboard/gamepad dock can share a 360px row with the HUD.
-        let compact = |phrase: Phrase| adapt_prompt_key(phrase.get().replace(" [", "["), mode);
+        let compact =
+            |phrase: Phrase| adapt_prompt_key(phrase.get().replace(" [", "["), mode, keybinds);
         match index {
             0 if can_afford => return format!("{} {pay_cost}", compact(i18n::CTX_VAULT_PAY)),
             1 if can_debt => return format!("{}+{debt_cost}%", compact(i18n::CTX_VAULT_DEBT)),
@@ -4040,9 +4051,9 @@ fn context_action_label(prompt: ContextPrompt, mode: InputMode, index: u8, docke
         .to_owned();
     }
     match index {
-        0 => context_primary_label(prompt, mode),
-        1 => context_secondary_label(prompt, mode),
-        _ => adapt_prompt_key(i18n::CTX_RIFT_B2.get().to_string(), mode),
+        0 => context_primary_label(prompt, mode, keybinds),
+        1 => context_secondary_label(prompt, mode, keybinds),
+        _ => adapt_prompt_key(i18n::CTX_RIFT_B2.get().to_string(), mode, keybinds),
     }
 }
 
@@ -4103,7 +4114,15 @@ fn locked_gate_slot(game: model!(Game), docked: bool, index: u8) -> Entity {
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
-                text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), index, docked) },
+                text: ${
+                    context_action_label(
+                        game.hud().context_prompt,
+                        game.input_mode(),
+                        index,
+                        docked,
+                        &game.read(|g| g.save.clone()).keybinds(),
+                    )
+                },
                 capacity: 32
             )
         }
@@ -4148,7 +4167,15 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnPrimary,
-                    text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), 0, docked) },
+                    text: ${
+                        context_action_label(
+                            game.hud().context_prompt,
+                            game.input_mode(),
+                            0,
+                            docked,
+                            &game.read(|g| g.save.clone()).keybinds(),
+                        )
+                    },
                     capacity: 32
                 )
             } on Tap { game.interact_primary(); }
@@ -4175,7 +4202,15 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), 1, docked) },
+                    text: ${
+                        context_action_label(
+                            game.hud().context_prompt,
+                            game.input_mode(),
+                            1,
+                            docked,
+                            &game.read(|g| g.save.clone()).keybinds(),
+                        )
+                    },
                     capacity: 32
                 )
             } on Tap { game.interact_secondary(); }
@@ -4201,7 +4236,15 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::Success,
-                    text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), 2, docked) },
+                    text: ${
+                        context_action_label(
+                            game.hud().context_prompt,
+                            game.input_mode(),
+                            2,
+                            docked,
+                            &game.read(|g| g.save.clone()).keybinds(),
+                        )
+                    },
                     capacity: 32
                 )
             } on Tap { game.interact_tertiary(); }

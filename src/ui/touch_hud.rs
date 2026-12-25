@@ -88,7 +88,11 @@ pub fn paint_virtual_joystick(
     let rect = paint.rect();
     let transform = paint.transform();
     let st = game.input.stick;
-    let compact = crate::ui::widgets::is_compact(rect.w);
+    let area = crate::ui::safe_area::current();
+    let eff_scale = crate::touch::effective_touch_scale(area, crate::settings::touch_scale());
+    let left_handed = crate::settings::touch_left_handed();
+    let opacity_pct = i32::from(crate::settings::touch_opacity());
+    let active_opacity = opacity_pct.max(55);
 
     let (cx, cy, tx, ty, radius, alpha_pct) = if st.active {
         (
@@ -97,7 +101,7 @@ pub fn paint_virtual_joystick(
             st.current[0],
             st.current[1],
             st.radius,
-            100i32,
+            active_opacity,
         )
     } else if st.fade_ms > 0 && game.clock_ms.saturating_sub(st.fade_ms) < FADE_MS {
         let elapsed = game.clock_ms.saturating_sub(st.fade_ms);
@@ -108,26 +112,16 @@ pub fn paint_virtual_joystick(
             st.origin[0],
             st.origin[1],
             st.radius,
-            pct.clamp(0, 100),
+            ((pct * active_opacity) / 100).clamp(0, 100),
         )
     } else {
         // Clear idle anchor hint strictly above the bottom HUD / context dock
-        // (`52px` tall) so the joystick ring never clips behind bottom buttons.
-        let r = Fixed::from_int(if compact { 32 } else { 44 });
-        let ax = rect.x + Fixed::from_int(if compact { 58 } else { 96 });
-        let bottom_offset = if compact {
-            if rect.h >= Fixed::from_int(340) {
-                104
-            } else {
-                88
-            }
-        } else {
-            124
-        };
-        let ay = rect.y + rect.h - Fixed::from_int(bottom_offset);
+        // (`54px` tall) using shared `move_rest_anchor` geometry.
+        let (ax, ay, r) = crate::touch::move_rest_anchor(rect, eff_scale, left_handed);
         let phase = Fixed::from_ratio((game.clock_ms % 2200) as i32, 2200);
         let pulse = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
-        let pct = 44 + (pulse * Fixed::from_int(18)).to_int();
+        let base_pct = 44 + (pulse * Fixed::from_int(18)).to_int();
+        let pct = ((base_pct * opacity_pct) / 100).clamp(14, 100);
         (ax, ay, ax, ay, r, pct)
     };
 
@@ -266,7 +260,7 @@ pub fn paint_virtual_joystick(
             st.aim_current[0],
             st.aim_current[1],
             st.aim_radius,
-            100i32,
+            active_opacity,
         ))
     } else if st.aim_fade_ms > 0 && game.clock_ms.saturating_sub(st.aim_fade_ms) < FADE_MS {
         let elapsed = game.clock_ms.saturating_sub(st.aim_fade_ms);
@@ -277,14 +271,28 @@ pub fn paint_virtual_joystick(
             st.aim_origin[0],
             st.aim_origin[1],
             st.aim_radius,
-            pct.clamp(0, 100),
+            ((pct * active_opacity) / 100).clamp(0, 100),
         ))
+    } else if rect.h < Fixed::from_int(340)
+        && rect.w >= rect.h
+        && game.hud.context_prompt != crate::model::ContextPrompt::None
+    {
+        // Hide idle aim ring on short landscape while a context prompt card is open
+        // so the floating card has an unobstructed thumb corridor.
+        None
     } else {
-        let (ax, ay, r) = crate::touch::aim_anchor(rect, game.hud.active_artifact.is_some());
+        let (ax, ay, r) = crate::touch::aim_anchor_for(
+            rect,
+            game.hud.active_artifact.is_some(),
+            game.hud.macro_slot.is_some(),
+            eff_scale,
+            left_handed,
+        );
         let phase = Fixed::from_ratio(((game.clock_ms + 700) % 2400) as i32, 2400);
         let pulse = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
         let base_pct = if game.fx.rig.third_person { 48 } else { 38 };
-        let pct = base_pct + (pulse * Fixed::from_int(16)).to_int();
+        let pct = (((base_pct + (pulse * Fixed::from_int(16)).to_int()) * opacity_pct) / 100)
+            .clamp(12, 100);
         Some((ax, ay, ax, ay, r, pct))
     };
 
@@ -459,42 +467,141 @@ pub fn virtual_joystick(game: model!(Game)) -> Entity {
     }
 }
 
-fn narrow_arc() -> bool {
-    let area = crate::ui::safe_area::current();
-    area.short_landscape() && area.content_width() < 410
+#[derive(Clone, Copy, Debug)]
+struct TouchButtonRect {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
 }
 
-/// Right-hand ergonomic Touch Action Arc (visible ONLY in `InputMode::Touch`
-/// during live combat): 1 large primary Dash button + up to 2 satellite buttons
-/// (Active Artifact + Hotfix Macro, auto-hidden when empty) so 75%+ of the
-/// viewport stays completely open on portrait & landscape phones.
+#[derive(Clone, Copy, Debug)]
+struct TouchHudPlacement {
+    dash: TouchButtonRect,
+    active: TouchButtonRect,
+    macro_btn: TouchButtonRect,
+    quick_turn: TouchButtonRect,
+    opacity: u8,
+}
+
+fn touch_hud_placement(game: &crate::model::GameHandle) -> TouchHudPlacement {
+    let area = crate::ui::safe_area::current();
+    let cw = area.content_width().max(1);
+    let ch = area.content_height().max(1);
+    let rect = Rect::new(
+        Fixed::ZERO,
+        Fixed::ZERO,
+        Fixed::from_int(cw),
+        Fixed::from_int(ch),
+    );
+    let save = game.read(|g| g.save.clone());
+    let left_handed = save.touch_left_handed();
+    let eff_scale = crate::touch::effective_touch_scale(area, save.touch_scale());
+    let opacity = ((u16::from(save.touch_opacity()) * 255) / 100).min(255) as u8;
+    let hud = game.hud();
+    let has_active = hud.active_artifact.is_some();
+    let has_macro = hud.macro_slot.is_some();
+    let arc = crate::touch::action_arc_metrics(rect, has_active, has_macro, eff_scale);
+
+    let dash_y = ch - arc.bottom - arc.dash_h;
+    let dash_x = if left_handed {
+        arc.edge_pad
+    } else {
+        cw - arc.edge_pad - arc.dash_w
+    };
+
+    let (active_x, active_y) = if arc.row_arc {
+        let ay = ch - arc.bottom - arc.active_h;
+        let ax = if left_handed {
+            dash_x + arc.dash_w + arc.gap
+        } else {
+            dash_x - arc.gap - arc.active_w
+        };
+        (ax, ay)
+    } else {
+        let ay = dash_y - arc.gap - arc.active_h;
+        let ax = if left_handed {
+            arc.edge_pad
+        } else {
+            cw - arc.edge_pad - arc.active_w
+        };
+        (ax, ay)
+    };
+
+    let macro_y = ch - arc.bottom - arc.macro_h;
+    let macro_x = if arc.row_arc {
+        let inward = arc.dash_w
+            + if has_active {
+                arc.gap + arc.active_w
+            } else {
+                0
+            };
+        if left_handed {
+            arc.edge_pad + inward + arc.gap
+        } else {
+            cw - arc.edge_pad - inward - arc.gap - arc.macro_w
+        }
+    } else {
+        let col_w = arc.dash_w.max(if has_active { arc.active_w } else { 0 });
+        if left_handed {
+            arc.edge_pad + col_w + arc.gap
+        } else {
+            cw - arc.edge_pad - col_w - arc.gap - arc.macro_w
+        }
+    };
+
+    let (qtw, qth, qt_bot, qt_side) =
+        crate::touch::quick_turn_metrics(rect, has_active, has_macro, eff_scale);
+    let qt_y = ch - qt_bot - qth;
+    let qt_x = if left_handed {
+        qt_side
+    } else {
+        cw - qt_side - qtw
+    };
+
+    TouchHudPlacement {
+        dash: TouchButtonRect {
+            x: dash_x,
+            y: dash_y,
+            w: arc.dash_w,
+            h: arc.dash_h,
+        },
+        active: TouchButtonRect {
+            x: active_x,
+            y: active_y,
+            w: arc.active_w,
+            h: arc.active_h,
+        },
+        macro_btn: TouchButtonRect {
+            x: macro_x,
+            y: macro_y,
+            w: arc.macro_w,
+            h: arc.macro_h,
+        },
+        quick_turn: TouchButtonRect {
+            x: qt_x,
+            y: qt_y,
+            w: qtw,
+            h: qth,
+        },
+        opacity,
+    }
+}
+
+/// Ergonomic Touch Action Arc (visible ONLY in `InputMode::Touch` during live
+/// combat): 1 large primary Dash button + up to 2 satellite buttons (Active
+/// Artifact + Hotfix Macro, auto-hidden when empty), honoring left-handed
+/// mirror, effective scale, and opacity settings.
 #[compose]
 pub fn touch_action_arc(game: model!(Game)) -> Entity {
     ui! {
-        Column (
+        View (
             position: Position::Absolute,
             top: 0,
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            align: AlignItems::FlexEnd,
-            justify: JustifyContent::FlexEnd,
-            padding: @width {
-                Padding {
-                    top: Dimension::px(0),
-                    right: Dimension::px(pick(width, 10, 20)),
-                    bottom: Dimension::px(
-                        if !crate::ui::widgets::is_compact(width) {
-                            78
-                        } else if crate::ui::safe_area::current().content_height() >= 340 {
-                            66
-                        } else {
-                            54
-                        },
-                    ),
-                    left: Dimension::px(0),
-                }
-            },
+            opacity: ${ touch_hud_placement(&game).opacity },
             visible: ${
                 game.input_mode() == InputMode::Touch && game.screen() == Screen::Arena
                     && game.hud().phase == Phase::Arena && !game.paused() && !game.cine().hides_hud()
@@ -502,148 +609,136 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
         ) [
             IgnoreHitTest,
         ] {
-            Row (
-                column_gap: ${ if narrow_arc() { theme::GAP_XS } else { theme::GAP_SM } },
-                align: AlignItems::FlexEnd
-            ) {
-                // Satellite #2: Single-use Hotfix Macro pixel arcade button (auto-hidden when empty).
-                View (
-                    visible: ${ game.hud().macro_slot.is_some() },
-                    width: @width { pick(width, if narrow_arc() { 44 } else { 48 }, 58) },
-                    height: @width { pick(width, 48, 58) },
-                    padding: (Dimension::px(4), Dimension::px(4)),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
-                    InteractionFeedback,
-                ] on Tap { game.use_macro(); } {
-                    Column (align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
-                        View (
-                            width: @width { Dimension::px(pick(width, 20, 24)) },
-                            height: @width { Dimension::px(pick(width, 20, 24)) },
-                            shrink: 0
-                        ) [
-                            TechIcon {
-                                game: game.clone(),
-                                slot: 0,
-                                resolve: touch_macro_tech_icon,
-                            },
-                            IgnoreHitTest,
-                        ]
-                        Text (
-                            style: CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ColorToken::Tertiary,
-                            text: ${ i18n::MACRO_LABEL }
-                        )
-                    }
+            // Satellite #2: Single-use Hotfix Macro pixel arcade button (auto-hidden when empty).
+            View (
+                position: Position::Absolute,
+                visible: ${ game.hud().macro_slot.is_some() },
+                left: ${ Dimension::px(touch_hud_placement(&game).macro_btn.x) },
+                top: ${ Dimension::px(touch_hud_placement(&game).macro_btn.y) },
+                width: ${ Dimension::px(touch_hud_placement(&game).macro_btn.w) },
+                height: ${ Dimension::px(touch_hud_placement(&game).macro_btn.h) },
+                padding: (Dimension::px(4), Dimension::px(4)),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
+                InteractionFeedback,
+            ] on Tap { game.use_macro(); } {
+                Column (align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
+                    View (
+                        width: @width { Dimension::px(pick(width, 20, 24)) },
+                        height: @width { Dimension::px(pick(width, 20, 24)) },
+                        shrink: 0
+                    ) [
+                        TechIcon {
+                            game: game.clone(),
+                            slot: 0,
+                            resolve: touch_macro_tech_icon,
+                        },
+                        IgnoreHitTest,
+                    ]
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Tertiary,
+                        text: ${ i18n::MACRO_LABEL }
+                    )
                 }
-                // A vertical stack reaches the pause and stats buttons when
-                // browser chrome leaves only a shallow landscape viewport.
-                View (
-                    direction: ${
-                        let area = crate::ui::safe_area::current();
-                        if area.short_landscape() || (area.content_width() >= 500 && crate::ui::widgets::viewport_is_short()) {
-                            mirui::ui::layout::FlexDirection::Row
-                        } else {
-                            mirui::ui::layout::FlexDirection::Column
-                        }
-                    },
-                    row_gap: theme::GAP_SM,
-                    column_gap: ${ if narrow_arc() { theme::GAP_XS } else { theme::GAP_SM } },
-                    align: AlignItems::FlexEnd
-                ) {
-                    // Satellite #1: Chargeable Active Artifact pixel arcade button + charge meter.
+            }
+            // Satellite #1: Chargeable Active Artifact pixel arcade button + charge meter.
+            View (
+                position: Position::Absolute,
+                visible: ${ game.hud().active_artifact.is_some() },
+                left: ${ Dimension::px(touch_hud_placement(&game).active.x) },
+                top: ${ Dimension::px(touch_hud_placement(&game).active.y) },
+                width: ${ Dimension::px(touch_hud_placement(&game).active.w) },
+                height: ${ Dimension::px(touch_hud_placement(&game).active.h) },
+                padding: (Dimension::px(4), Dimension::px(4)),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                InteractionFeedback,
+            ] on Tap { game.use_active(); } {
+                Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
                     View (
-                        visible: ${ game.hud().active_artifact.is_some() },
-                        width: @width { pick(width, if narrow_arc() { 50 } else { 54 }, 64) },
-                        height: @width { pick(width, 54, 64) },
-                        padding: (Dimension::px(4), Dimension::px(4)),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
+                        width: @width { Dimension::px(pick(width, 20, 24)) },
+                        height: @width { Dimension::px(pick(width, 20, 24)) },
+                        shrink: 0
                     ) [
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
-                        InteractionFeedback,
-                    ] on Tap { game.use_active(); } {
-                        Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
-                            View (
-                                width: @width { Dimension::px(pick(width, 20, 24)) },
-                                height: @width { Dimension::px(pick(width, 20, 24)) },
-                                shrink: 0
-                            ) [
-                                TechIcon {
-                                    game: game.clone(),
-                                    slot: 0,
-                                    resolve: touch_active_tech_icon,
-                                },
-                                IgnoreHitTest,
-                            ]
-                            Text (
-                                style: CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: ${
-                                    if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
-                                        theme::COIN
-                                    } else {
-                                        ColorToken::OnSurfaceVariant
-                                    }
-                                },
-                                text: ${ format_args!("{}/{}", game.hud().active_charge, game.hud().active_max_charge) },
-                                capacity: 8
-                            )
-                            PixelBar (
-                                width: Dimension::FULL,
-                                height: Dimension::px(4),
-                                border_radius: Fixed::ZERO,
-                                track_color: theme::TRACK,
-                                fill_color: ${
-                                    if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
-                                        theme::COIN
-                                    } else {
-                                        theme::METER_SHIELD
-                                    }
-                                },
-                                value: ${ ratio(i32::from(game.hud().active_charge), i32::from(game.hud().active_max_charge.max(1))) }
-                            )
-                        }
-                    }
-                    // Primary large Panic Dash pixel arcade keycap button + cooldown bar.
-                    View (
-                        width: @width { pick(width, if narrow_arc() { 56 } else { 66 }, 78) },
-                        height: @width { pick(width, 66, 78) },
-                        padding: (Dimension::px(6), Dimension::px(6)),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                        InteractionFeedback,
-                    ] on Tap { game.dash(); } {
-                        Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
-                            Text (
-                                style: LABEL,
-                                font_size: theme::TEXT_CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: ColorToken::OnPrimary,
-                                text: ${ i18n::DASH_LABEL }
-                            )
-                            Text (
-                                style: CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: ColorToken::OnPrimary,
-                                text: ${ format_args!("{}%", game.hud().dash_ready_pct) },
-                                capacity: 8
-                            )
-                            PixelBar (
-                                width: Dimension::FULL,
-                                height: Dimension::px(4),
-                                border_radius: Fixed::ZERO,
-                                track_color: ColorToken::Surface,
-                                fill_color: ColorToken::OnPrimary,
-                                value: ${ ratio(game.hud().dash_ready_pct, 100) }
-                            )
-                        }
-                    }
+                        TechIcon {
+                            game: game.clone(),
+                            slot: 0,
+                            resolve: touch_active_tech_icon,
+                        },
+                        IgnoreHitTest,
+                    ]
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
+                                theme::COIN
+                            } else {
+                                ColorToken::OnSurfaceVariant
+                            }
+                        },
+                        text: ${ format_args!("{}/{}", game.hud().active_charge, game.hud().active_max_charge) },
+                        capacity: 8
+                    )
+                    PixelBar (
+                        width: Dimension::FULL,
+                        height: Dimension::px(4),
+                        border_radius: Fixed::ZERO,
+                        track_color: theme::TRACK,
+                        fill_color: ${
+                            if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
+                                theme::COIN
+                            } else {
+                                theme::METER_SHIELD
+                            }
+                        },
+                        value: ${ ratio(i32::from(game.hud().active_charge), i32::from(game.hud().active_max_charge.max(1))) }
+                    )
+                }
+            }
+            // Primary large Panic Dash pixel arcade keycap button + cooldown bar.
+            View (
+                position: Position::Absolute,
+                left: ${ Dimension::px(touch_hud_placement(&game).dash.x) },
+                top: ${ Dimension::px(touch_hud_placement(&game).dash.y) },
+                width: ${ Dimension::px(touch_hud_placement(&game).dash.w) },
+                height: ${ Dimension::px(touch_hud_placement(&game).dash.h) },
+                padding: (Dimension::px(6), Dimension::px(6)),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                InteractionFeedback,
+            ] on Tap { game.dash(); } {
+                Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnPrimary,
+                        text: ${ i18n::DASH_LABEL }
+                    )
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnPrimary,
+                        text: ${ format_args!("{}%", game.hud().dash_ready_pct) },
+                        capacity: 8
+                    )
+                    PixelBar (
+                        width: Dimension::FULL,
+                        height: Dimension::px(4),
+                        border_radius: Fixed::ZERO,
+                        track_color: ColorToken::Surface,
+                        fill_color: ColorToken::OnPrimary,
+                        value: ${ ratio(game.hud().dash_ready_pct, 100) }
+                    )
                 }
             }
         }
@@ -652,40 +747,17 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
 
 /// Machined 3D 180-degree Quick-Turn touch pill, visible ONLY in third-person
 /// combat when no context prompt is active, anchored strictly inside the
-/// thumb action zone (zero overlap with `hud_top`, `tower_minimap`, `Combo`,
-/// `vitals`, `aim_anchor`, `touch_action_arc`, or `hud_bottom`).
+/// thumb action zone (zero overlap across all 5 viewports and touch settings).
 #[compose]
 pub fn touch_quick_turn_button(game: model!(Game)) -> Entity {
     ui! {
-        Column (
+        View (
             position: Position::Absolute,
             top: 0,
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            align: AlignItems::FlexEnd,
-            justify: JustifyContent::FlexEnd,
-            padding: @width {
-                let area = crate::ui::safe_area::current();
-                let ch = area.content_height();
-                let bottom = if ch < 340 {
-                    // Short landscape: directly above outer Dash button (54 + 66 + 8 = 128).
-                    128
-                } else if ch < 420 {
-                    // Normal landscape (844x390): sits cleanly at y in [122, 150]
-                    // below Combo (112) and above aim_anchor (180).
-                    (ch - 150).max(168)
-                } else {
-                    // Portrait (390x844): thumb-reachable just above aim_anchor.
-                    284
-                };
-                Padding {
-                    top: Dimension::px(0),
-                    right: Dimension::px(pick(width, 10, 20)),
-                    bottom: Dimension::px(bottom),
-                    left: Dimension::px(0),
-                }
-            },
+            opacity: ${ touch_hud_placement(&game).opacity },
             visible: ${
                 let _ = game.revision();
                 game.input_mode() == InputMode::Touch && game.screen() == Screen::Arena
@@ -697,14 +769,11 @@ pub fn touch_quick_turn_button(game: model!(Game)) -> Entity {
             IgnoreHitTest,
         ] {
             View (
-                width: ${
-                    let ch = crate::ui::safe_area::current().content_height();
-                    Dimension::px(if ch < 340 { 38 } else { 44 })
-                },
-                height: ${
-                    let ch = crate::ui::safe_area::current().content_height();
-                    Dimension::px(if ch < 340 { 28 } else { 32 })
-                },
+                position: Position::Absolute,
+                left: ${ Dimension::px(touch_hud_placement(&game).quick_turn.x) },
+                top: ${ Dimension::px(touch_hud_placement(&game).quick_turn.y) },
+                width: ${ Dimension::px(touch_hud_placement(&game).quick_turn.w) },
+                height: ${ Dimension::px(touch_hud_placement(&game).quick_turn.h) },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [

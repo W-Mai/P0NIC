@@ -1629,7 +1629,20 @@ impl Game {
                                 trig_intro.get_or_insert(kind);
                             }
                             SimEvent::BossPhase { kind, phase } => {
+                                crate::haptics::queue(crate::haptics::BOSS_IMPACT);
                                 trig_phase = Some((kind, phase));
+                            }
+                            SimEvent::JustDodge { .. } => {
+                                crate::haptics::queue(crate::haptics::JUST_DODGE);
+                            }
+                            SimEvent::BossStaggered { .. } => {
+                                crate::haptics::queue(crate::haptics::BOSS_IMPACT);
+                            }
+                            SimEvent::TransformationUnlocked { .. } => {
+                                crate::haptics::queue(crate::haptics::TRANSFORM);
+                            }
+                            SimEvent::SecretWallBreached { .. } | SimEvent::OomFusion { .. } => {
+                                crate::haptics::queue(crate::haptics::MAJOR_BREACH);
                             }
                             SimEvent::CollectorDefeated {
                                 x,
@@ -1828,6 +1841,9 @@ impl Game {
             // the front of the cue queue so the 3-cue per-frame budget never
             // swallows player damage feedback behind routine gunfire/pickups.
             if hp_damaged || player_hit || shield_broke {
+                if hp_damaged {
+                    crate::haptics::queue(crate::haptics::PLAYER_HP_HIT);
+                }
                 let hero = self.sim.config.character;
                 if shield_broke {
                     if hp_damaged {
@@ -1839,6 +1855,9 @@ impl Game {
                     self.cues
                         .push_front(crate::audio::player_hurt_cue(hero, !hp_damaged));
                 }
+            }
+            if self.autoplay == Autoplay::Off {
+                crate::haptics::flush(self.input_mode, now_ms);
             }
             if fighting
                 && (self.sim.phase != Phase::Arena
@@ -2193,10 +2212,23 @@ impl Game {
         // 1. Settings overlay takes top priority (can open from Title or Pause).
         if self.settings_ui().get().open {
             match action {
-                UiAction::Back | UiAction::Pause => {
+                UiAction::Back => {
+                    if crate::ui::settings::cancel_capture(self) {
+                        return true;
+                    }
                     self.close_settings();
                     // Return focus to the primary Start/Quick/Resume action instead of
                     // leaving it stranded on the Settings button.
+                    self.focus_index = if self.screen == Screen::Title {
+                        self.default_title_focus()
+                    } else {
+                        0
+                    };
+                    self.cues.push(crate::audio::UI_MOVE);
+                }
+                UiAction::Pause => {
+                    crate::ui::settings::cancel_capture(self);
+                    self.close_settings();
                     self.focus_index = if self.screen == Screen::Title {
                         self.default_title_focus()
                     } else {
@@ -3163,9 +3195,48 @@ impl Game {
 
     #[model(local)]
     pub fn on_key(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) -> bool {
-        // An overlay can open between the press and release of an aim key.
-        if !pressed && let Some(dir) = input::arrow_nav_dir(key) {
-            self.input.arrows.set(dir, false);
+        // Always process key releases first so held move/turn/aim keys never stick
+        // across screen transitions, overlays, or live keybind changes.
+        if !pressed {
+            if let Some(dir) = input::arrow_nav_dir(key) {
+                self.input.arrows.set(dir, false);
+            }
+            let keybinds = self.save.read(|s| s.keybinds);
+            if let Some(action) = crate::settings::action_for_key(&keybinds, key) {
+                match action {
+                    crate::settings::CombatAction::MoveUp => {
+                        self.input.set_move(input::MoveControl::Up, false)
+                    }
+                    crate::settings::CombatAction::MoveDown => {
+                        self.input.set_move(input::MoveControl::Down, false)
+                    }
+                    crate::settings::CombatAction::MoveLeft => {
+                        self.input.set_move(input::MoveControl::Left, false)
+                    }
+                    crate::settings::CombatAction::MoveRight => {
+                        self.input.set_move(input::MoveControl::Right, false)
+                    }
+                    crate::settings::CombatAction::TurnLeft => {
+                        self.input.set_turn(input::TurnControl::Left, false)
+                    }
+                    crate::settings::CombatAction::TurnRight => {
+                        self.input.set_turn(input::TurnControl::Right, false)
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(control) = input::move_control(key) {
+                self.input.set_move(control, false);
+            }
+            if let Some(turn) = input::turn_control(key) {
+                self.input.set_turn(turn, false);
+            }
+        }
+        if self.settings_ui().get().open && self.settings_ui().get().capture_action.is_some() {
+            if pressed && !repeat {
+                crate::ui::settings::handle_capture_key(self, key);
+            }
+            return true;
         }
         if self.aftermath.holding() {
             if pressed
@@ -3228,32 +3299,99 @@ impl Game {
             && !self.settings_ui().get().open
             && !self.meta_ui().get().open;
 
-        if in_combat && let Some(dir) = input::arrow_nav_dir(key) {
-            if pressed && !repeat {
-                self.input.arrows.set(dir, true);
+        if in_combat {
+            let keybinds = self.save.read(|s| s.keybinds);
+            if let Some(action) = crate::settings::action_for_key(&keybinds, key) {
+                use crate::settings::CombatAction;
+                match action {
+                    CombatAction::MoveUp => {
+                        self.input.set_move(input::MoveControl::Up, pressed);
+                        return true;
+                    }
+                    CombatAction::MoveDown => {
+                        self.input.set_move(input::MoveControl::Down, pressed);
+                        return true;
+                    }
+                    CombatAction::MoveLeft => {
+                        self.input.set_move(input::MoveControl::Left, pressed);
+                        return true;
+                    }
+                    CombatAction::MoveRight => {
+                        self.input.set_move(input::MoveControl::Right, pressed);
+                        return true;
+                    }
+                    CombatAction::TurnLeft => {
+                        self.input.set_turn(input::TurnControl::Left, pressed);
+                        if pressed
+                            && !repeat
+                            && !self.fx.rig.third_person
+                            && key == PhysicalKey::KeyQ
+                            && crate::settings::is_default_bound(&keybinds, CombatAction::TurnLeft)
+                        {
+                            return self.dispatch_action(UiAction::UseMacro);
+                        }
+                        return true;
+                    }
+                    CombatAction::TurnRight => {
+                        self.input.set_turn(input::TurnControl::Right, pressed);
+                        if pressed
+                            && !repeat
+                            && !self.fx.rig.third_person
+                            && key == PhysicalKey::KeyE
+                            && self.hud.context_prompt != ContextPrompt::None
+                            && crate::settings::is_default_bound(&keybinds, CombatAction::TurnRight)
+                        {
+                            self.interact_primary();
+                        }
+                        return true;
+                    }
+                    _ => {}
+                }
+                if repeat || !pressed {
+                    return false;
+                }
+                return match action {
+                    CombatAction::Dash => self.dispatch_action(UiAction::Dash),
+                    CombatAction::Active => self.dispatch_action(UiAction::UseActive),
+                    CombatAction::Macro => self.dispatch_action(UiAction::UseMacro),
+                    CombatAction::Camera => self.dispatch_action(UiAction::ToggleCamera),
+                    CombatAction::QuickTurn => self.dispatch_action(UiAction::QuickTurn),
+                    CombatAction::Aim => self.dispatch_action(UiAction::ToggleAim),
+                    CombatAction::Interact1 => {
+                        self.interact_primary();
+                        true
+                    }
+                    CombatAction::Interact2 => {
+                        self.interact_secondary();
+                        true
+                    }
+                    CombatAction::Map => {
+                        if self.sim.tower.active {
+                            self.toggle_full_map();
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    CombatAction::Speed => {
+                        self.toggle_speed();
+                        true
+                    }
+                    _ => false,
+                };
             }
-            return true;
-        }
-        // Movement & camera turn keys only latch while fighting (or releasing
-        // an already-held key so keys never stick across screen transitions).
-        if let Some(control) = input::move_control(key) {
-            if !pressed {
-                self.input.set_move(control, false);
-                return in_combat;
-            }
-            if in_combat {
-                self.input.set_move(control, true);
+            if let Some(dir) = input::arrow_nav_dir(key) {
+                if pressed && !repeat {
+                    self.input.arrows.set(dir, true);
+                }
                 return true;
             }
-        }
-        if let Some(turn) = input::turn_control(key) {
-            if !pressed {
-                self.input.set_turn(turn, false);
-                return in_combat;
-            }
-            if in_combat {
-                self.input.set_turn(turn, true);
-                return true;
+            if pressed
+                && !repeat
+                && key == PhysicalKey::ShiftRight
+                && crate::settings::is_default_bound(&keybinds, crate::settings::CombatAction::Dash)
+            {
+                return self.dispatch_action(UiAction::Dash);
             }
         }
         if repeat || !pressed {
@@ -3394,24 +3532,29 @@ impl Game {
             return true;
         }
 
-        match key {
-            PhysicalKey::KeyM
-                if self.screen == Screen::Arena
-                    && self.sim.phase == Phase::Arena
-                    && !self.paused
-                    && self.sim.tower.active =>
+        // Allow closing the full map overlay with the bound Map key, and toggling
+        // camera outside live combat with the bound Camera key.
+        {
+            let keybinds = self.save.read(|s| s.keybinds);
+            if self.screen == Screen::Arena
+                && self.sim.phase == Phase::Arena
+                && !self.paused
+                && self.sim.tower.active
+                && crate::settings::action_for_key(&keybinds, key)
+                    == Some(crate::settings::CombatAction::Map)
             {
                 self.toggle_full_map();
-                true
+                return true;
             }
-            PhysicalKey::KeyG if in_combat => {
-                self.interact_primary();
-                true
+            if !in_combat
+                && crate::settings::action_for_key(&keybinds, key)
+                    == Some(crate::settings::CombatAction::Camera)
+            {
+                return self.dispatch_action(UiAction::ToggleCamera);
             }
-            PhysicalKey::KeyH if in_combat => {
-                self.interact_secondary();
-                true
-            }
+        }
+
+        match key {
             PhysicalKey::KeyB if in_combat => {
                 if matches!(
                     self.hud.context_prompt,
@@ -3426,31 +3569,8 @@ impl Game {
                 }
                 true
             }
-            PhysicalKey::KeyE
-                if in_combat
-                    && !self.fx.rig.third_person
-                    && self.hud.context_prompt != ContextPrompt::None =>
-            {
-                self.interact_primary();
-                true
-            }
-            PhysicalKey::ShiftLeft | PhysicalKey::ShiftRight if in_combat => {
-                self.dispatch_action(UiAction::Dash)
-            }
-            PhysicalKey::Space if in_combat => self.dispatch_action(UiAction::UseActive),
-            PhysicalKey::KeyF if in_combat => self.dispatch_action(UiAction::ToggleAim),
-            PhysicalKey::KeyT if in_combat => {
-                self.toggle_speed();
-                true
-            }
-            PhysicalKey::KeyR if in_combat => self.dispatch_action(UiAction::UseMacro),
-            PhysicalKey::KeyQ if in_combat && !self.fx.rig.third_person => {
-                self.dispatch_action(UiAction::UseMacro)
-            }
-            PhysicalKey::KeyV => self.dispatch_action(UiAction::ToggleCamera),
-            PhysicalKey::KeyX if in_combat => self.dispatch_action(UiAction::QuickTurn),
-            PhysicalKey::KeyR => self.dispatch_action(UiAction::Reroll),
-            PhysicalKey::KeyL => self.dispatch_action(UiAction::Secondary),
+            PhysicalKey::KeyR if !in_combat => self.dispatch_action(UiAction::Reroll),
+            PhysicalKey::KeyL if !in_combat => self.dispatch_action(UiAction::Secondary),
             PhysicalKey::KeyQ if !in_combat => self.dispatch_action(UiAction::TabPrev),
             PhysicalKey::KeyE if !in_combat => self.dispatch_action(UiAction::TabNext),
             PhysicalKey::Escape => self.dispatch_action(UiAction::Back),
@@ -3473,7 +3593,7 @@ impl Game {
                 false
             }
             PhysicalKey::Enter => self.dispatch_action(UiAction::PrimaryConfirm),
-            PhysicalKey::Space => self.dispatch_action(UiAction::Confirm),
+            PhysicalKey::Space if !in_combat => self.dispatch_action(UiAction::Confirm),
             PhysicalKey::Digit1 | PhysicalKey::Numpad1 => {
                 self.key_select(0);
                 true

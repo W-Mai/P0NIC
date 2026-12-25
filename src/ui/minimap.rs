@@ -1,6 +1,7 @@
 //! Real-time Tower of Crunch blueprint minimap (corner card) and full-floor
 //! schematic overlay (`M` or tap minimap). Zero per-frame heap allocation.
 
+use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
@@ -352,13 +353,14 @@ pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${
-                        let key = crate::ui::widgets::prompt_text(
+                        let key = crate::ui::widgets::prompt_text_for(
                             game.input_mode(),
                             crate::ui::widgets::PromptKind::Map,
+                            &game.read(|g| g.save.clone()).keybinds(),
                         );
                         if key.is_empty() { String::new() } else { format!("[{key}]") }
                     },
-                    capacity: 8
+                    capacity: 12
                 )
             }
             View (

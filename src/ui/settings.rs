@@ -46,6 +46,8 @@ pub struct SettingsUi {
     pub tab: u8,
     pub controls_sub: u8,
     pub keybind_page: u8,
+    /// When `Some(idx)`, the next physical key press binds `CombatAction[idx]` (Esc cancels).
+    pub capture_action: Option<u8>,
 }
 
 impl SettingsUi {
@@ -58,12 +60,14 @@ impl SettingsUi {
             CONTROLS_SUB_KEYS
         };
         self.keybind_page = 0;
+        self.capture_action = None;
     }
 
     pub fn close(&mut self) {
         self.open = false;
         self.tab = 0;
         self.keybind_page = 0;
+        self.capture_action = None;
     }
 
     pub fn row_count(self) -> u8 {
@@ -126,6 +130,7 @@ enum Action {
     SelectTab(u8),
     SelectControlsSub(u8),
     StepKeyPage(i8),
+    CaptureKey(u8),
 }
 
 /// Writes one setting and pushes the whole record into the runtime sinks.
@@ -148,11 +153,15 @@ fn apply_action(game: &GameHandle, action: Action) {
         Action::TouchOpacity(pct) => save.update(|s| s.set_touch_opacity(pct)),
         Action::TouchFixedStick(on) => save.update(|s| s.set_touch_fixed_stick(on)),
         Action::ResetTouch => save.update(|s| s.reset_touch_defaults()),
-        Action::ResetKeys => save.update(|s| s.reset_keybinds()),
+        Action::ResetKeys => {
+            save.update(|s| s.reset_keybinds());
+            game.settings_ui().update(|s| s.capture_action = None);
+        }
         Action::SelectTab(tab) => {
             game.settings_ui().update(|s| {
                 s.tab = tab.min(TAB_COUNT - 1);
                 s.keybind_page = 0;
+                s.capture_action = None;
             });
             game.set_focus_index(0);
             audio::queue_ui(game, audio::UI_MOVE);
@@ -162,6 +171,7 @@ fn apply_action(game: &GameHandle, action: Action) {
             game.settings_ui().update(|s| {
                 s.controls_sub = sub.min(CONTROLS_SUB_KEYS);
                 s.keybind_page = 0;
+                s.capture_action = None;
             });
             game.set_focus_index(0);
             audio::queue_ui(game, audio::UI_MOVE);
@@ -172,6 +182,18 @@ fn apply_action(game: &GameHandle, action: Action) {
                 let len = i16::from(KEYBIND_PAGES);
                 s.keybind_page =
                     (i16::from(s.keybind_page) + i16::from(delta)).rem_euclid(len) as u8;
+                s.capture_action = None;
+            });
+            audio::queue_ui(game, audio::UI_MOVE);
+            return;
+        }
+        Action::CaptureKey(idx) => {
+            game.settings_ui().update(|s| {
+                s.capture_action = if s.capture_action == Some(idx) {
+                    None
+                } else {
+                    Some(idx)
+                };
             });
             audio::queue_ui(game, audio::UI_MOVE);
             return;
@@ -246,6 +268,7 @@ pub fn step_tab(game: &mut Game, dir: i8) {
         let len = i16::from(TAB_COUNT);
         s.tab = (i16::from(s.tab) + i16::from(dir)).rem_euclid(len) as u8;
         s.keybind_page = 0;
+        s.capture_action = None;
     });
     game.focus_index = 0;
     game.cues.push(audio::UI_MOVE);
@@ -260,6 +283,7 @@ pub fn step_keybind_page(game: &mut Game, dir: i8) {
     game.settings_ui().update(|s| {
         let len = i16::from(KEYBIND_PAGES);
         s.keybind_page = (i16::from(s.keybind_page) + i16::from(dir)).rem_euclid(len) as u8;
+        s.capture_action = None;
     });
     game.cues.push(audio::UI_MOVE);
 }
@@ -397,27 +421,82 @@ pub fn confirm_row(game: &mut Game, row: u8) {
             save.update(|s| s.reset_touch_defaults());
         } else {
             save.update(|s| s.reset_keybinds());
+            game.settings_ui().update(|s| s.capture_action = None);
         }
         push_save_to_runtime(game);
         game.cues.push(audio::UI_CONFIRM);
         return;
     }
     if st.tab == 2 && st.controls_sub == CONTROLS_SUB_KEYS && (1..=4).contains(&row) {
-        // Keybind capture arrives in Batch 4; keep quiet confirm feedback for now.
+        let idx = (st.keybind_page * 4 + (row - 1)).min(15);
+        game.settings_ui().update(|s| {
+            s.capture_action = if s.capture_action == Some(idx) {
+                None
+            } else {
+                Some(idx)
+            };
+        });
         game.cues.push(audio::UI_MOVE);
         return;
     }
     step_row_in_tab(game, st.tab, row, 1);
 }
 
-/// Handles a key press while the overlay is up: `Esc` closes it and every
-/// other press is swallowed, so `Enter` cannot start a run behind it.
+/// Cancels active keybind capture if armed, returning `true` when consumed.
+pub fn cancel_capture(game: &mut Game) -> bool {
+    if game.settings_ui().get().capture_action.is_some() {
+        game.settings_ui().update(|s| s.capture_action = None);
+        game.cues.push(audio::UI_MOVE);
+        true
+    } else {
+        false
+    }
+}
+
+/// Captures a physical key press while `SettingsUi::capture_action` is armed.
+/// `Escape` cancels cleanly; forbidden keys keep capture armed; valid keys
+/// rebind atomically (auto-swapping conflicts) and clear held combat inputs.
+pub fn handle_capture_key(game: &mut Game, key: PhysicalKey) -> bool {
+    let Some(idx) = game.settings_ui().get().capture_action else {
+        return false;
+    };
+    if key == PhysicalKey::Escape {
+        game.settings_ui().update(|s| s.capture_action = None);
+        game.cues.push(audio::UI_MOVE);
+        return true;
+    }
+    let action_idx = usize::from(idx);
+    if action_idx >= settings::CombatAction::COUNT {
+        game.settings_ui().update(|s| s.capture_action = None);
+        return true;
+    }
+    let mut kb = game.save.read(|s| s.keybinds);
+    if settings::rebind_action(&mut kb, action_idx, key) {
+        game.save.update(|s| s.set_keybinds(kb));
+        push_save_to_runtime(game);
+        game.input.clear();
+        game.settings_ui().update(|s| s.capture_action = None);
+        game.cues.push(audio::UI_CONFIRM);
+    } else {
+        game.cues.push(audio::UI_MOVE);
+    }
+    true
+}
+
+/// Handles a key press while the overlay is up: `Esc` cancels capture or closes
+/// Settings, and every other press is swallowed so `Enter` cannot start a run behind it.
 pub fn settings_key(game: &GameHandle, key: &Key) -> bool {
-    if !game.settings_ui().get().open {
+    let st = game.settings_ui().get();
+    if !st.open {
         return false;
     }
     if key.pressed && key.repeat != Some(true) && key.physical == Some(PhysicalKey::Escape) {
-        game.close_settings();
+        if st.capture_action.is_some() {
+            game.settings_ui().update(|s| s.capture_action = None);
+            audio::queue_ui(game, audio::UI_MOVE);
+        } else {
+            game.close_settings();
+        }
     }
     true
 }
@@ -824,10 +903,14 @@ fn keybind_slot_row(game: model!(Game), row: u8, offset: u8) -> Entity {
                 }
             )
             Surface (
-                skin: Skin::Key,
+                skin: ${
+                    let st = game.settings_ui().get();
+                    let idx = (st.keybind_page * 4 + offset).min(15);
+                    if st.capture_action == Some(idx) { Skin::Primary } else { Skin::Key }
+                },
                 accent: ColorToken::Primary,
                 height: ${ Dimension::px(settings_ctrl_h()) },
-                min_width: Dimension::px(56),
+                min_width: Dimension::px(64),
                 padding: (Dimension::px(8), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
@@ -838,14 +921,35 @@ fn keybind_slot_row(game: model!(Game), row: u8, offset: u8) -> Entity {
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurface,
+                    text_color: ${
+                        let st = game.settings_ui().get();
+                        let idx = (st.keybind_page * 4 + offset).min(15);
+                        if st.capture_action == Some(idx) {
+                            ColorToken::OnPrimary
+                        } else {
+                            ColorToken::OnSurface
+                        }
+                    },
                     text: ${
-                        let idx = usize::from(game.settings_ui().get().keybind_page * 4 + offset)
+                        let st = game.settings_ui().get();
+                        let idx = usize::from(st.keybind_page * 4 + offset)
                             .min(COMBAT_ACTION_LABELS.len() - 1);
-                        COMBAT_ACTION_LABELS[idx].1
-                    }
+                        if st.capture_action == Some(idx as u8) {
+                            i18n::KEYBIND_PRESS_KEY.get().to_string()
+                        } else {
+                            let kb = game.read(|g| g.save.clone()).keybinds();
+                            settings::CombatAction::from_index(idx)
+                                .map(|a| settings::action_key_label(&kb, a))
+                                .unwrap_or(COMBAT_ACTION_LABELS[idx].1)
+                                .to_string()
+                        }
+                    },
+                    capacity: 24
                 )
-            } on Tap { audio::queue_ui(&game, audio::UI_MOVE); }
+            } on Tap {
+                let idx = (game.settings_ui().get().keybind_page * 4 + offset).min(15);
+                apply_action(&game, Action::CaptureKey(idx));
+            }
         }
     }
 }

@@ -1139,9 +1139,9 @@ fn world_props_airborne_fx(
                     let px = Fixed::from_int(2);
                     let outer_r = Fixed::from_int(if breath > 27 { 10 } else { 8 });
                     let inner_r = Fixed::from_int(6);
-                    let violet = Color::rgba(202, 132, 255, alpha_outer);
-                    let gold = Color::rgba(255, 222, 118, alpha_main);
-                    let core = Color::rgba(255, 250, 232, alpha_main);
+                    let violet = Color::rgba(192, 126, 255, alpha_outer);
+                    let star = Color::rgba(218, 232, 255, alpha_main);
+                    let core = Color::rgba(164, 246, 255, alpha_main);
                     p.with_world_depth(cam, gw, Fixed::from_int(-28), |p| {
                         // Outer violet pixel diamond outline.
                         let top = Point::new(cx, cy - outer_r);
@@ -1152,15 +1152,15 @@ fn world_props_airborne_fx(
                         p.line(right, bot, violet, px);
                         p.line(bot, left, violet, px);
                         p.line(left, top, violet, px);
-                        // Inner golden 4-point starburst cross + specular core.
+                        // Inner glacial-cyan/lavender 4-point starburst cross + specular core.
                         p.fill(
                             Rect::new(cx - inner_r, cy - Fixed::ONE, inner_r * 2, px),
-                            gold,
+                            star,
                             Fixed::ZERO,
                         );
                         p.fill(
                             Rect::new(cx - Fixed::ONE, cy - inner_r, px, inner_r * 2),
-                            gold,
+                            star,
                             Fixed::ZERO,
                         );
                         // Crisp diagonal corner glints.

@@ -1182,3 +1182,4 @@ pub const RING_FIRST_MW_GUIDE: Phrase = Phrase::new(
     "顺序决定传递：中间件会强化顺时针下一把武器，拖拽或点 < > 免费换位",
 );
 pub const RING_GUIDE_NEW: Phrase = Phrase::new("NEW", "NEW");
+pub const KEYBIND_PRESS_KEY: Phrase = Phrase::new("Press...", "请按键...");

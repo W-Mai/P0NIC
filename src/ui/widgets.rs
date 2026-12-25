@@ -22,6 +22,7 @@
 //!   so the primary action and the key hints always sit in the same place.
 
 use mirui::core::i18n::Phrase;
+use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::widgets::{
@@ -669,34 +670,44 @@ pub const PROMPT_TAINTED: PromptKind = PromptKind::Tainted;
 pub const PROMPT_TAB_PREV: PromptKind = PromptKind::TabPrev;
 pub const PROMPT_TAB_NEXT: PromptKind = PromptKind::TabNext;
 
-/// Short ASCII badge text for the current input mode (empty when hidden on Touch).
-pub fn prompt_text(mode: InputMode, kind: PromptKind) -> &'static str {
+/// Short ASCII badge text for the current input mode and active combat keybinds
+/// (empty when hidden on Touch).
+pub fn prompt_text_for(mode: InputMode, kind: PromptKind, keybinds: &[u8; 16]) -> String {
+    use crate::settings::{CombatAction, action_key_label};
     match mode {
-        InputMode::Touch => "",
+        InputMode::Touch => String::new(),
         InputMode::Keyboard => match kind {
-            PromptKind::Confirm => "Enter",
-            PromptKind::Back => "Esc",
-            PromptKind::Pause => "Esc",
-            PromptKind::Camera => "V",
-            PromptKind::Stats => "Tab",
-            PromptKind::Reroll => "R",
-            PromptKind::Lock => "L",
-            PromptKind::Codex => "C",
-            PromptKind::Records => "R",
-            PromptKind::Achievements => "A",
-            PromptKind::Settings => "S",
-            PromptKind::Turn => "Q / E",
-            PromptKind::Dash => "Shift",
-            PromptKind::Active => "Space",
-            PromptKind::Macro => "R",
-            PromptKind::Aim => "F",
-            PromptKind::Map => "M",
-            PromptKind::Interact1 => "G",
-            PromptKind::Interact2 => "H",
-            PromptKind::Interact3 => "B",
-            PromptKind::Tainted => "T",
-            PromptKind::TabPrev => "Q",
-            PromptKind::TabNext => "E",
+            PromptKind::Confirm => "Enter".to_string(),
+            PromptKind::Back => "Esc".to_string(),
+            PromptKind::Pause => "Esc".to_string(),
+            PromptKind::Camera => action_key_label(keybinds, CombatAction::Camera).to_string(),
+            PromptKind::Stats => "Tab".to_string(),
+            PromptKind::Reroll => "R".to_string(),
+            PromptKind::Lock => "L".to_string(),
+            PromptKind::Codex => "C".to_string(),
+            PromptKind::Records => "R".to_string(),
+            PromptKind::Achievements => "A".to_string(),
+            PromptKind::Settings => "S".to_string(),
+            PromptKind::Turn => format!(
+                "{} / {}",
+                action_key_label(keybinds, CombatAction::TurnLeft),
+                action_key_label(keybinds, CombatAction::TurnRight)
+            ),
+            PromptKind::Dash => action_key_label(keybinds, CombatAction::Dash).to_string(),
+            PromptKind::Active => action_key_label(keybinds, CombatAction::Active).to_string(),
+            PromptKind::Macro => action_key_label(keybinds, CombatAction::Macro).to_string(),
+            PromptKind::Aim => action_key_label(keybinds, CombatAction::Aim).to_string(),
+            PromptKind::Map => action_key_label(keybinds, CombatAction::Map).to_string(),
+            PromptKind::Interact1 => {
+                action_key_label(keybinds, CombatAction::Interact1).to_string()
+            }
+            PromptKind::Interact2 => {
+                action_key_label(keybinds, CombatAction::Interact2).to_string()
+            }
+            PromptKind::Interact3 => "B".to_string(),
+            PromptKind::Tainted => "T".to_string(),
+            PromptKind::TabPrev => "Q".to_string(),
+            PromptKind::TabNext => "E".to_string(),
         },
         InputMode::Gamepad => match kind {
             PromptKind::Confirm => "A",
@@ -722,8 +733,14 @@ pub fn prompt_text(mode: InputMode, kind: PromptKind) -> &'static str {
             PromptKind::Tainted => "Y",
             PromptKind::TabPrev => "LB",
             PromptKind::TabNext => "RB",
-        },
+        }
+        .to_string(),
     }
+}
+
+/// Short ASCII badge text for the current input mode using live runtime keybinds.
+pub fn prompt_text(mode: InputMode, kind: PromptKind) -> String {
+    prompt_text_for(mode, kind, &crate::settings::keybinds())
 }
 
 /// Reactive input badge that automatically switches between Keyboard and
@@ -748,8 +765,8 @@ pub fn prompt_cap(game: model!(Game), kind: PromptKind) -> Entity {
         ] {
             Text (
                 style: KEYCAP_TEXT,
-                text: ${ prompt_text(game.input_mode(), kind) },
-                capacity: 8,
+                text: ${ prompt_text_for(game.input_mode(), kind, &game.read(|g| g.save.clone()).keybinds()) },
+                capacity: 16,
                 shrink: 0
             )
         }
@@ -777,8 +794,8 @@ pub fn prompt_cap_on_primary(game: model!(Game), kind: PromptKind) -> Entity {
         ] {
             Text (
                 style: KEYCAP_TEXT_ON_PRIMARY,
-                text: ${ prompt_text(game.input_mode(), kind) },
-                capacity: 8,
+                text: ${ prompt_text_for(game.input_mode(), kind, &game.read(|g| g.save.clone()).keybinds()) },
+                capacity: 16,
                 shrink: 0
             )
         }
