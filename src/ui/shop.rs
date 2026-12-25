@@ -1379,10 +1379,12 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                         grow: 1,
                         min_width: 0,
                         height: Dimension::FULL,
-                        border_width: ${ if game.shop_tab() == 1 { 2 } else { 1 } },
+                        border_width: ${ if game.shop_tab() == 1 || game.ring_guide_active() { 2 } else { 1 } },
                         border_color: ${
                             if game.shop_tab() == 1 {
                                 theme::METER_SHIELD
+                            } else if game.ring_guide_active() {
+                                theme::COIN
                             } else if unlinked_middleware_count(&game) > 0 {
                                 ColorToken::Error
                             } else {
@@ -1404,7 +1406,26 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                             IgnoreHitTest,
                         ]
                         View (
-                            visible: ${ game.shop_tab() == 1 || unlinked_middleware_count(&game) > 0 },
+                            visible: ${ game.ring_guide_active() && game.shop_tab() != 1 },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL
+                        ) [
+                            Pulse {
+                                game: game.clone(),
+                                accent: theme::COIN,
+                                period_ms: 1400,
+                            },
+                            IgnoreHitTest,
+                        ]
+                        View (
+                            visible: ${
+                                game.shop_tab() == 1
+                                    || game.ring_guide_active()
+                                    || unlinked_middleware_count(&game) > 0
+                            },
                             position: Position::Absolute,
                             top: 0,
                             left: 0,
@@ -1413,6 +1434,8 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                             bg_color: ${
                                 if game.shop_tab() == 1 {
                                     theme::METER_SHIELD
+                                } else if game.ring_guide_active() {
+                                    theme::COIN
                                 } else {
                                     ColorToken::Error
                                 }
@@ -1461,6 +1484,29 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                                 text_color: ColorToken::Error,
                                 text: "!"
                             )
+                            Text (
+                                visible: ${
+                                    game.ring_guide_active()
+                                        && crate::ui::safe_area::current().content_width() >= 360
+                                },
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${ i18n::RING_GUIDE_NEW }
+                            )
+                            View (
+                                visible: ${
+                                    game.ring_guide_active()
+                                        && crate::ui::safe_area::current().content_width() < 360
+                                },
+                                width: Dimension::px(4),
+                                height: Dimension::px(4),
+                                bg_color: theme::COIN,
+                                shrink: 0
+                            ) [
+                                IgnoreHitTest,
+                            ]
                         }
                     }
                 }
@@ -1780,6 +1826,8 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                     border_color: ${
                         if game.shop_tab() == 1 {
                             theme::METER_SHIELD
+                        } else if game.ring_guide_active() {
+                            theme::COIN
                         } else if unlinked_middleware_count(&game) > 0 {
                             ColorToken::Error
                         } else {
@@ -1801,7 +1849,26 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                         IgnoreHitTest,
                     ]
                     View (
-                        visible: ${ game.shop_tab() == 1 || unlinked_middleware_count(&game) > 0 },
+                        visible: ${ game.ring_guide_active() && game.shop_tab() != 1 },
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) [
+                        Pulse {
+                            game: game.clone(),
+                            accent: theme::COIN,
+                            period_ms: 1400,
+                        },
+                        IgnoreHitTest,
+                    ]
+                    View (
+                        visible: ${
+                            game.shop_tab() == 1
+                                || game.ring_guide_active()
+                                || unlinked_middleware_count(&game) > 0
+                        },
                         position: Position::Absolute,
                         top: 0,
                         left: 0,
@@ -1810,6 +1877,8 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                         bg_color: ${
                             if game.shop_tab() == 1 {
                                 theme::METER_SHIELD
+                            } else if game.ring_guide_active() {
+                                theme::COIN
                             } else {
                                 ColorToken::Error
                             }
@@ -1849,6 +1918,14 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ColorToken::Error,
                             text: ${ i18n::SHOP_UNLINKED_ALERT }
+                        )
+                        Text (
+                            visible: ${ game.ring_guide_active() },
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ i18n::RING_GUIDE_NEW }
                         )
                     }
                 }

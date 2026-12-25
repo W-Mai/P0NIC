@@ -4405,6 +4405,9 @@ impl Game {
                 self.save_progress();
                 self.focus_index = 0;
             } else {
+                if self.ring_guide_active() {
+                    self.mark_ring_guide_seen();
+                }
                 self.close_settings();
                 self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
             }
@@ -6276,6 +6279,19 @@ impl Game {
         self.ui.settings.update(|s| s.close());
     }
 
+    /// True while the player owns at least one Middleware plugin and has not yet
+    /// completed or dismissed the zero-popup 6-Ring light guide.
+    pub fn ring_guide_active(&self) -> bool {
+        !self.save.read(|s| s.ring_guide_seen) && self.sim.middlewares.iter().any(Option::is_some)
+    }
+
+    /// Persist completion of the first-middleware 6-Ring light guide.
+    pub fn mark_ring_guide_seen(&self) {
+        if self.ring_guide_active() {
+            self.save.update(|s| s.set_ring_guide_seen(true));
+        }
+    }
+
     /// Current active Shop tab (`0` = Market, `1` = Loadout).
     pub fn shop_tab(&self) -> u8 {
         self.ui.shop_tab.get()
@@ -6284,7 +6300,11 @@ impl Game {
     /// Set active Shop tab (`0` = Market, `1` = Loadout).
     pub fn set_shop_tab(&self, tab: u8) {
         let clamped = tab.min(1);
-        if self.ui.shop_tab.get_untracked() != clamped {
+        let prev = self.ui.shop_tab.get_untracked();
+        if prev != clamped {
+            if prev == 1 && clamped == 0 {
+                self.mark_ring_guide_seen();
+            }
             self.ui.shop_tab.set(clamped);
         }
     }
@@ -6364,6 +6384,13 @@ impl GameHandle {
         self.update(Game::close_settings);
     }
 
+    /// True while the player owns at least one Middleware and has not yet seen the 6-Ring guide.
+    pub fn ring_guide_active(&self) -> bool {
+        let _ = self.revision();
+        let save = self.read(|g| g.save.clone());
+        !save.ring_guide_seen() && self.read(|g| g.sim.middlewares.iter().any(Option::is_some))
+    }
+
     /// Current active Shop tab (`0` = Market, `1` = Loadout).
     pub fn shop_tab(&self) -> u8 {
         self.read(|g| g.ui.shop_tab.clone()).get()
@@ -6371,17 +6398,12 @@ impl GameHandle {
 
     /// Set active Shop tab (`0` = Market, `1` = Loadout).
     pub fn set_shop_tab(&self, tab: u8) {
-        let signal = self.read(|g| g.ui.shop_tab.clone());
-        let clamped = tab.min(1);
-        if signal.get_untracked() != clamped {
-            signal.set(clamped);
-        }
+        self.read(|g| g.set_shop_tab(tab));
     }
 
     /// Toggle between Shop tab `0` (Market) and `1` (Loadout).
     pub fn toggle_shop_tab(&self) {
-        let signal = self.read(|g| g.ui.shop_tab.clone());
-        signal.set(if signal.get_untracked() == 0 { 1 } else { 0 });
+        self.read(Game::toggle_shop_tab);
     }
 
     /// Signal exposing the currently hovered Shop target focus ID.

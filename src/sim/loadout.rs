@@ -1,8 +1,24 @@
 //! Four usable directional links activate resonance. The combat tally
 //! counts a charge when spent, never when refreshed.
 use super::{AstFlags, MAX_WEAPONS, OfferKind, Phase, RingEntry, Sim, SimEvent, dist};
-use crate::data::{WeaponId, WeaponKind};
+use crate::data::{MiddlewareScope, WeaponId, WeaponKind};
 use mirui::types::Fixed;
+
+/// Directed edge bitflags on the 6-slot Execution Ring (`cw[s]` = edge `s -> (s+1)%6`,
+/// `ccw[s]` = edge `s -> (s+5)%6`).
+pub const EDGE_MIDDLEWARE: u8 = 1 << 0;
+pub const EDGE_HEAT: u8 = 1 << 1;
+pub const EDGE_SHOCK: u8 = 1 << 2;
+pub const EDGE_CRIT: u8 = 1 << 3;
+
+/// Exact directed dataflow across the 6 clockwise (`cw`) and 6 counter-clockwise
+/// (`ccw`) inter-slot conduits on the Execution Ring.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RingEdgeFlow {
+    pub cw: [u8; MAX_WEAPONS],
+    pub ccw: [u8; MAX_WEAPONS],
+    pub closed_loop: bool,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Stance {
@@ -75,6 +91,94 @@ impl Sim {
         flow.heat =
             consumes && !wet && src.flags.contains(AstFlags::OIL_IGNITE) && sink.thermal_affinity;
         flow.crit = src.flags.contains(AstFlags::CRIT_OVERCLOCK);
+        flow
+    }
+
+    /// Compute exact directed CW/CCW conduit bitmasks across all 6 ring edges.
+    ///
+    /// - `MiddlewareScope::Downstream` lights CW hops from `slot` to `next_weapon_slot(slot)`.
+    /// - `MiddlewareScope::BothNeighbors` lights CW to `next_weapon_slot(slot)` and CCW to
+    ///   `prev_weapon_slot(slot)`. When only 1 weapon exists (`next == prev`), lights ONLY
+    ///   the shorter single direction so a 1-hop back-link never wraps 5 empty slots.
+    /// - Weapon signal transfers (`Heat`/`Shock`/`Crit`) light CW hops to `transfer(slot).to`.
+    pub fn ring_edge_flow(&self) -> RingEdgeFlow {
+        let mut flow = RingEdgeFlow {
+            closed_loop: self.ring_closed_loop,
+            ..RingEdgeFlow::default()
+        };
+        let mark_cw = |cw: &mut [u8; MAX_WEAPONS], from: usize, to: usize, bits: u8| {
+            if from >= MAX_WEAPONS || to >= MAX_WEAPONS || from == to || bits == 0 {
+                return;
+            }
+            let mut cur = from;
+            for _ in 0..MAX_WEAPONS {
+                cw[cur] |= bits;
+                cur = (cur + 1) % MAX_WEAPONS;
+                if cur == to {
+                    break;
+                }
+            }
+        };
+        let mark_ccw = |ccw: &mut [u8; MAX_WEAPONS], from: usize, to: usize, bits: u8| {
+            if from >= MAX_WEAPONS || to >= MAX_WEAPONS || from == to || bits == 0 {
+                return;
+            }
+            let mut cur = from;
+            for _ in 0..MAX_WEAPONS {
+                ccw[cur] |= bits;
+                cur = (cur + MAX_WEAPONS - 1) % MAX_WEAPONS;
+                if cur == to {
+                    break;
+                }
+            }
+        };
+        for slot in 0..MAX_WEAPONS {
+            match self.ring_entry(slot) {
+                RingEntry::Middleware(m) => {
+                    let targets = self.ring_slot_targets(slot);
+                    let Some(first) = targets[0] else {
+                        continue;
+                    };
+                    match m.id.def().scope {
+                        MiddlewareScope::Downstream => {
+                            mark_cw(&mut flow.cw, slot, first, EDGE_MIDDLEWARE);
+                        }
+                        MiddlewareScope::BothNeighbors => {
+                            if let Some(second) = targets[1] {
+                                mark_cw(&mut flow.cw, slot, first, EDGE_MIDDLEWARE);
+                                mark_ccw(&mut flow.ccw, slot, second, EDGE_MIDDLEWARE);
+                            } else {
+                                // Only one weapon in the ring (`next == prev`): pick the shorter side.
+                                let cw_hops = (first + MAX_WEAPONS - slot) % MAX_WEAPONS;
+                                let ccw_hops = (slot + MAX_WEAPONS - first) % MAX_WEAPONS;
+                                if ccw_hops < cw_hops {
+                                    mark_ccw(&mut flow.ccw, slot, first, EDGE_MIDDLEWARE);
+                                } else {
+                                    mark_cw(&mut flow.cw, slot, first, EDGE_MIDDLEWARE);
+                                }
+                            }
+                        }
+                    }
+                }
+                RingEntry::Weapon(_) => {
+                    let tr = self.transfer(slot);
+                    let mut bits = 0u8;
+                    if tr.heat {
+                        bits |= EDGE_HEAT;
+                    }
+                    if tr.shock {
+                        bits |= EDGE_SHOCK;
+                    }
+                    if tr.crit {
+                        bits |= EDGE_CRIT;
+                    }
+                    if bits != 0 {
+                        mark_cw(&mut flow.cw, slot, usize::from(tr.to), bits);
+                    }
+                }
+                RingEntry::Empty => {}
+            }
+        }
         flow
     }
 

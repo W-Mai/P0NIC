@@ -45,6 +45,9 @@ const CASING_LIFE_MS: u32 = 4_800;
 /// 3D bouncing voxel debris cubes shattered off office furniture, elites, and bosses.
 const DEBRIS: usize = 64;
 const DEBRIS_LIFE_MS: u32 = 3_400;
+/// Short world-space pixel reaction icon callouts above elemental ground reactions (`0.85s`).
+const REACTIONS: usize = 12;
+const REACTION_CALLOUT_MS: u32 = 850;
 /// Combo heat kill-streak decay window (ms).
 const COMBO_DECAY_MS: u32 = 2_600;
 
@@ -130,6 +133,25 @@ const DEBRIS_CUBE: DebrisCube = DebrisCube {
     size_px: 4,
     color: Color::rgb(180, 180, 190),
     top_color: Color::rgb(220, 220, 230),
+};
+
+/// World-space pixel icon callout popping above an elemental ground reaction.
+/// `kind`: 0 BurningOil, 1 CryoShatter, 2 CoffeeShock, 3 SteamMist, 4 IcedAmericano.
+#[derive(Clone, Copy)]
+pub(super) struct ReactionCallout {
+    pub x: Fixed,
+    pub y: Fixed,
+    pub kind: u8,
+    pub life_ms: u32,
+    pub total_ms: u32,
+}
+
+const REACTION_CALLOUT: ReactionCallout = ReactionCallout {
+    x: Fixed::ZERO,
+    y: Fixed::ZERO,
+    kind: 0,
+    life_ms: 0,
+    total_ms: REACTION_CALLOUT_MS,
 };
 
 /// Decal kinds: 0 scorch, 1 frost, 2 electric.
@@ -457,6 +479,8 @@ pub struct Fx {
     casing_head: usize,
     debris: [DebrisCube; DEBRIS],
     debris_head: usize,
+    reactions: [ReactionCallout; REACTIONS],
+    reaction_head: usize,
     /// Layered micro-hitstop countdown (ms) and cooldown gate so heavy hits feel
     /// crunchy without ever stuttering rapid-fire weapons.
     pub hitstop_ms: u32,
@@ -547,6 +571,8 @@ impl Default for Fx {
             casing_head: 0,
             debris: [DEBRIS_CUBE; DEBRIS],
             debris_head: 0,
+            reactions: [REACTION_CALLOUT; REACTIONS],
+            reaction_head: 0,
             hitstop_ms: 0,
             hitstop_cd_ms: 0,
             combo_count: 0,
@@ -737,6 +763,11 @@ impl Fx {
                         }
                     }
                 }
+            }
+        }
+        for rc in &mut self.reactions {
+            if rc.life_ms > 0 {
+                rc.life_ms = rc.life_ms.saturating_sub(dt_ms);
             }
         }
         self.hitstop_cd_ms = self.hitstop_cd_ms.saturating_sub(dt_ms);
@@ -2073,6 +2104,21 @@ impl Fx {
             SimEvent::SurfaceReaction { kind, x, y } => {
                 use crate::sim::ElementReactionKind;
                 let (x, y) = (fixed(x), fixed(y));
+                let r_kind = match kind {
+                    ElementReactionKind::BurningOil => 0,
+                    ElementReactionKind::CryoShatter => 1,
+                    ElementReactionKind::CoffeeShock => 2,
+                    ElementReactionKind::SteamMist => 3,
+                    ElementReactionKind::IcedAmericano => 4,
+                };
+                self.reactions[self.reaction_head] = ReactionCallout {
+                    x,
+                    y,
+                    kind: r_kind,
+                    life_ms: REACTION_CALLOUT_MS,
+                    total_ms: REACTION_CALLOUT_MS,
+                };
+                self.reaction_head = (self.reaction_head + 1) % REACTIONS;
                 match kind {
                     ElementReactionKind::BurningOil => {
                         self.ring_blast(
@@ -2453,6 +2499,43 @@ impl Fx {
                 self.debris = [DEBRIS_CUBE; DEBRIS];
                 self.debris_head = 0;
             }
+            SimEvent::SecretWallBreached { x, y } => {
+                let (x, y) = (fixed(x), fixed(y));
+                self.with_emit_friendly(true, |fx| {
+                    fx.ring_blast(
+                        x,
+                        y,
+                        fixed(126.0),
+                        Color::rgb(206, 134, 255),
+                        Fixed::from_ratio(62, 100),
+                    );
+                    fx.ring(
+                        x,
+                        y,
+                        fixed(78.0),
+                        Color::rgb(255, 222, 118),
+                        Fixed::from_ratio(46, 100),
+                    );
+                    for i in 0..18 {
+                        let (col, shape) = match i % 3 {
+                            0 => (Color::rgb(206, 134, 255), 3),
+                            1 => (Color::rgb(255, 224, 122), 0),
+                            _ => (Color::rgb(138, 132, 168), 3),
+                        };
+                        fx.bit(x, y, col, shape, fixed(115.0 + (i as f32) * 7.5));
+                    }
+                    fx.emit_debris(
+                        x,
+                        y,
+                        Color::rgb(96, 72, 132),
+                        Color::rgb(218, 164, 255),
+                        6,
+                        5,
+                    );
+                });
+                self.boom = (self.boom + Fixed::from_ratio(45, 100)).min(Fixed::ONE);
+                self.add_shake(1.3);
+            }
             SimEvent::TaintedUnlocked { .. } => {
                 let (x, y) = (self.player[0], self.player[2]);
                 self.ring_glitch(
@@ -2467,6 +2550,10 @@ impl Fx {
             }
             _ => {}
         }
+    }
+
+    pub(super) fn reaction_callouts(&self) -> impl Iterator<Item = &ReactionCallout> + '_ {
+        self.reactions.iter().filter(|r| r.life_ms > 0)
     }
 
     pub fn sparks(&self) -> impl Iterator<Item = (Point, Fixed, Color, bool)> + '_ {

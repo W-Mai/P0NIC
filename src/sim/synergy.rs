@@ -446,11 +446,11 @@ impl Sim {
         (out, n)
     }
 
-    /// True when clockwise slot `#6` (`index 5`) actively wraps a signal or
-    /// middleware effect back around to slot `#1` (or earlier slots).
+    /// True when any active directed conduit crosses the `#6 -> #1` (CW) or
+    /// `#1 -> #6` (CCW) wrap boundary.
     pub fn ring_wraps_to_first(&self) -> bool {
-        self.compiled_ring[MAX_WEAPONS - 1].linked_next
-            || self.ring_slot_targets(MAX_WEAPONS - 1)[0].is_some()
+        let flow = self.ring_edge_flow();
+        flow.cw[MAX_WEAPONS - 1] != 0 || flow.ccw[0] != 0
     }
 
     /// Bitmask of all compiled AST synergies currently active on occupied weapon

@@ -1444,7 +1444,10 @@ impl Sim {
                 let mut chain_burst = [(PropKind::CubicleDesk, Fixed::ZERO, Fixed::ZERO, 0u8); 4];
                 let mut chain_n = 0usize;
                 for prop in &mut self.world_props.props {
-                    if !prop.active || dist(x, y, prop.x, prop.y) > Fixed::from_int(175) {
+                    if !prop.active
+                        || dist(x, y, prop.x, prop.y) > Fixed::from_int(175)
+                        || !self.tower.shot_path_clear(x, y, prop.x, prop.y)
+                    {
                         continue;
                     }
                     match prop.kind {
@@ -1472,6 +1475,16 @@ impl Sim {
                 }
                 for &(ck, cx, cy, cr) in &chain_burst[..chain_n] {
                     self.on_prop_destroyed(ck, cx, cy, cr);
+                    let stim = match ck {
+                        PropKind::OilDrum | PropKind::CryoTank | PropKind::WaterDispenser => {
+                            Some(ElementStimulus::Fire)
+                        }
+                        PropKind::CoffeeMachine => Some(ElementStimulus::Lightning),
+                        _ => None,
+                    };
+                    if let Some(stim) = stim {
+                        self.react_surface_at(cx, cy, stim, Fixed::from_int(28));
+                    }
                 }
             }
             PropKind::CubiclePartition => {

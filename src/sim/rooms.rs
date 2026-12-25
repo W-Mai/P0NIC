@@ -307,7 +307,9 @@ impl Sim {
                 && p.x == room.center_world().0)
             || (self.room_task.beat == RoomBeat::Circuit
                 && p.room_id == self.room_task.room
-                && p.kind == PropKind::ExplosiveBattery)
+                && p.kind == PropKind::ExplosiveBattery
+                && p.x == room.center_world().0
+                && p.y == room.center_world().1 + Fixed::from_int(96))
     }
 
     /// Ignore incidental auto fire. Manual aim, a deliberate focus mark or
@@ -351,7 +353,7 @@ impl Sim {
         }
         let (cx, cy) = r.center_world();
         match (kind, self.room_task.beat) {
-            (PropKind::ExplosiveBattery, Circuit) => {
+            (PropKind::ExplosiveBattery, Circuit) if x == cx && y == cy + Fixed::from_int(96) => {
                 if let Some((tx, ty, true)) = self.coffee_target() {
                     self.emit(SimEvent::Chain {
                         x0: x,

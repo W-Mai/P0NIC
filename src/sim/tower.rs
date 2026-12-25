@@ -764,7 +764,7 @@ impl Sim {
         self.emit(SimEvent::FloorEntered { floor, lap });
     }
 
-    fn populate_tower_floor_props(&mut self) {
+    pub(super) fn populate_tower_floor_props(&mut self) {
         let floor = self.tower.floor;
         let room_count = usize::from(self.tower.room_count);
         for ri in 0..room_count {
@@ -1028,6 +1028,339 @@ impl Sim {
             }
         }
         self.dress_rooms();
+        if floor == 1 && self.tower.lap == 0 {
+            self.place_first_floor_discovery_clusters();
+        }
+    }
+
+    /// 1F natural discovery micro-moments (strictly `floor == 1 && lap == 0`,
+    /// private deterministic RNG so `self.rng` and `self.meta_rng` stay untouched):
+    /// 1. `CombatPantry`: ensure a `CoffeeMachine` sits within `<= 120u` of the
+    ///    circuit switch `(cx, cy + 96)` without adding a second battery.
+    /// 2. `CombatCubicles` / `CombatMeeting`: ensure at least one `(ExplosiveBattery,
+    ///    OilDrum)` pair sits within `<= 135u` with clear sightline.
+    /// 3. Secret-host room: unless an existing battery already reaches `WallCracked`
+    ///    within `<= 145u` (e.g. BP5 Pantry), place 1 `ExplosiveBattery` `124..=134u`
+    ///    inside with verified `first_cover` hitting `WallCracked`.
+    fn place_first_floor_discovery_clusters(&mut self) {
+        use super::{MAX_PROPS, Mobility, dist};
+        const DIRS_12: [(i32, i32); 12] = [
+            (100, 0),
+            (87, 50),
+            (50, 87),
+            (0, 100),
+            (-50, 87),
+            (-87, 50),
+            (-100, 0),
+            (-87, -50),
+            (-50, -87),
+            (0, -100),
+            (50, -87),
+            (87, -50),
+        ];
+        let f = Fixed::from_int;
+        let mut drng = Rng::new(self.config.seed ^ 0x4449_5343_4F56_4552);
+        let dir_offset = drng.below(DIRS_12.len() as u32) as usize;
+        let room_count = usize::from(self.tower.room_count);
+
+        let can_place = |sim: &Self,
+                         room: RoomDef,
+                         x: Fixed,
+                         y: Fixed,
+                         kind: PropKind,
+                         extra_gap: i32,
+                         check_cracked_apron: bool|
+         -> bool {
+            let free = sim.world_props.props.iter().filter(|p| !p.active).count();
+            if free <= MAX_PROPS / 8 {
+                return false;
+            }
+            let (_, r) = Self::prop_size(kind);
+            let min_x = f((i32::from(room.x0) + 1) * TOWER_TILE + 6) + r;
+            let max_x = f((i32::from(room.x0 + room.w) - 1) * TOWER_TILE - 6) - r;
+            let min_y = f((i32::from(room.y0) + 1) * TOWER_TILE + 6) + r;
+            let max_y = f((i32::from(room.y0 + room.h) - 1) * TOWER_TILE - 6) - r;
+            if x < min_x || x > max_x || y < min_y || y > max_y {
+                return false;
+            }
+            let (cx, cy) = room.center_world();
+            if dist(x, y, cx, cy) < r + f(56) {
+                return false;
+            }
+            if room.kind == RoomKind::CombatPantry && dist(x, y, cx, cy + f(96)) < f(66) {
+                return false;
+            }
+            if !sim.tower.fits(x, y, r.max(f(21)), Mobility::Ground) {
+                return false;
+            }
+            if sim
+                .world_props
+                .pedestals
+                .iter()
+                .any(|p| p.active && p.room_id == room.id && dist(p.x, p.y, x, y) < r + f(56))
+                || sim.pickups.iter().any(|p| dist(p.x, p.y, x, y) < r + f(28))
+            {
+                return false;
+            }
+            // Keep doorway aprons (`118u`) cleanly open.
+            for r_off in 0..room.h {
+                for c_off in 0..room.w {
+                    let c = usize::from(room.x0 + c_off);
+                    let row = usize::from(room.y0 + r_off);
+                    if !room.rim(c, row) {
+                        continue;
+                    }
+                    let tk = sim.tower.tile(c, row);
+                    let is_apron = matches!(tk, TileKind::DoorOpen | TileKind::DoorVault)
+                        || (check_cracked_apron && tk == TileKind::WallCracked);
+                    if is_apron {
+                        let dcx = f(c as i32 * TOWER_TILE + TOWER_TILE / 2);
+                        let dcy = f(row as i32 * TOWER_TILE + TOWER_TILE / 2);
+                        if dist(x, y, dcx, dcy) < f(118) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            let gap = f(extra_gap);
+            !sim.world_props.props.iter().any(|p| {
+                p.active && p.room_id == room.id && dist(p.x, p.y, x, y) < p.radius + r + gap
+            })
+        };
+
+        // 1. CombatPantry: ensure >= 1 CoffeeMachine sits within <= 120u of (cx, cy + 96).
+        for ri in 0..room_count {
+            let room = self.tower.rooms[ri];
+            if !room.active || room.kind != RoomKind::CombatPantry {
+                continue;
+            }
+            let (cx, cy) = room.center_world();
+            let (sx, sy) = (cx, cy + f(96));
+            let has_close_coffee = self.world_props.props.iter().any(|p| {
+                p.active
+                    && p.room_id == room.id
+                    && p.kind == PropKind::CoffeeMachine
+                    && dist(p.x, p.y, sx, sy) <= f(120)
+                    && self.tower.shot_path_clear(sx, sy, p.x, p.y)
+            });
+            if has_close_coffee {
+                continue;
+            }
+            'pantry: for extra_gap in [38, 4] {
+                for d in [86, 98, 110, 116] {
+                    for step in 0..DIRS_12.len() {
+                        let (dx, dy) = DIRS_12[(dir_offset + step) % DIRS_12.len()];
+                        let x = sx + f(dx * d / 100);
+                        let y = sy + f(dy * d / 100);
+                        if dist(x, y, sx, sy) <= f(120)
+                            && self.tower.shot_path_clear(sx, sy, x, y)
+                            && can_place(self, room, x, y, PropKind::CoffeeMachine, extra_gap, true)
+                        {
+                            self.spawn_prop(PropKind::CoffeeMachine, x, y, room.id);
+                            break 'pantry;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. 1F CombatCubicles / CombatMeeting: ensure >= 1 (ExplosiveBattery, OilDrum)
+        //    pair within <= 135u with clear sightline.
+        let mut has_oil_combo = false;
+        for ri in 0..room_count {
+            let room = self.tower.rooms[ri];
+            if !room.active
+                || !matches!(
+                    room.kind,
+                    RoomKind::CombatCubicles | RoomKind::CombatMeeting
+                )
+            {
+                continue;
+            }
+            for p in &self.world_props.props {
+                if !p.active || p.room_id != room.id || p.kind != PropKind::ExplosiveBattery {
+                    continue;
+                }
+                if self.world_props.props.iter().any(|q| {
+                    q.active
+                        && q.room_id == room.id
+                        && q.kind == PropKind::OilDrum
+                        && dist(p.x, p.y, q.x, q.y) <= f(135)
+                        && self.tower.shot_path_clear(p.x, p.y, q.x, q.y)
+                }) {
+                    has_oil_combo = true;
+                    break;
+                }
+            }
+            if has_oil_combo {
+                break;
+            }
+        }
+        if !has_oil_combo {
+            'oil_search: for extra_gap in [38, 4] {
+                for ri in 0..room_count {
+                    let room = self.tower.rooms[ri];
+                    if !room.active
+                        || !matches!(
+                            room.kind,
+                            RoomKind::CombatCubicles | RoomKind::CombatMeeting
+                        )
+                    {
+                        continue;
+                    }
+                    let mut bats = [(Fixed::ZERO, Fixed::ZERO); 6];
+                    let mut bat_n = 0usize;
+                    for p in &self.world_props.props {
+                        if p.active
+                            && p.room_id == room.id
+                            && p.kind == PropKind::ExplosiveBattery
+                            && bat_n < bats.len()
+                        {
+                            bats[bat_n] = (p.x, p.y);
+                            bat_n += 1;
+                        }
+                    }
+                    for &(bx, by) in &bats[..bat_n] {
+                        for d in [96, 108, 118, 88, 124] {
+                            for step in 0..DIRS_12.len() {
+                                let (dx, dy) = DIRS_12[(dir_offset + step) % DIRS_12.len()];
+                                let x = bx + f(dx * d / 100);
+                                let y = by + f(dy * d / 100);
+                                let dd = dist(bx, by, x, y);
+                                if dd >= f(85)
+                                    && dd <= f(125)
+                                    && self.tower.shot_path_clear(bx, by, x, y)
+                                    && can_place(
+                                        self,
+                                        room,
+                                        x,
+                                        y,
+                                        PropKind::OilDrum,
+                                        extra_gap,
+                                        true,
+                                    )
+                                {
+                                    self.spawn_prop(PropKind::OilDrum, x, y, room.id);
+                                    break 'oil_search;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. 1F WallCracked guide battery: skip if any existing battery in secret_host_room
+        //    already reaches a WallCracked tile within <= 145u (e.g. BP5 CombatPantry).
+        let host_idx = usize::from(self.tower.secret_host_room);
+        if host_idx >= room_count {
+            return;
+        }
+        let host = self.tower.rooms[host_idx];
+        if !host.active {
+            return;
+        }
+        let mut cracked = [(0usize, 0usize); 6];
+        let mut cracked_n = 0usize;
+        for r_off in 0..host.h {
+            for c_off in 0..host.w {
+                let c = usize::from(host.x0 + c_off);
+                let row = usize::from(host.y0 + r_off);
+                if host.rim(c, row)
+                    && self.tower.tile(c, row) == TileKind::WallCracked
+                    && cracked_n < cracked.len()
+                {
+                    cracked[cracked_n] = (c, row);
+                    cracked_n += 1;
+                }
+            }
+        }
+        if cracked_n == 0 {
+            return;
+        }
+        let already_covered = self.world_props.props.iter().any(|p| {
+            p.active
+                && p.room_id == host.id
+                && p.kind == PropKind::ExplosiveBattery
+                && cracked[..cracked_n].iter().any(|&(tc, tr)| {
+                    let wx = f(tc as i32 * TOWER_TILE + TOWER_TILE / 2);
+                    let wy = f(tr as i32 * TOWER_TILE + TOWER_TILE / 2);
+                    dist(p.x, p.y, wx, wy) <= f(145)
+                        && self
+                            .tower
+                            .first_cover(p.x, p.y, wx, wy)
+                            .is_some_and(|h| self.tower.tile(h.col, h.row) == TileKind::WallCracked)
+                })
+        });
+        if already_covered {
+            return;
+        }
+        // Try center WallCracked tile first, then ±1 neighbors to clear pillars/bulkheads/glass.
+        let mid = cracked_n / 2;
+        let mut order = [0usize; 6];
+        let mut order_n = 0usize;
+        order[order_n] = mid;
+        order_n += 1;
+        for delta in 1..cracked_n {
+            if mid >= delta && order_n < cracked_n {
+                order[order_n] = mid - delta;
+                order_n += 1;
+            }
+            if mid + delta < cracked_n && order_n < cracked_n {
+                order[order_n] = mid + delta;
+                order_n += 1;
+            }
+        }
+        'cracked_bat: for extra_gap in [38, 4] {
+            for &oi in &order[..order_n] {
+                let (tc, tr) = cracked[oi];
+                let wx = f(tc as i32 * TOWER_TILE + TOWER_TILE / 2);
+                let wy = f(tr as i32 * TOWER_TILE + TOWER_TILE / 2);
+                let (nx, ny) = if tc == usize::from(host.x0) {
+                    (1, 0)
+                } else if tc == usize::from(host.x0 + host.w - 1) {
+                    (-1, 0)
+                } else if tr == usize::from(host.y0) {
+                    (0, 1)
+                } else {
+                    (0, -1)
+                };
+                let (tx, ty) = (-ny, nx);
+                for &(depth, lat) in &[
+                    (126, 0),
+                    (130, 0),
+                    (124, 0),
+                    (134, 0),
+                    (126, -18),
+                    (126, 18),
+                    (128, -28),
+                    (128, 28),
+                ] {
+                    let x = wx + f(nx * depth + tx * lat);
+                    let y = wy + f(ny * depth + ty * lat);
+                    let dd = dist(x, y, wx, wy);
+                    if dd >= f(122)
+                        && dd <= f(138)
+                        && can_place(
+                            self,
+                            host,
+                            x,
+                            y,
+                            PropKind::ExplosiveBattery,
+                            extra_gap,
+                            false,
+                        )
+                        && self
+                            .tower
+                            .first_cover(x, y, wx, wy)
+                            .is_some_and(|h| self.tower.tile(h.col, h.row) == TileKind::WallCracked)
+                    {
+                        self.spawn_prop(PropKind::ExplosiveBattery, x, y, host.id);
+                        break 'cracked_bat;
+                    }
+                }
+            }
+        }
     }
 
     /// True while the player stands close to the unlocked Boss Hall Elevator Portal.
@@ -1437,6 +1770,9 @@ impl Sim {
         let mut broke_vault = false;
         let mut broke_secret = false;
 
+        let mut secret_sum_x = 0i64;
+        let mut secret_sum_y = 0i64;
+        let mut secret_count = 0i64;
         for r in min_r..=max_r {
             for c in min_c..=max_c {
                 let tk = self.tower.tile(c, r);
@@ -1482,24 +1818,44 @@ impl Sim {
                         broke_vault = true;
                     } else {
                         self.tower.set_tile(c, r, TileKind::Floor);
-                        broke_secret |= tk == TileKind::WallCracked;
+                        if tk == TileKind::WallCracked {
+                            broke_secret = true;
+                            secret_sum_x +=
+                                c as i64 * i64::from(TOWER_TILE) + i64::from(TOWER_TILE / 2);
+                            secret_sum_y +=
+                                r as i64 * i64::from(TOWER_TILE) + i64::from(TOWER_TILE / 2);
+                            secret_count += 1;
+                        }
                     }
                 }
             }
         }
 
         if broke_secret {
-            // Open the full cracked pair so the player walks straight into the Secret Room!
+            // Open the full cracked wall seam and emit VFX at its exact midpoint!
             for r in 0..TOWER_ROWS {
                 for c in 0..TOWER_COLS {
                     if self.tower.tile(c, r) == TileKind::WallCracked {
+                        secret_sum_x +=
+                            c as i64 * i64::from(TOWER_TILE) + i64::from(TOWER_TILE / 2);
+                        secret_sum_y +=
+                            r as i64 * i64::from(TOWER_TILE) + i64::from(TOWER_TILE / 2);
+                        secret_count += 1;
                         self.tower.set_tile(c, r, TileKind::Floor);
                     }
                 }
             }
+            let (bx, by) = if secret_count > 0 {
+                (
+                    Fixed::from_int((secret_sum_x / secret_count) as i32),
+                    Fixed::from_int((secret_sum_y / secret_count) as i32),
+                )
+            } else {
+                (x, y)
+            };
             self.tower.secret_breached = true;
             self.tower.survey.secret_hint = true;
-            self.emit(SimEvent::SecretWallBreached { x, y });
+            self.emit(SimEvent::SecretWallBreached { x: bx, y: by });
         }
 
         if broke_vault && !self.tower.vault_unlocked {

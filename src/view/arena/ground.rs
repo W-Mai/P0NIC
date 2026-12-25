@@ -987,7 +987,7 @@ fn tower_floor_overlay(
             let pulse_a = if tower.survey.secret_hint {
                 pulse_a
             } else {
-                pulse_a / 3
+                (u16::from(pulse_a) * 2 / 3) as u8
             };
             let trace_col = Color::rgba(92, 232, 248, pulse_a);
             let branch_col = Color::rgba(196, 132, 255, pulse_a.saturating_sub(28));
@@ -1482,6 +1482,90 @@ fn tower_floor_overlay(
                                 Color::rgba(255, 224, 148, glow_a),
                                 Fixed::from_int(2),
                             );
+                            // 2.2s cycling violet-gold fissure shimmer motes on top & host-side vertical edges!
+                            let shimmer_phase = ((clock_ms
+                                .wrapping_add((c as u64 * 313 + r as u64 * 197) % 2200))
+                                % 2200) as i32;
+                            let shimmer_wave = (1100 - (shimmer_phase - 1100).abs()) * 255 / 1100;
+                            let gold_a = (80 + shimmer_wave * 175 / 255).clamp(80, 255) as u8;
+                            let gold_seam = Color::rgba(255, 222, 124, gold_a);
+                            let violet_seam = Color::rgba(206, 132, 255, glow_a);
+                            let mid_y = (yt_n + yt_s) * Fixed::HALF;
+                            let dy_mote = Fixed::from_int(((shimmer_phase % 1100) * 16 / 1100) - 8);
+                            if west_open {
+                                // Exposed vertical west wall facing host room: jagged violet+gold fissure seam.
+                                p.line(
+                                    Point::new(x0, yt_n),
+                                    Point::new(x0, yb_s),
+                                    violet_seam,
+                                    Fixed::from_int(3),
+                                );
+                                p.line(
+                                    Point::new(x0 + Fixed::from_int(2), yt_n + Fixed::from_int(4)),
+                                    Point::new(x0 + Fixed::from_int(2), yb_s - Fixed::from_int(4)),
+                                    gold_seam,
+                                    Fixed::ONE,
+                                );
+                                p.fill(
+                                    Rect::new(
+                                        x0 - Fixed::from_int(2),
+                                        mid_y + dy_mote,
+                                        Fixed::from_int(3),
+                                        Fixed::from_int(3),
+                                    ),
+                                    gold_seam,
+                                    Fixed::ZERO,
+                                );
+                            }
+                            if east_open {
+                                // Exposed vertical east wall facing host room: jagged violet+gold fissure seam.
+                                p.line(
+                                    Point::new(x1, yt_n),
+                                    Point::new(x1, yb_s),
+                                    violet_seam,
+                                    Fixed::from_int(3),
+                                );
+                                p.line(
+                                    Point::new(x1 - Fixed::from_int(2), yt_n + Fixed::from_int(4)),
+                                    Point::new(x1 - Fixed::from_int(2), yb_s - Fixed::from_int(4)),
+                                    gold_seam,
+                                    Fixed::ONE,
+                                );
+                                p.fill(
+                                    Rect::new(
+                                        x1 - Fixed::ONE,
+                                        mid_y - dy_mote,
+                                        Fixed::from_int(3),
+                                        Fixed::from_int(3),
+                                    ),
+                                    gold_seam,
+                                    Fixed::ZERO,
+                                );
+                            }
+                            if south_open {
+                                p.fill(
+                                    Rect::new(
+                                        (x0 + x1) * Fixed::HALF + dy_mote,
+                                        yt_s - Fixed::from_int(2),
+                                        Fixed::from_int(3),
+                                        Fixed::from_int(3),
+                                    ),
+                                    gold_seam,
+                                    Fixed::ZERO,
+                                );
+                            }
+                            if north_open {
+                                p.fill(
+                                    Rect::new(
+                                        (x0 + x1) * Fixed::HALF - dy_mote,
+                                        yt_n - Fixed::ONE,
+                                        Fixed::from_int(3),
+                                        Fixed::from_int(3),
+                                    ),
+                                    gold_seam,
+                                    Fixed::ZERO,
+                                );
+                            }
                         }
                         // Vector perimeter bevels only on untextured fallback or cracked secret walls
                         // (baked `WALL_ROOF` already ships crisp pixel-art cornice borders, matching 3D).

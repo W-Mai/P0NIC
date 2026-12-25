@@ -27,7 +27,10 @@ mod office_stamps;
 pub use incident::{Injury, Rehearsal, Threat};
 mod loadout;
 pub mod rooms;
-pub use loadout::{Loadout, Stance, Tally, Transfer};
+pub use loadout::{
+    EDGE_CRIT, EDGE_HEAT, EDGE_MIDDLEWARE, EDGE_SHOCK, Loadout, RingEdgeFlow, Stance, Tally,
+    Transfer,
+};
 pub use rooms::{RoomBeat, RoomCue, RoomTask};
 pub(crate) mod focus;
 pub mod pickups;

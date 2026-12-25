@@ -181,6 +181,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::touch_hud::paint_virtual_joystick::view());
     app.with_widget(ui::minimap::paint_minimap::view());
     app.with_widget(ui::widgets::paint_tech_icon::view());
+    app.with_widget(ui::circuit::paint_ring_bus::view());
     app.with_widget(ui::paint_clipboard_host::view());
 
     // Aim and hover must see the pointer from this input frame, and the music

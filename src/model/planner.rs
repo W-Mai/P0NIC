@@ -329,6 +329,7 @@ impl Game {
                 layout: layout(&self.sim),
             });
         }
+        self.mark_ring_guide_seen();
         true
     }
 

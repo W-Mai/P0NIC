@@ -1177,3 +1177,8 @@ pub const RUMORS_ALL_SOLVED: Phrase = Phrase::new(
     "All 12 office secrets uncovered!",
     "12 条公司传闻已全部破译!",
 );
+pub const RING_FIRST_MW_GUIDE: Phrase = Phrase::new(
+    "Order matters: plugins boost the next clockwise weapon — drag or tap < > to swap free.",
+    "顺序决定传递：中间件会强化顺时针下一把武器，拖拽或点 < > 免费换位",
+);
+pub const RING_GUIDE_NEW: Phrase = Phrase::new("NEW", "NEW");

@@ -813,6 +813,60 @@ impl OpticsField {
             }
         }
 
+        // 2f. Secret-host room WallCracked violet-gold fissure point light
+        //     (scans strictly the secret host room perimeter <= 40 tiles).
+        if sim.tower.active
+            && !sim.tower.secret_breached
+            && sim.tower.current_room == sim.tower.secret_host_room
+            && usize::from(sim.tower.secret_host_room) < usize::from(sim.tower.room_count)
+        {
+            let host = sim.tower.rooms[usize::from(sim.tower.secret_host_room)];
+            if host.active {
+                let mut sum_x = 0i32;
+                let mut sum_y = 0i32;
+                let mut count = 0i32;
+                let x0 = usize::from(host.x0);
+                let y0 = usize::from(host.y0);
+                let x1 = x0 + usize::from(host.w) - 1;
+                let y1 = y0 + usize::from(host.h) - 1;
+                let mut check_tile = |c: usize, r: usize| {
+                    if sim.tower.tile(c, r) == crate::sim::TileKind::WallCracked {
+                        sum_x += c as i32 * crate::sim::TOWER_TILE + crate::sim::TOWER_TILE / 2;
+                        sum_y += r as i32 * crate::sim::TOWER_TILE + crate::sim::TOWER_TILE / 2;
+                        count += 1;
+                    }
+                };
+                for c in x0..=x1 {
+                    check_tile(c, y0);
+                    check_tile(c, y1);
+                }
+                for r in (y0 + 1)..y1 {
+                    check_tile(x0, r);
+                    check_tile(x1, r);
+                }
+                if count > 0 {
+                    let wx = Fixed::from_int(sum_x / count);
+                    let wz = Fixed::from_int(sum_y / count);
+                    let pulse = (((clock / 22) % 100) as i32 - 50).abs(); // 0..50
+                    let inten = (145 + (50 - pulse) * 60 / 50) as i16;
+                    if let Some((cx, cy, rx, ry)) =
+                        to_buf(wx, Fixed::from_int(14), wz, Fixed::from_int(136))
+                    {
+                        out.push_light(PointLight {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            r: 112,
+                            g: 58,
+                            b: 156,
+                            intensity: inten,
+                        });
+                    }
+                }
+            }
+        }
+
         // 3. GC Singularity Black Holes: negative void light + swirling gravitational lensing!
         for bh in &sim.black_holes {
             if !bh.active || !sim.tower.live_at(bh.x, bh.y) {

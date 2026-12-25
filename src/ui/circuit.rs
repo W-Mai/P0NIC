@@ -26,10 +26,11 @@ use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, RingSlotKind, RingSlotView};
 use crate::sim::synergy::{AstFlags, RING_SYNERGY_EVENT_LOOP_BIT};
+use crate::sim::{EDGE_CRIT, EDGE_HEAT, EDGE_SHOCK, RingEntry};
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::shop::{ShopHoverTarget, on_shop_target_hover};
-use crate::ui::surface::{Skin, Surface};
+use crate::ui::surface::{Skin, Surface, alpha, fill};
 use crate::ui::widgets::{
     CAPTION, CARD_NAME, LABEL, SECTION_LABEL, TechIcon, is_compact, line_box, tier_pips,
     weapon_damage, weapon_range,
@@ -157,9 +158,9 @@ fn slot_is_unlinked_middleware(game: &GameHandle, slot: usize) -> bool {
     })
 }
 
-/// True when `slot` is an active live signal partner (either upstream middleware
-/// buffing the hovered/selected weapon, OR downstream target weapon of the
-/// hovered/selected middleware).
+/// True when `slot` is an active live signal partner (upstream middleware
+/// buffing the hovered/selected weapon, downstream target weapon, OR upstream
+/// weapon sending a Heat/Shock/Crit signal into the hovered/selected weapon).
 pub(super) fn slot_linked_to_selected(game: &GameHandle, slot: usize) -> bool {
     let _ = game.revision();
     let Some(sel) = inspected_ring_slot(game) else {
@@ -172,8 +173,15 @@ pub(super) fn slot_linked_to_selected(game: &GameHandle, slot: usize) -> bool {
         RingSlotKind::Weapon(_) => {
             let (mods, n) = g.sim.weapon_slot_modifiers(sel);
             let f = g.sim.transfer(sel);
+            // Guard `RingEntry::Weapon(_)` so a Middleware's `Transfer { to: 0 }`
+            // never falsely highlights slot #1 when inspecting weapon #1.
+            let upstream_weapon = matches!(g.sim.ring_entry(slot), RingEntry::Weapon(_)) && {
+                let uf = g.sim.transfer(slot);
+                uf.active() && usize::from(uf.to) == sel
+            };
             mods[..n].iter().flatten().any(|&(ms, _)| ms == slot)
                 || (f.active() && usize::from(f.to) == slot)
+                || upstream_weapon
         }
         RingSlotKind::Middleware(_) => {
             let targets = g.sim.ring_slot_targets(sel);
@@ -181,6 +189,480 @@ pub(super) fn slot_linked_to_selected(game: &GameHandle, slot: usize) -> bool {
         }
         RingSlotKind::Empty => false,
     })
+}
+
+/// Geometry variant for the zero-footprint [`RingBusOverlay`] pixel conduit painter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RingBusLayout {
+    /// Desktop 1×6 wide horizontal board (`studio = true` in Shop, `false` in Pause).
+    WideRow { studio: bool },
+    /// Mobile `mobile_studio` 2-col × 3-row card grid (`[#1,#2]/[#3,#4]/[#5,#6]`).
+    MobileStudio,
+    /// Compact pause 3-col × 2-row strip (`[#1,#2,#3]/[#4,#5,#6]`).
+    CompactPause,
+}
+
+/// Zero-footprint `Position::Absolute` + `IgnoreHitTest` leaf view painting animated
+/// pixel-art PCB data conduits, CW/CCW directional chevrons, and `#6 -> #1` return
+/// bus pulses without triggering parent layout rebuilds.
+#[component]
+pub struct RingBusOverlay {
+    pub game: model!(Game),
+    pub layout: RingBusLayout,
+}
+
+fn edge_colors(bits: u8, ccw: bool) -> (Color, Color) {
+    if bits == 0 {
+        return (
+            Color::rgba(74, 84, 122, 92),
+            Color::rgba(128, 138, 178, 120),
+        );
+    }
+    if ccw {
+        return (
+            Color::rgba(196, 132, 255, 225),
+            Color::rgba(250, 228, 255, 255),
+        );
+    }
+    if (bits & EDGE_SHOCK) != 0 {
+        (
+            Color::rgba(76, 234, 255, 235),
+            Color::rgba(226, 254, 255, 255),
+        )
+    } else if (bits & EDGE_HEAT) != 0 {
+        (
+            Color::rgba(255, 138, 52, 235),
+            Color::rgba(255, 234, 168, 255),
+        )
+    } else if (bits & EDGE_CRIT) != 0 {
+        (
+            Color::rgba(250, 204, 72, 235),
+            Color::rgba(255, 246, 198, 255),
+        )
+    } else {
+        (
+            Color::rgba(104, 224, 244, 225),
+            Color::rgba(255, 224, 118, 255),
+        )
+    }
+}
+
+fn draw_px(
+    paint: &mut mirui::ui::view::PaintCtx<'_>,
+    transform: mirui::types::Transform,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    color: Color,
+) {
+    if w <= 0 || h <= 0 || color.a == 0 {
+        return;
+    }
+    fill(
+        paint,
+        transform,
+        Rect::new(
+            Fixed::from_int(x),
+            Fixed::from_int(y),
+            Fixed::from_int(w),
+            Fixed::from_int(h),
+        ),
+        color,
+        Fixed::ZERO,
+    );
+}
+
+fn draw_chevron_h(
+    paint: &mut mirui::ui::view::PaintCtx<'_>,
+    transform: mirui::types::Transform,
+    tip_x: i32,
+    mid_y: i32,
+    dir: i32,
+    color: Color,
+) {
+    // Crisp 3-step pixel arrowhead pointing right (`dir = 1`) or left (`dir = -1`).
+    let px = if dir > 0 { tip_x - 2 } else { tip_x };
+    draw_px(paint, transform, px, mid_y - 1, 2, 2, color);
+    draw_px(paint, transform, px - dir * 2, mid_y - 2, 2, 4, color);
+    draw_px(paint, transform, px - dir * 4, mid_y - 3, 2, 2, color);
+    draw_px(paint, transform, px - dir * 4, mid_y + 1, 2, 2, color);
+}
+
+fn draw_packet(
+    paint: &mut mirui::ui::view::PaintCtx<'_>,
+    transform: mirui::types::Transform,
+    cx: i32,
+    cy: i32,
+    trace: Color,
+    core: Color,
+) {
+    draw_px(paint, transform, cx - 3, cy - 2, 6, 4, alpha(trace, 128));
+    draw_px(paint, transform, cx - 2, cy - 1, 4, 2, core);
+}
+
+#[view(component = RingBusOverlay, name = "RingBusOverlay", priority = 64)]
+pub fn paint_ring_bus(
+    bus: component!(),
+    game: model!(component.game, watch(clock_ms, revision)),
+    paint: paint!(),
+) {
+    if bus.layout == RingBusLayout::MobileStudio && game.selected_item_index.is_some() {
+        return;
+    }
+    let rect = paint.rect();
+    let transform = paint.transform();
+    let rx = rect.x.round().to_int();
+    let ry = rect.y.round().to_int();
+    let rw = rect.w.round().to_int();
+    let rh = rect.h.round().to_int();
+    if rw < 32 || rh < 20 {
+        return;
+    }
+    let flow = game.sim.ring_edge_flow();
+    let clock = game.clock_ms;
+    let t_q8 = ((clock / 6) % 256) as i32; // smooth ~1.5s cycle
+    let gold = Color::rgba(255, 214, 92, 240);
+    let gold_core = Color::rgba(255, 248, 208, 255);
+
+    match bus.layout {
+        RingBusLayout::WideRow { .. } => {
+            // 6 equal-stride columns where slots 0..5 reserve an 18px connector gap on their right.
+            let mid_y = ry + rh / 2;
+            for s in 0..5usize {
+                let gap_right = rx + (rw * (s as i32 + 1)) / 6;
+                let gap_left = gap_right - 18;
+                let cw_bits = flow.cw[s];
+                let ccw_bits = flow.ccw[s + 1];
+                let bidir = cw_bits != 0 && ccw_bits != 0;
+
+                // Clockwise channel (`s -> s + 1`).
+                let y_cw = if bidir { mid_y - 4 } else { mid_y };
+                let (trace, core) = edge_colors(cw_bits, false);
+                let rail_col = if flow.closed_loop && cw_bits != 0 {
+                    gold
+                } else {
+                    trace
+                };
+                draw_px(
+                    &mut *paint,
+                    transform,
+                    gap_left + 1,
+                    y_cw - 1,
+                    13,
+                    2,
+                    rail_col,
+                );
+                draw_chevron_h(&mut *paint, transform, gap_right - 1, y_cw, 1, rail_col);
+                if cw_bits != 0 {
+                    let phase = ((clock / 14 + s as u64 * 17) % 100) as i32;
+                    let px = gap_left + 2 + (12 * phase) / 100;
+                    let pkt_core = if flow.closed_loop { gold_core } else { core };
+                    draw_packet(&mut *paint, transform, px, y_cw, rail_col, pkt_core);
+                }
+
+                // Counter-clockwise back-link channel (`s + 1 -> s`, BothNeighbors middleware).
+                if ccw_bits != 0 {
+                    let y_ccw = if bidir { mid_y + 4 } else { mid_y };
+                    let (ctrace, ccore) = edge_colors(ccw_bits, true);
+                    draw_px(
+                        &mut *paint,
+                        transform,
+                        gap_left + 4,
+                        y_ccw - 1,
+                        13,
+                        2,
+                        ctrace,
+                    );
+                    draw_chevron_h(&mut *paint, transform, gap_left + 1, y_ccw, -1, ctrace);
+                    let phase = ((clock / 14 + s as u64 * 23) % 100) as i32;
+                    let px = gap_right - 3 - (12 * phase) / 100;
+                    draw_packet(&mut *paint, transform, px, y_ccw, ctrace, ccore);
+                }
+            }
+
+            // Bottom `#6 <-> #1` return bus running cleanly in the existing bottom well margin.
+            let wrap_cw = flow.cw[5];
+            let wrap_ccw = flow.ccw[0];
+            let x_first = rx + rw / 12;
+            let x_last = rx + (rw * 11) / 12;
+            let span = (x_last - x_first).max(16);
+            let bus_y = ry + rh + 3;
+            if wrap_cw != 0 || wrap_ccw != 0 || flow.closed_loop {
+                let is_ccw_only = wrap_cw == 0 && wrap_ccw != 0;
+                let (mut wtrace, mut wcore) = if is_ccw_only {
+                    edge_colors(wrap_ccw, true)
+                } else {
+                    edge_colors(wrap_cw, false)
+                };
+                if flow.closed_loop {
+                    wtrace = gold;
+                    wcore = gold_core;
+                }
+                // Vertical solder pins dropping from #6 and rising into #1.
+                draw_px(&mut *paint, transform, x_last - 1, ry + rh, 2, 4, wtrace);
+                draw_px(&mut *paint, transform, x_first - 1, ry + rh, 2, 4, wtrace);
+                draw_px(
+                    &mut *paint,
+                    transform,
+                    x_first,
+                    bus_y,
+                    span,
+                    2,
+                    alpha(wtrace, 190),
+                );
+                // Directional chevron at the receiving slot pin.
+                if is_ccw_only {
+                    draw_chevron_h(&mut *paint, transform, x_last - 4, bus_y + 1, 1, wtrace);
+                } else {
+                    draw_chevron_h(&mut *paint, transform, x_first + 4, bus_y + 1, -1, wtrace);
+                }
+                // Two evenly spaced glowing data packets gliding along the return bus.
+                for k in 0..2 {
+                    let p = (t_q8 + k * 128) & 255;
+                    let px = if is_ccw_only {
+                        x_first + (span * p) / 256
+                    } else {
+                        x_last - (span * p) / 256
+                    };
+                    draw_packet(&mut *paint, transform, px, bus_y + 1, wtrace, wcore);
+                }
+            } else {
+                // Subtle etched copper PCB baseline showing #6 loops back to #1.
+                let dim = Color::rgba(68, 76, 112, 72);
+                draw_px(&mut *paint, transform, x_last - 1, ry + rh, 2, 3, dim);
+                draw_px(&mut *paint, transform, x_first - 1, ry + rh, 2, 3, dim);
+                draw_px(&mut *paint, transform, x_first, bus_y, span, 1, dim);
+            }
+        }
+        RingBusLayout::MobileStudio => {
+            let tile_w = (rw - 4) / 2;
+            let tile_h = (rh - 8) / 3;
+            if tile_w < 116 {
+                // Ultra-narrow phone fallback: crisp 2px top accent rail per linked row.
+                for row in 0..3usize {
+                    let s = row * 2;
+                    let bits = flow.cw[s] | flow.ccw[s + 1];
+                    if bits != 0 || flow.closed_loop {
+                        let (col, _) = if flow.closed_loop {
+                            (gold, gold_core)
+                        } else if flow.cw[s] == 0 && flow.ccw[s + 1] != 0 {
+                            edge_colors(flow.ccw[s + 1], true)
+                        } else {
+                            edge_colors(flow.cw[s], false)
+                        };
+                        let y = ry + row as i32 * (tile_h + 4);
+                        draw_px(
+                            &mut *paint,
+                            transform,
+                            rx + 2,
+                            y,
+                            rw - 4,
+                            2,
+                            alpha(col, 200),
+                        );
+                    }
+                }
+                return;
+            }
+            let gx = rx + tile_w; // 4px horizontal center gutter
+            // Horizontal inter-card conduits: #1<->#2 (row 0), #3<->#4 (row 1), #5<->#6 (row 2).
+            for row in 0..3usize {
+                let s = row * 2;
+                let cy = ry + row as i32 * (tile_h + 4) + tile_h / 2;
+                let cw_b = flow.cw[s];
+                let ccw_b = flow.ccw[s + 1];
+                if cw_b != 0 || flow.closed_loop {
+                    let (mut col, mut core) = edge_colors(cw_b, false);
+                    if flow.closed_loop {
+                        col = gold;
+                        core = gold_core;
+                    }
+                    draw_px(&mut *paint, transform, gx - 4, cy - 2, 12, 2, col);
+                    draw_chevron_h(&mut *paint, transform, gx + 10, cy - 1, 1, col);
+                    let px = gx - 3 + ((t_q8 + row as i32 * 64) & 255) * 11 / 256;
+                    draw_packet(&mut *paint, transform, px, cy - 1, col, core);
+                }
+                if ccw_b != 0 {
+                    let (col, core) = edge_colors(ccw_b, true);
+                    let y2 = if cw_b != 0 { cy + 4 } else { cy };
+                    draw_px(&mut *paint, transform, gx - 4, y2 - 1, 12, 2, col);
+                    draw_chevron_h(&mut *paint, transform, gx - 6, y2, -1, col);
+                    let px = gx + 7 - ((t_q8 + row as i32 * 48) & 255) * 11 / 256;
+                    draw_packet(&mut *paint, transform, px, y2, col, core);
+                }
+            }
+            // Stepped diagonal-free PCB Z-bus across the 4px vertical gutters (#2<->#3, #4<->#5).
+            let left_cx = rx + tile_w / 2;
+            let right_cx = rx + tile_w + 4 + tile_w / 2;
+            let z_span = (right_cx - left_cx).max(16);
+            for (g_idx, (cw_s, ccw_s)) in
+                [(1usize, 2usize), (3usize, 4usize)].into_iter().enumerate()
+            {
+                let gy = ry + (g_idx as i32 + 1) * tile_h + g_idx as i32 * 4 + 1;
+                let cw_b = flow.cw[cw_s];
+                let ccw_b = flow.ccw[ccw_s];
+                if cw_b != 0 || ccw_b != 0 || flow.closed_loop {
+                    let is_ccw_only = cw_b == 0 && ccw_b != 0;
+                    let (mut col, mut core) = if is_ccw_only {
+                        edge_colors(ccw_b, true)
+                    } else {
+                        edge_colors(cw_b, false)
+                    };
+                    if flow.closed_loop {
+                        col = gold;
+                        core = gold_core;
+                    }
+                    draw_px(
+                        &mut *paint,
+                        transform,
+                        left_cx,
+                        gy,
+                        z_span,
+                        2,
+                        alpha(col, 210),
+                    );
+                    draw_px(&mut *paint, transform, right_cx - 1, gy - 2, 2, 3, col);
+                    draw_px(&mut *paint, transform, left_cx - 1, gy + 1, 2, 3, col);
+                    let p = (t_q8 + g_idx as i32 * 96) & 255;
+                    let px = if is_ccw_only {
+                        left_cx + (z_span * p) / 256
+                    } else {
+                        right_cx - (z_span * p) / 256
+                    };
+                    draw_packet(&mut *paint, transform, px, gy + 1, col, core);
+                }
+            }
+            // Outer `#6 <-> #1` wrap rail along the left perimeter border.
+            if flow.cw[5] != 0 || flow.ccw[0] != 0 || flow.closed_loop {
+                let is_ccw_only = flow.cw[5] == 0 && flow.ccw[0] != 0;
+                let (mut col, mut core) = if is_ccw_only {
+                    edge_colors(flow.ccw[0], true)
+                } else {
+                    edge_colors(flow.cw[5], false)
+                };
+                if flow.closed_loop {
+                    col = gold;
+                    core = gold_core;
+                }
+                let rail_x = rx;
+                let y_top = ry + tile_h / 2;
+                let y_bot = ry + rh - tile_h / 2;
+                let vspan = (y_bot - y_top).max(16);
+                draw_px(
+                    &mut *paint,
+                    transform,
+                    rail_x,
+                    y_top,
+                    2,
+                    vspan,
+                    alpha(col, 195),
+                );
+                draw_px(&mut *paint, transform, rail_x, y_top, 6, 2, col);
+                draw_px(&mut *paint, transform, rail_x, y_bot - 1, 6, 2, col);
+                let py = if is_ccw_only {
+                    y_top + (vspan * t_q8) / 256
+                } else {
+                    y_bot - (vspan * t_q8) / 256
+                };
+                draw_packet(&mut *paint, transform, rail_x + 1, py, col, core);
+            }
+        }
+        RingBusLayout::CompactPause => {
+            // 3 columns × 2 rows (`[#1,#2,#3] / [#4,#5,#6]`) with 4px gaps.
+            let tile_w = (rw - 8) / 3;
+            let tile_h = (rh - 4) / 2;
+            let gaps_x = [rx + tile_w, rx + tile_w * 2 + 4];
+            for (row, base) in [(0i32, 0usize), (1i32, 3usize)] {
+                let cy = ry + row * (tile_h + 4) + tile_h / 2;
+                for (col_i, &gx) in gaps_x.iter().enumerate() {
+                    let s = base + col_i;
+                    let cw_b = flow.cw[s];
+                    let ccw_b = flow.ccw[s + 1];
+                    if cw_b != 0 || flow.closed_loop {
+                        let (mut col, mut core) = edge_colors(cw_b, false);
+                        if flow.closed_loop {
+                            col = gold;
+                            core = gold_core;
+                        }
+                        draw_px(&mut *paint, transform, gx - 2, cy - 1, 8, 2, col);
+                        draw_chevron_h(&mut *paint, transform, gx + 7, cy, 1, col);
+                        let px = gx - 1 + ((t_q8 + s as i32 * 40) & 255) * 7 / 256;
+                        draw_packet(&mut *paint, transform, px, cy, col, core);
+                    }
+                    if ccw_b != 0 {
+                        let (col, core) = edge_colors(ccw_b, true);
+                        let y2 = if cw_b != 0 { cy + 4 } else { cy };
+                        draw_px(&mut *paint, transform, gx - 2, y2 - 1, 8, 2, col);
+                        draw_chevron_h(&mut *paint, transform, gx - 4, y2, -1, col);
+                        let px = gx + 5 - ((t_q8 + s as i32 * 40) & 255) * 7 / 256;
+                        draw_packet(&mut *paint, transform, px, y2, col, core);
+                    }
+                }
+            }
+            // Center gutter stepped Z-bus `#3 <-> #4`.
+            let left_cx = rx + tile_w / 2;
+            let right_cx = rx + rw - tile_w / 2;
+            let span = (right_cx - left_cx).max(16);
+            let gy = ry + tile_h + 1;
+            if flow.cw[2] != 0 || flow.ccw[3] != 0 || flow.closed_loop {
+                let is_ccw_only = flow.cw[2] == 0 && flow.ccw[3] != 0;
+                let (mut col, mut core) = if is_ccw_only {
+                    edge_colors(flow.ccw[3], true)
+                } else {
+                    edge_colors(flow.cw[2], false)
+                };
+                if flow.closed_loop {
+                    col = gold;
+                    core = gold_core;
+                }
+                draw_px(
+                    &mut *paint,
+                    transform,
+                    left_cx,
+                    gy,
+                    span,
+                    2,
+                    alpha(col, 210),
+                );
+                let px = if is_ccw_only {
+                    left_cx + (span * t_q8) / 256
+                } else {
+                    right_cx - (span * t_q8) / 256
+                };
+                draw_packet(&mut *paint, transform, px, gy + 1, col, core);
+            }
+            // Outer `#6 <-> #1` return rail along the bottom edge.
+            if flow.cw[5] != 0 || flow.ccw[0] != 0 || flow.closed_loop {
+                let is_ccw_only = flow.cw[5] == 0 && flow.ccw[0] != 0;
+                let (mut col, mut core) = if is_ccw_only {
+                    edge_colors(flow.ccw[0], true)
+                } else {
+                    edge_colors(flow.cw[5], false)
+                };
+                if flow.closed_loop {
+                    col = gold;
+                    core = gold_core;
+                }
+                let by = ry + rh - 1;
+                draw_px(
+                    &mut *paint,
+                    transform,
+                    left_cx,
+                    by,
+                    span,
+                    2,
+                    alpha(col, 200),
+                );
+                let px = if is_ccw_only {
+                    left_cx + (span * t_q8) / 256
+                } else {
+                    right_cx - (span * t_q8) / 256
+                };
+                draw_packet(&mut *paint, transform, px, by, col, core);
+            }
+        }
+    }
 }
 
 fn signal_readout(g: &Game, slot: usize, lang: Lang) -> Option<String> {
@@ -811,9 +1293,17 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                     visible: ${ !studio && !crate::ui::shop::compact() },
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${ if game.ring_swap_armed() { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                    text_color: ${
+                        if game.ring_guide_active() || game.ring_swap_armed() {
+                            theme::COIN
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
                     text: ${
-                        if game.ring_drag().is_some() && studio != game.paused() {
+                        if game.ring_guide_active() {
+                            i18n::RING_FIRST_MW_GUIDE
+                        } else if game.ring_drag().is_some() && studio != game.paused() {
                             i18n::RING_DRAG_HINT
                         } else if game.ring_swap_armed() {
                             i18n::RING_SWAP_ARMED
@@ -828,15 +1318,35 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                 )
             }
 
-            // Wide desktop layout: 6 glowing hardware module nodes + animated cyber conduits + `#6 -> #1` return bus!
+            // Wide desktop layout: 6 glowing hardware module nodes + zero-footprint pixel bus overlay + `#6 -> #1` return cap!
             Row (
                 visible: @width { !is_compact(width) },
                 width: Dimension::FULL,
                 gap: 0,
                 align: AlignItems::Center
             ) {
-                walk ${ 0..6usize } with slot by slot {
-                    ring_node_wide (game.clone(), slot, studio)
+                Row (
+                    grow: 1,
+                    min_width: 0,
+                    gap: 0,
+                    align: AlignItems::Center
+                ) {
+                    walk ${ 0..6usize } with slot by slot {
+                        ring_node_wide (game.clone(), slot, studio)
+                    }
+                    View (
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) [
+                        RingBusOverlay {
+                            game: game.clone(),
+                            layout: RingBusLayout::WideRow { studio },
+                        },
+                        IgnoreHitTest,
+                    ]
                 }
                 // Explicit glowing clockwise return bus (`-> #1`) hardware cap.
                 View (
@@ -887,7 +1397,7 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                 }
             }
 
-            // Compact layout: 2 rows of 3 slots so nothing clips on mobile/headless.
+            // Compact layout: 2 rows of 3 slots + zero-footprint pixel bus overlay so nothing clips on mobile/headless.
             Column (
                 visible: @width { is_compact(width) },
                 width: Dimension::FULL,
@@ -904,10 +1414,40 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         ring_node_compact (game.clone(), slot, studio)
                     }
                 }
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL
+                ) [
+                    RingBusOverlay {
+                        game: game.clone(),
+                        layout: RingBusLayout::CompactPause,
+                    },
+                    IgnoreHitTest,
+                ]
+            }
+
+            // First-middleware zero-popup 1-line guide (replaces synergy strip cleanly at 0px growth until seen).
+            Row (
+                visible: ${ game.ring_guide_active() },
+                width: Dimension::FULL,
+                align: AlignItems::Center
+            ) [
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ i18n::RING_FIRST_MW_GUIDE }
+                )
             }
 
             // Live compiled AST synergy strip (wraps cleanly on narrow mobile Pause modal).
             Row (
+                visible: ${ !game.ring_guide_active() },
                 width: Dimension::FULL,
                 wrap: FlexWrap::Wrap,
                 row_gap: 3,
@@ -1278,70 +1818,20 @@ pub fn shop_combo_pill(game: model!(Game), tag: TransformTag) -> Entity {
     }
 }
 
-/// Animated luminous circuit bus connector between slot `slot` and `slot + 1`.
+/// Fixed-width inter-slot bus conduit spacer between `slot` and `slot + 1`.
+/// Actual animated CW/CCW pixel conduits & data packets are painted in one pass
+/// by the zero-footprint leaf [`RingBusOverlay`] without parent UI rebuilds.
 #[compose]
-fn circuit_bus_connector(game: model!(Game), slot: usize) -> Entity {
+fn circuit_bus_connector(_game: model!(Game), slot: usize) -> Entity {
     ui! {
-        Row (
+        View (
             visible: ${ slot < 5 },
             shrink: 0,
             width: Dimension::px(18),
-            height: Dimension::px(16),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            gap: 1
+            height: Dimension::px(16)
         ) [
             IgnoreHitTest,
-        ] {
-            // Segment 0 of travelling signal pulse.
-            View (
-                width: Dimension::px(4),
-                height: Dimension::px(3),
-                bg_color: ${
-                    let linked = game.ring_slots()[slot].linked_next;
-                    let phase = ((game.clock_ms() / 160) as usize + slot) % 3;
-                    if linked && phase == 0 {
-                        theme::COIN
-                    } else if linked {
-                        theme::METER_SHIELD
-                    } else {
-                        theme::EDGE_SOFT
-                    }
-                }
-            )
-            // Segment 1 (center bus node).
-            View (
-                width: Dimension::px(4),
-                height: Dimension::px(5),
-                bg_color: ${
-                    let linked = game.ring_slots()[slot].linked_next;
-                    let phase = ((game.clock_ms() / 160) as usize + slot) % 3;
-                    if linked && phase == 1 {
-                        theme::COIN
-                    } else if linked {
-                        theme::METER_SHIELD
-                    } else {
-                        theme::EDGE_SOFT
-                    }
-                }
-            )
-            // Segment 2 (arrow tip into next slot).
-            View (
-                width: Dimension::px(4),
-                height: Dimension::px(3),
-                bg_color: ${
-                    let linked = game.ring_slots()[slot].linked_next;
-                    let phase = ((game.clock_ms() / 160) as usize + slot) % 3;
-                    if linked && phase == 2 {
-                        theme::COIN
-                    } else if linked {
-                        theme::METER_SHIELD
-                    } else {
-                        theme::EDGE_SOFT
-                    }
-                }
-            )
-        }
+        ]
     }
 }
 

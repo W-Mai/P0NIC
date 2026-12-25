@@ -5193,3 +5193,207 @@ fn touch_steer_aim_allows_shopkeeper_robbery_and_sets_rumor_bit() {
         "Shopkeeper robbery must immediately set RUMOR_BIT_SHOP_ROBBED"
     );
 }
+
+#[test]
+fn ring_edge_flow_handles_downstream_both_neighbors_single_weapon_and_wraps() {
+    use super::{EDGE_MIDDLEWARE, MiddlewareInst};
+    use crate::data::MiddlewareId;
+
+    // 1. BothNeighbors middleware at slot #2 (index 1) with ONLY 1 weapon at #1 (index 0):
+    //    must take the 1-hop CCW edge (`ccw[1]`), NOT wrap 5 CW slots!
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    sim.middlewares[1] = Some(MiddlewareInst {
+        id: MiddlewareId::EventLoop, // BothNeighbors
+        tier: 1,
+    });
+    sim.compile_ring();
+    let flow = sim.ring_edge_flow();
+    assert_eq!(flow.ccw[1] & EDGE_MIDDLEWARE, EDGE_MIDDLEWARE);
+    assert_eq!(flow.cw, [0; MAX_WEAPONS]);
+    assert!(!sim.ring_wraps_to_first());
+
+    // 2. Downstream middleware at slot #6 (index 5) wraps CW to weapon at #1 (index 0).
+    let mut sim_wrap = Sim::new(cfg(WeaponId::ShortClub));
+    sim_wrap.middlewares[5] = Some(MiddlewareInst {
+        id: MiddlewareId::RecurseProxy, // Downstream
+        tier: 1,
+    });
+    sim_wrap.compile_ring();
+    let wrap_flow = sim_wrap.ring_edge_flow();
+    assert_eq!(wrap_flow.cw[5] & EDGE_MIDDLEWARE, EDGE_MIDDLEWARE);
+    assert!(sim_wrap.ring_wraps_to_first());
+
+    // 3. BothNeighbors middleware at slot #1 (index 0) with weapons at #2 (1) & #6 (5)
+    //    lights BOTH `cw[0]` and `ccw[0]` (wrapping #1 -> #6 CCW!).
+    let mut sim_both = Sim::new(cfg(WeaponId::ShortClub));
+    assert!(sim_both.grant_weapon(WeaponId::Missile, 1));
+    assert!(sim_both.swap_ring_slots(0, 5));
+    sim_both.middlewares[0] = Some(MiddlewareInst {
+        id: MiddlewareId::EventLoop,
+        tier: 1,
+    });
+    sim_both.compile_ring();
+    let both_flow = sim_both.ring_edge_flow();
+    assert_eq!(both_flow.cw[0] & EDGE_MIDDLEWARE, EDGE_MIDDLEWARE);
+    assert_eq!(both_flow.ccw[0] & EDGE_MIDDLEWARE, EDGE_MIDDLEWARE);
+    assert!(sim_both.ring_wraps_to_first());
+}
+
+#[test]
+fn explosive_battery_post_explode_chains_elements_without_crossing_walls() {
+    use super::events::ElementReactionKind;
+
+    let f = Fixed::from_int;
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    let room = sim.tower.rooms[0];
+    let (cx, cy) = room.center_world();
+    // Clear existing props in Atrium so our controlled test setup has clean slots.
+    for p in &mut sim.world_props.props {
+        if p.room_id == room.id {
+            p.active = false;
+        }
+    }
+    assert!(sim.spawn_prop(PropKind::ExplosiveBattery, cx, cy, room.id));
+    assert!(sim.spawn_prop(PropKind::OilDrum, cx + f(90), cy, room.id));
+    assert!(sim.spawn_prop(PropKind::CryoTank, cx - f(90), cy, room.id));
+    assert!(sim.spawn_prop(PropKind::CoffeeMachine, cx, cy + f(90), room.id));
+
+    // Place a shielded OilDrum behind a solid wall tile right next to the Atrium wall.
+    let wall_c = usize::from(room.x0 + room.w - 1);
+    let wall_r = usize::from(room.y0 + room.h / 2);
+    sim.tower.set_tile(wall_c, wall_r, TileKind::WallSolid);
+    let behind_x = f((wall_c as i32 + 1) * TOWER_TILE + TOWER_TILE / 2);
+    let behind_y = f(wall_r as i32 * TOWER_TILE + TOWER_TILE / 2);
+    assert!(sim.spawn_prop(PropKind::OilDrum, behind_x, behind_y, room.id));
+    let shielded_idx = sim
+        .world_props
+        .props
+        .iter()
+        .rposition(|p| p.active && p.kind == PropKind::OilDrum)
+        .unwrap();
+
+    // Detonate the central battery directly via fuse expiry.
+    let bat_idx = sim
+        .world_props
+        .props
+        .iter()
+        .position(|p| p.active && p.kind == PropKind::ExplosiveBattery && p.x == cx && p.y == cy)
+        .unwrap();
+    sim.world_props.props[bat_idx].timer = Fixed::from_ratio(1, 100);
+    sim.drain_events().for_each(drop);
+    sim.update_world_props(Fixed::from_ratio(1, 10));
+
+    let events: Vec<_> = sim.drain_events().collect();
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            SimEvent::SurfaceReaction {
+                kind: ElementReactionKind::BurningOil,
+                ..
+            }
+        )),
+        "Battery -> OilDrum chain must ignite BurningOil"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            SimEvent::SurfaceReaction {
+                kind: ElementReactionKind::SteamMist,
+                ..
+            }
+        )),
+        "Battery -> CryoTank chain must trigger SteamMist"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            SimEvent::SurfaceReaction {
+                kind: ElementReactionKind::CoffeeShock,
+                ..
+            }
+        )),
+        "Battery -> CoffeeMachine chain must trigger CoffeeShock"
+    );
+    assert!(
+        sim.world_props.props[shielded_idx].active,
+        "OilDrum behind WallSolid must never be chain-detonated through solid wall"
+    );
+}
+
+#[test]
+fn first_floor_discovery_clusters_respect_pantry_switch_and_wall_cracked_across_layouts() {
+    let f = Fixed::from_int;
+    for layout in 0..tower::TOWER_LAYOUT_COUNT {
+        for mirror in [false, true] {
+            let mut sim = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+            sim.tower = TowerState::generate_with_layout(1, 0, layout as u8, mirror);
+            sim.world_props = Default::default();
+            sim.populate_tower_floor_props();
+
+            // 1. Secret host room has a WallCracked-reaching ExplosiveBattery within <= 145u.
+            let host = sim.tower.rooms[usize::from(sim.tower.secret_host_room)];
+            let mut cracked = Vec::new();
+            for r_off in 0..host.h {
+                for c_off in 0..host.w {
+                    let c = usize::from(host.x0 + c_off);
+                    let r = usize::from(host.y0 + r_off);
+                    if host.rim(c, r) && sim.tower.tile(c, r) == TileKind::WallCracked {
+                        cracked.push((
+                            f(c as i32 * TOWER_TILE + TOWER_TILE / 2),
+                            f(r as i32 * TOWER_TILE + TOWER_TILE / 2),
+                        ));
+                    }
+                }
+            }
+            assert!(!cracked.is_empty(), "layout {layout} mirror {mirror}");
+            let has_guide_bat = sim.world_props.props.iter().any(|p| {
+                p.active
+                    && p.room_id == host.id
+                    && p.kind == PropKind::ExplosiveBattery
+                    && cracked.iter().any(|&(wx, wy)| {
+                        dist(p.x, p.y, wx, wy) <= f(145)
+                            && sim.tower.first_cover(p.x, p.y, wx, wy).is_some_and(|h| {
+                                sim.tower.tile(h.col, h.row) == TileKind::WallCracked
+                            })
+                    })
+            });
+            assert!(
+                has_guide_bat,
+                "1F layout {layout} mirror {mirror} missing WallCracked guide battery"
+            );
+
+            // 2. CombatPantry switch check is scoped strictly to (cx, cy + 96) and has close coffee.
+            if let Some(pantry) = sim
+                .tower
+                .rooms
+                .iter()
+                .copied()
+                .find(|r| r.active && r.kind == RoomKind::CombatPantry)
+            {
+                let (cx, cy) = pantry.center_world();
+                let (sx, sy) = (cx, cy + f(96));
+                let close_coffee = sim.world_props.props.iter().any(|p| {
+                    p.active
+                        && p.room_id == pantry.id
+                        && p.kind == PropKind::CoffeeMachine
+                        && dist(p.x, p.y, sx, sy) <= f(120)
+                });
+                assert!(
+                    close_coffee,
+                    "1F layout {layout} mirror {mirror} Pantry missing close CoffeeMachine"
+                );
+                sim.room_task.room = pantry.id;
+                sim.room_task.beat = RoomBeat::Circuit;
+                for p in &sim.world_props.props {
+                    if p.active && p.room_id == pantry.id && p.kind == PropKind::ExplosiveBattery {
+                        assert_eq!(
+                            sim.is_switch(p),
+                            p.x == sx && p.y == sy,
+                            "non-switch Pantry battery must never count as Circuit switch"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

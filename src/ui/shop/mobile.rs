@@ -4,7 +4,8 @@ use super::*;
 use crate::data::weapon_transform_tag;
 use crate::ui::circuit::drag::{self, Board, RingCell, drag_outline};
 use crate::ui::circuit::{
-    SYNERGY_PILLS, ring_slot_phrase, slot_linked_to_selected, slot_telemetry_line,
+    RingBusLayout, RingBusOverlay, SYNERGY_PILLS, ring_slot_phrase, slot_linked_to_selected,
+    slot_telemetry_line,
 };
 use mirui::ui::layout::FlexDirection;
 
@@ -395,17 +396,33 @@ pub(super) fn mobile_studio(game: model!(Game)) -> Entity {
         ) {
             Column (grow: 1, min_width: 0, min_height: 0, gap: 4, align: AlignItems::Stretch) {
                 board_header (game.clone())
-                walk ${ 0..3usize } with row by row {
-                    Row (
-                        width: Dimension::FULL,
-                        grow: 1,
-                        min_height: 0,
-                        gap: 4,
-                        align: AlignItems::Stretch
-                    ) {
-                        module_card (game.clone(), row * 2)
-                        module_card (game.clone(), row * 2 + 1)
+                Column (grow: 1, min_width: 0, min_height: 0, gap: 4, align: AlignItems::Stretch) {
+                    walk ${ 0..3usize } with row by row {
+                        Row (
+                            width: Dimension::FULL,
+                            grow: 1,
+                            min_height: 0,
+                            gap: 4,
+                            align: AlignItems::Stretch
+                        ) {
+                            module_card (game.clone(), row * 2)
+                            module_card (game.clone(), row * 2 + 1)
+                        }
                     }
+                    View (
+                        visible: ${ item(&game).is_none() },
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) [
+                        RingBusOverlay {
+                            game: game.clone(),
+                            layout: RingBusLayout::MobileStudio,
+                        },
+                        IgnoreHitTest,
+                    ]
                 }
             }
             inspector (game.clone())
@@ -751,6 +768,12 @@ fn inspector(game: model!(Game)) -> Entity {
                     align: AlignItems::Stretch,
                     shrink: 0
                 ) {
+                    Text (
+                        style: DETAIL,
+                        visible: ${ item(&game).is_none() && game.ring_guide_active() },
+                        text_color: theme::COIN,
+                        text: ${ i18n::RING_FIRST_MW_GUIDE }
+                    )
                     Text (
                         style: CAPTION_START,
                         font_size: theme::TEXT_BODY,

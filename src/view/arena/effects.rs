@@ -134,6 +134,7 @@ pub(super) fn paint_airborne(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
         });
     }
     statuses(p, cam, view, &game.sim, &game.fx, game.clock_ms);
+    paint_reaction_callouts(p, cam, view, &game.fx);
     crate::view::arena::optics::paint_airborne_optics(p, cam, view, game);
     bits(p, cam, view, &game.fx);
     sparks(p, cam, view, &game.fx);
@@ -671,6 +672,30 @@ fn world_props_ground_fx(
                 let pr = r * Fixed::from_ratio(11, 10);
                 pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(92, 228, 255, 145), 2);
             }
+            PropKind::CoffeeMachine => {
+                let pr = r * Fixed::from_ratio(115, 100);
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(224, 152, 78, 132), 2);
+                pixel_floor_pad(
+                    p,
+                    c,
+                    r * Fixed::from_ratio(86, 100),
+                    r * Fixed::from_ratio(86, 100) * pad_squash,
+                    Color::rgba(255, 212, 128, 86),
+                    1,
+                );
+            }
+            PropKind::OilDrum => {
+                let pr = r * Fixed::from_ratio(115, 100);
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(244, 118, 48, 142), 2);
+            }
+            PropKind::CryoTank => {
+                let pr = r * Fixed::from_ratio(115, 100);
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(86, 226, 255, 146), 2);
+            }
+            PropKind::WaterDispenser => {
+                let pr = r * Fixed::from_ratio(112, 100);
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(96, 204, 244, 128), 2);
+            }
             PropKind::VendingShredder => {
                 let pr = r * Fixed::from_ratio(11, 10);
                 pixel_floor_pad(
@@ -1089,8 +1114,13 @@ fn world_props_airborne_fx(
         }
     }
 
-    // 3. 3D On-Site Sightline Graffiti: neon chevron hints on visible WallCracked tiles!
+    // 3. 3D On-Site Sightline Shimmer: crisp camera-facing violet-gold pixel diamond
+    //    starbursts marking visible `WallCracked` secret walls!
     if third_person && sim.tower.active {
+        let pulse_t = ((clock_ms / 20) % 110) as i32;
+        let breath = 55 - (pulse_t - 55).abs(); // 0..55 (~2.2s smooth cycle)
+        let alpha_main = (165 + (breath * 88) / 55).clamp(160, 255) as u8;
+        let alpha_outer = (88 + (breath * 92) / 55).clamp(80, 195) as u8;
         for r in 0..TOWER_ROWS {
             for c in 0..TOWER_COLS {
                 if sim.tower.tile(c, r) != TileKind::WallCracked
@@ -1100,29 +1130,205 @@ fn world_props_airborne_fx(
                 }
                 let wx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
                 let wz = Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2);
-                let gw = [wx, Fixed::from_int(36) + bob, wz];
+                let gw = [wx, Fixed::from_int(38) + bob, wz];
                 if let Some(pt) = project(cam, view, gw)
                     && on_screen(view, pt)
                 {
-                    let s = Fixed::from_int(9);
-                    let neon = Color::rgba(198, 132, 255, 235);
+                    let cx = pt.x.round();
+                    let cy = pt.y.round();
+                    let px = Fixed::from_int(2);
+                    let outer_r = Fixed::from_int(if breath > 27 { 10 } else { 8 });
+                    let inner_r = Fixed::from_int(6);
+                    let violet = Color::rgba(202, 132, 255, alpha_outer);
+                    let gold = Color::rgba(255, 222, 118, alpha_main);
+                    let core = Color::rgba(255, 250, 232, alpha_main);
                     p.with_world_depth(cam, gw, Fixed::from_int(-28), |p| {
-                        p.line(
-                            Point::new(pt.x - s, pt.y - s),
-                            Point::new(pt.x + s, pt.y),
-                            neon,
-                            Fixed::from_int(3),
+                        // Outer violet pixel diamond outline.
+                        let top = Point::new(cx, cy - outer_r);
+                        let bot = Point::new(cx, cy + outer_r);
+                        let left = Point::new(cx - outer_r, cy);
+                        let right = Point::new(cx + outer_r, cy);
+                        p.line(top, right, violet, px);
+                        p.line(right, bot, violet, px);
+                        p.line(bot, left, violet, px);
+                        p.line(left, top, violet, px);
+                        // Inner golden 4-point starburst cross + specular core.
+                        p.fill(
+                            Rect::new(cx - inner_r, cy - Fixed::ONE, inner_r * 2, px),
+                            gold,
+                            Fixed::ZERO,
                         );
-                        p.line(
-                            Point::new(pt.x - s, pt.y + s),
-                            Point::new(pt.x + s, pt.y),
-                            neon,
-                            Fixed::from_int(3),
+                        p.fill(
+                            Rect::new(cx - Fixed::ONE, cy - inner_r, px, inner_r * 2),
+                            gold,
+                            Fixed::ZERO,
+                        );
+                        // Crisp diagonal corner glints.
+                        let d = Fixed::from_int(4);
+                        for (sx, sy) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                            p.fill(
+                                Rect::new(
+                                    cx + d * sx - Fixed::ONE,
+                                    cy + d * sy - Fixed::ONE,
+                                    px,
+                                    px,
+                                ),
+                                violet,
+                                Fixed::ZERO,
+                            );
+                        }
+                        p.fill(
+                            Rect::new(cx - px, cy - px, Fixed::from_int(4), Fixed::from_int(4)),
+                            core,
+                            Fixed::ZERO,
                         );
                     });
                 }
             }
         }
+    }
+}
+
+/// Crisp `0.85s` pixel-art reaction icon badges floating above elemental ground
+/// reactions (flame / ice crystal / lightning bolt / steam curls / iced americano).
+fn paint_reaction_callouts(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    fx: &crate::view::arena::fx::Fx,
+) {
+    let px = Fixed::from_int(2);
+    for rc in fx.reaction_callouts() {
+        let total = rc.total_ms.max(1);
+        let prog_q8 = ((total - rc.life_ms) * 256 / total) as i32; // 0..256
+        let lift = Fixed::from_int(28 + (prog_q8 * 24) / 256);
+        let alpha = if prog_q8 < 40 {
+            ((prog_q8 * 255) / 40).clamp(60, 255) as u8
+        } else if prog_q8 > 175 {
+            (((256 - prog_q8) * 255) / 81).clamp(0, 255) as u8
+        } else {
+            255u8
+        };
+        if alpha < 12 {
+            continue;
+        }
+        let world = [rc.x, lift, rc.y];
+        let Some(pt) = project(cam, view, world) else {
+            continue;
+        };
+        if !on_screen(view, pt) {
+            continue;
+        }
+        let cx = pt.x.round();
+        let cy = pt.y.round();
+        let bg = Color::rgba(14, 16, 28, ((u16::from(alpha) * 210) / 255) as u8);
+        let (rim, primary, accent) = match rc.kind {
+            // BurningOil — flame
+            0 => (
+                Color::rgba(255, 118, 42, alpha),
+                Color::rgba(255, 164, 52, alpha),
+                Color::rgba(255, 242, 168, alpha),
+            ),
+            // CryoShatter — ice crystal
+            1 => (
+                Color::rgba(82, 218, 255, alpha),
+                Color::rgba(164, 244, 255, alpha),
+                Color::rgba(244, 252, 255, alpha),
+            ),
+            // CoffeeShock — lightning bolt
+            2 => (
+                Color::rgba(74, 212, 255, alpha),
+                Color::rgba(255, 230, 88, alpha),
+                Color::rgba(248, 254, 255, alpha),
+            ),
+            // SteamMist — steam curls
+            3 => (
+                Color::rgba(154, 218, 244, alpha),
+                Color::rgba(222, 244, 255, alpha),
+                Color::rgba(255, 255, 255, alpha),
+            ),
+            // IcedAmericano — gold + frost spark
+            _ => (
+                Color::rgba(255, 208, 76, alpha),
+                Color::rgba(142, 238, 255, alpha),
+                Color::rgba(255, 248, 210, alpha),
+            ),
+        };
+        p.with_world_depth(cam, world, Fixed::from_int(-26), |p| {
+            // Compact 18×18 pixel dark badge frame with 1px elemental accent border.
+            let box_r = Rect::new(
+                cx - Fixed::from_int(9),
+                cy - Fixed::from_int(9),
+                Fixed::from_int(18),
+                Fixed::from_int(18),
+            );
+            let inner_r = Rect::new(
+                cx - Fixed::from_int(8),
+                cy - Fixed::from_int(8),
+                Fixed::from_int(16),
+                Fixed::from_int(16),
+            );
+            p.fill(box_r, rim, Fixed::ZERO);
+            p.fill(inner_r, bg, Fixed::ZERO);
+            let dot = |p: &mut ArenaPainter<'_, '_>, dx: i32, dy: i32, w: i32, h: i32, c: Color| {
+                p.fill(
+                    Rect::new(
+                        cx + Fixed::from_int(dx),
+                        cy + Fixed::from_int(dy),
+                        Fixed::from_int(w),
+                        Fixed::from_int(h),
+                    ),
+                    c,
+                    Fixed::ZERO,
+                );
+            };
+            match rc.kind {
+                // Flame icon
+                0 => {
+                    dot(p, -1, -6, 2, 2, primary);
+                    dot(p, -3, -4, 6, 4, primary);
+                    dot(p, -5, 0, 10, 4, rim);
+                    dot(p, -3, 4, 6, 2, rim);
+                    dot(p, -1, -2, 2, 6, accent);
+                }
+                // Ice crystal snowflake icon
+                1 => {
+                    dot(p, -1, -6, 2, 12, primary);
+                    dot(p, -6, -1, 12, 2, primary);
+                    dot(p, -4, -4, 2, 2, accent);
+                    dot(p, 2, -4, 2, 2, accent);
+                    dot(p, -4, 2, 2, 2, accent);
+                    dot(p, 2, 2, 2, 2, accent);
+                    dot(p, -2, -2, 4, 4, accent);
+                }
+                // Lightning bolt icon
+                2 => {
+                    dot(p, 0, -6, 4, 2, accent);
+                    dot(p, -2, -4, 4, 2, primary);
+                    dot(p, -4, -2, 8, 2, primary);
+                    dot(p, 0, 0, 4, 2, primary);
+                    dot(p, -2, 2, 4, 2, primary);
+                    dot(p, -4, 4, 4, 2, accent);
+                }
+                // Twin rising steam curls icon
+                3 => {
+                    for sx in [-4i32, 2i32] {
+                        dot(p, sx, -5, 2, 2, accent);
+                        dot(p, sx + 1, -3, 2, 2, primary);
+                        dot(p, sx - 1, -1, 2, 2, primary);
+                        dot(p, sx, 1, 2, 2, primary);
+                        dot(p, sx - 1, 3, 2, 2, rim);
+                    }
+                }
+                // Iced Americano dual diamond spark
+                _ => {
+                    dot(p, -1, -6, 2, 12, rim);
+                    dot(p, -6, -1, 12, 2, primary);
+                    dot(p, -2, -2, 4, 4, accent);
+                    let _ = px;
+                }
+            }
+        });
     }
 }
 
