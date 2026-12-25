@@ -54,6 +54,7 @@ miniz_oxide = { version = "0.8", default-features = false, features = ["with-all
 winresource = "0.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
 mirui = { version = "0.64.0", features = ["web-canvas", "web-audio", "web-gamepad"] }
 wasm-bindgen = "0.2.122"
 web-sys = { version = "0.3.99", features = [
@@ -64,6 +65,7 @@ web-sys = { version = "0.3.99", features = [
     "AudioContextState",
     "AudioDestinationNode",
     "AudioParam",
+    "CssStyleDeclaration",
     "DynamicsCompressorNode",
     "GainNode",
     "OscillatorNode",
@@ -74,8 +76,12 @@ web-sys = { version = "0.3.99", features = [
     "Event",
     "Gamepad",
     "GamepadButton",
+    "HtmlButtonElement",
     "HtmlCanvasElement",
+    "HtmlDivElement",
     "HtmlElement",
+    "HtmlTextAreaElement",
+    "Location",
     "Navigator",
     "Performance",
     "PointerEvent",

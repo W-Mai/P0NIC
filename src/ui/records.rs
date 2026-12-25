@@ -509,7 +509,7 @@ fn ending_seal(game: model!(Game), ending: EndingId, title: Phrase, accent: Colo
                         if game.read(|g| g.sim.meta.has_ending(ending)) {
                             i18n::ENDING_CLAIMED
                         } else {
-                            i18n::ENDING_LOCKED
+                            crate::rumors::rumor_for_ending(ending).unwrap_or(i18n::ENDING_LOCKED)
                         }
                     }
                 )

@@ -8,6 +8,7 @@ pub mod i18n;
 pub mod input;
 pub mod materials;
 pub mod model;
+pub mod rumors;
 pub mod save;
 pub mod settings;
 pub mod sim;
@@ -180,12 +181,14 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::touch_hud::paint_virtual_joystick::view());
     app.with_widget(ui::minimap::paint_minimap::view());
     app.with_widget(ui::widgets::paint_tech_icon::view());
+    app.with_widget(ui::paint_clipboard_host::view());
 
     // Aim and hover must see the pointer from this input frame, and the music
     // director must observe state transitions produced by `step_game` on the
     // same frame.
     app.add_system(systems::sync_host_state::system(game.clone()));
     app.add_system(systems::step_game::system(game.clone()));
+    app.add_system(systems::flush_clipboard_requests::system(game.clone()));
     audio::install_director(app, &game);
     app.add_system(ui::arena::sync_combat_feedback::system(game.clone()));
     app.add_system(ui::achievements::sync_achievement_banner::system(

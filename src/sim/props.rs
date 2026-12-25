@@ -1213,7 +1213,7 @@ impl Sim {
                     sway: Fixed::ZERO,
                     delay: Fixed::ZERO,
                     ast: AstFlags::EMPTY,
-                    slot: 0,
+                    slot: super::NO_RING_SLOT,
                     recurse_depth: 0,
                     bounce_left: 0,
                     orbit_timer: Fixed::ZERO,
@@ -1400,6 +1400,7 @@ impl Sim {
             radius: Fixed::from_int(110),
             friendly: false,
         });
+        self.meta.rumors_mask |= super::meta::RUMOR_BIT_SHOP_ROBBED;
         self.emit(SimEvent::ShopRobbed { x, y });
     }
 
@@ -1480,6 +1481,7 @@ impl Sim {
                         && dist(x, y, self.enemies[i].x, self.enemies[i].y)
                             <= Fixed::from_int(68) + self.enemies[i].radius
                     {
+                        self.last_hit_slot = super::NO_RING_SLOT;
                         self.damage_enemy(
                             i,
                             Fixed::from_int(12),
@@ -1527,6 +1529,7 @@ impl Sim {
             PropKind::TaintedCloset => {
                 let ch = self.config.character;
                 self.meta.unlock_tainted(ch);
+                self.meta.rumors_mask |= super::meta::RUMOR_BIT_TAINTED_CLOSET;
                 self.emit(SimEvent::TaintedUnlocked { character: ch });
             }
             _ => {}
@@ -2311,6 +2314,7 @@ impl Sim {
                                 self.damage_from(ei, burn_dmg * mult, false, None, None);
                                 self.enemies[ei].burn = Fixed::from_int(2);
                                 self.enemies[ei].burn_dps = Fixed::from_int(6) * mult;
+                                self.enemies[ei].burn_slot = super::NO_RING_SLOT;
                                 self.feats.set_poisoned(ei, false);
                             }
                             SurfaceKind::Cryo => {

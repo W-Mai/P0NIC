@@ -51,6 +51,14 @@ pub const STAMP_DANGER_4: u8 = 1 << 4;
 pub const STAMP_CLEAN_ARCH: u8 = 1 << 5;
 pub const STAMP_BOSS_RUSH: u8 = 1 << 6;
 
+/// Codec v15 Office Rumor discovery bits (`MetaState::rumors_mask`).
+pub const RUMOR_BIT_ANGEL_PANTRY: u16 = 1 << 0;
+pub const RUMOR_BIT_BLACK_MARKET: u16 = 1 << 1;
+pub const RUMOR_BIT_CLOSED_LOOP: u16 = 1 << 2;
+pub const RUMOR_BIT_TRANSFORMED: u16 = 1 << 3;
+pub const RUMOR_BIT_SHOP_ROBBED: u16 = 1 << 4;
+pub const RUMOR_BIT_TAINTED_CLOSET: u16 = 1 << 5;
+
 /// Compact zero-heap record of one finished run (newest lives at index 0).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunHistoryEntry {
@@ -196,6 +204,8 @@ pub struct MetaState {
     pub history: [RunHistoryEntry; HISTORY_CAP],
     /// Codec v14 per-character Career Stamp Card bitmasks (`STAMP_*`).
     pub char_stamps: [u8; CharacterId::COUNT],
+    /// Codec v15 discovered Office Rumor bitmask (`RUMOR_BIT_*`; excluded from `MetaState::hash`).
+    pub rumors_mask: u16,
 }
 
 impl Default for MetaState {
@@ -246,6 +256,7 @@ impl Default for MetaState {
             history_len: 0,
             history: [RunHistoryEntry::default(); HISTORY_CAP],
             char_stamps: [0; CharacterId::COUNT],
+            rumors_mask: 0,
         }
     }
 }
@@ -739,7 +750,8 @@ impl MetaState {
             || self.item_last_run[LEGACY_ITEMS] != 0;
         let a = ItemId::SkyCity as usize;
         let b = WeaponId::LevitationStone as usize;
-        let has_stamps = self.char_stamps.iter().any(|&s| s != 0);
+        let has_rumors = self.rumors_mask != 0;
+        let has_stamps = has_rumors || self.char_stamps.iter().any(|&s| s != 0);
         let survey = has_stamps
             || (ItemId::VaultScanner as usize..ItemId::COUNT).any(|i| {
                 self.item_count[i] != 0 || self.item_max_level[i] != 0 || self.item_last_run[i] != 0
@@ -756,7 +768,9 @@ impl MetaState {
                 .any(|i| self.enemy_seen[i] != 0 || self.enemy_kills[i] != 0);
         let shifts = new_enemies || self.overtime[0] > 0;
         let records = shifts || self.materials_earned > 0 || self.run_best.iter().any(|&n| n > 0);
-        v.push(if has_stamps {
+        v.push(if has_rumors {
+            15
+        } else if has_stamps {
             14
         } else if survey {
             13
@@ -891,13 +905,16 @@ impl MetaState {
             v.push(CharacterId::COUNT as u8);
             v.extend_from_slice(&self.char_stamps);
         }
+        if has_rumors {
+            v.extend_from_slice(&self.rumors_mask.to_le_bytes());
+        }
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=14).contains(&ver) {
+        if !(1..=15).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -1053,16 +1070,39 @@ impl MetaState {
                 *s = cur.u8()?;
             }
         }
+        if ver >= 15 {
+            m.rumors_mask = cur.u16()?;
+        }
         Some(m)
     }
 }
 
 impl Sim {
     /// Install the out-of-run snapshot and reseed the independent selection RNG.
+    /// Deterministic custom-seed and Daily Tower runs keep their seed-derived
+    /// `meta_rng` isolated from personal profile progression.
     pub fn set_meta(&mut self, meta: MetaState) {
         self.meta = meta;
         self.meta_start = meta;
-        self.meta_rng = Rng::new(self.config.seed ^ meta.hash());
+        if !self.custom_seed && !self.daily_run {
+            self.meta_rng = Rng::new(self.config.seed ^ meta.hash());
+        }
+    }
+
+    fn sim_item_weight(&self, i: ItemId) -> u32 {
+        if self.custom_seed || self.daily_run {
+            if i == ItemId::Disclaimer { 0 } else { 1 }
+        } else {
+            self.meta.item_weight(i)
+        }
+    }
+
+    fn sim_weapon_weight(&self, w: WeaponId) -> u32 {
+        if self.custom_seed || self.daily_run {
+            1
+        } else {
+            self.meta.weapon_weight(w)
+        }
     }
 
     fn item_eligible(&self, i: ItemId) -> bool {
@@ -1117,7 +1157,7 @@ impl Sim {
         let mut total = 0u32;
         for i in ItemId::ALL {
             if Some(i) != skip && self.item_eligible_in_pool(i, pool) {
-                total += self.meta.item_weight(i);
+                total += self.sim_item_weight(i);
             }
         }
         if total == 0 {
@@ -1128,7 +1168,7 @@ impl Sim {
             if Some(i) == skip || !self.item_eligible_in_pool(i, pool) {
                 continue;
             }
-            let w = self.meta.item_weight(i);
+            let w = self.sim_item_weight(i);
             if roll < w {
                 return i;
             }
@@ -1145,7 +1185,7 @@ impl Sim {
             if self.item_eligible_in_pool(i, crate::data::ItemPool::RuleBreaker)
                 && crate::data::item_transform_tag(i) == Some(tag)
             {
-                total += self.meta.item_weight(i);
+                total += self.sim_item_weight(i);
             }
         }
         if total == 0 {
@@ -1158,7 +1198,7 @@ impl Sim {
             {
                 continue;
             }
-            let w = self.meta.item_weight(i);
+            let w = self.sim_item_weight(i);
             if roll < w {
                 return i;
             }
@@ -1172,7 +1212,7 @@ impl Sim {
         let mut total = 0u32;
         for i in ItemId::ALL {
             if self.item_eligible(i) {
-                total += self.meta.item_weight(i);
+                total += self.sim_item_weight(i);
             }
         }
         if total == 0 {
@@ -1183,7 +1223,7 @@ impl Sim {
             if !self.item_eligible(i) {
                 continue;
             }
-            let w = self.meta.item_weight(i);
+            let w = self.sim_item_weight(i);
             if roll < w {
                 return i;
             }
@@ -1196,7 +1236,7 @@ impl Sim {
         let mut total = 0u32;
         for w in WeaponId::ALL {
             if self.weapon_eligible(w) {
-                total += self.meta.weapon_weight(w);
+                total += self.sim_weapon_weight(w);
             }
         }
         if total == 0 {
@@ -1207,7 +1247,7 @@ impl Sim {
             if !self.weapon_eligible(w) {
                 continue;
             }
-            let wt = self.meta.weapon_weight(w);
+            let wt = self.sim_weapon_weight(w);
             if roll < wt {
                 return w;
             }
@@ -1313,17 +1353,7 @@ impl Sim {
         } else {
             self.wave.min(u16::MAX as u32) as u16
         };
-        let score = self
-            .kills
-            .saturating_mul(10)
-            .saturating_add(self.wave.saturating_mul(120))
-            .saturating_add(if self.tower.active {
-                u32::from(self.tower.floor) * 350 + u32::from(self.tower.lap) * 1_200
-            } else {
-                0
-            })
-            .saturating_add(if victory { 2_500 } else { 0 })
-            .saturating_add(if self.daily_run { 500 } else { 0 });
+        let score = self.run_score();
         self.meta.push_history(RunHistoryEntry {
             character: self.config.character as u8,
             mode_flags,

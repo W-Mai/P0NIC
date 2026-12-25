@@ -32,6 +32,7 @@ usage: desktop [options]
   --no-vsync            do not block on the display refresh
   --fps <N>             cap the tick rate at N frames per second, overriding
                         the saved setting for this run
+  --seed <CODE>         pin a custom run seed (XXXX-XXXX, 0x..., or ?seed= URL)
 
 --res and --res-preset are mutually exclusive; both override --scale.";
 
@@ -52,6 +53,7 @@ struct Options {
     res_preset: Option<String>,
     vsync: bool,
     fps: Option<u32>,
+    seed: Option<u64>,
 }
 
 fn parse_pair(text: &str) -> Option<(u16, u16)> {
@@ -70,6 +72,7 @@ fn parse_options() -> Options {
         res_preset: None,
         vsync: true,
         fps: None,
+        seed: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -135,6 +138,14 @@ fn parse_options() -> Options {
                         std::process::exit(2);
                     },
                 ));
+            }
+            "--seed" => {
+                let text = value("--seed");
+                let parsed = p0nic::sim::seed::parse_seed_code(&text).unwrap_or_else(|| {
+                    eprintln!("{USAGE}\ninvalid --seed {text}");
+                    std::process::exit(2);
+                });
+                options.seed = Some(parsed);
             }
             other => {
                 eprintln!("{USAGE}\nunknown option {other}");
@@ -270,6 +281,9 @@ fn run_desktop<B: Surface, F: RendererFactory<B>>(
         app.set_max_fps(fps);
     } else {
         app.set_max_fps(u32::from(settings::fps_cap()));
+    }
+    if let Some(seed) = options.seed {
+        game.pin_custom_seed(seed);
     }
     if options.auto {
         // The default starter cannot carry the bot past wave 3.

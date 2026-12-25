@@ -30,10 +30,19 @@ pub mod touch_hud;
 pub mod weapon_select;
 pub mod widgets;
 
+use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
+use mirui::ui::clipboard::{
+    ClipboardData, ClipboardError, ClipboardFinished, CopySelection, InspectSelection,
+    SelectionState,
+};
+use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextVerticalAlign};
+use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
+use crate::i18n;
 use crate::model::{Cine, Game, Outcome, Screen};
 use crate::sim::Phase;
+use crate::theme;
 use crate::ui::achievements::{achievement_banner, achievements, banner_id};
 use crate::ui::aftermath::aftermath;
 use crate::ui::arena::arena;
@@ -45,8 +54,157 @@ use crate::ui::results::results;
 use crate::ui::run_change::prompt;
 use crate::ui::settings::settings;
 use crate::ui::splash::splash;
+use crate::ui::surface::{Skin, Surface};
 use crate::ui::title::title;
 use crate::ui::weapon_select::weapon_select;
+use crate::ui::widgets::{CAPTION, DIM, LABEL, line_box};
+
+/// Always-visible 0x0 root clipboard host serving both Results receipt copy and
+/// Pause seed copy through `mirui 0.64`'s native clipboard pipeline.
+#[component]
+pub struct ClipboardHost {
+    pub game: model!(Game),
+}
+
+#[event]
+fn inspect_clipboard(
+    node: entity!(),
+    _request: event!(InspectSelection),
+    hosts: query!(ClipboardHost),
+) -> Result<SelectionState, ClipboardError> {
+    let host = hosts.get(node).ok_or(ClipboardError::Unavailable)?;
+    let (selected, serial) = host
+        .game
+        .read(|g| (!g.pending_copy_text.is_empty(), g.copy_serial));
+    Ok(SelectionState::new(selected, serial))
+}
+
+#[event]
+fn copy_clipboard(
+    node: entity!(),
+    _request: event!(CopySelection),
+    hosts: query!(ClipboardHost),
+) -> Result<ClipboardData, ClipboardError> {
+    let host = hosts.get(node).ok_or(ClipboardError::Unavailable)?;
+    let text = host.game.read(|g| g.pending_copy_text.clone());
+    if text.is_empty() {
+        return Err(ClipboardError::Unavailable);
+    }
+    ClipboardData::text(&text)
+}
+
+#[view(
+    component = ClipboardHost,
+    name = "ClipboardHost",
+    invalidation = Visual,
+    input = (
+        inspect_clipboard::callback(),
+        copy_clipboard::callback(),
+    ),
+)]
+pub fn paint_clipboard_host(_host: component!(), _paint: paint!()) {}
+
+#[event]
+fn on_clipboard_finished(event: event!(ClipboardFinished), game: model!(Game)) {
+    let result = event.result;
+    game.update(|g| g.on_clipboard_finished(result));
+}
+
+const RECEIPT_MODAL_TEXT: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Start)
+        .with_vertical_align(TextVerticalAlign::Start),
+};
+
+#[compose]
+fn copy_modal(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            bg_color: DIM,
+            container: true
+        ) [
+            HitTarget,
+        ] {
+            Column (
+                style: ${ safe_area::inset_style() },
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                padding: Padding::px(16)
+            ) {
+                Column (
+                    width: @width { Dimension::px((width.to_int() - 32).clamp(240, 560)) },
+                    padding: Padding::px(14),
+                    row_gap: 10,
+                    column_gap: 10,
+                    align: AlignItems::Stretch
+                ) [
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: theme::COIN,
+                    },
+                ] {
+                    Text (
+                        style: LABEL,
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text_color: theme::COIN,
+                        text: ${ i18n::COPY_MODAL_TITLE }
+                    )
+                    Column (
+                        width: Dimension::FULL,
+                        padding: Padding::px(10),
+                        align: AlignItems::Stretch
+                    ) [
+                        Surface {
+                            skin: Skin::Well,
+                            accent: theme::EDGE_SOFT,
+                        },
+                    ] {
+                        Text (
+                            style: RECEIPT_MODAL_TEXT,
+                            width: Dimension::FULL,
+                            height: Dimension::px(130),
+                            text: ${
+                                let _ = game.revision();
+                                game.read(|g| g.pending_copy_text.clone())
+                            },
+                            capacity: 512
+                        )
+                    }
+                    Row (width: Dimension::FULL, justify: JustifyContent::Center) {
+                        View (
+                            width: Dimension::px(140),
+                            height: Dimension::px(34),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface {
+                                skin: Skin::Secondary,
+                                accent: ColorToken::Primary,
+                            },
+                            InteractionFeedback,
+                        ] {
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ColorToken::OnSurface,
+                                text: ${ i18n::COPY_MODAL_CLOSE }
+                            ) [
+                                IgnoreHitTest,
+                            ]
+                        } on Tap { game.close_copy_modal(); }
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RootScreen {
@@ -149,6 +307,23 @@ pub fn root(game: model!(Game)) -> Entity {
             if ${ game.aftermath().outcome != Outcome::None && !game.paused() } {
                 aftermath (game.clone())
             }
+            if ${ game.copy_modal_open() } {
+                copy_modal (game.clone())
+            }
+            // Always-visible 0x0 root clipboard host (visible: true so mirui's
+            // InputBranch::scan always resolves InspectSelection / CopySelection).
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::px(0),
+                height: Dimension::px(0)
+            ) [
+                ClipboardHost {
+                    game: game.clone(),
+                },
+                IgnoreHitTest,
+            ] on ClipboardFinished(on_clipboard_finished::callback(game.clone()))
         }
     }
 }

@@ -77,7 +77,7 @@ impl Sim {
     }
 
     /// 合并冲突: a hitting shot forks into two random-direction children.
-    pub(crate) fn spawn_merge_children(&mut self, x: Fixed, y: Fixed, damage: Fixed) {
+    pub(crate) fn spawn_merge_children(&mut self, x: Fixed, y: Fixed, damage: Fixed, slot: u8) {
         for _ in 0..2 {
             if self.projectiles.len() >= super::MAX_PROJECTILES {
                 return;
@@ -110,7 +110,7 @@ impl Sim {
                 sway: Fixed::ZERO,
                 delay: Fixed::ZERO,
                 ast: super::synergy::AstFlags::EMPTY,
-                slot: 0,
+                slot,
                 recurse_depth: 0,
                 bounce_left: 0,
                 orbit_timer: Fixed::ZERO,
@@ -474,10 +474,12 @@ impl Sim {
 
     /// Special weapon fire (ring shout / charged cauldron). Returns true when
     /// the weapon was handled here and normal projectile fire should skip.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn meme_fire_special(
         &mut self,
         id: WeaponId,
         tier: u8,
+        rslot: u8,
         px: Fixed,
         py: Fixed,
         tx: Fixed,
@@ -485,6 +487,7 @@ impl Sim {
     ) -> bool {
         let def = id.def();
         let base = def.damage[(tier.saturating_sub(1) as usize).min(3)];
+        let origin = super::slot_opt(rslot);
         match id {
             WeaponId::TuiTuiTui => {
                 let r = def.range;
@@ -508,7 +511,7 @@ impl Sim {
                         let ny = (ey + (ey - py) / dd * push).clamp(Fixed::ZERO, bh);
                         self.move_enemy_to(i, nx, ny);
                         self.enemies[i].chill = def.chill.max(self.enemies[i].chill);
-                        self.apply_direct_damage(i, base, false, Some(id));
+                        self.apply_direct_damage_from(i, base, false, Some(id), origin);
                     }
                 }
                 true
@@ -537,10 +540,12 @@ impl Sim {
                         }
                         let uid = self.enemies[i].uid;
                         let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
+                        self.last_hit_slot = rslot;
                         self.feats.landed(bonus, self.enemies[i].hp, None);
                         self.enemies[i].hp -= bonus;
                         self.enemies[i].hit_flash = Fixed::from_ratio(3, 20);
                         self.damage_dealt += bonus;
+                        self.credit_damage(origin, bonus);
                         self.emit_contact(
                             SimEvent::EnemyHit {
                                 uid,

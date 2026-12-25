@@ -207,6 +207,29 @@ fn signal_readout(g: &Game, slot: usize, lang: Lang) -> Option<String> {
     Some(format!("{}>{} x{}", label, flow.to + 1, n))
 }
 
+/// Compact human-readable damage formatter (`840`, `48.2k`, `1.2M`).
+pub fn format_compact_damage(value: u64) -> String {
+    if value >= 1_000_000 {
+        let tenths = (value / 100_000).min(999_999);
+        format!("{}.{}M", tenths / 10, tenths % 10)
+    } else if value >= 1_000 {
+        let tenths = value / 100;
+        format!("{}.{}k", tenths / 10, tenths % 10)
+    } else {
+        format!("{value}")
+    }
+}
+
+/// Index of the highest-damage weapon slot (`0..6`), if any slot has dealt damage.
+pub fn mvp_ring_slot(telemetry: &[crate::model::SlotTelemetry; 6]) -> Option<usize> {
+    telemetry
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.total > 0)
+        .max_by_key(|(_, t)| t.total)
+        .map(|(i, _)| i)
+}
+
 /// At-a-glance bottom telemetry line inside each wide hardware module card.
 pub(super) fn slot_telemetry_line(game: &GameHandle, slot: usize) -> (String, ColorToken) {
     let _ = game.revision();
@@ -216,6 +239,19 @@ pub(super) fn slot_telemetry_line(game: &GameHandle, slot: usize) -> (String, Co
         RingSlotKind::Weapon(id) => {
             if let Some(line) = game.read(|g| signal_readout(g, slot, lang)) {
                 return (line, theme::METER_SHIELD);
+            }
+            let all_tel = game.ring_telemetry();
+            let tel = all_tel[slot];
+            if tel.total > 0 {
+                let txt = format!("{} ({}%)", format_compact_damage(tel.total), tel.share_pct);
+                let col = if mvp_ring_slot(&all_tel) == Some(slot) {
+                    theme::COIN
+                } else if game.read(|g| g.sim.weapon_slot_modifiers(slot).1) > 0 {
+                    theme::METER_SHIELD
+                } else {
+                    ColorToken::OnSurfaceVariant
+                };
+                return (txt, col);
             }
             let buff_n = game.read(|g| g.sim.weapon_slot_modifiers(slot).1);
             if buff_n > 0 {
@@ -382,9 +418,40 @@ pub fn ring_slot_core_stats(game: &GameHandle, s: usize) -> String {
         RingSlotKind::Weapon(id) => {
             let dmg = weapon_damage(id, slot.tier);
             let rng = weapon_range(id);
-            match lang {
-                Lang::Zh => format!("伤害 {dmg} · 射程 {rng}"),
-                Lang::En => format!("DMG {dmg} · RNG {rng}"),
+            let tel = game.ring_telemetry()[s];
+            if tel.total > 0 {
+                let total_s = format_compact_damage(tel.total);
+                let dps_s = format_compact_damage(u64::from(tel.encounter_dps));
+                match lang {
+                    Lang::Zh => {
+                        if tel.encounter_dps > 0 {
+                            format!(
+                                "伤害 {dmg} · 射程 {rng} · 本局 {total_s} ({}%) · 上场 {dps_s}/s",
+                                tel.share_pct
+                            )
+                        } else {
+                            format!(
+                                "伤害 {dmg} · 射程 {rng} · 本局 {total_s} ({}%)",
+                                tel.share_pct
+                            )
+                        }
+                    }
+                    Lang::En => {
+                        if tel.encounter_dps > 0 {
+                            format!(
+                                "DMG {dmg} · RNG {rng} · Run {total_s} ({}%) · {dps_s}/s",
+                                tel.share_pct
+                            )
+                        } else {
+                            format!("DMG {dmg} · RNG {rng} · Run {total_s} ({}%)", tel.share_pct)
+                        }
+                    }
+                }
+            } else {
+                match lang {
+                    Lang::Zh => format!("伤害 {dmg} · 射程 {rng}"),
+                    Lang::En => format!("DMG {dmg} · RNG {rng}"),
+                }
             }
         }
         RingSlotKind::Middleware(id) => i18n::phrase(id.def().short).get().to_string(),
@@ -995,7 +1062,7 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ColorToken::OnSurfaceVariant,
                             text: ${ selected_core_stats(&game) },
-                            capacity: 48
+                            capacity: 96
                         )
                     }
                     Row (gap: theme::GAP_XS, align: AlignItems::Center, wrap: FlexWrap::Wrap) {

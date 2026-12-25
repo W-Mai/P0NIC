@@ -36,6 +36,7 @@ pub mod projectiles;
 pub mod props;
 pub mod rng;
 pub mod route_fork;
+pub mod seed;
 pub mod shop;
 pub mod spawner;
 pub mod stats;
@@ -85,7 +86,7 @@ pub use meta::{
 };
 pub use pickups::{Hazard, HazardKind, Pickup, PickupKind};
 pub use player::Player;
-pub use projectiles::{ProjStyle, Projectile};
+pub use projectiles::{NO_RING_SLOT, ProjStyle, Projectile};
 pub use props::{
     ElementStimulus, FloorZone, FloorZoneKind, MAX_FLOOR_ZONES, MAX_PATCHES, MAX_PEDESTALS,
     MAX_PROPS, PROP_AMBUSH_DELAY, Pedestal, Prop, PropKind, ScavengeBudget, SurfaceKind,
@@ -93,6 +94,10 @@ pub use props::{
 };
 pub use rng::Rng;
 pub use route_fork::{RouteForkKind, RouteForkState};
+pub use seed::{
+    SEED_MASK_40, UrlChallenge, canonical_seed_40, format_seed_code, mode_query_slug,
+    parse_seed_code, parse_url_challenge,
+};
 pub use shop::{Offer, OfferKind, Recycling};
 pub use stats::Stats;
 pub use synergy::{
@@ -219,6 +224,105 @@ impl EndingId {
     }
 }
 
+/// Convert a raw ring slot byte (`0..MAX_WEAPONS` or `NO_RING_SLOT`) to `Option<u8>`.
+#[inline]
+pub(crate) const fn slot_opt(slot: u8) -> Option<u8> {
+    if (slot as usize) < MAX_WEAPONS {
+        Some(slot)
+    } else {
+        None
+    }
+}
+
+/// Overflow-safe zero-alloc 6-Ring per-slot damage telemetry ledger.
+/// Stores raw Q8 fixed bits in `u64` (display integer damage as `>> 8`) so
+/// runaway late-game builds never saturate Q24.8 `Fixed::MAX` (~8.38M).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlotDamageLedger {
+    pub slot_total: [u64; MAX_WEAPONS],
+    pub slot_encounter: [u64; MAX_WEAPONS],
+    pub other_total: u64,
+    pub other_encounter: u64,
+    pub encounter_time: Fixed,
+}
+
+impl SlotDamageLedger {
+    pub fn credit(&mut self, origin_slot: Option<u8>, amount: Fixed) {
+        let bits = amount.to_bits();
+        if bits <= 0 {
+            return;
+        }
+        let q8 = bits as u64;
+        if let Some(s) = origin_slot.filter(|&s| usize::from(s) < MAX_WEAPONS) {
+            let idx = usize::from(s);
+            self.slot_total[idx] = self.slot_total[idx].saturating_add(q8);
+            self.slot_encounter[idx] = self.slot_encounter[idx].saturating_add(q8);
+        } else {
+            self.other_total = self.other_total.saturating_add(q8);
+            self.other_encounter = self.other_encounter.saturating_add(q8);
+        }
+    }
+
+    pub fn total_q8(&self) -> u64 {
+        self.slot_total
+            .iter()
+            .copied()
+            .fold(self.other_total, u64::saturating_add)
+    }
+
+    pub fn encounter_q8(&self) -> u64 {
+        self.slot_encounter
+            .iter()
+            .copied()
+            .fold(self.other_encounter, u64::saturating_add)
+    }
+
+    pub fn swap_slots(&mut self, a: usize, b: usize) {
+        if a < MAX_WEAPONS && b < MAX_WEAPONS && a != b {
+            self.slot_total.swap(a, b);
+            self.slot_encounter.swap(a, b);
+        }
+    }
+
+    pub fn archive_slot(&mut self, slot: usize) {
+        if slot < MAX_WEAPONS {
+            self.other_total = self.other_total.saturating_add(self.slot_total[slot]);
+            self.other_encounter = self
+                .other_encounter
+                .saturating_add(self.slot_encounter[slot]);
+            self.slot_total[slot] = 0;
+            self.slot_encounter[slot] = 0;
+        }
+    }
+
+    pub fn take_slot(&mut self, slot: usize) -> (u64, u64) {
+        if slot < MAX_WEAPONS {
+            let pair = (self.slot_total[slot], self.slot_encounter[slot]);
+            self.slot_total[slot] = 0;
+            self.slot_encounter[slot] = 0;
+            pair
+        } else {
+            (0, 0)
+        }
+    }
+
+    pub fn fold_into(&mut self, dst: usize, total_q8: u64, encounter_q8: u64) {
+        if dst < MAX_WEAPONS {
+            self.slot_total[dst] = self.slot_total[dst].saturating_add(total_q8);
+            self.slot_encounter[dst] = self.slot_encounter[dst].saturating_add(encounter_q8);
+        } else {
+            self.other_total = self.other_total.saturating_add(total_q8);
+            self.other_encounter = self.other_encounter.saturating_add(encounter_q8);
+        }
+    }
+
+    pub fn clear_encounter(&mut self) {
+        self.slot_encounter = [0; MAX_WEAPONS];
+        self.other_encounter = 0;
+        self.encounter_time = Fixed::ZERO;
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RunSummary {
     pub wave: u32,
@@ -235,6 +339,9 @@ pub struct RunSummary {
     pub ending: EndingId,
     pub new_ending: bool,
     pub endings_unlocked: u8,
+    pub score: u32,
+    pub seed: u64,
+    pub custom_seed: bool,
 }
 
 // Observed model fields require `Eq`; every member is an integer-backed `Fixed`.
@@ -395,6 +502,14 @@ pub struct Sim {
     pub daily_run: bool,
     /// UTC day of the challenge, retained across midnight and restarts.
     pub(crate) daily_started_on: Option<u32>,
+    /// True when launched with an explicit player-selected or shared seed
+    /// (uses uniform cross-save RNG & item/weapon pools).
+    pub custom_seed: bool,
+    /// Zero-alloc 6-Ring per-slot damage & encounter DPS telemetry ledger.
+    pub damage_ledger: SlotDamageLedger,
+    /// Transient per-tick flag: true while player actively steers aim
+    /// (`AimInput::Steer` / `AimInput::Direction`), enabling touch Shopkeeper robbery.
+    pub(crate) explicit_aim_shot: bool,
     feats: feats::RunFeats,
 }
 
@@ -534,7 +649,7 @@ impl Sim {
             debt: TechDebtState::default(),
             dash: DashState::default(),
             active: ActiveState::default(),
-            last_hit_slot: 0,
+            last_hit_slot: NO_RING_SLOT,
             extra_shield_bonus: Fixed::ZERO,
             boss_arena: BossArenaState::default(),
             was_in_approval_zone: false,
@@ -559,6 +674,9 @@ impl Sim {
             blueprint_frags: 0,
             daily_run: false,
             daily_started_on: None,
+            custom_seed: false,
+            damage_ledger: SlotDamageLedger::default(),
+            explicit_aim_shot: false,
             feats: feats::RunFeats::default(),
         };
         sim.recompute_stats();
@@ -575,28 +693,50 @@ impl Sim {
     }
 
     /// Build a daily run from a single captured UTC date.
+    /// Sets `daily_run` and seeds `meta_rng` BEFORE generating 1F so all
+    /// profiles get identical layouts and pedestal/shop pools.
     pub fn new_daily(day: u32) -> Self {
         let spec = daily_challenge_spec(day);
-        let mut sim = Self::new_with_options(
-            RunConfig {
-                character: spec.character,
-                weapon: spec.weapon,
-                danger: spec.danger,
-                seed: spec.seed,
-            },
-            RunMode::Tower,
-            spec.tainted,
-        );
+        let mut sim = Self::new(RunConfig {
+            character: spec.character,
+            weapon: spec.weapon,
+            danger: spec.danger,
+            seed: spec.seed,
+        });
+        sim.mode = RunMode::Tower;
+        sim.tainted = spec.tainted;
         sim.daily_run = true;
         sim.daily_started_on = Some(day);
+        sim.meta_rng = Rng::new(spec.seed ^ 0x5EED_C0DE_504E_4943);
+        sim.enter_tower_floor(1, 0);
+        if spec.tainted {
+            sim.recompute_stats();
+            sim.apply_tainted_run_start();
+        }
         sim
     }
 
     /// Create a run with explicit `RunMode` and `tainted` (`里世界`) flag.
     pub fn new_with_options(config: RunConfig, mode: RunMode, tainted: bool) -> Self {
+        Self::new_with_seeded(config, mode, tainted, false)
+    }
+
+    /// Create a run with explicit `RunMode`, `tainted`, and deterministic
+    /// `custom_seed` flag (when `true`, `meta_rng` and pools are isolated
+    /// from personal meta progress BEFORE generating 1F).
+    pub fn new_with_seeded(
+        config: RunConfig,
+        mode: RunMode,
+        tainted: bool,
+        custom_seed: bool,
+    ) -> Self {
         let mut sim = Self::new(config);
         sim.mode = mode;
         sim.tainted = tainted;
+        sim.custom_seed = custom_seed;
+        if custom_seed {
+            sim.meta_rng = Rng::new(config.seed ^ 0x5EED_C0DE_504E_4943);
+        }
         match mode {
             RunMode::Tower => sim.enter_tower_floor(1, 0),
             RunMode::BossRush => sim.init_boss_rush(),
@@ -653,7 +793,14 @@ impl Sim {
         self.time += dt;
         if !self.cinematic {
             self.wave_time += dt;
+            if !self.tower.active
+                || self.tower.active_combat_room.is_some()
+                || !self.enemies.is_empty()
+            {
+                self.damage_ledger.encounter_time += dt;
+            }
         }
+        self.explicit_aim_shot = matches!(aim, AimInput::Steer(_) | AimInput::Direction(_));
         if self.cam_shift_slow > Fixed::ZERO {
             self.cam_shift_slow = (self.cam_shift_slow - dt).max(Fixed::ZERO);
         }
@@ -804,6 +951,24 @@ impl Sim {
         }
     }
 
+    /// Canonical run score shared between `MetaState` history and `RunSummary` receipts.
+    pub fn run_score(&self) -> u32 {
+        self.kills
+            .saturating_mul(10)
+            .saturating_add(self.wave.saturating_mul(120))
+            .saturating_add(if self.tower.active {
+                u32::from(self.tower.floor) * 350 + u32::from(self.tower.lap) * 1_200
+            } else {
+                0
+            })
+            .saturating_add(if self.phase == Phase::Victory {
+                2_500
+            } else {
+                0
+            })
+            .saturating_add(if self.daily_run { 500 } else { 0 })
+    }
+
     pub fn summary(&self) -> RunSummary {
         let ending = self.evaluate_ending();
         let new_ending = !self.meta_start.has_ending(ending);
@@ -823,6 +988,9 @@ impl Sim {
             ending,
             new_ending,
             endings_unlocked,
+            score: self.run_score(),
+            seed: self.config.seed,
+            custom_seed: self.custom_seed,
         }
     }
 
@@ -947,6 +1115,8 @@ impl Sim {
     /// Returns false only when the 6-slot Execution Ring is full and no merge is possible.
     pub(crate) fn grant_weapon(&mut self, id: WeaponId, mut tier: u8) -> bool {
         self.normalize_ring_slots();
+        let mut merged_total = 0u64;
+        let mut merged_enc = 0u64;
         loop {
             if let Some(pos) = self
                 .weapons
@@ -955,25 +1125,37 @@ impl Sim {
             {
                 if tier >= 4 {
                     if self.ring_used() < MAX_WEAPONS {
-                        self.push_weapon(id, tier);
+                        let dst = self.push_weapon(id, tier);
+                        self.damage_ledger.fold_into(dst, merged_total, merged_enc);
                         return true;
                     }
+                    // Unreachable in practice because a prior merge freed a slot,
+                    // but keep ledger conserved if full at T4.
+                    self.damage_ledger
+                        .fold_into(MAX_WEAPONS, merged_total, merged_enc);
                     return false;
                 }
+                let old_slot = usize::from(self.weapons[pos].ring_slot);
+                let (t, e) = self.damage_ledger.take_slot(old_slot);
+                merged_total = merged_total.saturating_add(t);
+                merged_enc = merged_enc.saturating_add(e);
                 self.weapons.swap_remove(pos);
                 tier += 1;
                 self.emit(SimEvent::WeaponMerged { weapon: id, tier });
                 continue;
             }
             if self.ring_used() < MAX_WEAPONS {
-                self.push_weapon(id, tier);
+                let dst = self.push_weapon(id, tier);
+                self.damage_ledger.fold_into(dst, merged_total, merged_enc);
                 return true;
             }
+            self.damage_ledger
+                .fold_into(MAX_WEAPONS, merged_total, merged_enc);
             return false;
         }
     }
 
-    fn push_weapon(&mut self, id: WeaponId, tier: u8) {
+    fn push_weapon(&mut self, id: WeaponId, tier: u8) -> usize {
         // A same-slot auto-merge of the starter is still a single weapon.
         self.feats.changed_weapon |= !self.weapons.is_empty() || id != self.config.weapon;
         let slot = self
@@ -992,6 +1174,7 @@ impl Sim {
         });
         self.meta.record_weapon(id, tier);
         self.compile_ring();
+        slot
     }
 
     /// Remove the inventory entry and its consumable effects together.
@@ -1431,6 +1614,12 @@ impl Sim {
         self.player.hurt_flash = (self.player.hurt_flash - dt).max(Fixed::ZERO);
     }
 
+    /// Credit real landed damage into the overflow-safe 6-Ring telemetry ledger.
+    #[inline]
+    pub(crate) fn credit_damage(&mut self, origin_slot: Option<u8>, amount: Fixed) {
+        self.damage_ledger.credit(origin_slot, amount);
+    }
+
     /// Player-weapon explosion: damages enemies only, never the player.
     pub(crate) fn explode(
         &mut self,
@@ -1439,6 +1628,19 @@ impl Sim {
         radius: Fixed,
         damage: Fixed,
         weapon: Option<WeaponId>,
+    ) {
+        self.explode_from(x, y, radius, damage, weapon, None);
+    }
+
+    /// Player-weapon explosion with explicit 6-Ring origin slot attribution.
+    pub(crate) fn explode_from(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        radius: Fixed,
+        damage: Fixed,
+        weapon: Option<WeaponId>,
+        origin_slot: Option<u8>,
     ) {
         let r = radius * (Fixed::ONE + Fixed::from_int(self.stat(Stat::Explosion)) / 100);
         self.feats.scores.add(RunStat::Explosions, 1);
@@ -1468,7 +1670,14 @@ impl Sim {
             {
                 let falloff =
                     Fixed::ONE - (d / reach.max(Fixed::ONE)).min(Fixed::ONE) * Fixed::HALF;
-                self.damage_from(i, damage * falloff, false, weapon, Some([x, y]));
+                self.damage_from_slot(
+                    i,
+                    damage * falloff,
+                    false,
+                    weapon,
+                    Some([x, y]),
+                    origin_slot,
+                );
             }
         }
     }
@@ -1481,12 +1690,25 @@ impl Sim {
         crit: bool,
         weapon: Option<WeaponId>,
     ) {
-        self.damage_from(
+        self.apply_direct_damage_from(idx, amount, crit, weapon, None);
+    }
+
+    /// Simplified AoE/direct damage attributed to an explicit 6-Ring slot (or `None` -> other).
+    pub(crate) fn apply_direct_damage_from(
+        &mut self,
+        idx: usize,
+        amount: Fixed,
+        crit: bool,
+        weapon: Option<WeaponId>,
+        origin_slot: Option<u8>,
+    ) {
+        self.damage_from_slot(
             idx,
             amount,
             crit,
             weapon,
             Some([self.player.x, self.player.y]),
+            origin_slot,
         );
     }
 
@@ -1497,6 +1719,18 @@ impl Sim {
         crit: bool,
         weapon: Option<WeaponId>,
         source: Option<[Fixed; 2]>,
+    ) {
+        self.damage_from_slot(idx, amount, crit, weapon, source, None);
+    }
+
+    fn damage_from_slot(
+        &mut self,
+        idx: usize,
+        amount: Fixed,
+        crit: bool,
+        weapon: Option<WeaponId>,
+        source: Option<[Fixed; 2]>,
+        origin_slot: Option<u8>,
     ) {
         if idx >= self.enemies.len() || !self.enemies[idx].alive || amount <= Fixed::ZERO {
             return;
@@ -1524,7 +1758,8 @@ impl Sim {
         if dmg <= Fixed::ZERO {
             return;
         }
-        self.record_damage(idx, dmg, crit, weapon, source);
+        self.last_hit_slot = origin_slot.unwrap_or(NO_RING_SLOT);
+        self.record_damage(idx, dmg, crit, weapon, source, origin_slot);
         // Tri-Phase Alchemist 3-piece: every 5th hit spawns a rotating Coffee/Oil/Cryo puddle.
         if weapon.is_some() && self.has_transformation(crate::data::TransformTag::ElementalAlch) {
             self.alch_hit_counter = self.alch_hit_counter.wrapping_add(1);
@@ -1551,7 +1786,15 @@ impl Sim {
         let hit = boss_ai::BossHit::Objective;
         let dmg = self.apply_boss_damage_rules(idx, amount, hit);
         if dmg > Fixed::ZERO {
-            self.record_damage(idx, dmg, true, None, Some([self.player.x, self.player.y]));
+            self.last_hit_slot = NO_RING_SLOT;
+            self.record_damage(
+                idx,
+                dmg,
+                true,
+                None,
+                Some([self.player.x, self.player.y]),
+                None,
+            );
         }
     }
 
@@ -1562,6 +1805,7 @@ impl Sim {
         crit: bool,
         weapon: Option<WeaponId>,
         source: Option<[Fixed; 2]>,
+        origin_slot: Option<u8>,
     ) {
         let (x, y, uid) = (
             self.enemies[idx].x,
@@ -1572,6 +1816,7 @@ impl Sim {
         self.enemies[idx].hp -= dmg;
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;
+        self.credit_damage(origin_slot, dmg);
         let event = SimEvent::EnemyHit {
             uid,
             x,

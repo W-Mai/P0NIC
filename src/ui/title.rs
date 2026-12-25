@@ -44,7 +44,7 @@ use crate::ui::surface::{Backdrop, Skin, Surface, fill};
 use crate::ui::widgets::{
     CAPTION, LABEL, PROMPT_CONFIRM, is_compact, is_portrait, line_box, prompt_cap_on_primary,
 };
-use crate::view::menu::{menu_stage, slot_banter, stage_bubble};
+use crate::view::menu::{bubble_phrase, menu_stage, stage_bubble};
 
 // Reading the save directly doesn't subscribe the menu to the first run.
 // Refresh both button skins and layout when returning from a run or results.
@@ -169,7 +169,7 @@ const BUBBLE_TEXT: StylePreset<Text> = style! {
     paragraph: ParagraphStyle::new()
         .with_align(TextAlign::Center)
         .with_vertical_align(TextVerticalAlign::Center)
-        .with_max_lines(1)
+        .with_max_lines(2)
         .with_overflow(TextOverflow::Ellipsis),
 };
 
@@ -1161,7 +1161,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                     ) [IgnoreHitTest]
                 }
             }
-            // 4. Wide Desktop Top-Right Utility Strip (Profile Pill + Language Toggle).
+            // 4. Wide Desktop Top-Right Utility Strip (Shared Seed Pill + Profile Pill + Language Toggle).
             Row (
                 visible: @width { !is_compact(width) },
                 position: Position::Absolute,
@@ -1180,6 +1180,45 @@ fn title_controls(game: model!(Game)) -> Entity {
             ) [
                 IgnoreHitTest,
             ] {
+                View (
+                    visible: ${ game.pending_url_challenge().is_some() },
+                    height: Dimension::px(34),
+                    padding: (Dimension::px(12), Dimension::px(0)),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Secondary,
+                        accent: theme::COIN,
+                    },
+                    Pulse {
+                        game: game.clone(),
+                        accent: theme::COIN,
+                        period_ms: 1800,
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${
+                            match game.pending_url_challenge() {
+                                Some(ch) => {
+                                    format!(
+                                        "{} {}", i18n::SEED_SHARED_PLAY.get(), crate
+                                        ::sim::seed::format_seed_code(ch.seed)
+                                    )
+                                }
+                                None => String::new(),
+                            }
+                        },
+                        capacity: 40
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                } on Tap { game.start_url_challenge(); }
                 View (
                     visible: ${ game.revision() > 0 && returning_player(&game) },
                     height: Dimension::px(34),
@@ -1219,6 +1258,53 @@ fn title_controls(game: model!(Game)) -> Entity {
                 language_switch (game.clone())
             }
 
+            // Compact & Portrait shared-seed challenge pill (only visible when ?seed= URL was provided).
+            Row (
+                visible: @width { is_compact(width) && game.pending_url_challenge().is_some() },
+                position: Position::Absolute,
+                top: 6,
+                left: 0,
+                width: Dimension::FULL,
+                justify: JustifyContent::Center,
+                align: AlignItems::Center
+            ) [
+                IgnoreHitTest,
+            ] {
+                View (
+                    height: Dimension::px(26),
+                    padding: Padding::hv_px(10, 0),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Secondary,
+                        accent: theme::COIN,
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${
+                            match game.pending_url_challenge() {
+                                Some(ch) => {
+                                    format!(
+                                        "{} {}", i18n::SEED_SHARED_PLAY.get(), crate
+                                        ::sim::seed::format_seed_code(ch.seed)
+                                    )
+                                }
+                                None => String::new(),
+                            }
+                        },
+                        capacity: 40
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                } on Tap { game.start_url_challenge(); }
+            }
+
             // 5. Projected Pixel Speech Bubble (desktop right stage & portrait center stage).
             View (
                 visible: @width { !is_compact(width) || is_portrait() },
@@ -1235,20 +1321,21 @@ fn title_controls(game: model!(Game)) -> Entity {
                     position: Position::Absolute,
                     left: ${
                         let area = crate::ui::safe_area::current();
+                        let bw = if stage_bubble().get().rumor_id.is_some() { 268 } else { 196 };
                         Fixed::from_int(
-                            (stage_bubble().get().x - area.left)
-                                .clamp(0, (area.content_width() - 196).max(0)),
+                            (stage_bubble().get().x - area.left).clamp(0, (area.content_width() - bw).max(0)),
                         )
                     },
                     top: ${
                         let area = crate::ui::safe_area::current();
+                        let bh = if stage_bubble().get().rumor_id.is_some() { 40 } else { 28 };
                         Fixed::from_int(
-                            (stage_bubble().get().y - area.top).clamp(0, (area.content_height() - 28).max(0)),
+                            (stage_bubble().get().y - area.top).clamp(0, (area.content_height() - bh).max(0)),
                         )
                     },
-                    width: Dimension::px(196),
-                    height: Dimension::px(28),
-                    padding: (Dimension::px(10), Dimension::px(0)),
+                    width: ${ Dimension::px(if stage_bubble().get().rumor_id.is_some() { 268 } else { 196 }) },
+                    height: ${ Dimension::px(if stage_bubble().get().rumor_id.is_some() { 40 } else { 28 }) },
+                    padding: (Dimension::px(10), Dimension::px(2)),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
@@ -1261,10 +1348,25 @@ fn title_controls(game: model!(Game)) -> Entity {
                     Text (
                         style: BUBBLE_TEXT,
                         width: Dimension::FULL,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        height: ${
+                            Dimension::px(
+                                if stage_bubble().get().rumor_id.is_some() {
+                                    34
+                                } else {
+                                    line_box(theme::TEXT_CAPTION)
+                                },
+                            )
+                        },
+                        text_color: ${
+                            if stage_bubble().get().rumor_id.is_some() {
+                                theme::COIN
+                            } else {
+                                ColorToken::OnSurface
+                            }
+                        },
                         text: ${
                             let b = stage_bubble().get();
-                            slot_banter(b.slot, b.tower_mode)
+                            bubble_phrase(b)
                         }
                     )
                 }

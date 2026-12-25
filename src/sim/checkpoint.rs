@@ -39,7 +39,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // rack_repaired_flash/origin, planted_swords, pay_raise_blast_flash/origin),
 // and Batch 4 BossArenaState fields (chain_break_flash/origin, market_flip_flash,
 // glitch_morph_flash, void_rifts, void_rift_tick_cd, sql_grid, shard_break_flash/origin).
-const VERSION: u16 = 21;
+// v22 appends custom_seed, SlotDamageLedger, BlackHole::origin_slot, and Enemy::burn_slot,
+// and accepts NO_RING_SLOT (0xFF) for non-weapon projectiles/black-holes/burns/last_hit_slot.
+const VERSION: u16 = 22;
 const V17_MAX_FLOOR_ZONES: usize = 32;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
@@ -501,6 +503,13 @@ record!(ActiveState {
     hitstop_timer,
     void_absorbed_mask,
 });
+record!(SlotDamageLedger {
+    slot_total,
+    slot_encounter,
+    other_total,
+    other_encounter,
+    encounter_time,
+});
 record!(BlackHole {
     active,
     x,
@@ -509,6 +518,8 @@ record!(BlackHole {
     life,
     damage,
     absorbed,
+} reset {
+    origin_slot: NO_RING_SLOT,
 });
 record!(BossArenaState {
     nodes,
@@ -725,6 +736,7 @@ record!(Enemy {
     charge_combo: 0,
     charge_total: 0,
     prop_ambush: false,
+    burn_slot: NO_RING_SLOT,
 });
 record!(Hazard {
     x,
@@ -1145,6 +1157,9 @@ record!(Sim {
     alarm_rebound_flash: Fixed::ZERO,
     alarm_rebound_origin: (Fixed::ZERO, Fixed::ZERO),
     pie_visual_safe_span_deg: Fixed::from_int(120),
+    custom_seed: false,
+    damage_ledger: SlotDamageLedger::default(),
+    explicit_aim_shot: false,
 });
 
 // An integrity check for truncated/torn storage, not an authentication token.
@@ -1248,6 +1263,14 @@ impl Sim {
         self.boss_arena.sql_grid.put(out);
         self.boss_arena.shard_break_flash.put(out);
         self.boss_arena.shard_break_origin.put(out);
+        self.custom_seed.put(out);
+        self.damage_ledger.put(out);
+        for bh in &self.black_holes {
+            bh.origin_slot.put(out);
+        }
+        for e in &self.enemies {
+            e.burn_slot.put(out);
+        }
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1421,6 +1444,16 @@ impl Sim {
             sim.boss_arena.sql_grid = SqlGridLock::get(&mut payload)?;
             sim.boss_arena.shard_break_flash = Fixed::get(&mut payload)?;
             sim.boss_arena.shard_break_origin = Wire::get(&mut payload)?;
+        }
+        if version >= 22 {
+            sim.custom_seed = bool::get(&mut payload)?;
+            sim.damage_ledger = SlotDamageLedger::get(&mut payload)?;
+            for bh in &mut sim.black_holes {
+                bh.origin_slot = u8::get(&mut payload)?;
+            }
+            for e in &mut sim.enemies {
+                e.burn_slot = u8::get(&mut payload)?;
+            }
         }
         // Pre-v21 saves may still hold LegacyMonolith's retired rotating BossLaser.
         if version < 21
@@ -1637,11 +1670,21 @@ impl Sim {
                 .flatten()
                 .all(|m| valid_tier(m.tier))
             && self.projectiles.len() <= MAX_PROJECTILES
+            && self.projectiles.iter().all(|p| {
+                usize::from(p.path_n) <= p.path.len()
+                    && (valid_slot(p.slot) || p.slot == NO_RING_SLOT)
+            })
+            && (valid_slot(self.last_hit_slot) || self.last_hit_slot == NO_RING_SLOT)
             && self
-                .projectiles
+                .black_holes
                 .iter()
-                .all(|p| usize::from(p.path_n) <= p.path.len() && valid_slot(p.slot))
+                .all(|bh| valid_slot(bh.origin_slot) || bh.origin_slot == NO_RING_SLOT)
             && self.enemies.len() <= MAX_ENEMIES
+            && self
+                .enemies
+                .iter()
+                .all(|e| valid_slot(e.burn_slot) || e.burn_slot == NO_RING_SLOT)
+            && self.damage_ledger.encounter_time >= Fixed::ZERO
             && self.hazards.len() <= MAX_HAZARDS
             && self.hazards.iter().all(Hazard::valid_field)
             && self.pickups.len() <= MAX_PICKUPS
@@ -1718,6 +1761,17 @@ mod tests {
         s.boss_arena.sql_grid.put(out);
         s.boss_arena.shard_break_flash.put(out);
         s.boss_arena.shard_break_origin.put(out);
+        put_v22_tail(s, out);
+    }
+    fn put_v22_tail(s: &Sim, out: &mut Vec<u8>) {
+        s.custom_seed.put(out);
+        s.damage_ledger.put(out);
+        for bh in &s.black_holes {
+            bh.origin_slot.put(out);
+        }
+        for e in &s.enemies {
+            e.burn_slot.put(out);
+        }
     }
 
     #[test]
@@ -2967,5 +3021,57 @@ mod tests {
             from_v20.boss_arena.shard_break_origin,
             (Fixed::ZERO, Fixed::ZERO)
         );
+    }
+
+    #[test]
+    fn v22_roundtrips_custom_seed_ledger_slots_and_loads_v21_checkpoints() {
+        let mut s = run(RunMode::Tower);
+        s.custom_seed = true;
+        s.last_hit_slot = NO_RING_SLOT;
+        s.damage_ledger.slot_total = [1024, 2048, 0, 512, 0, 256];
+        s.damage_ledger.slot_encounter = [256, 512, 0, 128, 0, 64];
+        s.damage_ledger.other_total = 4096;
+        s.damage_ledger.other_encounter = 768;
+        s.damage_ledger.encounter_time = Fixed::from_ratio(35, 10);
+        s.spawn_black_hole(s.player.x, s.player.y, Fixed::from_int(25), Some(3));
+        s.spawn_black_hole(s.player.x, s.player.y, Fixed::from_int(20), None);
+        s.spawn_enemy(
+            EnemyId::Swarm,
+            s.player.x + Fixed::from_int(60),
+            s.player.y,
+            false,
+        );
+        s.enemies[0].burn_slot = 2;
+        s.spawn_enemy_shot(
+            s.player.x + Fixed::from_int(80),
+            s.player.y,
+            Fixed::PI,
+            Fixed::from_int(120),
+            Fixed::from_int(8),
+            ProjStyle::Orb,
+        );
+        assert_eq!(s.projectiles.last().unwrap().slot, NO_RING_SLOT);
+
+        let loaded = resume(&s);
+        assert!(loaded.custom_seed);
+        assert_eq!(loaded.last_hit_slot, NO_RING_SLOT);
+        assert_eq!(loaded.damage_ledger, s.damage_ledger);
+        assert_eq!(loaded.black_holes[0].origin_slot, 3);
+        assert_eq!(loaded.black_holes[1].origin_slot, NO_RING_SLOT);
+        assert_eq!(loaded.enemies[0].burn_slot, 2);
+        assert_eq!(loaded.projectiles.last().unwrap().slot, NO_RING_SLOT);
+
+        // Downgrade to v21 by stripping the v22 tail and verify clean load with safe defaults.
+        let mut saved21 = bytes(&s);
+        let mut v22_tail = Vec::new();
+        put_v22_tail(&s, &mut v22_tail);
+        saved21.truncate(saved21.len() - v22_tail.len() - 8);
+        saved21[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&21u16.to_le_bytes());
+        checksum(&saved21).put(&mut saved21);
+        let from_v21 = Sim::load_checkpoint(&saved21).expect("v21 checkpoint must load cleanly");
+        assert!(!from_v21.custom_seed);
+        assert_eq!(from_v21.damage_ledger, SlotDamageLedger::default());
+        assert_eq!(from_v21.black_holes[0].origin_slot, NO_RING_SLOT);
+        assert_eq!(from_v21.enemies[0].burn_slot, NO_RING_SLOT);
     }
 }

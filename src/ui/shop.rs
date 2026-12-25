@@ -2682,7 +2682,7 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                                 inspected_ring_index(&game)
                                     .map_or_else(String::new, |s| ring_slot_core_stats(&game, s))
                             },
-                            capacity: 48
+                            capacity: 96
                         )
                     }
                     Row (

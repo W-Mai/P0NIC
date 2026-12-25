@@ -1646,6 +1646,7 @@ mod tests {
             charge_combo: 0,
             charge_total: 0,
             prop_ambush: false,
+            burn_slot: crate::sim::NO_RING_SLOT,
         };
 
         let multi_part_cases: &[(EnemyId, BossRole, usize)] = &[

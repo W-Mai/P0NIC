@@ -9,7 +9,7 @@ use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::InteractionFeedback;
-use mirui::ui::widgets::Text;
+use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
 use mirui_sprite_stack::{Resolution, StackViewport};
 
 use crate::audio;
@@ -129,6 +129,45 @@ const WIDE_PANEL: i32 = 580;
 const HOVER_HINT: Phrase = Phrase::new("Hover or tap a cell to read it", "悬停或点击格子查看");
 /// An empty caption.
 const NOTHING: Phrase = Phrase::new("", "");
+
+const RUMOR_BODY: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(3)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+fn results_rumor_phrase(game: &GameHandle) -> Phrase {
+    game.results_rumor()
+        .and_then(crate::rumors::rumor_phrase)
+        .unwrap_or(NOTHING)
+}
+
+fn copy_receipt_button_text(game: &GameHandle, short_btn: bool) -> String {
+    let _ = game.clock_ms();
+    if game.read(Game::copy_feedback_active) {
+        return i18n::COPIED_OK.get().to_string();
+    }
+    if short_btn {
+        i18n::COPY_RECEIPT_SHORT.get().to_string()
+    } else if game.input_mode() == InputMode::Keyboard {
+        format!("{} [C]", i18n::COPY_RECEIPT.get())
+    } else {
+        i18n::COPY_RECEIPT.get().to_string()
+    }
+}
+
+fn copy_receipt_button_color(game: &GameHandle) -> ColorToken {
+    let _ = game.clock_ms();
+    if game.read(Game::copy_feedback_active) {
+        ColorToken::Success
+    } else {
+        theme::COIN
+    }
+}
 
 fn ending_meta(ending: EndingId) -> (Phrase, Phrase, Phrase, ColorToken) {
     match ending {
@@ -356,6 +395,76 @@ fn results_content(game: model!(Game)) -> Entity {
                         capacity: 32
                     )
                     award (game.clone())
+                    // Pinned seed quick-unpin capsule (desktop results left column).
+                    Row (
+                        visible: ${ game.pinned_seed().is_some() },
+                        gap: 6,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${
+                                format!(
+                                    "{} {}", i18n::SEED_PINNED.get(), game.pinned_seed().map(crate
+                                    ::sim::seed::format_seed_code).unwrap_or_default()
+                                )
+                            },
+                            capacity: 36
+                        )
+                        View (
+                            height: Dimension::px(22),
+                            padding: Padding::hv_px(7, 0),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: theme::COIN,
+                            },
+                            InteractionFeedback,
+                        ] {
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${ i18n::SEED_CLEAR }
+                            ) [
+                                IgnoreHitTest,
+                            ]
+                        } on Tap { game.clear_pinned_seed(); }
+                    }
+                    // Contextual Office Rumor card mounted cleanly under the left 3D portrait
+                    // (0px height impact on the right results panel!).
+                    Column (
+                        visible: ${ game.results_rumor().is_some() },
+                        width: Dimension::FULL,
+                        padding: (Dimension::px(10), Dimension::px(6)),
+                        row_gap: 2,
+                        column_gap: 2,
+                        align: AlignItems::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Well,
+                            accent: theme::COIN,
+                        },
+                        IgnoreHitTest,
+                    ] {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ i18n::RUMORS_TITLE }
+                        )
+                        Text (
+                            style: RUMOR_BODY,
+                            width: Dimension::FULL,
+                            height: Dimension::px(42),
+                            text: ${ results_rumor_phrase(&game) }
+                        )
+                    }
                 }
                 panel (game.clone())
             }
@@ -456,13 +565,16 @@ fn panel(game: model!(Game)) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text: ${
                             format_args!(
-                                "{} {}/{}   ·   {}",
+                                "{} {}/{}   ·   {}   ·   {} {}",
                                 i18n::ENDINGS_LABEL.get(),
                                 game.summary().map(|s| s.endings_unlocked).unwrap_or(0),
-                                EndingId::COUNT, debt_report(&game)
+                                EndingId::COUNT,
+                                debt_report(&game),
+                                i18n::SEED_LABEL.get(),
+                                crate::sim::seed::format_seed_code(game.hud().seed)
                             )
                         },
-                        capacity: 96
+                        capacity: 144
                     )
                 }
                 Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Stretch) {
@@ -544,7 +656,7 @@ fn panel(game: model!(Game)) -> Entity {
                     justify: JustifyContent::Center
                 ) {
                     View (
-                        width: @width { pick(width, 112, 220) },
+                        width: @width { pick(width, 112, 186) },
                         height: @width { control_height(width) },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
@@ -554,7 +666,7 @@ fn panel(game: model!(Game)) -> Entity {
                         InteractionFeedback,
                     ] on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); } {
                         Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
-                            View (width: @width { pick(width, 0, 46) }, height: Dimension::px(1))
+                            View (width: @width { pick(width, 0, 42) }, height: Dimension::px(1))
                             Text (
                                 grow: 1,
                                 style: LABEL,
@@ -564,7 +676,7 @@ fn panel(game: model!(Game)) -> Entity {
                                 text: ${ i18n::RESTART }
                             )
                             View (
-                                width: @width { pick(width, 42, 46) },
+                                width: @width { pick(width, 40, 42) },
                                 height: Dimension::px(20),
                                 align: AlignItems::Center,
                                 justify: JustifyContent::Center,
@@ -576,7 +688,29 @@ fn panel(game: model!(Game)) -> Entity {
                         }
                     }
                     View (
-                        width: @width { pick(width, 100, 220) },
+                        visible: @width { !is_compact(width) },
+                        width: Dimension::px(136),
+                        height: @width { control_height(width) },
+                        padding: (Dimension::px(theme::GAP_XS), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Secondary, accent: theme::COIN },
+                        InteractionFeedback,
+                    ] on Tap { game.request_copy_receipt(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ${ copy_receipt_button_color(&game) },
+                            text: ${ copy_receipt_button_text(&game, false) },
+                            capacity: 32
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    }
+                    View (
+                        width: @width { pick(width, 100, 186) },
                         height: @width { control_height(width) },
                         padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
                         align: AlignItems::Center,
@@ -800,7 +934,7 @@ fn collected(game: model!(Game)) -> Entity {
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ focused_desc(&game) },
-                capacity: 160
+                capacity: 220
             )
         }
     }
@@ -839,20 +973,102 @@ pub(crate) fn paint_results_cell(
         }
         let transform = paint.transform();
         let color = theme.resolve(theme::tier(tier));
+        let is_weapon_ring = cell.slot < WEAPON_SLOTS;
+        let tel = if is_weapon_ring {
+            game.ring_telemetry[cell.slot]
+        } else {
+            crate::model::SlotTelemetry::default()
+        };
+        let is_mvp = is_weapon_ring
+            && tel.total > 0
+            && crate::ui::circuit::mvp_ring_slot(&game.ring_telemetry) == Some(cell.slot);
+        let pip_offset = if is_weapon_ring && tel.total > 0 {
+            10
+        } else {
+            7
+        };
         for index in 0..i32::from(tier) {
             crate::ui::surface::fill(
                 paint,
                 transform,
                 Rect::new(
                     rect.x + Fixed::from_int(4 + 6 * index),
-                    // Centre the two-pixel LEDs six pixels above the edge.
-                    rect.y + rect.h - Fixed::from_int(7),
+                    rect.y + rect.h - Fixed::from_int(pip_offset),
                     Fixed::from_int(4),
                     Fixed::from_int(2),
                 ),
                 color,
                 Fixed::ZERO,
             );
+        }
+        if is_weapon_ring && tel.total > 0 {
+            let bar_w = (rect.w - Fixed::from_int(4)).max(Fixed::ONE);
+            let bar_y = rect.y + rect.h - Fixed::from_int(5);
+            crate::ui::surface::fill(
+                paint,
+                transform,
+                Rect::new(
+                    rect.x + Fixed::from_int(2),
+                    bar_y,
+                    bar_w,
+                    Fixed::from_int(4),
+                ),
+                Color::rgba(10, 12, 22, 200),
+                Fixed::ZERO,
+            );
+            let fill_w = (bar_w * Fixed::from_ratio(i32::from(tel.share_pct), 100))
+                .max(Fixed::from_int(2))
+                .min(bar_w);
+            let bar_col = theme.resolve(if is_mvp {
+                theme::COIN
+            } else {
+                theme::METER_SHIELD
+            });
+            crate::ui::surface::fill(
+                paint,
+                transform,
+                Rect::new(
+                    rect.x + Fixed::from_int(2),
+                    bar_y,
+                    fill_w,
+                    Fixed::from_int(4),
+                ),
+                bar_col,
+                Fixed::ZERO,
+            );
+            if is_mvp {
+                let gold = theme.resolve(theme::COIN);
+                let px1 = Fixed::ONE;
+                // Crisp 1px gold MVP rim around the highest-damage weapon slot.
+                crate::ui::surface::fill(
+                    paint,
+                    transform,
+                    Rect::new(rect.x, rect.y, rect.w, px1),
+                    gold,
+                    Fixed::ZERO,
+                );
+                crate::ui::surface::fill(
+                    paint,
+                    transform,
+                    Rect::new(rect.x, rect.y + rect.h - px1, rect.w, px1),
+                    gold,
+                    Fixed::ZERO,
+                );
+                crate::ui::surface::fill(
+                    paint,
+                    transform,
+                    Rect::new(rect.x, rect.y, px1, rect.h),
+                    gold,
+                    Fixed::ZERO,
+                );
+                crate::ui::surface::fill(
+                    paint,
+                    transform,
+                    Rect::new(rect.x + rect.w - px1, rect.y, px1, rect.h),
+                    gold,
+                    Fixed::ZERO,
+                );
+            }
         }
     } else {
         let well = if tier == 0 {
@@ -1073,8 +1289,44 @@ fn focused_name(game: &GameHandle) -> Phrase {
     focused_phrases(game).0
 }
 
-fn focused_desc(game: &GameHandle) -> Phrase {
-    focused_phrases(game).1
+fn focused_desc(game: &GameHandle) -> String {
+    let base = focused_phrases(game).1.get();
+    let Some(slot) = card_focus().map(usize::from).filter(|&s| s < WEAPON_SLOTS) else {
+        return base.to_string();
+    };
+    let tel = game.ring_telemetry()[slot];
+    if tel.total == 0 {
+        return base.to_string();
+    }
+    let total_s = crate::ui::circuit::format_compact_damage(tel.total);
+    let dps_s = crate::ui::circuit::format_compact_damage(u64::from(tel.encounter_dps));
+    let mvp = if crate::ui::circuit::mvp_ring_slot(&game.ring_telemetry()) == Some(slot) {
+        "MVP "
+    } else {
+        ""
+    };
+    match game.lang() {
+        i18n::Lang::Zh => {
+            if tel.encounter_dps > 0 {
+                format!(
+                    "[{mvp}本局 {total_s} ({}%) · 秒伤 {dps_s}/s] {base}",
+                    tel.share_pct
+                )
+            } else {
+                format!("[{mvp}本局 {total_s} ({}%)] {base}", tel.share_pct)
+            }
+        }
+        i18n::Lang::En => {
+            if tel.encounter_dps > 0 {
+                format!(
+                    "[{mvp}Run {total_s} ({}%) · {dps_s}/s] {base}",
+                    tel.share_pct
+                )
+            } else {
+                format!("[{mvp}Run {total_s} ({}%)] {base}", tel.share_pct)
+            }
+        }
+    }
 }
 
 /// An entry's name, or its description.

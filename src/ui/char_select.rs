@@ -9,7 +9,9 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::layout::FlexDirection;
-use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
+use mirui::ui::widgets::{
+    ParagraphStyle, Placeholder, Text, TextAlign, TextEditing, TextOverflow, TextVerticalAlign,
+};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{CharacterId, Palette, Stat, UnlockRule, char_unlock};
@@ -1116,33 +1118,179 @@ fn big_swatch(palette: prop!(Palette)) -> Entity {
     }
 }
 
-/// Danger switch: a well holding one raised segment per level.
+/// Marker identifying the CharSelect seed `TextInput` so `[Set]` / `[Unpin]`
+/// buttons can read or clear the active input buffer without extra models.
+#[component]
+struct SeedInputField;
+
+#[event]
+fn on_seed_submit(
+    node: entity!(),
+    _ev: event!(mirui::ui::widgets::text_editing::Submitted),
+    editors: query!(TextEditing),
+    game: model!(Game),
+    commands: commands!(),
+) {
+    let Some(ed) = editors.get(node) else {
+        return;
+    };
+    let raw = ed.read(|s| s.to_string());
+    game.update(|g| {
+        let _ = g.apply_seed_input(&raw);
+    });
+    commands.blur();
+}
+
+#[event]
+fn on_seed_apply_tap(
+    _ev: event!(Tap),
+    fields: query!(SeedInputField, TextEditing),
+    game: model!(Game),
+    commands: commands!(),
+) {
+    let raw = fields
+        .into_iter()
+        .next()
+        .map(|(_, ed)| ed.read(|s| s.to_string()))
+        .unwrap_or_default();
+    game.update(|g| {
+        let _ = g.apply_seed_input(&raw);
+    });
+    commands.blur();
+}
+
+#[event]
+fn on_seed_clear_tap(
+    _ev: event!(Tap),
+    fields: query!(SeedInputField, mut TextEditing),
+    game: model!(Game),
+    commands: commands!(),
+) {
+    for (_, mut ed) in fields {
+        let _ = ed.set_text("");
+    }
+    game.clear_pinned_seed();
+    commands.blur();
+}
+
+/// Danger switch + optional inline Seed input/badge row.
 #[compose]
 fn danger_switch(game: model!(Game)) -> Entity {
     ui! {
-        Row (gap: theme::GAP_SM, align: AlignItems::Center) {
-            Text (
-                style: CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::DANGER }
-            )
-            View (visible: @width { !is_compact(width) }) {
-                prompt_cap (game.clone(), PROMPT_TAB_PREV)
-            }
-            View (padding: Padding::px(3)) [
-                Surface {
-                    skin: Skin::Well,
-                    accent: ColorToken::Primary,
-                },
-            ] {
-                Row (gap: 3) {
-                    walk ${ 0..=5u8 } with level by level {
-                        danger_segment (game.clone(), level)
+        Row (
+            gap: theme::GAP_MD,
+            wrap: FlexWrap::Wrap,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) {
+            Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ i18n::DANGER }
+                )
+                View (visible: @width { !is_compact(width) }) {
+                    prompt_cap (game.clone(), PROMPT_TAB_PREV)
+                }
+                View (padding: Padding::px(3)) [
+                    Surface {
+                        skin: Skin::Well,
+                        accent: ColorToken::Primary,
+                    },
+                ] {
+                    Row (gap: 3) {
+                        walk ${ 0..=5u8 } with level by level {
+                            danger_segment (game.clone(), level)
+                        }
                     }
                 }
+                View (visible: @width { !is_compact(width) }) {
+                    prompt_cap (game.clone(), PROMPT_TAB_NEXT)
+                }
             }
-            View (visible: @width { !is_compact(width) }) {
-                prompt_cap (game.clone(), PROMPT_TAB_NEXT)
+            // Inline 40-bit seed entry (wide desktop & tall portrait; compact landscape shows pinned badge only).
+            Row (
+                visible: @width { !is_compact(width) || is_portrait() || game.pinned_seed().is_some() },
+                gap: theme::GAP_XS,
+                align: AlignItems::Center
+            ) {
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${ if game.pinned_seed().is_some() { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                    text: ${ if game.pinned_seed().is_some() { i18n::SEED_PINNED } else { i18n::SEED_LABEL } }
+                )
+                TextInput (
+                    visible: @width { !is_compact(width) || is_portrait() },
+                    capacity: 96,
+                    preedit_capacity: 64,
+                    width: Dimension::px(148),
+                    height: Dimension::px(26),
+                    font_size: theme::TEXT_CAPTION,
+                    bg_color: ColorToken::SurfaceVariant,
+                    border: (ColorToken::Outline, 1),
+                    border_radius: 2
+                ) [
+                    SeedInputField,
+                    Placeholder::new("XXXX-XXXX / ?seed="),
+                ] on TextEditing::Submitted(on_seed_submit::callback(game.clone()))
+                View (
+                    visible: @width { !is_compact(width) || is_portrait() },
+                    height: Dimension::px(26),
+                    padding: Padding::hv_px(8, 0),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Secondary,
+                        accent: ColorToken::Primary,
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::SEED_APPLY }
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                } on Tap(on_seed_apply_tap::callback(game.clone()))
+                Row (
+                    visible: ${ game.pinned_seed().is_some() },
+                    gap: 4,
+                    align: AlignItems::Center
+                ) {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${ game.pinned_seed().map(crate::sim::seed::format_seed_code).unwrap_or_default() },
+                        capacity: 24
+                    )
+                    View (
+                        height: Dimension::px(24),
+                        padding: Padding::hv_px(7, 0),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: theme::COIN,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ i18n::SEED_CLEAR }
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap(on_seed_clear_tap::callback(game.clone()))
+                }
             }
         }
     }

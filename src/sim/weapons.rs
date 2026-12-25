@@ -148,7 +148,7 @@ impl Sim {
                     .max(Fixed::from_ratio(1, 20));
             self.weapons[slot].cooldown = cd;
             self.weapons[slot].cooldown_total = cd;
-            if self.meme_fire_special(id, tier, px, py, tx, ty) {
+            if self.meme_fire_special(id, tier, rslot as u8, px, py, tx, ty) {
                 continue;
             }
             if def.pattern != 0 {
@@ -633,7 +633,7 @@ impl Sim {
                 thermal_bonus || shock_mult > Fixed::ONE,
             );
             if berserk {
-                self.tainted_melee_bowling(i, px, py, dmg);
+                self.tainted_melee_bowling(i, px, py, dmg, Some(rslot as u8));
             }
             if spec.flags.contains(AstFlags::COFFEE_SPLASH) {
                 self.emit_ring_signal(rslot, SignalKind::Wet);
@@ -853,8 +853,10 @@ impl Sim {
             [from_x, from_y],
             crit || explosion > Fixed::ZERO || knockback >= Fixed::from_int(100),
         );
+        let origin_slot = super::slot_opt(self.last_hit_slot);
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;
+        self.credit_damage(origin_slot, dmg);
         if knockback > Fixed::ZERO {
             let (bw, bh) = self.world_bounds();
             let d = dist(from_x, from_y, x, y).max(Fixed::ONE);
@@ -892,6 +894,7 @@ impl Sim {
         if applied_burn {
             self.enemies[idx].burn = Fixed::from_int(3);
             self.enemies[idx].burn_dps = burn;
+            self.enemies[idx].burn_slot = origin_slot.unwrap_or(super::NO_RING_SLOT);
             self.feats.set_poisoned(idx, venom);
             self.react_surface_at(x, y, super::props::ElementStimulus::Fire, burn);
         }
@@ -926,10 +929,10 @@ impl Sim {
             contact,
         );
         if explosion > Fixed::ZERO {
-            self.explode(x, y, explosion, amount * 3 / 5, weapon);
+            self.explode_from(x, y, explosion, amount * 3 / 5, weapon, origin_slot);
         }
         if chain > 0 {
-            self.chain_lightning(idx, chain, amount / 2, weapon);
+            self.chain_lightning(idx, chain, amount / 2, weapon, origin_slot);
         }
         // 甩锅: pass half the hit on to a nearby enemy.
         if self.has_effect(ItemEffect::BuckPass) {
@@ -946,7 +949,7 @@ impl Sim {
                 }
             }
             if best != usize::MAX {
-                self.damage_from(best, dmg / 2, false, weapon, Some([x, y]));
+                self.damage_from_slot(best, dmg / 2, false, weapon, Some([x, y]), origin_slot);
             }
         }
         // 祖传Bug: the ancestral bug occasionally bites back (never during cinematics).
@@ -974,6 +977,7 @@ impl Sim {
         chains: u8,
         damage: Fixed,
         weapon: Option<WeaponId>,
+        origin_slot: Option<u8>,
     ) {
         let mut hit = [0u32; 11];
         let mut n = 1usize;
@@ -1008,7 +1012,7 @@ impl Sim {
                 y1: ny,
                 friendly: true,
             });
-            self.damage_from(best, damage, false, weapon, Some([cx, cy]));
+            self.damage_from_slot(best, damage, false, weapon, Some([cx, cy]), origin_slot);
             hit[n] = self.enemies[best].uid;
             n += 1;
             current = best;

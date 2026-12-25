@@ -127,10 +127,6 @@ const CODEX_IDLE_PROMPT: Phrase = Phrase::new(
     "Hover or tap a card (Space / A) to inspect full stats & set synergy",
     "悬停、点击卡片或按 Space / A 查看完整属性与套装归属",
 );
-const CODEX_IDLE_PROMPT_TOUCH: Phrase = Phrase::new(
-    "Tap any card to inspect full stats & set synergy",
-    "轻触任意卡片查看完整属性与套装归属",
-);
 const CODEX_UNMET_HINT: Phrase = Phrase::new(
     "Not yet encountered - discover in battle or tower runs to unlock record",
     "尚未遭遇 - 深入战斗或探索楼层即可解锁图鉴记录",
@@ -951,7 +947,12 @@ fn detail_title_color(game: &GameHandle) -> ColorToken {
 /// Context metadata string shown on the top-right of the framed Codex Inspector Well.
 fn detail_badge(game: &GameHandle) -> String {
     let Some(index) = focused_index(game) else {
-        return String::new();
+        let solved = game.read(|g| crate::rumors::count_solved(&g.sim.meta));
+        return format!(
+            "{} {solved}/{}",
+            i18n::RUMORS_PROGRESS.get(),
+            crate::rumors::RUMORS.len()
+        );
     };
     if !entry_met(game, index) {
         return String::new();
@@ -1079,12 +1080,23 @@ fn detail_badge(game: &GameHandle) -> String {
 /// Body text inside the framed Codex Inspector Well.
 fn detail_body_text(game: &GameHandle) -> String {
     let Some(index) = focused_index(game) else {
-        let prompt = if game.input_mode() == InputMode::Touch {
-            CODEX_IDLE_PROMPT_TOUCH
-        } else {
-            CODEX_IDLE_PROMPT
-        };
-        return prompt.get().to_string();
+        let tab = u64::from(game.meta_ui().get().tab);
+        let page = u64::from(game.meta_ui().get().page);
+        let rumor = game.read(|g| {
+            crate::rumors::pick_rumor(
+                &g.sim.meta,
+                None,
+                tab.wrapping_mul(17)
+                    .wrapping_add(page)
+                    .wrapping_add(g.sim.meta.runs as u64),
+            )
+        });
+        if let Some(id) = rumor
+            && let Some(p) = crate::rumors::rumor_phrase(id)
+        {
+            return p.get().to_string();
+        }
+        return i18n::RUMORS_ALL_SOLVED.get().to_string();
     };
     if !entry_met(game, index) {
         return CODEX_UNMET_HINT.get().to_string();

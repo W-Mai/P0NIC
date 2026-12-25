@@ -259,7 +259,7 @@ impl Sim {
                 sway: c.sway,
                 delay: c.delay,
                 ast: super::synergy::AstFlags::EMPTY,
-                slot: 0,
+                slot: super::NO_RING_SLOT,
                 recurse_depth: 0,
                 bounce_left: 0,
                 orbit_timer: Fixed::ZERO,

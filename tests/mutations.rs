@@ -353,6 +353,7 @@ fn a_full_arena_with_the_hero_parts_stays_inside_the_stage() {
                 hit_flash: Fixed::ZERO,
                 burn: Fixed::ZERO,
                 burn_dps: Fixed::ZERO,
+                burn_slot: p0nic::sim::NO_RING_SLOT,
                 chill: Fixed::ZERO,
                 anim: Fixed::ZERO,
                 phase: 0,

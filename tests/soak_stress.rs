@@ -41,6 +41,7 @@ fn black_hole_just_outside_left_edge() {
             life: Fixed::ONE,
             damage: Fixed::from_int(12),
             absorbed: 0,
+            origin_slot: p0nic::sim::NO_RING_SLOT,
         };
         let field = OpticsField::collect(cam, g.fx.view_rect, g);
         assert!(
@@ -134,6 +135,7 @@ fn classic_and_tower_camera_soak() {
                     life: Fixed::from_int(5),
                     damage: Fixed::from_int(15),
                     absorbed: 8,
+                    origin_slot: p0nic::sim::NO_RING_SLOT,
                 };
                 g.sim.debt.pct = 100;
                 g.fx.ingest(&SimEvent::Explosion {
@@ -181,6 +183,7 @@ fn classic_and_tower_camera_soak() {
                     life: Fixed::from_int(3),
                     damage: Fixed::from_int(10),
                     absorbed: 12,
+                    origin_slot: p0nic::sim::NO_RING_SLOT,
                 };
                 // Grant several items for mutation + transformation visual stress.
                 for &item in ItemId::ALL.iter().take(6) {

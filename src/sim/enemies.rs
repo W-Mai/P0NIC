@@ -88,6 +88,8 @@ pub struct Enemy {
     pub charge_total: u8,
     /// True when this foe emerged from a smashed office prop ambush (awards bonus kill bounty).
     pub prop_ambush: bool,
+    /// Origin 6-Ring slot (`0..MAX_WEAPONS`) that applied current `burn`, or `NO_RING_SLOT`.
+    pub burn_slot: u8,
 }
 
 impl Enemy {
@@ -255,6 +257,7 @@ impl Sim {
             charge_combo: 0,
             charge_total: 0,
             prop_ambush: false,
+            burn_slot: super::NO_RING_SLOT,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -395,16 +398,21 @@ impl Sim {
             self.enemies[i].anim += dt * anim_rate;
             if self.enemies[i].burn > Fixed::ZERO {
                 let burn_dps = self.enemies[i].burn_dps;
+                let burn_slot = self.enemies[i].burn_slot;
                 let tick =
                     self.apply_boss_damage_rules(i, burn_dps * dt, super::boss_ai::BossHit::Direct);
                 let hp = self.enemies[i].hp;
                 if tick > Fixed::ZERO && hp > Fixed::ZERO {
                     self.feats.wave.dealt_damage = true;
+                    self.credit_damage(super::slot_opt(burn_slot), tick.min(hp));
                     if self.feats.poisoned(i) {
                         self.feats.venom += (super::feats::VENOM_DPS * dt).min(tick).min(hp);
                     }
                 }
                 self.enemies[i].hp -= tick;
+                if hp > Fixed::ZERO && self.enemies[i].hp <= Fixed::ZERO {
+                    self.last_hit_slot = burn_slot;
+                }
                 self.enemies[i].burn -= dt;
                 if self.enemies[i].merge_frozen() && self.boss_arena.merge_split_done {
                     continue;
@@ -2853,7 +2861,7 @@ impl Sim {
                     && self.kills > 0
                     && self.kills.is_multiple_of(8)
                 {
-                    self.spawn_black_hole(x, y, Fixed::from_int(32));
+                    self.spawn_black_hole(x, y, Fixed::from_int(32), None);
                     self.gain_materials(10);
                 }
                 if (elite || def.boss) && self.active.macro_slot.is_none() {
@@ -2862,29 +2870,34 @@ impl Sim {
                     self.active.macro_slot = Some(mid);
                     self.emit(SimEvent::MacroGained { macro_id: mid });
                 }
-                let kslot = usize::from(self.last_hit_slot).min(super::MAX_WEAPONS - 1);
-                let kspec = self.compiled_ring[kslot];
-                if kspec.flags.contains(super::synergy::AstFlags::BOUNTY_KILL) {
-                    self.gain_materials(2);
-                    self.add_shield(Fixed::from_int(2));
-                }
-                if kspec
-                    .flags
-                    .contains(super::synergy::AstFlags::SHIELD_REFLECT)
-                {
-                    self.add_shield(Fixed::from_int(2));
-                }
-                if kspec
-                    .flags
-                    .contains(super::synergy::AstFlags::GC_SINGULARITY)
-                {
-                    self.spawn_black_hole(x, y, Fixed::from_int(18));
+                if usize::from(self.last_hit_slot) < super::MAX_WEAPONS {
+                    let kslot = usize::from(self.last_hit_slot);
+                    let kspec = self.compiled_ring[kslot];
+                    if kspec.flags.contains(super::synergy::AstFlags::BOUNTY_KILL) {
+                        self.gain_materials(2);
+                        self.add_shield(Fixed::from_int(2));
+                    }
+                    if kspec
+                        .flags
+                        .contains(super::synergy::AstFlags::SHIELD_REFLECT)
+                    {
+                        self.add_shield(Fixed::from_int(2));
+                    }
+                    if kspec
+                        .flags
+                        .contains(super::synergy::AstFlags::GC_SINGULARITY)
+                    {
+                        self.spawn_black_hole(x, y, Fixed::from_int(18), Some(kslot as u8));
+                    }
+                    if elite || def.boss || kspec.event_loop_kill_back {
+                        self.emit_ring_signal(kslot, super::synergy::SignalKind::Kill);
+                    }
                 }
                 if self.has_transformation(crate::data::TransformTag::VoidKernel) {
                     self.void_kill_counter = self.void_kill_counter.saturating_add(1);
                     if self.void_kill_counter >= 6 {
                         self.void_kill_counter = 0;
-                        self.spawn_black_hole(x, y, Fixed::from_int(22));
+                        self.spawn_black_hole(x, y, Fixed::from_int(22), None);
                         self.emit(SimEvent::TransformPulse {
                             tag: crate::data::TransformTag::VoidKernel,
                             x,
@@ -2896,9 +2909,6 @@ impl Sim {
                     && self.has_transformation(crate::data::TransformTag::CrunchOverdrive)
                 {
                     self.overdrive_timer = Fixed::from_ratio(5, 2);
-                }
-                if elite || def.boss || kspec.event_loop_kill_back {
-                    self.emit_ring_signal(kslot, super::synergy::SignalKind::Kill);
                 }
                 self.meta.record_enemy_kill(kind, def.boss);
                 if def.behavior == EnemyBehavior::Splitter && radius > Fixed::from_int(10) {
@@ -2971,6 +2981,7 @@ impl Sim {
             charge_combo: 0,
             charge_total: 0,
             prop_ambush: false,
+            burn_slot: super::NO_RING_SLOT,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;

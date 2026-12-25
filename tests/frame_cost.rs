@@ -87,6 +87,7 @@ fn foe(uid: u32, kind: EnemyId, x: Fixed, y: Fixed) -> Enemy {
         hit_flash: Fixed::ZERO,
         burn: Fixed::ZERO,
         burn_dps: Fixed::ZERO,
+        burn_slot: p0nic::sim::NO_RING_SLOT,
         chill: Fixed::ZERO,
         anim: Fixed::ZERO,
         phase: 0,

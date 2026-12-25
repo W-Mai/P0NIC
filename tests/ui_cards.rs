@@ -45,6 +45,7 @@ fn stage_boss(game: &p0nic::model::GameHandle) {
             hit_flash: Fixed::ZERO,
             burn: Fixed::ZERO,
             burn_dps: Fixed::ZERO,
+            burn_slot: p0nic::sim::NO_RING_SLOT,
             chill: Fixed::ZERO,
             anim: Fixed::ZERO,
             phase: 1,

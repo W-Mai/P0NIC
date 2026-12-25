@@ -148,7 +148,7 @@ impl Default for CompiledSlot {
 }
 
 /// Live GC Singularity black hole pulling enemies and swallowing enemy projectiles.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlackHole {
     pub active: bool,
     pub x: Fixed,
@@ -157,6 +157,23 @@ pub struct BlackHole {
     pub life: Fixed,
     pub damage: Fixed,
     pub absorbed: u8,
+    /// Origin 6-Ring slot (`0..MAX_WEAPONS`) or `NO_RING_SLOT`.
+    pub origin_slot: u8,
+}
+
+impl Default for BlackHole {
+    fn default() -> Self {
+        Self {
+            active: false,
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            radius: Fixed::ZERO,
+            life: Fixed::ZERO,
+            damage: Fixed::ZERO,
+            absorbed: 0,
+            origin_slot: super::NO_RING_SLOT,
+        }
+    }
 }
 
 /// Visual + damage high-voltage arc between two same-source `POINTER_ARC` bullets.
@@ -297,6 +314,7 @@ impl Sim {
         if let Some(i) = wb {
             self.weapons[i].ring_slot = a as u8;
         }
+        self.damage_ledger.swap_slots(a, b);
         self.compile_ring();
         self.emit(SimEvent::RingSwapped {
             a: a as u8,
@@ -543,6 +561,7 @@ impl Sim {
         }
         self.ring_closed_loop = self.ring_link_count >= 4;
         if self.ring_closed_loop {
+            self.meta.rumors_mask |= super::meta::RUMOR_BIT_CLOSED_LOOP;
             for slot in &mut self.compiled_ring {
                 slot.cd_mult = slot.cd_mult * Fixed::from_ratio(85, 100);
             }
@@ -594,6 +613,7 @@ impl Sim {
         for tag in TransformTag::ALL {
             if counts[tag as usize] >= 3 && (self.transformations & tag.bit()) == 0 {
                 self.transformations |= tag.bit();
+                self.meta.rumors_mask |= super::meta::RUMOR_BIT_TRANSFORMED;
                 self.emit(SimEvent::TransformationUnlocked { tag });
             }
         }
@@ -823,7 +843,7 @@ impl Sim {
                 sway: Fixed::ZERO,
                 delay: Fixed::ZERO,
                 ast: AstFlags::HOMING.union(AstFlags::BREACH_FORCE),
-                slot: 0,
+                slot: super::NO_RING_SLOT,
                 recurse_depth: 0,
                 bounce_left: 0,
                 orbit_timer: Fixed::ZERO,
@@ -840,7 +860,13 @@ impl Sim {
     }
 
     /// Spawn a GC Singularity black hole at `(x, y)` (zero heap allocation).
-    pub(crate) fn spawn_black_hole(&mut self, x: Fixed, y: Fixed, damage: Fixed) {
+    pub(crate) fn spawn_black_hole(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        damage: Fixed,
+        origin_slot: Option<u8>,
+    ) {
         let slot = self.black_holes.iter().position(|b| !b.active).unwrap_or(0);
         self.black_holes[slot] = BlackHole {
             active: true,
@@ -850,6 +876,7 @@ impl Sim {
             life: Fixed::from_ratio(7, 5),
             damage: damage.max(Fixed::from_int(12)),
             absorbed: 0,
+            origin_slot: origin_slot.unwrap_or(super::NO_RING_SLOT),
         };
     }
 
@@ -941,7 +968,7 @@ impl Sim {
                         sway: Fixed::ZERO,
                         delay: Fixed::ZERO,
                         ast: AstFlags::HOMING,
-                        slot: 0,
+                        slot: bh.origin_slot,
                         recurse_depth: 0,
                         bounce_left: 0,
                         orbit_timer: Fixed::ZERO,
@@ -997,6 +1024,11 @@ impl Sim {
                         let my = (pa.y + pb.y) * Fixed::HALF;
                         let arc_dmg = ((pa.damage + pb.damage) * Fixed::from_ratio(1, 4))
                             .max(Fixed::from_int(4));
+                        let arc_slot = if pa.slot == pb.slot && usize::from(pa.slot) < MAX_WEAPONS {
+                            Some(pa.slot)
+                        } else {
+                            None
+                        };
                         for ei in 0..self.enemies.len() {
                             if !self.enemies[ei].alive {
                                 continue;
@@ -1004,7 +1036,9 @@ impl Sim {
                             if dist(mx, my, self.enemies[ei].x, self.enemies[ei].y)
                                 <= Fixed::from_int(56) + self.enemies[ei].radius
                             {
-                                self.apply_direct_damage(ei, arc_dmg, false, pa.weapon);
+                                self.apply_direct_damage_from(
+                                    ei, arc_dmg, false, pa.weapon, arc_slot,
+                                );
                             }
                         }
                     }
@@ -1062,6 +1096,7 @@ impl Sim {
                 self.projectiles[i].crit = true;
                 self.projectiles[i].style = ProjStyle::ReflectedBolt;
                 self.projectiles[i].ast.insert(AstFlags::HOMING);
+                self.projectiles[i].slot = super::NO_RING_SLOT;
                 self.projectiles[i].life = Fixed::from_int(2);
                 self.projectiles[i].last_hit = 0;
                 reflected += 1;
@@ -1170,7 +1205,7 @@ impl Sim {
                     sway: Fixed::ZERO,
                     delay: Fixed::ZERO,
                     ast: AstFlags::HOMING,
-                    slot: slot as u8,
+                    slot: super::NO_RING_SLOT,
                     recurse_depth: 0,
                     bounce_left: 0,
                     orbit_timer: Fixed::ZERO,

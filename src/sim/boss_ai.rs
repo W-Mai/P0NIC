@@ -987,6 +987,7 @@ impl Sim {
             charge_combo: 0,
             charge_total: 0,
             prop_ambush: false,
+            burn_slot: super::NO_RING_SLOT,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -1086,6 +1087,7 @@ impl Sim {
             charge_combo: 0,
             charge_total: 0,
             prop_ambush: false,
+            burn_slot: super::NO_RING_SLOT,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -1162,6 +1164,7 @@ impl Sim {
             charge_combo: 0,
             charge_total: 0,
             prop_ambush: false,
+            burn_slot: super::NO_RING_SLOT,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -1232,6 +1235,7 @@ impl Sim {
             charge_combo: 0,
             charge_total: 0,
             prop_ambush: false,
+            burn_slot: super::NO_RING_SLOT,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -2053,6 +2057,7 @@ impl Sim {
             charge_combo: 0,
             charge_total: 0,
             prop_ambush: false,
+            burn_slot: super::NO_RING_SLOT,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::from_int(2);
@@ -2100,6 +2105,7 @@ impl Sim {
             charge_combo: 0,
             charge_total: 0,
             prop_ambush: false,
+            burn_slot: super::NO_RING_SLOT,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::from_int(2);
@@ -5230,6 +5236,7 @@ impl Sim {
         {
             self.debt.clean_reward_claimed = true;
             if self.debt.pct < 30 {
+                self.meta.rumors_mask |= super::meta::RUMOR_BIT_ANGEL_PANTRY;
                 self.add_shield(Fixed::from_int(20));
                 let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
                 let kept = self.grant_item(reward, 4);

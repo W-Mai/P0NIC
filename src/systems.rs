@@ -59,6 +59,33 @@ pub fn sync_host_state(
     }
 }
 
+/// Polls deferred clipboard copy requests queued by `Game` and dispatches them
+/// through `mirui 0.64`'s always-mounted root [`ClipboardHost`](crate::ui::ClipboardHost).
+#[system(order = Animation)]
+pub fn flush_clipboard_requests(
+    game: model!(Game),
+    hosts: query!(Entity, crate::ui::ClipboardHost),
+    commands: commands!(),
+) {
+    let mut should_copy = false;
+    game.update(|state| {
+        if state.pending_copy_request {
+            state.pending_copy_request = false;
+            should_copy = true;
+        }
+    });
+    if !should_copy {
+        return;
+    }
+    if let Some((host, _)) = hosts.into_iter().next() {
+        commands.clipboard().copy(host);
+    } else {
+        game.update(|state| {
+            state.on_clipboard_finished(Err(mirui::ui::clipboard::ClipboardError::Unavailable));
+        });
+    }
+}
+
 #[system(order = Animation)]
 pub fn step_game(
     game: model!(Game),

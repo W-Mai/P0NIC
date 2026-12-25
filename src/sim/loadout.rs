@@ -146,6 +146,7 @@ impl Sim {
         self.ring_shock_ready.fill(Fixed::ZERO);
         self.ring_thermal_ready.fill(Fixed::ZERO);
         self.ring_pulse.fill(Fixed::ZERO);
+        self.damage_ledger.clear_encounter();
     }
 
     pub fn supports_stance(&self, stance: Stance) -> bool {
@@ -189,7 +190,13 @@ impl Sim {
                 continue;
             }
             self.enemies[i].burn = Fixed::ZERO;
-            self.apply_direct_damage(i, e.burn * e.burn_dps, false, None);
+            self.apply_direct_damage_from(
+                i,
+                e.burn * e.burn_dps,
+                false,
+                None,
+                super::slot_opt(e.burn_slot),
+            );
             self.emit(SimEvent::Explosion {
                 x: e.x,
                 y: e.y,
@@ -246,6 +253,7 @@ impl Sim {
                     return None;
                 }
                 let value = s.ring_slot_sell_value(slot);
+                s.damage_ledger.archive_slot(slot);
                 s.weapons.clear();
                 s.feats.changed_weapon = true;
                 s.gain_materials(value);

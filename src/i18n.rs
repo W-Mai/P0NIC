@@ -1152,3 +1152,28 @@ pub const STICK_FIXED: Phrase = Phrase::new("Fixed", "固定");
 pub const RESET_TOUCH_DEFAULTS: Phrase = Phrase::new("Reset Touch Defaults", "恢复触屏默认");
 pub const RESET_KEYBINDS: Phrase = Phrase::new("Reset Default Keys", "恢复默认按键");
 pub const QUICK_TURN_180: Phrase = Phrase::new("180°", "180°");
+
+// v1.6 Seeds, receipts, clipboard, 6-ring damage telemetry, and Office Rumors.
+pub const SEED_LABEL: Phrase = Phrase::new("Seed", "种子");
+pub const SEED_PINNED: Phrase = Phrase::new("Pinned Seed", "固定种子");
+pub const SEED_CLEAR: Phrase = Phrase::new("Unpin", "取消固定");
+pub const SEED_APPLY: Phrase = Phrase::new("Set", "应用");
+pub const SEED_INVALID: Phrase = Phrase::new("Invalid seed", "种子无效");
+pub const SEED_SHARED_TITLE: Phrase = Phrase::new("Shared Seed", "链接种子局");
+pub const SEED_SHARED_PLAY: Phrase = Phrase::new("Play Seed", "启动种子局");
+pub const COPY_RECEIPT: Phrase = Phrase::new("Copy Receipt", "复制战报");
+pub const COPY_RECEIPT_SHORT: Phrase = Phrase::new("Copy", "复制战报");
+pub const COPY_SEED: Phrase = Phrase::new("Copy Seed", "复制种子");
+pub const COPIED_OK: Phrase = Phrase::new("Copied!", "已复制!");
+pub const COPY_MODAL_TITLE: Phrase =
+    Phrase::new("Run Receipt (Manual Copy)", "战报文本 (手动复制)");
+pub const COPY_MODAL_CLOSE: Phrase = Phrase::new("Close", "关闭");
+pub const RING_TELEMETRY_RUN: Phrase = Phrase::new("Run", "本局");
+pub const RING_TELEMETRY_DPS: Phrase = Phrase::new("DPS", "秒伤");
+pub const RING_TELEMETRY_OTHER: Phrase = Phrase::new("Other", "其他");
+pub const RUMORS_TITLE: Phrase = Phrase::new("Office Rumor", "公司传闻");
+pub const RUMORS_PROGRESS: Phrase = Phrase::new("Rumors", "已破译传闻");
+pub const RUMORS_ALL_SOLVED: Phrase = Phrase::new(
+    "All 12 office secrets uncovered!",
+    "12 条公司传闻已全部破译!",
+);

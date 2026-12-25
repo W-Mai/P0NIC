@@ -86,16 +86,17 @@ fn report_line(game: &GameHandle) -> String {
     };
     let secs = s.time.to_int().max(0);
     let debt = debt_report(game);
+    let seed = crate::sim::seed::format_seed_code(game.hud().seed);
     if panel_width() < 366 {
         return format!(
-            "D{}   {:02}:{:02}   ·   {debt}",
+            "D{}  {:02}:{:02}  ·  {debt}  ·  {seed}",
             s.danger,
             secs / 60,
             secs % 60
         );
     }
     format!(
-        "{}  ·  D{}   {:02}:{:02}   ·   {debt}",
+        "{} · D{} {:02}:{:02} · {debt} · {seed}",
         hero_name(game).get(),
         s.danger,
         secs / 60,
@@ -371,11 +372,38 @@ fn report(game: model!(Game)) -> Entity {
             gap: 6,
             align: AlignItems::Center
         ) {
-            View (visible: ${ mini_hero() }, width: 68, height: 68, shrink: 0) {
-                portrait (game.clone(), 68, false)
-            }
-            View (visible: ${ !mini_hero() }, width: 132, height: 132, shrink: 0) {
-                portrait (game.clone(), 132, false)
+            Column (shrink: 0, gap: 2, align: AlignItems::Center) {
+                View (visible: ${ mini_hero() }, width: 68, height: 68, shrink: 0) {
+                    portrait (game.clone(), 68, false)
+                }
+                View (visible: ${ !mini_hero() }, width: 132, height: 132, shrink: 0) {
+                    portrait (game.clone(), 132, false)
+                }
+                // Landscape/short mobile Copy Receipt button lives directly beneath the left
+                // portrait (spare vertical space, zero crowding on right column or 3-button footer!).
+                View (
+                    visible: ${ !tall() },
+                    width: ${ Dimension::px(if mini_hero() { 68 } else { 132 }) },
+                    height: ${ Dimension::px(if short() { 18 } else { 24 }) },
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: theme::COIN,
+                    },
+                    InteractionFeedback,
+                ] on Tap { game.request_copy_receipt(); } {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(if short() { 16 } else { 18 }),
+                        text_color: ${ copy_receipt_button_color(&game) },
+                        text: ${ copy_receipt_button_text(&game, true) },
+                        capacity: 24
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                }
             }
             Column (
                 grow: 1,
@@ -417,9 +445,81 @@ fn report(game: model!(Game)) -> Entity {
                 Text (
                     style: BODY,
                     width: Dimension::FULL,
-                    height: ${ if short() { 46 } else { 64 } },
+                    height: ${
+                        if short() {
+                            46
+                        } else if !tall() && game.results_rumor().is_some() {
+                            42
+                        } else {
+                            60
+                        }
+                    },
                     text: ${ if finished(&game) { ending_copy(&game).1 } else { RETIRED } },
                     capacity: 256
+                )
+                // Portrait mobile (`tall()`) Copy Receipt + Unpin row directly below ending copy.
+                Row (
+                    visible: ${ tall() },
+                    gap: 6,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) {
+                    View (
+                        height: Dimension::px(26),
+                        padding: Padding::hv_px(12, 0),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Secondary,
+                            accent: theme::COIN,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(18),
+                            text_color: ${ copy_receipt_button_color(&game) },
+                            text: ${ copy_receipt_button_text(&game, true) },
+                            capacity: 24
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap { game.request_copy_receipt(); }
+                    View (
+                        visible: ${ game.pinned_seed().is_some() },
+                        height: Dimension::px(26),
+                        padding: Padding::hv_px(10, 0),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: theme::COIN,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(18),
+                            text_color: theme::COIN,
+                            text: ${ i18n::SEED_CLEAR }
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap { game.clear_pinned_seed(); }
+                }
+                // Contextual Office Rumor: 2-line wrap on tall portrait (34px), 1 line on
+                // roomy landscape (!short() && !tall()), hidden on short() (320x240 / 400x225).
+                Text (
+                    visible: ${ !short() && game.results_rumor().is_some() },
+                    style: BODY,
+                    width: Dimension::FULL,
+                    height: ${ if tall() { 34 } else { 20 } },
+                    text_color: theme::COIN,
+                    text: ${ results_rumor_phrase(&game) },
+                    capacity: 192
                 )
             }
         }

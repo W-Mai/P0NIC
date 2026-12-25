@@ -895,6 +895,7 @@ fn make_test_enemy(uid: u32, kind: p0nic::data::EnemyId, x: i32, y: i32) -> p0ni
         hit_flash: Fixed::ZERO,
         burn: Fixed::ZERO,
         burn_dps: Fixed::ZERO,
+        burn_slot: p0nic::sim::NO_RING_SLOT,
         chill: Fixed::ZERO,
         anim: Fixed::ZERO,
         phase: 0,

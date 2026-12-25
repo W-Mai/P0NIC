@@ -67,6 +67,7 @@ fn push_enemy(sim: &mut Sim, kind: EnemyId, x: Fixed, y: Fixed, hp: Fixed) {
         charge_combo: 0,
         charge_total: 0,
         prop_ambush: false,
+        burn_slot: NO_RING_SLOT,
     });
 }
 
@@ -4850,5 +4851,345 @@ fn tower_rooms_spawn_safely_with_telegraph_staggered_shots_and_clean_wave_pacing
         t2.tower.rooms[usize::from(r.id)].combat_waves_left,
         waves_before,
         "2F must finish current wave cleanly instead of piling wave 2 on top of 2 live foes"
+    );
+}
+
+#[test]
+fn no_ring_slot_and_last_hit_slot_prevent_stale_kill_leakage() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    assert_eq!(sim.last_hit_slot, super::NO_RING_SLOT);
+    assert_eq!(
+        super::synergy::BlackHole::default().origin_slot,
+        super::NO_RING_SLOT
+    );
+
+    // Mount BountyHook middleware beside slot 0 weapon so slot-0 kills grant bonus coins.
+    assert!(sim.grant_middleware(crate::data::MiddlewareId::BountyHook, 1));
+    sim.compile_ring();
+    let (px, py) = (sim.player.x, sim.player.y);
+    push_enemy(&mut sim, EnemyId::Runner, px + f(40), py, f(50));
+    // Simulate a previous hit from slot 0.
+    sim.last_hit_slot = 0;
+    // Now a non-weapon projectile (slot = NO_RING_SLOT, e.g. turret/reflected) lands the kill.
+    sim.projectiles.push(super::Projectile {
+        x: px + f(40),
+        y: py,
+        vx: f(100),
+        vy: Fixed::ZERO,
+        radius: f(12),
+        damage: f(200),
+        crit: false,
+        pierce_left: 0,
+        life: f(1),
+        from_player: true,
+        weapon: None,
+        style: super::ProjStyle::Bullet,
+        explosion: Fixed::ZERO,
+        burn: Fixed::ZERO,
+        chill: Fixed::ZERO,
+        chain: 0,
+        last_hit: 0,
+        hit_count: 0,
+        len: Fixed::ZERO,
+        path: [(Fixed::ZERO, Fixed::ZERO); 8],
+        path_n: 0,
+        accel: Fixed::ZERO,
+        sway: Fixed::ZERO,
+        delay: Fixed::ZERO,
+        ast: super::synergy::AstFlags::EMPTY,
+        slot: super::NO_RING_SLOT,
+        recurse_depth: 0,
+        bounce_left: 0,
+        orbit_timer: Fixed::ZERO,
+        orbit_angle: Fixed::ZERO,
+    });
+    let mats_before = sim.player.materials;
+    let slot0_before = sim.damage_ledger.slot_total[0];
+    let other_before = sim.damage_ledger.other_total;
+    sim.update_projectiles(FIXED_DT, AimInput::Free);
+    assert_eq!(
+        sim.last_hit_slot,
+        super::NO_RING_SLOT,
+        "non-slot projectile must overwrite stale last_hit_slot"
+    );
+    sim.reap_enemies();
+    assert_eq!(
+        sim.damage_ledger.slot_total[0], slot0_before,
+        "non-slot projectile damage must not leak into slot 0"
+    );
+    assert!(
+        sim.damage_ledger.other_total > other_before,
+        "non-slot projectile damage must be recorded under other_total"
+    );
+    // KpiBounty bonus on slot 0 must not misfire for a NO_RING_SLOT kill.
+    assert_eq!(sim.player.materials, mats_before);
+}
+
+#[test]
+fn slot_damage_ledger_conserves_totals_across_swap_merge_sell_cast_and_replace() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    assert!(sim.grant_weapon(WeaponId::Missile, 1));
+    assert!(sim.grant_weapon(WeaponId::Sweep, 1));
+    let s0 = usize::from(sim.weapons[0].ring_slot);
+    let s1 = usize::from(sim.weapons[1].ring_slot);
+    let s2 = usize::from(sim.weapons[2].ring_slot);
+    assert_eq!((s0, s1, s2), (0, 1, 2));
+
+    sim.credit_damage(Some(0), f(100));
+    sim.credit_damage(Some(1), f(250));
+    sim.credit_damage(Some(2), f(50));
+    sim.credit_damage(None, f(30));
+    let expected_total = sim.damage_ledger.total_q8();
+    assert_eq!(expected_total >> 8, 430);
+
+    // 1. Swap slots 0 <-> 2.
+    assert!(sim.swap_ring_slots(0, 2));
+    assert_eq!(sim.damage_ledger.slot_total[0] >> 8, 50);
+    assert_eq!(sim.damage_ledger.slot_total[2] >> 8, 100);
+    assert_eq!(sim.damage_ledger.total_q8(), expected_total);
+
+    // 2. Cascade auto-merge on grant_weapon: granting a matching T1 Missile merges with slot 1.
+    assert!(sim.grant_weapon(WeaponId::Missile, 1));
+    assert_eq!(
+        sim.damage_ledger.total_q8(),
+        expected_total,
+        "grant_weapon cascade merge must conserve total damage"
+    );
+    let merged_slot = usize::from(
+        sim.weapons
+            .iter()
+            .find(|w| w.def == WeaponId::Missile && w.tier == 2)
+            .unwrap()
+            .ring_slot,
+    );
+    assert_eq!(sim.damage_ledger.slot_total[merged_slot] >> 8, 250);
+
+    // 3. Sell weapon by Vec index (must archive by w.ring_slot, not Vec index).
+    sim.phase = Phase::Shop;
+    let wand_wi = sim
+        .weapons
+        .iter()
+        .position(|w| w.def == WeaponId::Sweep)
+        .unwrap();
+    let wand_slot = usize::from(sim.weapons[wand_wi].ring_slot);
+    assert!(sim.sell_weapon(wand_wi));
+    assert_eq!(sim.damage_ledger.slot_total[wand_slot], 0);
+    assert_eq!(sim.damage_ledger.total_q8(), expected_total);
+
+    // 4. Unsafe Cast sacrifices two same-tier weapons and archives both slots into other_total.
+    assert!(sim.grant_weapon(WeaponId::ShortArrow, 1));
+    let club_slot = usize::from(
+        sim.weapons
+            .iter()
+            .find(|w| w.def == WeaponId::ShortClub)
+            .unwrap()
+            .ring_slot,
+    );
+    let arrow_slot = usize::from(
+        sim.weapons
+            .iter()
+            .find(|w| w.def == WeaponId::ShortArrow)
+            .unwrap()
+            .ring_slot,
+    );
+    sim.credit_damage(Some(arrow_slot as u8), f(70));
+    let total_before_cast = sim.damage_ledger.total_q8();
+    assert!(sim.unsafe_cast_weapons(club_slot, arrow_slot));
+    assert_eq!(
+        sim.damage_ledger.total_q8(),
+        total_before_cast,
+        "unsafe_cast_weapons must conserve total damage"
+    );
+
+    // 5. begin_encounter clears encounter counters while preserving run totals.
+    sim.damage_ledger.encounter_time = f(10);
+    sim.begin_encounter();
+    assert_eq!(sim.damage_ledger.encounter_time, Fixed::ZERO);
+    assert_eq!(sim.damage_ledger.slot_encounter, [0; MAX_WEAPONS]);
+    assert_eq!(sim.damage_ledger.other_encounter, 0);
+    assert_eq!(sim.damage_ledger.total_q8(), total_before_cast);
+}
+
+#[test]
+fn cross_save_custom_seed_and_daily_produce_identical_floors_and_pedestals() {
+    let seed = super::seed::parse_seed_code("K7M2-9P4Q").unwrap();
+    let fresh_meta = MetaState::default();
+    let mut veteran_meta = MetaState {
+        runs: 120,
+        wins: 40,
+        ..Default::default()
+    };
+    for i in 0..50 {
+        veteran_meta.item_count[i] = 15;
+        veteran_meta.item_last_run[i] = 119;
+    }
+    for w in 0..20 {
+        veteran_meta.weapon_count[w] = 12;
+        veteran_meta.weapon_last_run[w] = 118;
+    }
+
+    let mut a = Sim::new_with_seeded(
+        RunConfig {
+            character: CharacterId::Allrounder,
+            weapon: WeaponId::ShortClub,
+            danger: 2,
+            seed,
+        },
+        RunMode::Tower,
+        false,
+        true,
+    );
+    let mut b = Sim::new_with_seeded(
+        RunConfig {
+            character: CharacterId::Allrounder,
+            weapon: WeaponId::ShortClub,
+            danger: 2,
+            seed,
+        },
+        RunMode::Tower,
+        false,
+        true,
+    );
+    a.set_meta(fresh_meta);
+    b.set_meta(veteran_meta);
+
+    for floor in 1..=3u8 {
+        if floor > 1 {
+            a.enter_tower_floor(floor, 0);
+            b.enter_tower_floor(floor, 0);
+        }
+        assert_eq!(
+            a.tower.tiles, b.tower.tiles,
+            "floor {floor} tiles must match across saves"
+        );
+        let peds_a: Vec<_> = a
+            .world_props
+            .pedestals
+            .iter()
+            .filter(|p| p.active)
+            .map(|p| (p.kind, p.price))
+            .collect();
+        let peds_b: Vec<_> = b
+            .world_props
+            .pedestals
+            .iter()
+            .filter(|p| p.active)
+            .map(|p| (p.kind, p.price))
+            .collect();
+        assert_eq!(
+            peds_a, peds_b,
+            "floor {floor} pedestals must match across saves"
+        );
+    }
+
+    // Daily Tower challenge also isolates meta_rng and weights across saves.
+    let mut da = Sim::new_daily(20_261_225);
+    let mut db = Sim::new_daily(20_261_225);
+    da.set_meta(fresh_meta);
+    db.set_meta(veteran_meta);
+    assert_eq!(da.tower.tiles, db.tower.tiles);
+    da.enter_shop();
+    db.enter_shop();
+    let off_a: Vec<_> = da.offers.iter().map(|o| (o.kind, o.price)).collect();
+    let off_b: Vec<_> = db.offers.iter().map(|o| (o.kind, o.price)).collect();
+    assert_eq!(off_a, off_b, "daily shop offers must match across saves");
+}
+
+#[test]
+fn meta_v15_cascading_version_and_truncation_guard() {
+    let mut meta = MetaState::default();
+    let base_hash = meta.hash();
+    let empty_bytes = meta.encode();
+    assert!(
+        empty_bytes[0] < 15,
+        "zero rumors_mask must cascade to minimal version, got v{}",
+        empty_bytes[0]
+    );
+
+    meta.rumors_mask = super::meta::RUMOR_BIT_ANGEL_PANTRY | super::meta::RUMOR_BIT_SHOP_ROBBED;
+    assert_eq!(
+        meta.hash(),
+        base_hash,
+        "rumors_mask must not perturb MetaState::hash()"
+    );
+    let v15 = meta.encode();
+    assert_eq!(v15[0], 15);
+    assert_eq!(MetaState::decode(&v15), Some(meta));
+    assert_eq!(
+        MetaState::decode(&v15[..v15.len() - 1]),
+        None,
+        "1-byte truncated v15 meta must be rejected"
+    );
+}
+
+#[test]
+fn touch_steer_aim_allows_shopkeeper_robbery_and_sets_rumor_bit() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    sim.active.aim_mode = AimMode::Auto;
+    let keeper = sim
+        .world_props
+        .props
+        .iter()
+        .find(|p| p.active && p.kind == PropKind::Shopkeeper)
+        .copied()
+        .expect("tower 1F lobby has a Shopkeeper");
+    sim.player.x = keeper.x - f(64);
+    sim.player.y = keeper.y;
+    sim.explicit_aim_shot = true;
+    sim.drain_events().for_each(drop);
+    for _ in 0..3 {
+        sim.projectiles.push(super::Projectile {
+            x: keeper.x - f(4),
+            y: keeper.y,
+            vx: f(200),
+            vy: Fixed::ZERO,
+            radius: f(10),
+            damage: f(25),
+            crit: false,
+            pierce_left: 0,
+            life: f(1),
+            from_player: true,
+            weapon: Some(WeaponId::Missile),
+            style: super::ProjStyle::Bullet,
+            explosion: Fixed::ZERO,
+            burn: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            chain: 0,
+            last_hit: 0,
+            hit_count: 0,
+            len: Fixed::ZERO,
+            path: [(Fixed::ZERO, Fixed::ZERO); 8],
+            path_n: 0,
+            accel: Fixed::ZERO,
+            sway: Fixed::ZERO,
+            delay: Fixed::ZERO,
+            ast: super::synergy::AstFlags::EMPTY,
+            slot: 0,
+            recurse_depth: 0,
+            bounce_left: 0,
+            orbit_timer: Fixed::ZERO,
+            orbit_angle: Fixed::ZERO,
+        });
+        sim.update_projectiles(
+            FIXED_DT,
+            AimInput::Steer(MoveInput {
+                x: Fixed::ONE,
+                y: Fixed::ZERO,
+            }),
+        );
+        // Clear the Shopkeeper's 0.45s anti-multishot i-frame before the next shot.
+        sim.update_world_props(Fixed::HALF);
+    }
+    let robbed = sim
+        .drain_events()
+        .any(|e| matches!(e, SimEvent::ShopRobbed { .. }));
+    assert!(robbed, "touch Steer aim must allow robbing the Shopkeeper");
+    assert_ne!(
+        sim.meta.rumors_mask & super::meta::RUMOR_BIT_SHOP_ROBBED,
+        0,
+        "Shopkeeper robbery must immediately set RUMOR_BIT_SHOP_ROBBED"
     );
 }

@@ -3,6 +3,7 @@
 //! [`Surface`]; every text sits in an explicit line box.
 
 use mirui::core::i18n::Phrase;
+use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
@@ -180,6 +181,58 @@ fn pause_content(game: model!(Game)) -> Entity {
                     },
                     text: ${ i18n::PAUSE }
                 )
+                // Active run seed badge + one-click Copy Seed pill (authoritative `sim.config.seed`).
+                Row (
+                    gap: theme::GAP_XS,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${ if game.hud().custom_seed { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                        text: ${
+                            format!(
+                                "{} {}", i18n::SEED_LABEL.get(), crate ::sim::seed::format_seed_code(game.hud()
+                                .seed)
+                            )
+                        },
+                        capacity: 32
+                    )
+                    View (
+                        height: Dimension::px(20),
+                        padding: Padding::hv_px(7, 0),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Secondary,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                let _ = game.clock_ms();
+                                if game.read(Game::copy_feedback_active) {
+                                    ColorToken::Success
+                                } else {
+                                    ColorToken::Secondary
+                                }
+                            },
+                            text: ${
+                                let _ = game.clock_ms();
+                                if game.read(Game::copy_feedback_active) { i18n::COPIED_OK } else { i18n::COPY_SEED }
+                            }
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap { game.request_copy_seed(); }
+                }
                 compact_pause_tabs (game.clone())
                 Column (
                     visible: @width { !is_compact(width) || game.pause_compact_tab().get() == 0 },

@@ -1705,6 +1705,7 @@ impl Sim {
                                 self.tower.black_market_rift_ready = true;
                                 self.tower.black_market_rift_x = rcx;
                                 self.tower.black_market_rift_y = rift_y;
+                                self.meta.rumors_mask |= super::meta::RUMOR_BIT_BLACK_MARKET;
                                 self.spawn_prop(
                                     PropKind::GlitchRift,
                                     rcx,
@@ -2043,6 +2044,7 @@ impl Sim {
             self.debt.clean_reward_claimed = true;
             let py = ey - Fixed::from_int(110);
             if self.debt.pct < 30 {
+                self.meta.rumors_mask |= super::meta::RUMOR_BIT_ANGEL_PANTRY;
                 self.add_shield(Fixed::from_int(20));
                 for k in 0..3 {
                     let px = ex + Fixed::from_int((k - 1) * 90);

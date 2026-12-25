@@ -7,12 +7,14 @@
 use mirui::core::model::ModelHandle;
 use mirui::core::time::clock_now_ns;
 use mirui::input::event::BubbleControl;
+use mirui::input::event::focus::FocusState;
 use mirui::input::event::input::{
     Key, PhysicalKey, PointerButton, PointerCancel, PointerDown, PointerKind, PointerMove,
     PointerUp,
 };
 use mirui::input::event::lifecycle::{HostFocusChanged, HostVisibilityChanged, Quit, Suspended};
 use mirui::prelude::*;
+use mirui::ui::widgets::TextEditing;
 
 use crate::model::{Game, Screen};
 use crate::sim::{MoveInput, Phase};
@@ -411,6 +413,9 @@ pub fn key(
     event: event!(Key),
     game: model!(Game),
     window_mode: res!(optional WindowModeControl),
+    focus: res!(optional FocusState),
+    editors: query!(TextEditing),
+    commands: commands!(),
 ) -> bool {
     let Some(key) = event.physical else {
         return false;
@@ -432,6 +437,22 @@ pub fn key(
     }
     #[cfg(not(any(feature = "desktop", target_arch = "wasm32")))]
     let _ = window_mode;
+    // While a TextInput (such as the CharSelect seed box) holds keyboard focus,
+    // let typing, Enter/Submitted, and Ctrl/Cmd+A/C/V/X reach TextEditing; only
+    // Escape blurs focus back to game navigation.
+    let editing_focused = focus
+        .as_deref()
+        .and_then(|f| f.focused)
+        .is_some_and(|e| editors.get(e).is_some());
+    if editing_focused {
+        if key == PhysicalKey::Escape {
+            if event.pressed && event.repeat != Some(true) {
+                commands.blur();
+            }
+            return true;
+        }
+        return false;
+    }
     let mut handled = false;
     game.update(|game| {
         if event.pressed {

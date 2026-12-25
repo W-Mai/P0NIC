@@ -267,6 +267,9 @@ impl Sim {
             return false;
         }
         let next_tier = a.tier + 1;
+        // Archive consumed slots' telemetry before removing/granting so total run damage stays conserved.
+        self.damage_ledger.archive_slot(slot_a);
+        self.damage_ledger.archive_slot(slot_b);
         // Remove the higher index first so the lower index remains valid.
         let (hi, lo) = if wa > wb { (wa, wb) } else { (wb, wa) };
         self.weapons.swap_remove(hi);
@@ -591,6 +594,7 @@ impl Sim {
         }
         let w = self.weapons[slot];
         let value = w.def.def().price[(w.tier.saturating_sub(1) as usize).min(3)] / 2;
+        self.damage_ledger.archive_slot(usize::from(w.ring_slot));
         self.gain_materials(value);
         self.feats.changed_weapon = true;
         self.weapons.swap_remove(slot);

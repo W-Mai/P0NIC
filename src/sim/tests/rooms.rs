@@ -63,7 +63,7 @@ fn decoy_pull_and_shout_knockback_cannot_cross_a_laser_door() {
     s.active.decoy.y = y;
     s.update_active(FIXED_DT);
     assert_eq!(s.enemies[0].x, x);
-    assert!(s.meme_fire_special(WeaponId::TuiTuiTui, 1, x + Fixed::from_int(40), y, x, y));
+    assert!(s.meme_fire_special(WeaponId::TuiTuiTui, 1, 0, x + Fixed::from_int(40), y, x, y,));
     assert!(s.enemies[0].hp < Fixed::from_int(100));
     assert_eq!(s.enemies[0].x, x);
 }

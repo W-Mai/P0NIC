@@ -134,7 +134,8 @@ impl Sim {
                             && within(p.vy)
                             && radius(p.radius)
                             && usize::from(p.path_n) <= p.path.len()
-                            && usize::from(p.slot) < super::MAX_WEAPONS
+                            && (usize::from(p.slot) < super::MAX_WEAPONS
+                                || p.slot == super::NO_RING_SLOT)
                     }
                     Threat::Area(a) => {
                         a.valid_field()

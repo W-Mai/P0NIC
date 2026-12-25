@@ -468,6 +468,10 @@ pub struct HudView {
     pub kills: u32,
     /// True when the active run is today's fixed-seed Daily Tower Challenge.
     pub daily_run: bool,
+    /// Active simulation seed (authoritative source for Pause & Results display).
+    pub seed: u64,
+    /// True when the active run was started with an explicit user/URL seed.
+    pub custom_seed: bool,
 }
 
 impl Default for HudView {
@@ -549,8 +553,19 @@ impl Default for HudView {
             enemy_count: 0,
             kills: 0,
             daily_run: false,
+            seed: DEFAULT_RUN_SEED,
+            custom_seed: false,
         }
     }
+}
+
+/// Decoupled per-slot damage & DPS telemetry (kept off `RingSlotView` so live
+/// combat ticks never trigger 6-ring drag/signal churn).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlotTelemetry {
+    pub total: u64,
+    pub share_pct: u8,
+    pub encounter_dps: u32,
 }
 
 /// What sits in one clockwise slot (`0..6`) of the 6-Slot Execution Ring.
@@ -831,8 +846,36 @@ pub struct Game {
     /// RNG seed the next run starts from. Fresh on every run until a caller
     /// pins one with `set_run_seed`; a pinned seed replays exactly.
     pub run_seed: u64,
-    /// Whether `run_seed` was pinned and must not be replaced.
+    /// Private PRNG state for unpinned 40-bit seeds (protects `run_seed` tests).
+    seed_rng_state: u64,
+    /// Whether `run_seed` was pinned via test/legacy `set_run_seed` (64-bit, `custom_seed = false`).
     seed_pinned: bool,
+    /// Explicit player-pinned seed (`XXXX-XXXX`, CLI `--seed`, or clicked `?seed=` link).
+    #[observe]
+    pub pinned_seed: Option<u64>,
+    /// Transient Web `?seed=&mode=&d=` URL challenge (never mutates `Save` preferences).
+    #[observe]
+    pub pending_url_challenge: Option<crate::sim::seed::UrlChallenge>,
+    /// True while transient mode/danger overrides from a clicked URL challenge are active.
+    url_challenge_active: bool,
+    /// Decoupled 6-ring damage & DPS telemetry synced on pause / non-Arena / throttled stats panel.
+    #[observe]
+    pub ring_telemetry: [SlotTelemetry; 6],
+    /// Non-weapon-slot damage (reactions, actives, macros, turrets, sold slots, etc.).
+    #[observe]
+    pub other_damage: u64,
+    /// Wall-clock deadline (`clock_ms`) while the "Copied!" feedback state is lit.
+    #[observe]
+    pub copy_feedback_until_ms: u64,
+    /// Desktop/headless manual-copy modal fallback when OS clipboard write fails.
+    #[observe]
+    pub copy_modal_open: bool,
+    /// Contextual Office Rumor index (`0..12`) chosen on entering Results.
+    #[observe]
+    pub results_rumor: Option<u8>,
+    pub(crate) pending_copy_text: String,
+    pub(crate) pending_copy_request: bool,
+    pub(crate) copy_serial: u64,
     #[observe]
     pub hud: HudView,
     #[observe]
@@ -975,6 +1018,8 @@ impl Game {
         self.reaction_toast_ms = [0; 5];
         self.summary = None;
         self.unlocks = Unlocks::default();
+        self.copy_modal_open = false;
+        self.results_rumor = None;
         self.fx.reset_run();
         self.combat_audio = Default::default();
         self.before_defeat = None;
@@ -994,6 +1039,11 @@ impl Game {
                 self.selected_tainted = self.sim.tainted;
                 self.danger = self.sim.config.danger;
             }
+            self.pinned_seed = if self.sim.custom_seed {
+                Some(self.sim.config.seed)
+            } else {
+                None
+            };
             self.hud.transformations = self.sim.transformations;
             self.fx
                 .rig
@@ -1018,6 +1068,7 @@ impl Game {
                 self.cine_len_ms = 5_500;
             }
         }
+        self.sync_ring_telemetry();
         self.refresh();
     }
 
@@ -1161,7 +1212,19 @@ impl Game {
             boss_warned_wave: 0,
             last_step_ms: 16,
             run_seed: DEFAULT_RUN_SEED,
+            seed_rng_state: DEFAULT_RUN_SEED,
             seed_pinned: false,
+            pinned_seed: None,
+            pending_url_challenge: None,
+            url_challenge_active: false,
+            ring_telemetry: [SlotTelemetry::default(); 6],
+            other_damage: 0,
+            copy_feedback_until_ms: 0,
+            copy_modal_open: false,
+            results_rumor: None,
+            pending_copy_text: String::new(),
+            pending_copy_request: false,
+            copy_serial: 0,
             hud: HudView::default(),
             choices: [ChoiceView::default(); 4],
             offers: [OfferView::default(); 4],
@@ -3116,6 +3179,30 @@ impl Game {
             }
             return true;
         }
+        if self.copy_modal_open {
+            if pressed
+                && !repeat
+                && matches!(
+                    key,
+                    PhysicalKey::Escape
+                        | PhysicalKey::Backspace
+                        | PhysicalKey::Enter
+                        | PhysicalKey::Space
+                )
+            {
+                self.close_copy_modal();
+            }
+            return true;
+        }
+        if self.screen == Screen::Results
+            && !self.review_open
+            && key == PhysicalKey::KeyC
+            && pressed
+            && !repeat
+        {
+            self.request_copy_receipt();
+            return true;
+        }
         if self.screen == Screen::Results
             && (self.review_open || (self.has_review() && key == PhysicalKey::KeyT))
         {
@@ -3433,7 +3520,9 @@ impl Game {
 
     pub fn start_run(&mut self) {
         let seed = self.next_seed();
-        self.sim = Sim::new_with_options(
+        let custom_seed = self.pinned_seed.is_some();
+        let tainted = self.selected_tainted && self.tainted_unlocked(self.selected_character);
+        self.sim = Sim::new_with_seeded(
             RunConfig {
                 character: self.selected_character,
                 weapon: self.selected_weapon,
@@ -3441,22 +3530,25 @@ impl Game {
                 seed,
             },
             self.selected_mode,
-            self.selected_tainted && self.tainted_unlocked(self.selected_character),
+            tainted,
+            custom_seed,
         );
         let mut meta = self
             .save
             .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
-        meta.last_mode = match self.selected_mode {
-            RunMode::Classic => 1,
-            RunMode::Tower => 2,
-            RunMode::BossRush => 3,
-        };
-        meta.last_character = self.selected_character as u8;
-        meta.last_weapon = self.selected_weapon as u8;
-        meta.last_danger = self.danger.min(5);
-        meta.last_tainted = self.selected_tainted && self.tainted_unlocked(self.selected_character);
-        let encoded_meta = meta.encode();
-        self.save.update(|s| s.meta_bytes = encoded_meta);
+        if !custom_seed {
+            meta.last_mode = match self.selected_mode {
+                RunMode::Classic => 1,
+                RunMode::Tower => 2,
+                RunMode::BossRush => 3,
+            };
+            meta.last_character = self.selected_character as u8;
+            meta.last_weapon = self.selected_weapon as u8;
+            meta.last_danger = self.danger.min(5);
+            meta.last_tainted = tainted;
+            let encoded_meta = meta.encode();
+            self.save.update(|s| s.meta_bytes = encoded_meta);
+        }
         self.sim.set_meta(meta);
         self.enter_run(false);
     }
@@ -4309,6 +4401,7 @@ impl Game {
             self.ring_swap_armed = false;
             self.paused = !self.paused;
             if self.paused {
+                self.sync_ring_telemetry();
                 self.save_progress();
                 self.focus_index = 0;
             } else {
@@ -4757,6 +4850,9 @@ impl Game {
             self.clear_run_save();
             self.clear_cine();
             self.summary = Some(self.sim.summary());
+            self.sync_ring_telemetry();
+            self.results_rumor =
+                crate::rumors::pick_rumor(&self.sim.meta, Some(&self.sim), self.sim.config.seed);
             self.results_tab = ResultsTab::Report;
             self.item_page = 0;
             self.unlocks = Unlocks::default();
@@ -4994,6 +5090,21 @@ impl Game {
         self.before_defeat = None;
         self.aftermath = Aftermath::default();
         self.clear_cine();
+        self.pinned_seed = None;
+        self.copy_modal_open = false;
+        self.results_rumor = None;
+        // Restore personal mode/danger preferences only if a transient URL challenge overrode them.
+        if self.url_challenge_active {
+            self.url_challenge_active = false;
+            if let Some(meta) = self.save.read(|s| MetaState::decode(&s.meta_bytes)) {
+                self.selected_mode = match meta.last_mode {
+                    1 => RunMode::Classic,
+                    3 => RunMode::BossRush,
+                    _ => RunMode::Tower,
+                };
+                self.danger = meta.last_danger.min(5);
+            }
+        }
         self.screen = Screen::Title;
         self.paused = false;
         self.stats_panel = false;
@@ -5162,6 +5273,9 @@ impl Game {
                 self.checkpoint_failed = false;
             }
             self.summary = Some(summary);
+            self.sync_ring_telemetry();
+            self.results_rumor =
+                crate::rumors::pick_rumor(&self.sim.meta, Some(&self.sim), self.sim.config.seed);
             self.item_page = 0;
             self.results_tab = ResultsTab::Report;
             self.retry_result = None;
@@ -5591,7 +5705,66 @@ impl Game {
             enemy_count: self.sim.enemies.len() as u32,
             kills: self.battle_kills(),
             daily_run: self.sim.daily_run,
+            seed: self.sim.config.seed,
+            custom_seed: self.sim.custom_seed,
         };
+        if self.paused
+            || self.sim.phase != Phase::Arena
+            || (self.stats_panel && self.frame.is_multiple_of(12))
+        {
+            self.sync_ring_telemetry();
+        }
+    }
+
+    /// Pin a custom seed for upcoming runs (`XXXX-XXXX`, CLI `--seed`, or `?seed=` URL).
+    pub fn pin_custom_seed(&mut self, seed: u64) {
+        self.pinned_seed = Some(seed.max(1));
+    }
+
+    /// Clear any explicitly pinned custom seed, returning to fresh 40-bit random seeds.
+    pub fn clear_pinned_seed(&mut self) {
+        self.pinned_seed = None;
+    }
+
+    /// Store a parsed Web `?seed=&mode=&d=` URL challenge without touching saved preferences.
+    pub fn set_url_challenge(&mut self, challenge: Option<crate::sim::seed::UrlChallenge>) {
+        self.pending_url_challenge = challenge;
+    }
+
+    /// Launch a pending URL challenge into `CharSelect` with transient mode, danger, and seed.
+    pub fn start_url_challenge(&mut self) {
+        let Some(challenge) = self.pending_url_challenge else {
+            return;
+        };
+        self.pinned_seed = Some(challenge.seed.max(1));
+        self.url_challenge_active = true;
+        if let Some(mode) = challenge.mode {
+            self.selected_mode = mode;
+        }
+        if let Some(danger) = challenge.danger {
+            self.danger = danger.min(5);
+        }
+        self.screen = Screen::CharSelect;
+        self.cues.push(crate::audio::UI_CONFIRM);
+    }
+
+    /// Queue copying the formatted cyber-terminal Run Receipt to the host clipboard.
+    pub fn request_copy_receipt(&mut self) {
+        self.pending_copy_text = self.format_run_receipt();
+        self.copy_serial = self.copy_serial.wrapping_add(1);
+        self.pending_copy_request = true;
+    }
+
+    /// Queue copying the active run's canonical seed code to the host clipboard.
+    pub fn request_copy_seed(&mut self) {
+        self.pending_copy_text = crate::sim::seed::format_seed_code(self.sim.config.seed);
+        self.copy_serial = self.copy_serial.wrapping_add(1);
+        self.pending_copy_request = true;
+    }
+
+    /// Dismiss the desktop/headless manual-copy modal.
+    pub fn close_copy_modal(&mut self) {
+        self.copy_modal_open = false;
     }
 
     fn sync_menus(&mut self) {
@@ -5743,18 +5916,301 @@ impl Game {
         self.toasts[0] = ToastEntry { kind, at_ms: now };
     }
 
-    /// The seed this run starts from. Unpinned, it is the clock mixed with the
-    /// last seed, so the shop and the drops differ from run to run; never
-    /// zero, which xorshift cannot leave.
+    /// The seed this run starts from. Explicit custom pins take priority,
+    /// followed by test/legacy `set_run_seed` pins, otherwise a fresh 40-bit
+    /// canonical seed representable as `XXXX-XXXX`.
     fn next_seed(&mut self) -> u64 {
+        if let Some(seed) = self.pinned_seed {
+            return seed.max(1);
+        }
         if self.seed_pinned {
             return self.run_seed.max(1);
         }
-        let seed = (clock_now_ns() ^ self.run_seed.rotate_left(23)).max(1);
-        self.run_seed = seed
+        let mixed = clock_now_ns() ^ self.seed_rng_state.rotate_left(23);
+        self.seed_rng_state = mixed
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
             .wrapping_add(0xD1B5_4A32_D192_ED03);
+        let seed = crate::sim::seed::canonical_seed_40(self.seed_rng_state);
+        self.run_seed = seed;
         seed
+    }
+
+    /// Sync decoupled per-slot damage totals, percentage shares, and encounter DPS
+    /// from the simulation's Q8 fixed-point `SlotDamageLedger`.
+    pub(crate) fn sync_ring_telemetry(&mut self) {
+        let ledger = &self.sim.damage_ledger;
+        let total_q8 = ledger.total_q8();
+        let enc_time_q8 = ledger.encounter_time.to_bits().max(0) as u64;
+        let mut out = [SlotTelemetry::default(); 6];
+        for (slot, dst) in out.iter_mut().enumerate() {
+            let slot_q8 = ledger.slot_total[slot];
+            let share_pct = slot_q8
+                .saturating_mul(100)
+                .saturating_add(total_q8 / 2)
+                .checked_div(total_q8)
+                .map_or(0, |p| p.min(100) as u8);
+            let encounter_dps = if enc_time_q8 >= 64 {
+                // slot_encounter is Q8 damage, enc_time_q8 is Q8 seconds, so
+                // (slot_encounter / enc_time_q8) is whole damage/sec directly!
+                (ledger.slot_encounter[slot] / enc_time_q8).min(u32::MAX as u64) as u32
+            } else {
+                0
+            };
+            *dst = SlotTelemetry {
+                total: slot_q8 >> 8,
+                share_pct,
+                encounter_dps,
+            };
+        }
+        self.ring_telemetry = out;
+        self.other_damage = ledger.other_total >> 8;
+    }
+
+    /// Parse and apply a user-entered seed string (empty string unpins).
+    pub fn apply_seed_input(&mut self, raw: &str) -> bool {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            self.pinned_seed = None;
+            return true;
+        }
+        if let Some(seed) = crate::sim::seed::parse_seed_code(trimmed) {
+            self.pinned_seed = Some(seed);
+            self.cues.push(crate::audio::UI_CONFIRM);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Handle completion of a `mirui 0.64` clipboard copy operation.
+    pub(crate) fn on_clipboard_finished(
+        &mut self,
+        result: Result<
+            mirui::ui::clipboard::ClipboardOutcome,
+            mirui::ui::clipboard::ClipboardError,
+        >,
+    ) {
+        match result {
+            Ok(mirui::ui::clipboard::ClipboardOutcome::Copied) => {
+                self.copy_feedback_until_ms = self.clock_ms.saturating_add(2_200);
+                self.cues.push(crate::audio::UI_CONFIRM);
+            }
+            _ => {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::web::open_copy_sheet(&self.pending_copy_text, self.lang == Lang::Zh);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.copy_modal_open = true;
+                }
+            }
+        }
+    }
+
+    /// True while the recent clipboard copy confirmation pill should show "Copied!".
+    pub fn copy_feedback_active(&self) -> bool {
+        self.copy_feedback_until_ms > 0 && self.clock_ms < self.copy_feedback_until_ms
+    }
+
+    /// Build a font-coverage-safe cyber-terminal Run Receipt suitable for clipboard sharing.
+    pub fn format_run_receipt(&self) -> String {
+        let zh = self.lang == Lang::Zh;
+        let summary = self.summary.unwrap_or_else(|| self.sim.summary());
+        let seed_code = crate::sim::seed::format_seed_code(summary.seed);
+        let danger = summary.danger;
+        let secs = summary.time.to_int().max(0);
+        let mins = secs / 60;
+        let rem_secs = secs % 60;
+
+        let mode_str = if self.sim.daily_run {
+            let day = self
+                .sim
+                .daily_started_on
+                .unwrap_or_else(crate::sim::daily_day_code);
+            let yyyy = day / 10_000;
+            let mm = (day / 100) % 100;
+            let dd = day % 100;
+            let floor = crate::ui::records::tower_floor_badge(self.sim.tower.floor);
+            if zh {
+                format!("每日爬塔 {yyyy:04}-{mm:02}-{dd:02} {floor} (D{danger})")
+            } else {
+                format!("Daily Tower {yyyy:04}-{mm:02}-{dd:02} {floor} (D{danger})")
+            }
+        } else {
+            match self.sim.mode {
+                RunMode::Tower => {
+                    let floor = crate::ui::records::tower_floor_badge(self.sim.tower.floor);
+                    if zh {
+                        format!("爬塔 {floor} (D{danger})")
+                    } else {
+                        format!("Tower {floor} (D{danger})")
+                    }
+                }
+                RunMode::Classic => {
+                    if zh {
+                        format!("经典 第 {} 波 (D{danger})", summary.wave)
+                    } else {
+                        format!("Classic Wave {} (D{danger})", summary.wave)
+                    }
+                }
+                RunMode::BossRush => {
+                    let stage = summary.wave.min(6);
+                    if zh {
+                        format!("述职答辩 {stage}/6 (D{danger})")
+                    } else {
+                        format!("Boss Rush {stage}/6 (D{danger})")
+                    }
+                }
+            }
+        };
+
+        let ending_str = match self.sim.phase {
+            Phase::Victory | Phase::Defeat => {
+                let p = match summary.ending {
+                    crate::sim::EndingId::DropDbEscape => crate::i18n::ENDING_DROPDB_NAME,
+                    crate::sim::EndingId::HostileTakeover => crate::i18n::ENDING_TAKEOVER_NAME,
+                    crate::sim::EndingId::ZenSlacker => crate::i18n::ENDING_SLACKER_NAME,
+                    crate::sim::EndingId::OvertimeLegend => crate::i18n::ENDING_CLOCKOUT_NAME,
+                    crate::sim::EndingId::FinalBossFall => crate::i18n::ENDING_FALL_NAME,
+                    crate::sim::EndingId::PromotedToCustomer => crate::i18n::ENDING_CUSTOMER_NAME,
+                    crate::sim::EndingId::InfiniteLap => crate::i18n::ENDING_LAP_NAME,
+                    crate::sim::EndingId::AssetForfeiture => crate::i18n::ENDING_DEBT_NAME,
+                };
+                if zh { p.zh } else { p.en }
+            }
+            _ => {
+                if zh {
+                    "已放弃"
+                } else {
+                    "Abandoned"
+                }
+            }
+        };
+
+        let header = if self.sim.daily_run {
+            let day = self
+                .sim
+                .daily_started_on
+                .unwrap_or_else(crate::sim::daily_day_code);
+            let yyyy = day / 10_000;
+            let mm = (day / 100) % 100;
+            let dd = day % 100;
+            format!("[P0NIC DAILY {yyyy:04}-{mm:02}-{dd:02}] {ending_str} | {mode_str}")
+        } else if zh {
+            format!("[P0NIC v1.6 // 战报] {ending_str} | {mode_str}")
+        } else {
+            format!("[P0NIC v1.6 // RECEIPT] {ending_str} | {mode_str}")
+        };
+
+        let hero_def = summary.character.def();
+        let hero_name = if zh { hero_def.name.1 } else { hero_def.name.0 };
+        let tainted_tag = if self.sim.tainted {
+            if zh { " [里]" } else { " [T]" }
+        } else {
+            ""
+        };
+        let line_hero = if zh {
+            format!(
+                "角色: {hero_name}{tainted_tag} | 击杀 {} | 耗时 {:02}:{:02} | 得分 {}",
+                summary.kills, mins, rem_secs, summary.score
+            )
+        } else {
+            format!(
+                "Hero: {hero_name}{tainted_tag} | Kills {} | Time {:02}:{:02} | Score {}",
+                summary.kills, mins, rem_secs, summary.score
+            )
+        };
+
+        // Top 3 weapon slots sorted by run damage share.
+        let mut ranked: Vec<(usize, WeaponId, u8, u8)> = Vec::new();
+        for slot in 0..6 {
+            if let RingSlotKind::Weapon(wid) = self.ring_slots[slot].kind {
+                ranked.push((
+                    slot,
+                    wid,
+                    self.ring_slots[slot].tier.max(1),
+                    self.ring_telemetry[slot].share_pct,
+                ));
+            }
+        }
+        ranked.sort_by(|a, b| {
+            self.ring_telemetry[b.0]
+                .total
+                .cmp(&self.ring_telemetry[a.0].total)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let mut ring_parts = Vec::new();
+        for (slot, wid, tier, pct) in ranked.into_iter().take(3) {
+            let wname = if zh {
+                wid.def().name.1
+            } else {
+                wid.def().name.0
+            };
+            ring_parts.push(format!("#{} {wname} T{tier} ({pct}%)", slot + 1));
+        }
+        if self.sim.ring_closed_loop {
+            ring_parts.push(if zh {
+                "闭环超频".to_string()
+            } else {
+                "Closed Loop".to_string()
+            });
+        }
+        let ring_joined = if ring_parts.is_empty() {
+            "--".to_string()
+        } else {
+            ring_parts.join(" | ")
+        };
+        let line_ring = if zh {
+            format!("核心 6 环: {ring_joined}")
+        } else {
+            format!("Core 6-Ring: {ring_joined}")
+        };
+
+        // Transformations + peak tech debt.
+        let mut xform_names = Vec::new();
+        for tag in TransformTag::ALL {
+            if (self.sim.transformations & tag.bit()) != 0 {
+                let n = tag.def().name;
+                xform_names.push(if zh { n.1 } else { n.0 });
+            }
+        }
+        let peak_debt = self.sim.peak_debt();
+        let line_meta = if xform_names.is_empty() {
+            if zh {
+                format!("技术债峰值 {peak_debt}%")
+            } else {
+                format!("Peak Tech Debt {peak_debt}%")
+            }
+        } else if zh {
+            format!(
+                "三件套变身: {} | 技术债峰值 {peak_debt}%",
+                xform_names.join(" + ")
+            )
+        } else {
+            format!(
+                "Transformations: {} | Peak Debt {peak_debt}%",
+                xform_names.join(" + ")
+            )
+        };
+
+        let line_seed = if self.sim.daily_run {
+            if zh {
+                "每日挑战: https://benign.host/P0NIC/".to_string()
+            } else {
+                "Play Daily: https://benign.host/P0NIC/".to_string()
+            }
+        } else {
+            let slug = crate::sim::seed::mode_query_slug(self.sim.mode);
+            let url = format!("https://benign.host/P0NIC/?seed={seed_code}&mode={slug}&d={danger}");
+            if zh {
+                format!("同种挑战: {seed_code} -> {url}")
+            } else {
+                format!("Replay Seed: {seed_code} -> {url}")
+            }
+        };
+
+        format!("{header}\n{line_hero}\n{line_ring}\n{line_meta}\n{line_seed}")
     }
 
     /// Take the `index`-th choice on the current screen. `true` when a

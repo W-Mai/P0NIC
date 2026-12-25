@@ -59,6 +59,10 @@ pub enum ProjStyle {
     Sword,
 }
 
+/// Sentinel `Projectile::slot` / `BlackHole::origin_slot` / `Enemy::burn_slot` /
+/// `Sim::last_hit_slot` marking damage that did NOT originate from a weapon ring slot.
+pub const NO_RING_SLOT: u8 = u8::MAX;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projectile {
     pub x: Fixed,
@@ -436,11 +440,19 @@ impl Sim {
                 } else {
                     (x, y)
                 };
+                let raw_slot = self.projectiles[i].slot;
                 if from_player && explosion > Fixed::ZERO {
-                    self.explode(fx, fy, explosion, damage * Fixed::from_ratio(3, 5), weapon);
+                    self.explode_from(
+                        fx,
+                        fy,
+                        explosion,
+                        damage * Fixed::from_ratio(3, 5),
+                        weapon,
+                        super::slot_opt(raw_slot),
+                    );
                 }
                 if from_player && ast.contains(AstFlags::GC_SINGULARITY) {
-                    self.spawn_black_hole(fx, fy, damage);
+                    self.spawn_black_hole(fx, fy, damage, super::slot_opt(raw_slot));
                 }
                 self.projectiles.swap_remove(i);
                 continue;
@@ -457,20 +469,30 @@ impl Sim {
                 let explosion = self.projectiles[i].explosion;
                 let last_hit = self.projectiles[i].last_hit;
                 let ast = self.projectiles[i].ast;
-                let rslot = usize::from(self.projectiles[i].slot);
+                let raw_slot = self.projectiles[i].slot;
+                let rslot = usize::from(raw_slot);
                 let breach = explosion > Fixed::ZERO || ast.contains(AstFlags::BREACH_FORCE);
                 // Player projectiles can destroy shootable Boss Arena Nodes & 3D World Props!
-                // Shopkeeper robbery requires intentional Manual Aim so stray auto/orbit shots never lock the shop.
-                // Waist-high office furniture (`shot_pass_through`) still shatters under fire without
-                // swallowing player rockets/arrows aimed at enemies across the cubicle floor!
-                let manual_aim = self.active.aim_mode == super::active::AimMode::Manual;
+                // Shopkeeper robbery requires an intentional weapon shot (manual aim OR
+                // touch twin-stick / directional steer), never stray auto/orbit/turret fire.
+                let allow_shopkeeper = rslot < super::MAX_WEAPONS
+                    && (self.active.aim_mode == super::active::AimMode::Manual
+                        || self.explicit_aim_shot
+                        || ast.contains(AstFlags::DIRECTED));
                 let stopped = self.hit_boss_node(x, y, radius, damage)
                     || self
-                        .hit_world_prop_kind(x, y, radius, damage, breach, manual_aim)
+                        .hit_world_prop_kind(x, y, radius, damage, breach, allow_shopkeeper)
                         .is_some_and(|k| !k.shot_pass_through());
                 if stopped {
                     if explosion > Fixed::ZERO {
-                        self.explode(x, y, explosion, damage * Fixed::from_ratio(3, 5), weapon);
+                        self.explode_from(
+                            x,
+                            y,
+                            explosion,
+                            damage * Fixed::from_ratio(3, 5),
+                            weapon,
+                            super::slot_opt(raw_slot),
+                        );
                         removed = true;
                     } else if self.projectiles[i].pierce_left == 0 {
                         removed = true;
@@ -489,7 +511,7 @@ impl Sim {
                         }
                         let er = self.enemies[j].radius;
                         if dist(x, y, self.enemies[j].x, self.enemies[j].y) <= radius + er {
-                            self.last_hit_slot = rslot as u8;
+                            self.last_hit_slot = raw_slot;
                             self.damage_enemy(
                                 j,
                                 damage,
@@ -539,7 +561,7 @@ impl Sim {
                             self.projectiles[i].hit_count =
                                 self.projectiles[i].hit_count.saturating_add(1);
                             if self.projectiles[i].style == ProjStyle::Merge {
-                                self.spawn_merge_children(x, y, damage);
+                                self.spawn_merge_children(x, y, damage, raw_slot);
                             }
                             if ast.contains(AstFlags::RECURSE_SPLIT)
                                 && self.projectiles[i].recurse_depth > 0
@@ -788,7 +810,7 @@ impl Sim {
             sway: Fixed::ZERO,
             delay: Fixed::ZERO,
             ast: AstFlags::EMPTY,
-            slot: 0,
+            slot: NO_RING_SLOT,
             recurse_depth: 0,
             bounce_left: 0,
             orbit_timer: Fixed::ZERO,

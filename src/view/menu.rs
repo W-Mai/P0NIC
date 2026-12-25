@@ -86,6 +86,16 @@ pub struct StageBubble {
     pub x: i32,
     pub y: i32,
     pub tower_mode: bool,
+    /// Optional Office Rumor (`0..12`) locked in on click (35% chance, never re-rolled per frame).
+    pub rumor_id: Option<u8>,
+}
+
+/// Text shown inside a Title 3D stage speech bubble.
+pub fn bubble_phrase(bubble: StageBubble) -> Phrase {
+    bubble
+        .rumor_id
+        .and_then(crate::rumors::rumor_phrase)
+        .unwrap_or_else(|| slot_banter(bubble.slot, bubble.tower_mode))
 }
 
 thread_local! {
@@ -273,6 +283,7 @@ struct Cast {
     drag_last_x: Fixed,
     drag_moved: bool,
     pinned_bubble_slot: Option<u8>,
+    pinned_bubble_rumor: Option<u8>,
     pinned_bubble_ms: u64,
 }
 
@@ -303,6 +314,7 @@ impl Cast {
             drag_last_x: Fixed::ZERO,
             drag_moved: false,
             pinned_bubble_slot: None,
+            pinned_bubble_rumor: None,
             pinned_bubble_ms: 0,
         }
     }
@@ -515,6 +527,7 @@ fn reconcile(
                     if near_hero {
                         c.slot_hop_ms[SLOT_HERO] = clock_ms;
                         c.pinned_bubble_slot = Some(SLOT_HERO as u8);
+                        c.pinned_bubble_rumor = None;
                         c.pinned_bubble_ms = clock_ms;
                         clicked_slot = Some(SLOT_HERO);
                     } else {
@@ -547,9 +560,17 @@ fn reconcile(
                         if let Some((hit, _)) = best {
                             c.slot_hop_ms[hit] = clock_ms;
                             c.pinned_bubble_slot = Some(hit as u8);
+                            c.pinned_bubble_rumor = None;
                             c.pinned_bubble_ms = clock_ms;
                             clicked_slot = Some(hit);
                         }
+                    }
+                    if clicked_slot.is_some()
+                        && ((clock_ms.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) % 100) < 35
+                    {
+                        c.pinned_bubble_rumor = game.read(|state| {
+                            crate::rumors::pick_rumor(&state.sim.meta, None, clock_ms)
+                        });
                     }
                 }
                 c.dragging_hero = false;
@@ -557,12 +578,15 @@ fn reconcile(
             c.prev_down = down;
 
             // Resolve active speech bubble (pinned click banter or gentle idle banter).
+            let mut active_rumor = None;
             let active_slot = if let Some(s) = c.pinned_bubble_slot
                 && clock_ms.saturating_sub(c.pinned_bubble_ms) < CLICK_BUBBLE_MS
             {
+                active_rumor = c.pinned_bubble_rumor;
                 Some(usize::from(s))
             } else {
                 c.pinned_bubble_slot = None;
+                c.pinned_bubble_rumor = None;
                 // Gentle idle ambient banter among live cast members.
                 let cycle_ms = clock_ms % 5_600;
                 if clock_ms > 900 && cycle_ms < 3_800 {
@@ -619,6 +643,7 @@ fn reconcile(
                         x: bx,
                         y: by,
                         tower_mode,
+                        rumor_id: active_rumor,
                     };
                 }
             }

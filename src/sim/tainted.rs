@@ -492,6 +492,7 @@ impl Sim {
         from_x: Fixed,
         from_y: Fixed,
         dmg: Fixed,
+        origin_slot: Option<u8>,
     ) {
         if self.tainted_kind() != Some(TaintedKind::BerserkMonk) || idx >= self.enemies.len() {
             return;
@@ -527,7 +528,7 @@ impl Sim {
                 && dist(nx, ny, self.enemies[j].x, self.enemies[j].y)
                     <= shock_r + self.enemies[j].radius
             {
-                self.apply_direct_damage(j, splash, false, None);
+                self.apply_direct_damage_from(j, splash, false, None, origin_slot);
             }
         }
     }

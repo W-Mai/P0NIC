@@ -2566,6 +2566,61 @@ fn stats_panel(game: model!(Game)) -> Entity {
                                 capacity: 18
                             )
                         }
+                        // Live 6-Ring damage share mini-bars (throttled sync every 12 frames).
+                        Row (
+                            visible: ${ game.ring_telemetry().iter().any(|t| t.total > 0) },
+                            width: Dimension::FULL,
+                            gap: 3,
+                            align: AlignItems::Center
+                        ) {
+                            walk ${ 0..6usize } with slot by slot {
+                                Column (
+                                    grow: 1,
+                                    min_width: 0,
+                                    row_gap: 1,
+                                    column_gap: 1,
+                                    align: AlignItems::Stretch
+                                ) {
+                                    Text (
+                                        style: CAPTION,
+                                        height: Dimension::px(12),
+                                        text_color: ${
+                                            let all = game.ring_telemetry();
+                                            if crate::ui::circuit::mvp_ring_slot(&all) == Some(slot) {
+                                                theme::COIN
+                                            } else if all[slot].total > 0 {
+                                                theme::METER_SHIELD
+                                            } else {
+                                                ColorToken::OnSurfaceVariant
+                                            }
+                                        },
+                                        text: ${
+                                            let t = game.ring_telemetry()[slot];
+                                            if t.total > 0 {
+                                                format!("#{} {}%", slot + 1, t.share_pct)
+                                            } else {
+                                                format!("#{}", slot + 1)
+                                            }
+                                        },
+                                        capacity: 10
+                                    )
+                                    PixelBar (
+                                        height: Dimension::px(3),
+                                        border_radius: Fixed::ZERO,
+                                        track_color: theme::TRACK,
+                                        fill_color: ${
+                                            let all = game.ring_telemetry();
+                                            if crate::ui::circuit::mvp_ring_slot(&all) == Some(slot) {
+                                                theme::COIN
+                                            } else {
+                                                theme::METER_SHIELD
+                                            }
+                                        },
+                                        value: ${ Fixed::from_ratio(i32::from(game.ring_telemetry()[slot].share_pct), 100) }
+                                    )
+                                }
+                            }
+                        }
                         Row (
                             visible: ${ game.hud().ring_closed_loop },
                             width: Dimension::FULL,
@@ -6908,6 +6963,7 @@ mod tests {
                         charge_combo: 0,
                         charge_total: 0,
                         prop_ambush: false,
+                        burn_slot: crate::sim::NO_RING_SLOT,
                     });
                 };
                 push_boss(
