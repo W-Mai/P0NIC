@@ -21,8 +21,12 @@
 # checked-in assets.
 #
 # Env: MIRU_DIR (default ../miru), MIRU_ICU_BIN, POTATO_ARK_FONT,
-#      POTATO_PATCH_FONT, POTATO_STRIKES (default "12 16 18 24"),
+#      POTATO_PATCH_FONT, POTATO_STRIKES (default "12 24"),
 #      POTATO_BAKE_CONFIRM, POTATO_BAKE_DIR.
+# Note: Ark Pixel & Fusion Pixel are 12px grid faces. Only exact integer
+# multiples (12, 24) bake cleanly at 1-bit without dropping fractional strokes;
+# 16px/18px UI sizes scale cleanly from the 12px/24px strikes via mirui's
+# pixel-art bitmap magnifier.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,7 +34,7 @@ miru=${MIRU_DIR:-"$root/../miru"}
 icu=${MIRU_ICU_BIN:-"$miru/.local/tools/icu-sprite-stack"}
 ark=${POTATO_ARK_FONT:-"$miru/.local/nearby-font/ark-pixel-12px-monospaced-zh_hans.otf"}
 patch_font=${POTATO_PATCH_FONT:-"$miru/.local/nearby-font/fusion/nearby-pixel.otf"}
-strikes=${POTATO_STRIKES:-"12 16 18 24"}
+strikes=${POTATO_STRIKES:-"12 24"}
 
 for required in "$icu" "$ark" "$patch_font"; do
     if [ ! -e "$required" ]; then
@@ -229,10 +233,15 @@ patch_stem=${patch_stem%.*}
 mkdir -p "$work/ark" "$work/patch"
 ark_inputs=""
 patch_inputs=""
-for size in $strikes; do
-    "$icu" bake-font "$ark" --size "$size" --bit-depth 1 --format gray \
+for spec in $strikes; do
+    size=${spec%%:*}
+    case "$spec" in
+        *:*) depth=${spec#*:} ;;
+        *) depth=1 ;;
+    esac
+    "$icu" bake-font "$ark" --size "$size" --bit-depth "$depth" --format gray \
         --charset-file "$out_dir/potato_charset.txt" -O "$work/ark" -r
-    "$icu" bake-font "$patch_font" --size "$size" --bit-depth 1 --format gray \
+    "$icu" bake-font "$patch_font" --size "$size" --bit-depth "$depth" --format gray \
         --charset-file "$out_dir/potato_charset_patch.txt" -O "$work/patch" -r
     ark_inputs="$ark_inputs $work/ark/${ark_stem}_coverage_${size}.mirx"
     patch_inputs="$patch_inputs $work/patch/${patch_stem}_coverage_${size}.mirx"
@@ -266,7 +275,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("usage: merge-font-strikes in1.mirx [in2.mirx ...] out.mirx".into());
     }
     let out = args.last().expect("inputs followed by output");
-    let options = ReadOptions::new().with_payload_limits(PayloadLimits::HOST);
+    let options = ReadOptions::new().with_payload_limits(&PayloadLimits::HOST);
     let mut fonts = Vec::new();
     for path in &args[..args.len() - 1] {
         let bytes = std::fs::read(path)?;
@@ -276,7 +285,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if chunks.next().is_some() {
             return Err("exactly one FONT chunk per input is required".into());
         }
-        fonts.push(Font::decode(chunk.payload()).map_err(|e| format!("decode {e:?}"))?);
+        fonts.push(
+            Font::decode_with_limits(chunk.payload(), &PayloadLimits::HOST)
+                .map_err(|e| format!("decode {e:?}"))?,
+        );
     }
     let first = fonts.first().ok_or("fonts missing")?;
     let mut reps = Vec::new();
@@ -313,7 +325,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         asset = asset.with_glyph_ids(ids);
     }
     let font = Font::from_asset(asset, &PayloadLimits::HOST).map_err(|e| format!("asset {e:?}"))?;
-    let mut document = Document::new_with_limits(PayloadLimits::HOST);
+    let mut document = Document::new_with_limits(&PayloadLimits::HOST);
     document.push_font(&font).map_err(|e| format!("document {e:?}"))?;
     let bytes = document
         .encode(&EncodeOptions::new())

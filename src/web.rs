@@ -25,10 +25,16 @@ pub fn start() {
     let touch = canvas.has_attribute("data-touch");
     crate::set_mobile_host(touch);
 
-    // Cap mobile Web & ArkWeb backing stores at 2x Retina (with 2560x1440 pixel
-    // cap so iPads and foldables stay at 2x too) and keep desktop bitmap fonts
-    // snapped to integer logical scales.
-    let policy = ScalePolicy::integer_capped(2, 2560 * 1440);
+    // Desktop Web: match the browser's exact native physical DPR so Retina
+    // MacBooks (1440×900@2, 1512×982@2, 4K@2) and Windows 125%/150% HiDPI
+    // laptops render at 1:1 physical pixels with zero CSS downscale blur or
+    // uneven pixelated shimmer. Mobile / touch Web stays capped at 2× Retina
+    // (2560×1440 max) so 3× phones keep locked 60 FPS with crisp 2× UI.
+    let policy = if touch {
+        ScalePolicy::integer_capped(2, 2560 * 1440)
+    } else {
+        ScalePolicy::Native
+    };
     let surface = WebCanvasSurface::builder(canvas)
         .scale_policy(policy)
         .present_filter(PresentFilter::Nearest)

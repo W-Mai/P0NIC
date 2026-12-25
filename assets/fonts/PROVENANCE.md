@@ -4,13 +4,13 @@ Two baked MIRX atlases back every string the game draws.
 
 | file | face | bytes | mapped scalars | raster glyphs | strikes |
 |---|---|---|---|---|---|
-| `play_ui.mirx` | Ark Pixel 12px Mono zh-Hans (primary) | 2,808,656 | 6,414 | 6,416 | 1-bit coverage @ 12 / 16 / 18 / 24 |
-| `play_ui_patch.mirx` | Fusion Pixel 12px Mono zh-Hans (fallback) | 164,092 | 342 | 343 | 1-bit coverage @ 12 / 16 / 18 / 24 |
+| `play_ui.mirx` | Ark Pixel 12px Mono zh-Hans (primary) | 1,915,104 | 6,414 | 6,416 | 1-bit coverage @ 12 / 24 |
+| `play_ui_patch.mirx` | Fusion Pixel 12px Mono zh-Hans (fallback) | 114,556 | 342 | 343 | 1-bit coverage @ 12 / 24 |
 
 SHA256:
 
-- `play_ui.mirx` `7ab55dd1545caca5cb756cfb19dc839203d96b252ae69e4514d78becf6c0c7e5`
-- `play_ui_patch.mirx` `32b4833fa48a60e1ab2ae67a251b8b3d0f9d54ddec2bceefc7cf1a17e878703a`
+- `play_ui.mirx` `cda79820f058db8c1c8334670c85baffaddf789c746777637e40525935ca5ad1`
+- `play_ui_patch.mirx` `4fdeb34fc081a27c96cba514f73a9f6b8902076945253a30ecaa71ec53a337dc`
 
 ## Source fonts
 
@@ -57,16 +57,14 @@ Neither font has these 143 GB2312 hanzi, so they cannot be drawn at all:
 
 ## Bake
 
-Strikes are 1-bit coverage: for a pixel face 1-bit and 8-bit render identically, at a fraction of
-the size. 12, 16, 18 and 24 are the sizes the UI asks for (`theme::TEXT_*`); 48 is served by the
-24 strike at exactly ×2.
+Strikes are 1-bit coverage at exact integer multiples of the 12px pixel grid (`12` and `24`). Non-integer 1-bit strikes (`16`, `18`) from a 12px pixel face hard-threshold fractional strokes and drop hanzi stems; keeping only `12` and `24` lets `mirui`'s binary pixel-art magnifier scale `16px` / `18px` / `32px` / `48px` cleanly with every stroke intact while saving ~890 KiB raw (~320 KiB compressed).
 
 ```sh
 ICU=/Users/benignx/Projects/miru/.local/tools/icu-sprite-stack
 ARK=/Users/benignx/Projects/miru/.local/nearby-font/ark-pixel-12px-monospaced-zh_hans.otf
 FUS=/Users/benignx/Projects/miru/.local/nearby-font/fusion/nearby-pixel.otf
 
-for size in 12 16 18 24; do
+for size in 12 24; do
   "$ICU" bake-font "$ARK" --size "$size" --bit-depth 1 --format gray \
       --charset-file assets/fonts/potato_charset.txt -O out/ark -r
   "$ICU" bake-font "$FUS" --size "$size" --bit-depth 1 --format gray \
