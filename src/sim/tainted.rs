@@ -201,6 +201,7 @@ impl Sim {
                     x: px,
                     y: py,
                     radius: r,
+                    friendly: true,
                 });
             }
             TaintedKind::RecursiveMacro => {
@@ -381,6 +382,7 @@ impl Sim {
                             y0: prev_y,
                             x1: ex,
                             y1: ey,
+                            friendly: true,
                         });
                         prev_x = ex;
                         prev_y = ey;
@@ -422,6 +424,7 @@ impl Sim {
                     x: px,
                     y: py,
                     radius: blast_r,
+                    friendly: true,
                 });
             }
             TaintedKind::IronFirewall => {
@@ -441,6 +444,7 @@ impl Sim {
                     x: px,
                     y: py,
                     radius: blast_r,
+                    friendly: true,
                 });
             }
             _ => {}
@@ -467,6 +471,7 @@ impl Sim {
             x: px,
             y: py,
             radius: r,
+            friendly: true,
         });
     }
 
@@ -513,6 +518,7 @@ impl Sim {
             x: nx,
             y: ny,
             radius: shock_r,
+            friendly: true,
         });
         let splash = dmg * Fixed::HALF;
         for j in 0..self.enemies.len() {

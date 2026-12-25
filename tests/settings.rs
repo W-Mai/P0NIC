@@ -219,15 +219,45 @@ fn resolution_row_cycles_fixed_sizes_and_accepts_old_saves() {
     let game = install(&mut app);
     let save = game.read(|g| g.save.clone());
     for index in [1, 2, 3, 0] {
-        game.update(|g| p0nic::ui::settings::step_row(g, 6, 1));
+        game.update(|g| p0nic::ui::settings::step_row_in_tab(g, 0, 2, 1));
         assert_eq!(save.render_res(), index);
         assert_eq!(settings::render_res(), index);
     }
     for index in [4, 5] {
         save.update(|s| s.set_render_res(index));
-        game.update(|g| p0nic::ui::settings::step_row(g, 6, -1));
+        game.update(|g| p0nic::ui::settings::step_row_in_tab(g, 0, 2, -1));
         assert_eq!(settings::render_choice(), RenderChoice::Height(360));
     }
+}
+
+#[test]
+fn three_tab_settings_syncs_extended_clarity_and_touch_fields() {
+    let mut app = App::headless(400, 225);
+    let game = install(&mut app);
+    let save = game.read(|g| g.save.clone());
+
+    // Tab 1 row 3 = Friendly VFX opacity (`100 -> 75 -> 50 -> 25`), row 4 = Enemy Shot Outline.
+    game.update(|g| p0nic::ui::settings::step_row_in_tab(g, 1, 3, 1));
+    assert_eq!(save.friendly_vfx_alpha(), 75);
+    assert_eq!(settings::friendly_vfx_alpha_u8(), 191);
+    game.update(|g| p0nic::ui::settings::step_row_in_tab(g, 1, 4, 1));
+    assert!(save.enemy_bullet_contrast());
+    assert!(settings::enemy_bullet_contrast());
+
+    // Tab 2 Touch sub-mode: left-handed toggle + Reset Touch row is confirm-only.
+    game.open_settings();
+    game.settings_ui().update(|s| {
+        s.tab = 2;
+        s.controls_sub = p0nic::ui::settings::CONTROLS_SUB_TOUCH;
+    });
+    game.update(|g| p0nic::ui::settings::step_row_in_tab(g, 2, 1, 1));
+    assert!(save.touch_left_handed());
+    // Left/Right on Row 5 must NOT accidentally reset touch defaults.
+    game.update(|g| p0nic::ui::settings::step_row_in_tab(g, 2, 5, 1));
+    assert!(save.touch_left_handed());
+    // Confirm on Row 5 resets touch defaults cleanly.
+    game.update(|g| p0nic::ui::settings::confirm_row(g, 5));
+    assert!(!save.touch_left_handed());
 }
 
 #[test]

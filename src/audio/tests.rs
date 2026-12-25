@@ -708,6 +708,7 @@ fn events_map_to_the_cues_they_should() {
                 x: zero,
                 y: zero,
                 radius: zero,
+                friendly: true,
             },
             None,
         ),
@@ -765,6 +766,7 @@ fn events_map_to_the_cues_they_should() {
                 y0: zero,
                 x1: zero,
                 y1: zero,
+                friendly: true,
             },
             None,
         ),
@@ -2530,7 +2532,8 @@ fn simultaneous_volleys_rotate_and_explosions_share_one_cooldown() {
                     &SimEvent::Explosion {
                         x: z,
                         y: z,
-                        radius: Fixed::from_int(radius)
+                        radius: Fixed::from_int(radius),
+                        friendly: true,
                     },
                     None
                 ));

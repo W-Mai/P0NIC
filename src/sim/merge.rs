@@ -168,6 +168,7 @@ impl Sim {
                         x: self.enemies[i].x,
                         y: self.enemies[i].y,
                         radius: Fixed::from_int(64),
+                        friendly: false,
                     });
                 }
             }

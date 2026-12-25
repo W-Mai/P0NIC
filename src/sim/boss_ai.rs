@@ -1019,6 +1019,7 @@ impl Sim {
             x: sx,
             y: sy,
             radius: Fixed::from_int(140),
+            friendly: false,
         });
         self.emit(SimEvent::EnemySpawned {
             uid,
@@ -1695,6 +1696,7 @@ impl Sim {
                     x: bx,
                     y: by,
                     radius: Fixed::from_int(145),
+                    friendly: false,
                 });
                 self.trigger_sql_grid_lock(2, true);
             }
@@ -1777,6 +1779,7 @@ impl Sim {
                     x: bx,
                     y: by,
                     radius: Fixed::from_int(130),
+                    friendly: false,
                 });
                 for _ in 0..3 {
                     self.spawn_scope_sticky_note(bx, by, 2);
@@ -1806,6 +1809,7 @@ impl Sim {
                     x: bx,
                     y: by,
                     radius: Fixed::from_int(140),
+                    friendly: false,
                 });
                 if !self
                     .boss_arena
@@ -1875,6 +1879,7 @@ impl Sim {
                     x: bx,
                     y: by,
                     radius: Fixed::from_int(150),
+                    friendly: false,
                 });
                 self.emit(SimEvent::BossAccent {
                     kind: EnemyId::ProdOutage,
@@ -1944,6 +1949,7 @@ impl Sim {
                     x: bx,
                     y: by,
                     radius: Fixed::from_int(135),
+                    friendly: false,
                 });
             }
             (EnemyId::MilkFrogKing, 1) => {
@@ -1997,6 +2003,7 @@ impl Sim {
                     x: bx,
                     y: by,
                     radius: Fixed::from_int(145),
+                    friendly: false,
                 });
             }
             _ => {}
@@ -2214,6 +2221,7 @@ impl Sim {
                 x: n.x,
                 y: n.y,
                 radius: Fixed::from_int(54),
+                friendly: false,
             });
         }
     }
@@ -2244,6 +2252,7 @@ impl Sim {
             x: fx,
             y: fy,
             radius: Fixed::from_int(165),
+            friendly: false,
         });
         self.add_hazard(Hazard {
             x: fx,
@@ -2574,6 +2583,7 @@ impl Sim {
             x: bx,
             y: by,
             radius: Fixed::from_int(260),
+            friendly: false,
         });
         let (px, py) = (self.player.x, self.player.y);
         let d = dist(bx, by, px, py);
@@ -2729,6 +2739,7 @@ impl Sim {
                     x: sx,
                     y: sy,
                     radius: Fixed::from_int(88),
+                    friendly: false,
                 });
                 if quake_hazards {
                     self.add_hazard(Hazard {
@@ -2851,6 +2862,7 @@ impl Sim {
             x: bx,
             y: by,
             radius: Fixed::from_int(130),
+            friendly: false,
         });
     }
 
@@ -3147,6 +3159,7 @@ impl Sim {
             x: nx,
             y: ny,
             radius: Fixed::from_int(75),
+            friendly: false,
         });
         // A collector may have taken over the boss bar since placement.
         let boss_idx = self.boss_node_owner(kind);
@@ -3190,6 +3203,7 @@ impl Sim {
                             x: node.x,
                             y: node.y,
                             radius: Fixed::from_int(56),
+                            friendly: false,
                         });
                     }
                 }
@@ -3215,6 +3229,7 @@ impl Sim {
                         x: bx,
                         y: by,
                         radius: Fixed::from_int(86),
+                        friendly: false,
                     });
                 }
             }
@@ -3237,6 +3252,7 @@ impl Sim {
                     x: nx,
                     y: ny,
                     radius: Fixed::from_int(165),
+                    friendly: false,
                 });
                 if let Some(bi) = boss_idx {
                     self.enemies[bi].chill = self.enemies[bi].chill.max(Fixed::from_ratio(7, 2));
@@ -3289,6 +3305,7 @@ impl Sim {
                         x: kx,
                         y: ky,
                         radius: Fixed::from_int(96),
+                        friendly: false,
                     });
                 }
                 self.spawn_pickup(super::PickupKind::Material, nx, ny, 6);
@@ -3687,6 +3704,7 @@ impl Sim {
                         x: px,
                         y: py,
                         radius: Fixed::from_int(110),
+                        friendly: false,
                     });
                     self.trigger_boss_stagger(i, BOSS_STAGGER_DURATION);
                 }
@@ -3716,6 +3734,7 @@ impl Sim {
                         x: rx,
                         y: ry,
                         radius: Fixed::from_int(96),
+                        friendly: false,
                     });
                     let base = Fixed::atan2(ry - gy, rx - gx);
                     let dmg = self.enemy_damage(&self.enemies[i]) * Fixed::from_ratio(3, 5);
@@ -4311,6 +4330,7 @@ impl Sim {
                 x: rx,
                 y: ry,
                 radius: Fixed::from_int(88),
+                friendly: false,
             });
             let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(1, 10);
             self.counter_damage(bi, chunk);
@@ -4329,6 +4349,7 @@ impl Sim {
                 x: prx,
                 y: pry,
                 radius: PAY_RAISE_BLAST_RADIUS,
+                friendly: false,
             });
             let mut pi = 0;
             while pi < self.projectiles.len() {
@@ -4405,6 +4426,7 @@ impl Sim {
                         x: sx,
                         y: sy,
                         radius: Fixed::from_int(48),
+                        friendly: false,
                     });
                 }
             }
@@ -4575,6 +4597,7 @@ impl Sim {
                             x: pbx,
                             y: pby,
                             radius: pie_radius,
+                            friendly: false,
                         });
                         self.emit(SimEvent::BossAccent {
                             kind: EnemyId::PieChartOverlord,
@@ -4905,6 +4928,7 @@ impl Sim {
                             x: r.x,
                             y: r.y,
                             radius: r.radius,
+                            friendly: false,
                         });
                     }
                     continue;

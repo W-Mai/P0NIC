@@ -1723,6 +1723,7 @@ fn main() {
                     x: Fixed::from_int(735),
                     y: Fixed::from_int(385),
                     radius: Fixed::from_int(74),
+                    friendly: true,
                 });
                 // (b) Void OOM Supernova explosion at mid stage (t ≈ F3):
                 g.fx.ingest(&sim::SimEvent::OomFusion {
@@ -1736,6 +1737,7 @@ fn main() {
                     x: Fixed::from_int(815),
                     y: Fixed::from_int(410),
                     radius: Fixed::from_int(78),
+                    friendly: true,
                 });
                 // (d) Cryo Shatter explosion (Cryo palette!) at F2:
                 g.fx.ingest(&sim::SimEvent::SurfaceReaction {
@@ -1772,12 +1774,14 @@ fn main() {
                     y0: Fixed::from_int(515),
                     x1: Fixed::from_int(895),
                     y1: Fixed::from_int(490),
+                    friendly: true,
                 });
                 g.fx.ingest(&sim::SimEvent::Chain {
                     x0: Fixed::from_int(895),
                     y0: Fixed::from_int(490),
                     x1: Fixed::from_int(940),
                     y1: Fixed::from_int(555),
+                    friendly: true,
                 });
                 // (g) Spent brass shell casings & keycaps (some settled on floor, some bouncing mid-air)
                 // + 2px dash footstep dust trailing behind the hero's heels!
@@ -3396,6 +3400,7 @@ fn main() {
                     x: px,
                     y: py + Fixed::from_int(2),
                     radius: Fixed::from_int(72),
+                    friendly: true,
                 });
             });
             for _ in 0..4 {

@@ -407,6 +407,7 @@ impl Sim {
                     x: a.x,
                     y: a.y,
                     radius: a.radius,
+                    friendly: false,
                 });
                 self.hazards.clear();
             }

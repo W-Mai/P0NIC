@@ -95,6 +95,7 @@ pub enum UiAction {
     Pause,
     ToggleStats,
     ToggleCamera,
+    QuickTurn,
     Reroll,
     Secondary,
     TabPrev,

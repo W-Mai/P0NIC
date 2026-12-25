@@ -1409,6 +1409,7 @@ impl Sim {
                                             x: fx,
                                             y: fy,
                                             radius: Fixed::from_int(52),
+                                            friendly: false,
                                         });
                                         for side in [-1i32, 1i32] {
                                             self.spawn_enemy_shot(
@@ -1883,6 +1884,7 @@ impl Sim {
                             x: bx,
                             y: by,
                             radius: Fixed::from_int(135),
+                            friendly: false,
                         });
                     }
                     if self.enemies[i].charge_combo > 1 {
@@ -2286,6 +2288,7 @@ impl Sim {
                         x: bx,
                         y: by,
                         radius: Fixed::from_int(135),
+                        friendly: false,
                     });
                     if self.enemies[i].charge_combo > 1 {
                         // P3 double-hop: quick re-aim coil into second frog leap!

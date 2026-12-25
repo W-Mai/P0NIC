@@ -380,6 +380,8 @@ pub struct CameraRig {
     heading: Fixed64,
     /// Milliseconds since the player last turned the camera by hand.
     idle_ms: u32,
+    /// Cooldown preventing rapid repeated 180-degree quick-turn spins.
+    quick_turn_cd_ms: u32,
     /// Sector the drift is heading for, and how long a rival has led it.
     aim_sector: u8,
     aim_hold_ms: u32,
@@ -415,6 +417,7 @@ impl CameraRig {
             yaw: Spring::at(Fixed64::ZERO),
             heading: Fixed64::ZERO,
             idle_ms: 0,
+            quick_turn_cd_ms: 0,
             aim_sector: u8::MAX,
             aim_hold_ms: 0,
             aim_heading: Fixed64::ZERO,
@@ -445,11 +448,23 @@ impl CameraRig {
         self.yaw.value = wrap_degrees(self.yaw.value);
         self.yaw.velocity = Fixed64::ZERO;
         self.idle_ms = 0;
+        self.quick_turn_cd_ms = 0;
         self.aim_hold_ms = 0;
         self.aim_boss = false;
         if self.third_person {
             self.heading = wrap_degrees(Fixed64::from_int(90) - Fixed64::from(facing));
         }
+    }
+
+    /// Smooth 180-degree third-person quick-turn with 260ms cooldown so rapid
+    /// taps cannot stack into chaotic 540-degree spins. No-op in top-down view.
+    pub fn quick_turn_180(&mut self) -> bool {
+        if !self.third_person || self.quick_turn_cd_ms > 0 {
+            return false;
+        }
+        self.turn(Fixed::from_int(180));
+        self.quick_turn_cd_ms = 260;
+        true
     }
 
     /// Steer the third-person heading; ignored in the top-down view.
@@ -550,6 +565,7 @@ impl CameraRig {
 
     /// Advance both springs by `dt_ms`.
     pub fn step(&mut self, dt_ms: u32) {
+        self.quick_turn_cd_ms = self.quick_turn_cd_ms.saturating_sub(dt_ms);
         let zt = (Fixed::from_ratio(dt_ms.min(1000) as i32, 1000) * 6).min(Fixed::ONE);
         self.zoom += (self.zoom_target - self.zoom) * zt;
         let dt = Fixed64::from_int(i64::from(dt_ms.min(1000))) / Fixed64::from_int(1000);
@@ -1372,5 +1388,46 @@ mod tests {
         let desktop = resolution_for_budget([1280, 720], false).fit([1280, 720]);
         assert_eq!(desktop.pixels(), [640, 360]);
         assert_eq!(desktop.integer_scale().map(NonZeroU16::get), Some(2));
+    }
+
+    #[test]
+    fn quick_turn_180_works_only_in_3d_respects_cooldown_and_resets_cleanly() {
+        let mut rig = CameraRig::new();
+        // Disabled in 2D top-down.
+        assert!(!rig.quick_turn_180());
+
+        // Enter 3D and let the blend settle.
+        rig.toggle(Fixed::ZERO);
+        assert!(rig.third_person);
+        for _ in 0..40 {
+            rig.step(33);
+        }
+
+        // First trigger rotates target heading by +180 deg and sets 260ms cooldown.
+        assert!(rig.quick_turn_180());
+        assert!(
+            !rig.quick_turn_180(),
+            "cooldown must block rapid re-trigger"
+        );
+
+        // After stepping 260ms, cooldown clears and yaw has swung strongly toward 180 deg.
+        for _ in 0..16 {
+            rig.step(20);
+        }
+        assert!(
+            rig.yaw().to_f32() > 140.0,
+            "yaw should turn smoothly toward 180 deg, got {}",
+            rig.yaw().to_f32()
+        );
+        // Idle timer was reset by turn(), so drift() won't yank heading back immediately.
+        rig.drift(16, None);
+        assert!(rig.quick_turn_180(), "trigger allowed again after cooldown");
+
+        // restore() and toggle() clear any active quick-turn cooldown.
+        rig.restore(true, Fixed::ZERO);
+        assert!(rig.quick_turn_180(), "restore must clear cooldown");
+        rig.toggle(Fixed::ZERO); // back to 2D
+        rig.toggle(Fixed::ZERO); // back to 3D
+        assert!(rig.quick_turn_180(), "toggle must clear cooldown");
     }
 }

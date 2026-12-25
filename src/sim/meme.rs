@@ -212,6 +212,7 @@ impl Sim {
                     x: px,
                     y: py,
                     radius: Fixed::from_int(400),
+                    friendly: true,
                 });
             }
         }
@@ -313,6 +314,7 @@ impl Sim {
                 x: px,
                 y: py,
                 radius: Fixed::from_int(400),
+                friendly: true,
             });
         }
         if self.has_effect(ItemEffect::CardCheck)
@@ -490,6 +492,7 @@ impl Sim {
                     x: px,
                     y: py,
                     radius: r,
+                    friendly: true,
                 });
                 for i in 0..self.enemies.len() {
                     if !self.enemies[i].alive {
@@ -518,6 +521,7 @@ impl Sim {
                     x: tx,
                     y: ty,
                     radius: r,
+                    friendly: true,
                 });
                 for i in 0..self.enemies.len() {
                     if !self.enemies[i].alive {

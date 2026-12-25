@@ -145,6 +145,7 @@ impl Sim {
                     x: n.x,
                     y: n.y,
                     radius: n.radius,
+                    friendly: true,
                 });
             } else {
                 self.on_boss_node_destroyed(n.kind, n.x, n.y);

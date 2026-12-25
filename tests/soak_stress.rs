@@ -140,6 +140,7 @@ fn classic_and_tower_camera_soak() {
                     x: px + Fixed::from_int(30),
                     y: py + Fixed::from_int(20),
                     radius: Fixed::from_int(95),
+                    friendly: true,
                 });
                 g.fx.ingest(&SimEvent::OomFusion {
                     x: px - Fixed::from_int(40),
@@ -165,6 +166,7 @@ fn classic_and_tower_camera_soak() {
                     x: near_x,
                     y: near_z,
                     radius: Fixed::from_int(150),
+                    friendly: true,
                 });
                 g.fx.ingest(&SimEvent::OomFusion {
                     x: near_x,
@@ -288,6 +290,7 @@ fn tiny_viewports_render_with_optics() {
                 x: g.sim.player.x,
                 y: g.sim.player.y,
                 radius: Fixed::from_int(80),
+                friendly: true,
             });
         });
         for _ in 0..6 {

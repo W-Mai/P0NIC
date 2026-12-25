@@ -422,6 +422,7 @@ impl Sim {
                         x: h.x,
                         y: h.y,
                         radius: h.radius,
+                        friendly: false,
                     });
                 }
                 _ => {
@@ -460,6 +461,7 @@ impl Sim {
                         x: h.x,
                         y: h.y,
                         radius: h.radius,
+                        friendly: false,
                     });
                     if h.kind == HazardKind::Slam && h.sky.is_none() && !h.palm {
                         // Ground magma fissures & seismic quakes crush destructible office furniture!

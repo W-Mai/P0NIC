@@ -29,7 +29,7 @@ use crate::ui::pixel_bar::PixelBar;
 use crate::ui::route::objective;
 use crate::ui::shop::shop;
 use crate::ui::surface::{Skin, Surface};
-use crate::ui::touch_hud::{touch_action_arc, virtual_joystick};
+use crate::ui::touch_hud::{touch_action_arc, touch_quick_turn_button, virtual_joystick};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, METER, METER_BAR, PROMPT_ACTIVE, PROMPT_AIM,
     PROMPT_CAMERA, PROMPT_DASH, PROMPT_MACRO, PROMPT_PAUSE, PROMPT_STATS, PromptKind, TITLE,
@@ -388,6 +388,7 @@ fn combat_hud(game: model!(Game)) -> Entity {
             boss_arrow (game.clone())
             virtual_joystick (game.clone())
             touch_action_arc (game.clone())
+            touch_quick_turn_button (game.clone())
             touch_context_card (game.clone())
             wave_banner (game.clone())
             transform_banner (game.clone())

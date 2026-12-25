@@ -160,6 +160,7 @@ pub enum SimEvent {
         x: Fixed,
         y: Fixed,
         radius: Fixed,
+        friendly: bool,
     },
     Pickup {
         kind: PickupKind,
@@ -219,6 +220,7 @@ pub enum SimEvent {
         y0: Fixed,
         x1: Fixed,
         y1: Fixed,
+        friendly: bool,
     },
     /// An achievement was just completed (id indexes `data::ACHIEVEMENTS`).
     AchievementUnlocked {

@@ -85,6 +85,42 @@ pub struct Save {
     #[observe]
     #[persist]
     pub meta_bytes: Vec<u8>,
+    /// Opacity percent of friendly combat VFX (`25 | 50 | 75 | 100`).
+    #[observe]
+    #[persist]
+    pub friendly_vfx_alpha: u8,
+    /// High-contrast outer halo on enemy projectiles, lasers, and grids.
+    #[observe]
+    #[persist]
+    pub enemy_bullet_contrast: bool,
+    /// Micro-haptics / gamepad rumble on high-impact moments.
+    #[observe]
+    #[persist]
+    pub haptics: bool,
+    /// Mirror touch joystick, aim stick, action arc, and prompts for left-handed play.
+    #[observe]
+    #[persist]
+    pub touch_left_handed: bool,
+    /// Touch control scale percent (`80 | 100 | 120`, viewport-clamped on short landscape).
+    #[observe]
+    #[persist]
+    pub touch_scale: u8,
+    /// Touch HUD opacity percent (`40 | 70 | 100`).
+    #[observe]
+    #[persist]
+    pub touch_opacity: u8,
+    /// Lock the left touch joystick to its resting pad center instead of floating.
+    #[observe]
+    #[persist]
+    pub touch_fixed_stick: bool,
+    /// Stable combat keybind code table (`0` = action default).
+    #[observe]
+    #[persist]
+    pub keybinds: [u8; 16],
+    /// Whether the player has completed or dismissed the first-middleware 6-Ring guide.
+    #[observe]
+    #[persist]
+    pub ring_guide_seen: bool,
 }
 
 impl Default for Save {
@@ -105,6 +141,15 @@ impl Default for Save {
             fps_cap: 0,
             render_res: 0,
             meta_bytes: Vec::new(),
+            friendly_vfx_alpha: 100,
+            enemy_bullet_contrast: false,
+            haptics: true,
+            touch_left_handed: false,
+            touch_scale: 100,
+            touch_opacity: 100,
+            touch_fixed_stick: false,
+            keybinds: [0; 16],
+            ring_guide_seen: false,
         }
     }
 }
@@ -166,6 +211,53 @@ impl Save {
 
     pub fn set_render_res(&mut self, render_res: u8) {
         self.render_res = render_res.min(crate::settings::RENDER_CHOICES.len() as u8 - 1);
+    }
+
+    pub fn set_friendly_vfx_alpha(&mut self, pct: u8) {
+        self.friendly_vfx_alpha = crate::settings::clamp_friendly_vfx_alpha(pct);
+    }
+
+    pub fn set_enemy_bullet_contrast(&mut self, on: bool) {
+        self.enemy_bullet_contrast = on;
+    }
+
+    pub fn set_haptics(&mut self, on: bool) {
+        self.haptics = on;
+    }
+
+    pub fn set_touch_left_handed(&mut self, on: bool) {
+        self.touch_left_handed = on;
+    }
+
+    pub fn set_touch_scale(&mut self, pct: u8) {
+        self.touch_scale = crate::settings::clamp_touch_scale(pct);
+    }
+
+    pub fn set_touch_opacity(&mut self, pct: u8) {
+        self.touch_opacity = crate::settings::clamp_touch_opacity(pct);
+    }
+
+    pub fn set_touch_fixed_stick(&mut self, on: bool) {
+        self.touch_fixed_stick = on;
+    }
+
+    pub fn set_keybinds(&mut self, keybinds: [u8; 16]) {
+        self.keybinds = keybinds;
+    }
+
+    pub fn reset_touch_defaults(&mut self) {
+        self.touch_left_handed = false;
+        self.touch_scale = 100;
+        self.touch_opacity = 100;
+        self.touch_fixed_stick = false;
+    }
+
+    pub fn reset_keybinds(&mut self) {
+        self.keybinds = [0; 16];
+    }
+
+    pub fn set_ring_guide_seen(&mut self, seen: bool) {
+        self.ring_guide_seen = seen;
     }
 }
 
@@ -345,5 +437,15 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
         save.render_res(),
     );
     crate::settings::set_transform_cine(save.transform_cine());
+    crate::settings::apply_extended(
+        save.friendly_vfx_alpha(),
+        save.enemy_bullet_contrast(),
+        save.haptics(),
+        save.touch_left_handed(),
+        save.touch_scale(),
+        save.touch_opacity(),
+        save.touch_fixed_stick(),
+        save.keybinds(),
+    );
     save
 }

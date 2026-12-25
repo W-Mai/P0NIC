@@ -1120,6 +1120,7 @@ impl Sim {
                         y0: cur.y,
                         x1: nxt.x,
                         y1: nxt.y,
+                        friendly: false,
                     });
                 }
             }
@@ -1167,6 +1168,7 @@ impl Sim {
                     y0: y,
                     x1: p.x,
                     y1: p.y,
+                    friendly: false,
                 });
             }
             self.feats.scores.high(
@@ -1367,6 +1369,7 @@ impl Sim {
                 x: px,
                 y: py,
                 radius: Fixed::from_int(44),
+                friendly: false,
             });
             self.on_prop_destroyed(kind, px, py, room_id);
         }
@@ -1395,6 +1398,7 @@ impl Sim {
             x,
             y,
             radius: Fixed::from_int(110),
+            friendly: false,
         });
         self.emit(SimEvent::ShopRobbed { x, y });
     }

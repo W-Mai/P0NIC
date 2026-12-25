@@ -1143,6 +1143,7 @@ impl Sim {
             x: rx,
             y: ry,
             radius: Fixed::from_int(110),
+            friendly: true,
         });
         true
     }
@@ -1686,6 +1687,7 @@ impl Sim {
                                 x: rcx,
                                 y: rcy,
                                 radius: Fixed::from_int(96),
+                                friendly: true,
                             });
                         }
                         self.tower.rooms_cleared_count =
@@ -1719,6 +1721,7 @@ impl Sim {
                                     x: hx,
                                     y: hy,
                                     radius: Fixed::from_int(72),
+                                    friendly: false,
                                 });
                             }
                         }

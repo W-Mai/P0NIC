@@ -234,8 +234,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                         InteractionFeedback,
                     ] on Tap {
                         audio::queue_ui(&game, audio::UI_MOVE);
-                        game.set_focus_index(0);
-                        game.settings_ui().update(|s| s.open = true);
+                        game.open_settings();
                     } {
                         View (
                             position: Position::Absolute,

@@ -358,6 +358,7 @@ impl Sim {
                         y0: y,
                         x1: tx,
                         y1: ty,
+                        friendly: false,
                     });
                     self.react_surface_at(tx, ty, ElementStimulus::Lightning, F(10));
                     self.room_task.beat = Shorted;
@@ -374,6 +375,7 @@ impl Sim {
                     y0: cy - dy,
                     x1: x,
                     y1: cy + dy,
+                    friendly: false,
                 });
                 for i in 0..self.enemies.len() {
                     let e = self.enemies[i];

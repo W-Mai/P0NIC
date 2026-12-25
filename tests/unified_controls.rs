@@ -2674,3 +2674,53 @@ fn choosing_a_ring_target_keeps_the_origin_until_confirm_or_cancel() {
         });
     }
 }
+
+#[test]
+fn gamepad_x_quick_turns_in_3d_without_prompt_and_respects_prompt_priority() {
+    let _clock = mock::install();
+    mock::set_ms(100);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.set_input_mode(InputMode::Gamepad);
+        g.toggle_camera();
+        assert!(g.fx.rig.third_person);
+        g.hud.context_prompt = p0nic::model::ContextPrompt::None;
+    });
+    for _ in 0..20 {
+        mock::advance_ms(33);
+        app.tick();
+    }
+    let yaw_before = game.read(|g| g.fx.rig.yaw().to_f32());
+    game.update(|g| {
+        assert!(g.dispatch_action(UiAction::InteractSecondary));
+    });
+    for _ in 0..16 {
+        mock::advance_ms(20);
+        app.tick();
+    }
+    let yaw_after = game.read(|g| g.fx.rig.yaw().to_f32());
+    assert!(
+        (yaw_after - yaw_before).abs() > 120.0,
+        "Gamepad X without context prompt in 3D should trigger 180° quick-turn: before={yaw_before} after={yaw_after}"
+    );
+
+    // With an active context prompt, Gamepad X must NOT trigger quick-turn (priority goes to interact_secondary).
+    let yaw_mid = game.read(|g| g.fx.rig.yaw().to_f32());
+    game.update(|g| {
+        g.hud.context_prompt = p0nic::model::ContextPrompt::TrialWave;
+        assert!(g.dispatch_action(UiAction::InteractSecondary));
+    });
+    for _ in 0..16 {
+        mock::advance_ms(20);
+        app.tick();
+    }
+    let yaw_end = game.read(|g| g.fx.rig.yaw().to_f32());
+    assert!(
+        (yaw_end - yaw_mid).abs() < 30.0,
+        "Gamepad X with active context prompt must not fire 180° quick-turn: mid={yaw_mid} end={yaw_end}"
+    );
+}

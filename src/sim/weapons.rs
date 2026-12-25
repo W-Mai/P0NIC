@@ -1006,6 +1006,7 @@ impl Sim {
                 y0: cy,
                 x1: nx,
                 y1: ny,
+                friendly: true,
             });
             self.damage_from(best, damage, false, weapon, Some([cx, cy]));
             hit[n] = self.enemies[best].uid;

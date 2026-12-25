@@ -438,6 +438,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                             x: ax,
                             y: az,
                             radius: Fixed::from_int(60),
+                            friendly: true,
                         });
                         let (bx, bz) = at(spots[1].0, spots[1].1);
                         state.fx.ingest(&SimEvent::Chain {
@@ -445,6 +446,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                             y0: bz,
                             x1: bx + Fixed::from_int(40),
                             y1: bz + Fixed::from_int(20),
+                            friendly: true,
                         });
                         let (cx, cz) = at(spots[2].0, spots[2].1);
                         state.fx.ingest(&SimEvent::EnemyHit {
@@ -462,6 +464,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                             x: jx,
                             y: jz,
                             radius: Fixed::from_int(50),
+                            friendly: true,
                         });
                         let (kx, kz) = at(60, 60);
                         state.fx.ingest(&SimEvent::EnemySpawned {

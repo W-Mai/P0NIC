@@ -194,6 +194,7 @@ impl Sim {
                 x: e.x,
                 y: e.y,
                 radius: e.radius + Fixed::from_int(28),
+                friendly: true,
             });
         }
     }

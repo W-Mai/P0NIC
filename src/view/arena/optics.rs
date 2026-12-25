@@ -251,7 +251,15 @@ impl OpticsField {
 
         // 2. Volumetric explosions (`kind == 6`): intense elemental floor flash +
         //    expanding aerodynamic shockwave light refraction + fiery heat shimmer!
-        for (pos, radius, t, color, kind) in fx.rings() {
+        let friendly_alpha = crate::settings::friendly_vfx_alpha_u8();
+        let scale_friendly_i16 = |v: i16, friendly: bool| -> i16 {
+            if !friendly || friendly_alpha == 255 {
+                v
+            } else {
+                ((i32::from(v) * i32::from(friendly_alpha) + 127) / 255) as i16
+            }
+        };
+        for (pos, radius, t, color, kind, friendly) in fx.rings() {
             if kind == 6 {
                 let progress = (Fixed::ONE - t).clamp(Fixed::ZERO, Fixed::ONE);
                 let flash_r =
@@ -259,7 +267,10 @@ impl OpticsField {
                 if t > Fixed::from_ratio(20, 100)
                     && let Some((cx, cy, rx, ry)) = to_buf(pos.x, Fixed::ZERO, pos.y, flash_r)
                 {
-                    let strength = ((t * Fixed::from_int(255)).to_int()).clamp(20, 255) as i16;
+                    let strength = scale_friendly_i16(
+                        ((t * Fixed::from_int(255)).to_int()).clamp(20, 255) as i16,
+                        friendly,
+                    );
                     let (lr, lg, lb) = if color.r > 165 && color.b > 165 {
                         (115, 36, 148)
                     } else if color.b > color.r && color.g > 205 {
@@ -269,16 +280,18 @@ impl OpticsField {
                     } else {
                         (148, 76, 22)
                     };
-                    out.push_light(PointLight {
-                        cx,
-                        cy,
-                        rx,
-                        ry,
-                        r: lr,
-                        g: lg,
-                        b: lb,
-                        intensity: strength,
-                    });
+                    if strength > 4 {
+                        out.push_light(PointLight {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            r: lr,
+                            g: lg,
+                            b: lb,
+                            intensity: strength,
+                        });
+                    }
                 }
                 // Expanding supersonic aerodynamic shockwave light-refraction ring!
                 let wave_r =
@@ -286,18 +299,23 @@ impl OpticsField {
                 if t > Fixed::from_ratio(12, 100)
                     && let Some((cx, cy, rx, ry)) = to_buf(pos.x, Fixed::ZERO, pos.y, wave_r)
                 {
-                    let str_px = ((((t * Fixed::from_int(6)).to_int()) * warp_scale) / 100)
-                        .clamp(2, 6) as i16;
+                    let str_px = scale_friendly_i16(
+                        ((((t * Fixed::from_int(6)).to_int()) * warp_scale) / 100).clamp(2, 6)
+                            as i16,
+                        friendly,
+                    );
                     let band = ((rx / 5).clamp(4, 11)).max(4);
-                    out.push_shock(ShockWarp {
-                        cx,
-                        cy,
-                        rx,
-                        ry,
-                        band,
-                        strength: str_px,
-                        tint: [color.r, color.g, color.b],
-                    });
+                    if str_px > 0 {
+                        out.push_shock(ShockWarp {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            band,
+                            strength: str_px,
+                            tint: [color.r, color.g, color.b],
+                        });
+                    }
                 }
                 // Fire blasts leave rising hot-air shimmer above the scorch zone!
                 if color.r > color.b
@@ -309,14 +327,17 @@ impl OpticsField {
                         radius * Fixed::from_ratio(115, 100),
                     )
                 {
-                    out.push_heat(HeatZone {
-                        cx,
-                        cy: cy - (ry / 2),
-                        rx,
-                        ry: (ry * 13 / 10).max(10),
-                        amp: ((2 * warp_scale) / 100).max(1) as i16,
-                        phase: ((clock / 14) as i32) + cx * 3,
-                    });
+                    let amp = scale_friendly_i16(((2 * warp_scale) / 100).max(1) as i16, friendly);
+                    if amp > 0 {
+                        out.push_heat(HeatZone {
+                            cx,
+                            cy: cy - (ry / 2),
+                            rx,
+                            ry: (ry * 13 / 10).max(10),
+                            amp,
+                            phase: ((clock / 14) as i32) + cx * 3,
+                        });
+                    }
                 }
             } else if kind == 5 && t > Fixed::from_ratio(20, 100) {
                 // Cinematic / transformation resonance shockwave distortion + theme light flash!
@@ -331,17 +352,24 @@ impl OpticsField {
                         r: (i16::from(color.r) * 58 / 100),
                         g: (i16::from(color.g) * 58 / 100),
                         b: (i16::from(color.b) * 58 / 100),
-                        intensity: ((t * Fixed::from_int(215)).to_int()).clamp(30, 225) as i16,
+                        intensity: scale_friendly_i16(
+                            ((t * Fixed::from_int(215)).to_int()).clamp(30, 225) as i16,
+                            friendly,
+                        ),
                     });
-                    out.push_shock(ShockWarp {
-                        cx,
-                        cy,
-                        rx,
-                        ry,
-                        band: (rx / 6).clamp(3, 9),
-                        strength: (((3 * warp_scale) / 100).max(1)) as i16,
-                        tint: [color.r, color.g, color.b],
-                    });
+                    let str_px =
+                        scale_friendly_i16((((3 * warp_scale) / 100).max(1)) as i16, friendly);
+                    if str_px > 0 {
+                        out.push_shock(ShockWarp {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            band: (rx / 6).clamp(3, 9),
+                            strength: str_px,
+                            tint: [color.r, color.g, color.b],
+                        });
+                    }
                 }
             } else if matches!(kind, 2 | 3) && t > Fixed::from_ratio(25, 100) {
                 // 退退退 / 破鼎 shockwave refraction + warm impact light!
@@ -356,17 +384,24 @@ impl OpticsField {
                         r: (i16::from(color.r) * 52 / 100),
                         g: (i16::from(color.g) * 52 / 100),
                         b: (i16::from(color.b) * 44 / 100),
-                        intensity: ((t * Fixed::from_int(195)).to_int()).clamp(25, 200) as i16,
+                        intensity: scale_friendly_i16(
+                            ((t * Fixed::from_int(195)).to_int()).clamp(25, 200) as i16,
+                            friendly,
+                        ),
                     });
-                    out.push_shock(ShockWarp {
-                        cx,
-                        cy,
-                        rx,
-                        ry,
-                        band: (rx / 6).clamp(3, 8),
-                        strength: (((3 * warp_scale) / 100).max(1)) as i16,
-                        tint: [color.r, color.g, color.b],
-                    });
+                    let str_px =
+                        scale_friendly_i16((((3 * warp_scale) / 100).max(1)) as i16, friendly);
+                    if str_px > 0 {
+                        out.push_shock(ShockWarp {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            band: (rx / 6).clamp(3, 8),
+                            strength: str_px,
+                            tint: [color.r, color.g, color.b],
+                        });
+                    }
                 }
             } else if kind == 0 && radius >= fixed(55.0) && t > Fixed::from_ratio(30, 100) {
                 let progress = (Fixed::ONE - t).clamp(Fixed::ZERO, Fixed::ONE);
@@ -380,7 +415,10 @@ impl OpticsField {
                         r: (i16::from(color.r) * 48 / 100),
                         g: (i16::from(color.g) * 48 / 100),
                         b: (i16::from(color.b) * 48 / 100),
-                        intensity: ((t * Fixed::from_int(180)).to_int()).clamp(25, 185) as i16,
+                        intensity: scale_friendly_i16(
+                            ((t * Fixed::from_int(180)).to_int()).clamp(25, 185) as i16,
+                            friendly,
+                        ),
                     });
                 }
             }
@@ -795,18 +833,22 @@ impl OpticsField {
                     r: -78,
                     g: -84,
                     b: -32,
-                    intensity: 225,
+                    intensity: scale_friendly_i16(225, true),
                 });
-                out.push_lens(GravityWarp {
-                    cx,
-                    cy,
-                    rx,
-                    ry,
-                    strength: (((7 * warp_scale) / 100).clamp(2, 8)) as i16,
-                    horizon_q8: 64,
-                    rim: [212, 128, 255],
-                    spin: spin_tick,
-                });
+                let bh_str =
+                    scale_friendly_i16((((7 * warp_scale) / 100).clamp(2, 8)) as i16, true);
+                if bh_str > 0 {
+                    out.push_lens(GravityWarp {
+                        cx,
+                        cy,
+                        rx,
+                        ry,
+                        strength: bh_str,
+                        horizon_q8: 64,
+                        rim: [212, 128, 255],
+                        spin: spin_tick,
+                    });
+                }
             }
         }
 
@@ -1549,23 +1591,29 @@ impl OpticsField {
                     r: 122,
                     g: 84,
                     b: 138,
-                    intensity: 195,
+                    intensity: scale_friendly_i16(195, proj.from_player),
                 });
-                out.push_lens(GravityWarp {
-                    cx,
-                    cy,
-                    rx,
-                    ry,
-                    strength: (((5 * warp_scale) / 100).clamp(2, 6)) as i16,
-                    horizon_q8: 52,
-                    rim: [255, 206, 82],
-                    spin: spin_tick * 2,
-                });
+                let oom_str = scale_friendly_i16(
+                    (((5 * warp_scale) / 100).clamp(2, 6)) as i16,
+                    proj.from_player,
+                );
+                if oom_str > 0 {
+                    out.push_lens(GravityWarp {
+                        cx,
+                        cy,
+                        rx,
+                        ry,
+                        strength: oom_str,
+                        horizon_q8: 52,
+                        rim: [255, 206, 82],
+                        spin: spin_tick * 2,
+                    });
+                }
             }
         }
 
         // Up to 2 live chain-lightning arcs flash bright cyan floor illumination!
-        for (a, b, life) in fx.chains().take(2) {
+        for (a, b, life, friendly) in fx.chains().take(2) {
             let mx = (a.x + b.x) * Fixed::HALF;
             let my = (a.y + b.y) * Fixed::HALF;
             if let Some((cx, cy, rx, ry)) = to_buf(mx, Fixed::ZERO, my, Fixed::from_int(96)) {
@@ -1577,7 +1625,10 @@ impl OpticsField {
                     r: 36,
                     g: 118,
                     b: 148,
-                    intensity: ((life * Fixed::from_int(900)).to_int()).clamp(40, 195) as i16,
+                    intensity: scale_friendly_i16(
+                        ((life * Fixed::from_int(900)).to_int()).clamp(40, 195) as i16,
+                        friendly,
+                    ),
                 });
             }
         }
@@ -2096,8 +2147,9 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
     let clock = game.clock_ms;
     let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
 
+    let friendly_alpha = crate::settings::friendly_vfx_alpha_u8();
     // 1. Prismatic aerodynamic shockwave glint arcs riding above large blasts!
-    for (pos, radius, t, color, kind) in fx.rings() {
+    for (pos, radius, t, color, kind, friendly) in fx.rings() {
         if kind != 6 || t <= Fixed::from_ratio(22, 100) {
             continue;
         }
@@ -2114,25 +2166,28 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
         let rx = (wave_r * scale).max(Fixed::from_int(8));
         let ry = rx * squash;
         let alpha = ((t * Fixed::from_int(150)).to_int()).clamp(20, 145) as u8;
+        let ring_scale = if friendly { friendly_alpha } else { 255 };
         // Subtle dual chromatic dispersion crescent glints (cyan outer / warm inner)!
-        p.with_world_depth(cam, base, -wave_r * Fixed::from_ratio(4, 10), |p| {
-            p.pixel_ring_ellipse(
-                Point::new(c.x + Fixed::from_int(2), c.y),
-                rx,
-                ry,
-                Color::rgba(92, 242, 255, alpha / 3),
-                Fixed::from_int(2),
-            );
-            p.pixel_ring_ellipse(
-                Point::new(c.x - Fixed::from_int(2), c.y),
-                rx,
-                ry,
-                Color {
-                    a: alpha / 3,
-                    ..color
-                },
-                Fixed::from_int(2),
-            );
+        p.with_alpha_scale(ring_scale, |p| {
+            p.with_world_depth(cam, base, -wave_r * Fixed::from_ratio(4, 10), |p| {
+                p.pixel_ring_ellipse(
+                    Point::new(c.x + Fixed::from_int(2), c.y),
+                    rx,
+                    ry,
+                    Color::rgba(92, 242, 255, alpha / 3),
+                    Fixed::from_int(2),
+                );
+                p.pixel_ring_ellipse(
+                    Point::new(c.x - Fixed::from_int(2), c.y),
+                    rx,
+                    ry,
+                    Color {
+                        a: alpha / 3,
+                        ..color
+                    },
+                    Fixed::from_int(2),
+                );
+            });
         });
     }
 
@@ -2191,26 +2246,28 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
             let rx =
                 (fixed(bh.radius) * scale * Fixed::from_ratio(82, 100)).max(Fixed::from_int(12));
             let ry = rx * squash;
-            p.with_world_depth(cam, base, -fixed(bh.radius) * Fixed::HALF, |p| {
-                for k in 0..2i32 {
-                    let ang = Fixed::from_int((rift_tick * 29 + k * 180) % 360);
-                    let a0 = Point::new(
-                        c.x + Fixed::cos_deg(ang) * rx,
-                        c.y + Fixed::sin_deg(ang) * ry,
-                    );
-                    let ang2 = ang + Fixed::from_int(38);
-                    let a1 = Point::new(
-                        c.x + Fixed::cos_deg(ang2) * rx * Fixed::from_ratio(112, 100),
-                        c.y + Fixed::sin_deg(ang2) * ry * Fixed::from_ratio(112, 100),
-                    );
-                    p.line(a0, a1, Color::rgba(92, 244, 255, 175), Fixed::from_int(2));
-                    p.line(
-                        Point::new(a0.x - Fixed::from_int(2), a0.y),
-                        Point::new(a1.x - Fixed::from_int(2), a1.y),
-                        Color::rgba(248, 72, 212, 160),
-                        Fixed::from_int(2),
-                    );
-                }
+            p.with_alpha_scale(friendly_alpha, |p| {
+                p.with_world_depth(cam, base, -fixed(bh.radius) * Fixed::HALF, |p| {
+                    for k in 0..2i32 {
+                        let ang = Fixed::from_int((rift_tick * 29 + k * 180) % 360);
+                        let a0 = Point::new(
+                            c.x + Fixed::cos_deg(ang) * rx,
+                            c.y + Fixed::sin_deg(ang) * ry,
+                        );
+                        let ang2 = ang + Fixed::from_int(38);
+                        let a1 = Point::new(
+                            c.x + Fixed::cos_deg(ang2) * rx * Fixed::from_ratio(112, 100),
+                            c.y + Fixed::sin_deg(ang2) * ry * Fixed::from_ratio(112, 100),
+                        );
+                        p.line(a0, a1, Color::rgba(92, 244, 255, 175), Fixed::from_int(2));
+                        p.line(
+                            Point::new(a0.x - Fixed::from_int(2), a0.y),
+                            Point::new(a1.x - Fixed::from_int(2), a1.y),
+                            Color::rgba(248, 72, 212, 160),
+                            Fixed::from_int(2),
+                        );
+                    }
+                });
             });
         }
     }

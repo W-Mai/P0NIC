@@ -368,6 +368,7 @@ impl Sim {
                             x: cx,
                             y: cy,
                             radius: Fixed::from_int(140),
+                            friendly: true,
                         });
                     }
                 } else {

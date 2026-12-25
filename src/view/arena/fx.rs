@@ -164,6 +164,7 @@ struct Bit {
     color: Color,
     shape: u8,
     rot: Fixed,
+    friendly: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -209,6 +210,7 @@ struct Spark {
     life: Fixed,
     total: Fixed,
     color: Color,
+    friendly: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -267,6 +269,7 @@ struct Ring {
     /// 0 crisp shockwave ring, 1 screen fault, 2 shout ring, 3 cauldron crash,
     /// 4 match fail, 5 pure neon shockwave, 6 volumetric 8-frame pixel explosion!
     kind: u8,
+    friendly: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -288,6 +291,7 @@ struct Chain {
     x1: Fixed,
     y1: Fixed,
     life: Fixed,
+    friendly: bool,
 }
 
 const SPARK: Spark = Spark {
@@ -298,6 +302,7 @@ const SPARK: Spark = Spark {
     life: Fixed::ZERO,
     total: Fixed::ONE,
     color: Color::rgb(0, 0, 0),
+    friendly: true,
 };
 const RING: Ring = Ring {
     x: Fixed::ZERO,
@@ -307,6 +312,7 @@ const RING: Ring = Ring {
     total: Fixed::ONE,
     color: Color::rgb(0, 0, 0),
     kind: 0,
+    friendly: true,
 };
 const NUMBER: Number = Number {
     target: None,
@@ -324,6 +330,7 @@ const CHAIN: Chain = Chain {
     x1: Fixed::ZERO,
     y1: Fixed::ZERO,
     life: Fixed::ZERO,
+    friendly: true,
 };
 const BIT: Bit = Bit {
     x: Fixed::ZERO,
@@ -335,6 +342,7 @@ const BIT: Bit = Bit {
     color: Color::rgb(0, 0, 0),
     shape: 0,
     rot: Fixed::ZERO,
+    friendly: true,
 };
 const SWING: Swing = Swing {
     x: Fixed::ZERO,
@@ -460,8 +468,13 @@ pub struct Fx {
     prev_vel: [Fixed; 2],
     dust_cd_ms: u32,
     stride_cd_ms: u32,
-    /// White-gold screen flash for crits, bosses and blasts.
+    /// White-gold screen flash for friendly blasts and level-ups (scales with
+    /// `friendly_vfx_alpha`).
     pub boom: Fixed,
+    /// Hostile/boss explosion flash (never dimmed by `friendly_vfx_alpha`).
+    pub boom_hostile: Fixed,
+    /// Scoped ownership flag stamped onto newly emitted rings/sparks/bits.
+    emit_friendly: bool,
     /// Cinematic follow: world centre of the beat's subject and its weight.
     pub cine_focus: Option<[Fixed; 3]>,
     pub cine_w: Fixed,
@@ -543,6 +556,8 @@ impl Default for Fx {
             dust_cd_ms: 0,
             stride_cd_ms: 0,
             boom: Fixed::ZERO,
+            boom_hostile: Fixed::ZERO,
+            emit_friendly: true,
             cine_focus: None,
             cine_w: Fixed::ZERO,
             cine_zoom: Fixed::ONE,
@@ -732,6 +747,7 @@ impl Fx {
             }
         }
         self.boom = (self.boom - dt * 4).max(Fixed::ZERO);
+        self.boom_hostile = (self.boom_hostile - dt * 4).max(Fixed::ZERO);
     }
 
     /// Reset all transient combat effects, flashes, shake and cinematic camera
@@ -748,16 +764,18 @@ impl Fx {
 
     /// Boss phase-shift shockwave & debris centered on the boss itself.
     pub fn cine_phase(&mut self, x: Fixed, y: Fixed, color: Color, phase: u8) {
-        self.ring(
-            x,
-            y,
-            fixed(140.0) + Fixed::from_int(i32::from(phase) * 20),
-            color,
-            Fixed::from_ratio(8, 10),
-        );
-        for _ in 0..8 {
-            self.bit(x, y, color, 2, fixed(70.0));
-        }
+        self.with_emit_friendly(false, |fx| {
+            fx.ring(
+                x,
+                y,
+                fixed(140.0) + Fixed::from_int(i32::from(phase) * 20),
+                color,
+                Fixed::from_ratio(8, 10),
+            );
+            for _ in 0..8 {
+                fx.bit(x, y, color, 2, fixed(70.0));
+            }
+        });
     }
 
     pub(crate) fn floor_panning(&self) -> bool {
@@ -1025,6 +1043,13 @@ impl Fx {
         self.shake = (self.shake + amount).min(MAX_SHAKE);
     }
 
+    fn with_emit_friendly(&mut self, friendly: bool, f: impl FnOnce(&mut Self)) {
+        let prev = self.emit_friendly;
+        self.emit_friendly = friendly;
+        f(self);
+        self.emit_friendly = prev;
+    }
+
     fn spark(&mut self, x: Fixed, y: Fixed, color: Color, speed: Fixed) {
         // Deterministic spread from the running head index (no RNG allocation).
         let angle = Fixed::from_int((self.spark_head as i32 * 137) % 360);
@@ -1038,29 +1063,32 @@ impl Fx {
             life: Fixed::from_ratio(3, 10),
             total: Fixed::from_ratio(3, 10),
             color,
+            friendly: self.emit_friendly,
         };
         self.spark_head = (self.spark_head + 1) % SPARKS;
     }
 
     /// Boss landing: a big shock ring and a flash at the boss.
     pub fn cine_intro(&mut self, x: Fixed, y: Fixed, color: Color) {
-        self.ring_kind(
-            x,
-            y,
-            Fixed::from_int(150),
-            color,
-            Fixed::from_ratio(7, 10),
-            5,
-        );
-        self.ring_kind(
-            x,
-            y,
-            Fixed::from_int(70),
-            color,
-            Fixed::from_ratio(4, 10),
-            5,
-        );
-        self.boom = self.boom.max(Fixed::from_ratio(6, 10));
+        self.with_emit_friendly(false, |fx| {
+            fx.ring_kind(
+                x,
+                y,
+                Fixed::from_int(150),
+                color,
+                Fixed::from_ratio(7, 10),
+                5,
+            );
+            fx.ring_kind(
+                x,
+                y,
+                Fixed::from_int(70),
+                color,
+                Fixed::from_ratio(4, 10),
+                5,
+            );
+        });
+        self.boom_hostile = self.boom_hostile.max(Fixed::from_ratio(6, 10));
         self.add_shake(1.5);
     }
 
@@ -1191,6 +1219,7 @@ impl Fx {
             total: life,
             color,
             kind: 0,
+            friendly: self.emit_friendly,
         };
         self.ring_head = (self.ring_head + 1) % RINGS;
     }
@@ -1277,7 +1306,7 @@ impl Fx {
             SimEvent::FieldStrike(h) => {
                 use crate::sim::{FieldEvent, HazardKind};
                 let fire = Color::rgb(255, 147, 73);
-                match h.kind {
+                self.with_emit_friendly(false, |fx| match h.kind {
                     HazardKind::Field(FieldEvent::Row(lo, hi) | FieldEvent::Column(lo, hi)) => {
                         let n = ((hi - lo).to_int() / 64).clamp(2, 20);
                         for i in 0..n {
@@ -1288,14 +1317,14 @@ impl Fx {
                             } else {
                                 (h.x, along)
                             };
-                            self.spark(x, y, fire, fixed(58));
+                            fx.spark(x, y, fire, fixed(58));
                         }
                     }
                     _ => {
-                        self.ring(h.x, h.y, h.radius, fire, Fixed::from_ratio(1, 5));
-                        self.burst(h.x, h.y, fire, 6, fixed(96));
+                        fx.ring(h.x, h.y, h.radius, fire, Fixed::from_ratio(1, 5));
+                        fx.burst(h.x, h.y, fire, 6, fixed(96));
                     }
-                }
+                });
             }
             SimEvent::VaultHit { x, y } => {
                 let (x, y) = (fixed(x), fixed(y));
@@ -1488,16 +1517,18 @@ impl Fx {
                     total: Fixed::from_ratio(5, 10),
                 };
                 self.spawn_head = (self.spawn_head + 1) % SPAWNS;
-                for _ in 0..5 {
-                    self.bit(x, y, Color::rgb(150, 135, 115), 2, fixed(50.0));
-                }
-                self.ring(
-                    x,
-                    y,
-                    fixed(20.0),
-                    Color::rgb(150, 135, 115),
-                    Fixed::from_ratio(3, 10),
-                );
+                self.with_emit_friendly(false, |fx| {
+                    for _ in 0..5 {
+                        fx.bit(x, y, Color::rgb(150, 135, 115), 2, fixed(50.0));
+                    }
+                    fx.ring(
+                        x,
+                        y,
+                        fixed(20.0),
+                        Color::rgb(150, 135, 115),
+                        Fixed::from_ratio(3, 10),
+                    );
+                });
             }
             SimEvent::PlayerHit { amount, x, y } => {
                 self.number(None, fixed(x), fixed(y), amount.to_int(), false, false);
@@ -1542,117 +1573,128 @@ impl Fx {
                     Fixed::from_ratio(3, 10),
                 );
             }
-            SimEvent::Explosion { x, y, radius } => {
-                let (ex, ey) = (fixed(x), fixed(y));
-                let at_player =
-                    (ex - self.player[0]).abs() + (ey - self.player[2]).abs() < Fixed::from_int(12);
-                if at_player && radius >= Fixed::from_int(100) {
-                    // 退退退: a shouted ring centred on the player, pushing out.
-                    self.ring_kind(
-                        ex,
-                        ey,
-                        fixed(radius),
-                        Color::rgb(255, 120, 90),
-                        Fixed::from_ratio(5, 10),
-                        2,
-                    );
-                    for _ in 0..8 {
-                        self.bit(ex, ey, Color::rgb(255, 220, 200), 10, fixed(220.0));
-                    }
-                } else if radius >= Fixed::from_int(140) {
-                    // 助我破鼎: the cauldron shatters into shards, crack waves & fiery burst.
-                    self.ring_kind(
-                        ex,
-                        ey,
-                        fixed(radius),
-                        Color::rgb(255, 200, 120),
-                        Fixed::from_ratio(6, 10),
-                        3,
-                    );
-                    self.ring_blast(
-                        ex,
-                        ey,
-                        fixed(radius) * Fixed::from_ratio(72, 100),
-                        Color::rgb(255, 164, 64),
-                        Fixed::from_ratio(54, 100),
-                    );
-                    for _ in 0..6 {
-                        self.bit(ex, ey, Color::rgb(180, 150, 110), 9, fixed(190.0));
-                    }
-                } else if self.bsod_window > Fixed::ZERO {
-                    // Blue-screen crash: fault frame + electric blast + glitch pixels.
-                    self.ring_glitch(
-                        fixed(x),
-                        fixed(y),
-                        fixed(radius),
-                        Color::rgb(90, 160, 255),
-                        Fixed::from_ratio(5, 10),
-                    );
-                    self.ring_blast(
-                        fixed(x),
-                        fixed(y),
-                        fixed(radius) * Fixed::from_ratio(82, 100),
-                        Color::rgb(78, 198, 255),
-                        Fixed::from_ratio(46, 100),
-                    );
-                    for _ in 0..10 {
-                        self.bit(
-                            fixed(x),
-                            fixed(y),
-                            Color::rgb(120, 190, 255),
-                            8,
-                            fixed(180.0),
-                        );
-                    }
-                } else {
-                    // Volumetric 8-frame sculpted fire explosion + flying embers & smoke plumes!
-                    let blast_life = if radius >= Fixed::from_int(65) {
-                        Fixed::from_ratio(54, 100)
-                    } else {
-                        Fixed::from_ratio(46, 100)
-                    };
-                    self.ring_blast(
-                        fixed(x),
-                        fixed(y),
-                        fixed(radius),
-                        Color::rgb(255, 168, 66),
-                        blast_life,
-                    );
-                    self.burst(
-                        fixed(x),
-                        fixed(y),
-                        Color::rgb(255, 212, 118),
-                        8,
-                        fixed(210.0),
-                    );
-                    let embers = if radius >= Fixed::from_int(65) { 8 } else { 5 };
-                    for k in 0..embers {
-                        let col = if (k & 1) == 0 {
-                            Color::rgb(255, 198, 72)
-                        } else {
-                            Color::rgb(255, 114, 42)
-                        };
-                        self.bit(fixed(x), fixed(y), col, 0, fixed(155.0 + k as f32 * 14.0));
-                    }
-                    let puffs = if radius >= Fixed::from_int(65) { 5 } else { 3 };
-                    for k in 0..puffs {
-                        self.bit(
-                            fixed(x),
-                            fixed(y),
-                            Color::rgb(94, 78, 110),
+            SimEvent::Explosion {
+                x,
+                y,
+                radius,
+                friendly,
+            } => {
+                self.with_emit_friendly(friendly, |fx| {
+                    let (ex, ey) = (fixed(x), fixed(y));
+                    let at_player =
+                        (ex - fx.player[0]).abs() + (ey - fx.player[2]).abs() < Fixed::from_int(12);
+                    if friendly && at_player && radius >= Fixed::from_int(100) {
+                        // 退退退: a shouted ring centred on the player, pushing out.
+                        fx.ring_kind(
+                            ex,
+                            ey,
+                            fixed(radius),
+                            Color::rgb(255, 120, 90),
+                            Fixed::from_ratio(5, 10),
                             2,
-                            fixed(64.0 + k as f32 * 12.0),
                         );
+                        for _ in 0..8 {
+                            fx.bit(ex, ey, Color::rgb(255, 220, 200), 10, fixed(220.0));
+                        }
+                    } else if friendly && radius >= Fixed::from_int(140) {
+                        // 助我破鼎: the cauldron shatters into shards, crack waves & fiery burst.
+                        fx.ring_kind(
+                            ex,
+                            ey,
+                            fixed(radius),
+                            Color::rgb(255, 200, 120),
+                            Fixed::from_ratio(6, 10),
+                            3,
+                        );
+                        fx.ring_blast(
+                            ex,
+                            ey,
+                            fixed(radius) * Fixed::from_ratio(72, 100),
+                            Color::rgb(255, 164, 64),
+                            Fixed::from_ratio(54, 100),
+                        );
+                        for _ in 0..6 {
+                            fx.bit(ex, ey, Color::rgb(180, 150, 110), 9, fixed(190.0));
+                        }
+                    } else if friendly && fx.bsod_window > Fixed::ZERO {
+                        // Blue-screen crash: fault frame + electric blast + glitch pixels.
+                        fx.ring_glitch(
+                            fixed(x),
+                            fixed(y),
+                            fixed(radius),
+                            Color::rgb(90, 160, 255),
+                            Fixed::from_ratio(5, 10),
+                        );
+                        fx.ring_blast(
+                            fixed(x),
+                            fixed(y),
+                            fixed(radius) * Fixed::from_ratio(82, 100),
+                            Color::rgb(78, 198, 255),
+                            Fixed::from_ratio(46, 100),
+                        );
+                        for _ in 0..10 {
+                            fx.bit(
+                                fixed(x),
+                                fixed(y),
+                                Color::rgb(120, 190, 255),
+                                8,
+                                fixed(180.0),
+                            );
+                        }
+                    } else {
+                        // Volumetric 8-frame sculpted fire explosion + flying embers & smoke plumes!
+                        let blast_life = if radius >= Fixed::from_int(65) {
+                            Fixed::from_ratio(54, 100)
+                        } else {
+                            Fixed::from_ratio(46, 100)
+                        };
+                        fx.ring_blast(
+                            fixed(x),
+                            fixed(y),
+                            fixed(radius),
+                            Color::rgb(255, 168, 66),
+                            blast_life,
+                        );
+                        fx.burst(
+                            fixed(x),
+                            fixed(y),
+                            Color::rgb(255, 212, 118),
+                            8,
+                            fixed(210.0),
+                        );
+                        let embers = if radius >= Fixed::from_int(65) { 8 } else { 5 };
+                        for k in 0..embers {
+                            let col = if (k & 1) == 0 {
+                                Color::rgb(255, 198, 72)
+                            } else {
+                                Color::rgb(255, 114, 42)
+                            };
+                            fx.bit(fixed(x), fixed(y), col, 0, fixed(155.0 + k as f32 * 14.0));
+                        }
+                        let puffs = if radius >= Fixed::from_int(65) { 5 } else { 3 };
+                        for k in 0..puffs {
+                            fx.bit(
+                                fixed(x),
+                                fixed(y),
+                                Color::rgb(94, 78, 110),
+                                2,
+                                fixed(64.0 + k as f32 * 12.0),
+                            );
+                        }
                     }
+                    fx.decal(
+                        fixed(x),
+                        fixed(y),
+                        fixed(radius),
+                        0,
+                        2000u32.wrapping_add(x.to_int() as u32),
+                    );
+                });
+                if friendly {
+                    self.boom = self.boom.max(Fixed::HALF);
+                } else {
+                    self.boom_hostile = self.boom_hostile.max(Fixed::HALF);
                 }
-                self.decal(
-                    fixed(x),
-                    fixed(y),
-                    fixed(radius),
-                    0,
-                    2000u32.wrapping_add(x.to_int() as u32),
-                );
-                self.boom = self.boom.max(Fixed::HALF);
                 self.impacts.shake(&mut self.shake, 1.0);
                 if radius >= Fixed::from_int(120) && self.hitstop_cd_ms == 0 {
                     self.hitstop_ms = self.hitstop_ms.max(24);
@@ -1735,7 +1777,9 @@ impl Fx {
                 }
             }
             SimEvent::EnemyShot { x, y } => {
-                self.spark(fixed(x), fixed(y), Color::rgb(255, 240, 180), fixed(60.0));
+                self.with_emit_friendly(false, |fx| {
+                    fx.spark(fixed(x), fixed(y), Color::rgb(255, 240, 180), fixed(60.0));
+                });
             }
             SimEvent::BossSpawned { .. } => {
                 self.add_shake(2.6);
@@ -1751,13 +1795,20 @@ impl Fx {
                 };
                 self.spell_head = (self.spell_head + 1) % SPELLS;
             }
-            SimEvent::Chain { x0, y0, x1, y1 } => {
+            SimEvent::Chain {
+                x0,
+                y0,
+                x1,
+                y1,
+                friendly,
+            } => {
                 self.chains[self.chain_head] = Chain {
                     x0: fixed(x0),
                     y0: fixed(y0),
                     x1: fixed(x1),
                     y1: fixed(y1),
                     life: Fixed::from_ratio(2, 10),
+                    friendly,
                 };
                 self.chain_head = (self.chain_head + 1) % CHAINS;
                 self.decal(
@@ -2131,31 +2182,33 @@ impl Fx {
             SimEvent::BossStaggered { uid, x, y } => {
                 self.impacts.start(uid, Weight::Stagger, None);
                 let (x, y) = (fixed(x), fixed(y));
-                self.ring_glitch(
-                    x,
-                    y,
-                    fixed(125.0),
-                    Color::rgb(78, 178, 255),
-                    Fixed::from_ratio(6, 10),
-                );
-                self.ring(
-                    x,
-                    y,
-                    fixed(68.0),
-                    Color::rgb(200, 240, 255),
-                    Fixed::from_ratio(4, 10),
-                );
-                for _ in 0..10 {
-                    self.bit(x, y, Color::rgb(112, 206, 255), 8, fixed(175.0));
-                }
-                self.emit_debris(
-                    x,
-                    y,
-                    Color::rgb(62, 168, 255),
-                    Color::rgb(190, 238, 255),
-                    8,
-                    5,
-                );
+                self.with_emit_friendly(false, |fx| {
+                    fx.ring_glitch(
+                        x,
+                        y,
+                        fixed(125.0),
+                        Color::rgb(78, 178, 255),
+                        Fixed::from_ratio(6, 10),
+                    );
+                    fx.ring(
+                        x,
+                        y,
+                        fixed(68.0),
+                        Color::rgb(200, 240, 255),
+                        Fixed::from_ratio(4, 10),
+                    );
+                    for _ in 0..10 {
+                        fx.bit(x, y, Color::rgb(112, 206, 255), 8, fixed(175.0));
+                    }
+                    fx.emit_debris(
+                        x,
+                        y,
+                        Color::rgb(62, 168, 255),
+                        Color::rgb(190, 238, 255),
+                        8,
+                        5,
+                    );
+                });
                 self.hitstop_ms = self.hitstop_ms.max(44);
                 self.add_shake(1.6);
             }
@@ -2163,17 +2216,19 @@ impl Fx {
                 let (x, y) = (fixed(x), fixed(y));
                 let seed = (x.to_int() as u32).wrapping_mul(31) ^ (y.to_int() as u32);
                 self.decal(x, y, fixed(44.0), 0, seed);
-                self.ring_blast(
-                    x,
-                    y,
-                    fixed(82.0),
-                    Color::rgb(255, 112, 54),
-                    Fixed::from_ratio(8, 20),
-                );
-                self.burst(x, y, Color::rgb(255, 208, 92), 12, fixed(185.0));
-                for _ in 0..6 {
-                    self.bit(x, y, Color::rgb(255, 108, 48), 0, fixed(165.0));
-                }
+                self.with_emit_friendly(false, |fx| {
+                    fx.ring_blast(
+                        x,
+                        y,
+                        fixed(82.0),
+                        Color::rgb(255, 112, 54),
+                        Fixed::from_ratio(8, 20),
+                    );
+                    fx.burst(x, y, Color::rgb(255, 208, 92), 12, fixed(185.0));
+                    for _ in 0..6 {
+                        fx.bit(x, y, Color::rgb(255, 108, 48), 0, fixed(165.0));
+                    }
+                });
                 self.add_shake(1.0);
             }
             SimEvent::BossBlink { x0, y0, x1, y1 } => {
@@ -2183,26 +2238,28 @@ impl Fx {
                 let s1 = (x1.to_int() as u32).wrapping_mul(29) ^ (y1.to_int() as u32);
                 self.decal(x0, y0, fixed(38.0), 2, s0);
                 self.decal(x1, y1, fixed(46.0), 2, s1);
-                self.ring_glitch(
-                    x0,
-                    y0,
-                    fixed(76.0),
-                    Color::rgb(198, 96, 255),
-                    Fixed::from_ratio(8, 20),
-                );
-                self.ring_glitch(
-                    x1,
-                    y1,
-                    fixed(104.0),
-                    Color::rgb(96, 244, 255),
-                    Fixed::from_ratio(10, 20),
-                );
-                self.burst(x0, y0, Color::rgb(212, 118, 255), 8, fixed(145.0));
-                self.burst(x1, y1, Color::rgb(108, 246, 255), 14, fixed(185.0));
-                for _ in 0..7 {
-                    self.bit(x1, y1, Color::rgb(112, 244, 255), 8, fixed(175.0));
-                    self.bit(x0, y0, Color::rgb(218, 104, 255), 8, fixed(145.0));
-                }
+                self.with_emit_friendly(false, |fx| {
+                    fx.ring_glitch(
+                        x0,
+                        y0,
+                        fixed(76.0),
+                        Color::rgb(198, 96, 255),
+                        Fixed::from_ratio(8, 20),
+                    );
+                    fx.ring_glitch(
+                        x1,
+                        y1,
+                        fixed(104.0),
+                        Color::rgb(96, 244, 255),
+                        Fixed::from_ratio(10, 20),
+                    );
+                    fx.burst(x0, y0, Color::rgb(212, 118, 255), 8, fixed(145.0));
+                    fx.burst(x1, y1, Color::rgb(108, 246, 255), 14, fixed(185.0));
+                    for _ in 0..7 {
+                        fx.bit(x1, y1, Color::rgb(112, 244, 255), 8, fixed(175.0));
+                        fx.bit(x0, y0, Color::rgb(218, 104, 255), 8, fixed(145.0));
+                    }
+                });
                 self.add_shake(0.85);
             }
             SimEvent::ActiveUsed {
@@ -2220,22 +2277,24 @@ impl Fx {
             }
             SimEvent::ShopRobbed { x, y } => {
                 let (x, y) = (fixed(x), fixed(y));
-                self.ring_glitch(
-                    x,
-                    y,
-                    fixed(135.0),
-                    Color::rgb(255, 58, 72),
-                    Fixed::from_ratio(7, 10),
-                );
-                self.ring(
-                    x,
-                    y,
-                    fixed(72.0),
-                    Color::rgb(255, 206, 78),
-                    Fixed::from_ratio(5, 10),
-                );
-                self.burst(x, y, Color::rgb(255, 72, 92), 10, fixed(165.0));
-                self.burst(x, y, Color::rgb(255, 214, 92), 6, fixed(115.0));
+                self.with_emit_friendly(false, |fx| {
+                    fx.ring_glitch(
+                        x,
+                        y,
+                        fixed(135.0),
+                        Color::rgb(255, 58, 72),
+                        Fixed::from_ratio(7, 10),
+                    );
+                    fx.ring(
+                        x,
+                        y,
+                        fixed(72.0),
+                        Color::rgb(255, 206, 78),
+                        Fixed::from_ratio(5, 10),
+                    );
+                    fx.burst(x, y, Color::rgb(255, 72, 92), 10, fixed(165.0));
+                    fx.burst(x, y, Color::rgb(255, 214, 92), 6, fixed(115.0));
+                });
                 self.add_shake(2.0);
             }
             SimEvent::WeakpointHit { x, y } => {
@@ -2410,20 +2469,27 @@ impl Fx {
         }
     }
 
-    pub fn sparks(&self) -> impl Iterator<Item = (Point, Fixed, Color)> + '_ {
+    pub fn sparks(&self) -> impl Iterator<Item = (Point, Fixed, Color, bool)> + '_ {
         self.sparks
             .iter()
             .filter(|s| s.life > Fixed::ZERO)
             .map(|s| {
                 let t = s.life / s.total;
-                (Point::new(s.x, s.y), t, s.color)
+                (Point::new(s.x, s.y), t, s.color, s.friendly)
             })
     }
 
-    pub fn rings(&self) -> impl Iterator<Item = (Point, Fixed, Fixed, Color, u8)> + '_ {
+    pub fn rings(&self) -> impl Iterator<Item = (Point, Fixed, Fixed, Color, u8, bool)> + '_ {
         self.rings.iter().filter(|r| r.life > Fixed::ZERO).map(|r| {
             let t = r.life / r.total;
-            (Point::new(r.x, r.y), r.radius, t, r.color, r.kind)
+            (
+                Point::new(r.x, r.y),
+                r.radius,
+                t,
+                r.color,
+                r.kind,
+                r.friendly,
+            )
         })
     }
 
@@ -2431,11 +2497,18 @@ impl Fx {
         self.numbers.iter().filter(|n| n.life > Fixed::ZERO)
     }
 
-    pub fn chains(&self) -> impl Iterator<Item = (Point, Point, Fixed)> + '_ {
+    pub fn chains(&self) -> impl Iterator<Item = (Point, Point, Fixed, bool)> + '_ {
         self.chains
             .iter()
             .filter(|c| c.life > Fixed::ZERO)
-            .map(|c| (Point::new(c.x0, c.y0), Point::new(c.x1, c.y1), c.life))
+            .map(|c| {
+                (
+                    Point::new(c.x0, c.y0),
+                    Point::new(c.x1, c.y1),
+                    c.life,
+                    c.friendly,
+                )
+            })
     }
 
     fn contact_bits(&mut self, x: Fixed, y: Fixed, hit: Contact) {
@@ -2468,6 +2541,7 @@ impl Fx {
                 color,
                 shape,
                 rot: Fixed::from_int(side),
+                friendly: self.emit_friendly,
             };
             self.bit_head = (self.bit_head + 1) % BITS;
         }
@@ -2485,6 +2559,7 @@ impl Fx {
             color,
             shape,
             rot: angle,
+            friendly: self.emit_friendly,
         };
         self.bit_head = (self.bit_head + 1) % BITS;
     }
@@ -2666,7 +2741,7 @@ impl Fx {
     }
 
     /// (position, life fraction, color, shape, rotation) for element bits.
-    pub fn bits(&self) -> impl Iterator<Item = (Point, Fixed, Color, u8, Fixed)> + '_ {
+    pub fn bits(&self) -> impl Iterator<Item = (Point, Fixed, Color, u8, Fixed, bool)> + '_ {
         self.bits.iter().filter(|b| b.life > Fixed::ZERO).map(|b| {
             (
                 Point::new(b.x, b.y),
@@ -2674,6 +2749,7 @@ impl Fx {
                 b.color,
                 b.shape,
                 b.rot,
+                b.friendly,
             )
         })
     }

@@ -1133,3 +1133,22 @@ pub const PROP_SURPRISE_PEDESTAL: Phrase = Phrase::new("Hidden office gear!", "�
 pub const PROP_SURPRISE_AMBUSH: Phrase = Phrase::new("Startled office critter!", "惊出摸鱼怪!");
 pub const PROP_SURPRISE_AMBUSH_ELITE: Phrase =
     Phrase::new("Paid slacker ambush!", "惊出带薪精英怪!");
+
+// v1.6 Settings tabs, clarity, haptics, touch layout, and quick-turn labels.
+pub const SETTINGS_TAB_AUDIO: Phrase = Phrase::new("Audio & Display", "画面与音效");
+pub const SETTINGS_TAB_COMBAT: Phrase = Phrase::new("Combat & Clarity", "战斗与可读");
+pub const SETTINGS_TAB_CONTROLS: Phrase = Phrase::new("Controls & Touch", "操作与触屏");
+pub const FRIENDLY_VFX_ALPHA: Phrase = Phrase::new("Friendly VFX", "友方特效透明");
+pub const ENEMY_BULLET_CONTRAST: Phrase = Phrase::new("Enemy Shot Outline", "敌弹高对比框");
+pub const HAPTICS: Phrase = Phrase::new("Haptics / Rumble", "微震动反馈");
+pub const SUB_TOUCH_LAYOUT: Phrase = Phrase::new("Touch Layout", "触屏布局");
+pub const SUB_KEYBINDS: Phrase = Phrase::new("Keybinds", "键盘改键");
+pub const TOUCH_LEFT_HANDED: Phrase = Phrase::new("Left-Handed HUD", "左右手镜像");
+pub const TOUCH_SCALE: Phrase = Phrase::new("Control Scale", "摇杆与按钮缩放");
+pub const TOUCH_OPACITY: Phrase = Phrase::new("HUD Opacity", "触控透明度");
+pub const TOUCH_STICK_MODE: Phrase = Phrase::new("Move Stick", "左摇杆模式");
+pub const STICK_FLOATING: Phrase = Phrase::new("Floating", "浮动");
+pub const STICK_FIXED: Phrase = Phrase::new("Fixed", "固定");
+pub const RESET_TOUCH_DEFAULTS: Phrase = Phrase::new("Reset Touch Defaults", "恢复触屏默认");
+pub const RESET_KEYBINDS: Phrase = Phrase::new("Reset Default Keys", "恢复默认按键");
+pub const QUICK_TURN_180: Phrase = Phrase::new("180°", "180°");

@@ -1061,6 +1061,7 @@ impl Sim {
                         x: ix,
                         y: iy,
                         radius: Fixed::from_int(72),
+                        friendly: false,
                     });
                 }
                 let aim = Fixed::atan2(py - ey, px - ex);
@@ -1153,6 +1154,7 @@ impl Sim {
                     x: ex,
                     y: ey,
                     radius: f(180),
+                    friendly: false,
                 });
                 let d = dist(ex, ey, px, py);
                 if d > f(8) && d < f(240) {

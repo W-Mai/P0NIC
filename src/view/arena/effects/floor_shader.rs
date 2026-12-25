@@ -241,6 +241,7 @@ pub(super) fn shade_floor_quad(
         return;
     };
     let tower_active = sim.tower.active;
+    let alpha_scale = p.alpha_scale();
     p.shade_grid(bounds, |metrics, x0, y0, x1, y1, rgba| {
         let Some(unproj) = FloorUnprojector::new(cam, view, metrics, y_plane) else {
             return;
@@ -255,7 +256,10 @@ pub(super) fn shade_floor_quad(
             let pixels = rgba[row_start..row_end].as_chunks_mut::<4>().0;
             for dst in pixels {
                 if !tower_active || floor_tile_open(sim, wx, wz) {
-                    let src = pixel_fn(wx, wz);
+                    let mut src = pixel_fn(wx, wz);
+                    if alpha_scale < 255 && src[3] != 0 {
+                        src[3] = ((u16::from(src[3]) * u16::from(alpha_scale) + 127) / 255) as u8;
+                    }
                     if src[3] != 0 {
                         composite(dst, src);
                     }

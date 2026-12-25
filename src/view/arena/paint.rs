@@ -127,12 +127,22 @@ fn ellipse_span_hw(hx: i32, hy: i32, ym: i32, step: i32) -> i32 {
     }
 }
 
+#[inline]
+pub(super) const fn scale_alpha(a: u8, scale: u8) -> u8 {
+    if scale == 255 || a == 0 {
+        a
+    } else {
+        ((a as u16 * scale as u16 + 127) / 255) as u8
+    }
+}
+
 pub struct ArenaPainter<'paint, 'frame> {
     paint: &'paint mut PaintCtx<'frame>,
     transform: Transform,
     clip: Rect,
     grid: Option<grid::Grid>,
     pub(super) sight: Option<super::visibility::Sight<'paint>>,
+    alpha_scale: u8,
 }
 
 impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
@@ -145,6 +155,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             clip,
             grid: None,
             sight: None,
+            alpha_scale: 255,
         }
     }
 
@@ -155,8 +166,35 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     }
 
     #[inline]
-    fn grid_step(&self) -> i32 {
+    pub(super) fn grid_step(&self) -> i32 {
         self.grid.as_ref().map_or(2, |g| g.step().max(1))
+    }
+
+    #[inline]
+    pub(crate) fn alpha_scale(&self) -> u8 {
+        self.alpha_scale
+    }
+
+    #[inline]
+    pub(crate) fn set_alpha_scale(&mut self, scale: u8) -> u8 {
+        let prev = self.alpha_scale;
+        self.alpha_scale = scale_alpha(prev, scale);
+        prev
+    }
+
+    #[inline]
+    pub(crate) fn restore_alpha_scale(&mut self, prev: u8) {
+        self.alpha_scale = prev;
+    }
+
+    /// Temporarily scale alpha across `fill`, `border`, `blit_alpha` (and
+    /// `blit` via `blit_alpha`), and `floor_shader::shade_floor_quad`. Restores
+    /// the previous scale unconditionally on exit.
+    pub fn with_alpha_scale<R>(&mut self, scale: u8, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = self.set_alpha_scale(scale);
+        let out = f(self);
+        self.restore_alpha_scale(prev);
+        out
     }
 
     pub(super) fn finish(mut self) {
@@ -338,7 +376,8 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
 
     /// Crisp pixel-art axis-aligned fill (forces `radius = 0` so no smooth
     /// anti-aliased rounded rectangles appear inside the pixel arena).
-    pub fn fill(&mut self, area: Rect, color: Color, _radius: Fixed) {
+    pub fn fill(&mut self, area: Rect, mut color: Color, _radius: Fixed) {
+        color.a = scale_alpha(color.a, self.alpha_scale);
         if color.a == 0 || area.w <= Fixed::ZERO || area.h <= Fixed::ZERO {
             return;
         }
@@ -378,7 +417,10 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     }
 
     /// Blit a cached RGBA texture into `area` with per-draw alpha opacity `opa`.
+    /// Note: `blit()` delegates here with `opa = 255`, so scaling ONLY here
+    /// avoids double-dimming.
     pub fn blit_alpha(&mut self, area: Rect, texture: &Texture<'_>, opa: u8) {
+        let opa = scale_alpha(opa, self.alpha_scale);
         if area.w <= Fixed::ZERO || area.h <= Fixed::ZERO || opa == 0 {
             return;
         }
@@ -578,7 +620,8 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     }
 
     /// Crisp 2px-grid pixel-art rectangle border (zero rounded corners).
-    pub fn border(&mut self, area: Rect, color: Color, width: Fixed, _radius: Fixed) {
+    pub fn border(&mut self, area: Rect, mut color: Color, width: Fixed, _radius: Fixed) {
+        color.a = scale_alpha(color.a, self.alpha_scale);
         if color.a == 0 {
             return;
         }
@@ -1179,5 +1222,17 @@ mod tests {
         assert_eq!(snap2(-1), -2);
         assert_eq!(snap2_extent(Fixed::ONE, 2), 2);
         assert_eq!(snap2_extent(Fixed::from_int(3), 2), 4);
+    }
+
+    #[test]
+    fn scale_alpha_preserves_full_opacity_and_scales_linearly() {
+        for a in 0..=255u8 {
+            assert_eq!(scale_alpha(a, 255), a, "100% scale must be bit-exact");
+        }
+        assert_eq!(scale_alpha(0, 128), 0);
+        assert_eq!(scale_alpha(255, 128), 128);
+        assert_eq!(scale_alpha(255, 64), 64);
+        assert_eq!(scale_alpha(200, 128), 100);
+        assert_eq!(scale_alpha(255, 0), 0);
     }
 }

@@ -42,6 +42,7 @@ fn fx_pools_ingest_and_decay_without_allocating() {
         x: fixed(200.0),
         y: fixed(200.0),
         radius: fixed(60.0),
+        friendly: true,
     });
     assert!(fx.numbers().count() >= 1, "hit spawns a damage number");
     assert!(fx.rings().count() >= 1, "explosion spawns a ring");

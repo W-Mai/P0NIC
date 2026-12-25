@@ -8,6 +8,7 @@
 //! - When idle in touch mode, shows a subtle breathing anchor ring at the
 //!   bottom-left so mobile players immediately discover the drag zone.
 
+use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
@@ -645,6 +646,82 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Machined 3D 180-degree Quick-Turn touch pill, visible ONLY in third-person
+/// combat when no context prompt is active, anchored strictly inside the
+/// thumb action zone (zero overlap with `hud_top`, `tower_minimap`, `Combo`,
+/// `vitals`, `aim_anchor`, `touch_action_arc`, or `hud_bottom`).
+#[compose]
+pub fn touch_quick_turn_button(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::FlexEnd,
+            justify: JustifyContent::FlexEnd,
+            padding: @width {
+                let area = crate::ui::safe_area::current();
+                let ch = area.content_height();
+                let bottom = if ch < 340 {
+                    // Short landscape: directly above outer Dash button (54 + 66 + 8 = 128).
+                    128
+                } else if ch < 420 {
+                    // Normal landscape (844x390): sits cleanly at y in [122, 150]
+                    // below Combo (112) and above aim_anchor (180).
+                    (ch - 150).max(168)
+                } else {
+                    // Portrait (390x844): thumb-reachable just above aim_anchor.
+                    284
+                };
+                Padding {
+                    top: Dimension::px(0),
+                    right: Dimension::px(pick(width, 10, 20)),
+                    bottom: Dimension::px(bottom),
+                    left: Dimension::px(0),
+                }
+            },
+            visible: ${
+                let _ = game.revision();
+                game.input_mode() == InputMode::Touch && game.screen() == Screen::Arena
+                    && game.hud().phase == Phase::Arena && game.read(|g| g.fx.rig.third_person)
+                    && game.hud().context_prompt == crate::model::ContextPrompt::None
+                    && !game.paused() && !game.cine().hides_hud()
+            }
+        ) [
+            IgnoreHitTest,
+        ] {
+            View (
+                width: ${
+                    let ch = crate::ui::safe_area::current().content_height();
+                    Dimension::px(if ch < 340 { 38 } else { 44 })
+                },
+                height: ${
+                    let ch = crate::ui::safe_area::current().content_height();
+                    Dimension::px(if ch < 340 { 28 } else { 32 })
+                },
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: theme::METER_SHIELD,
+                },
+                InteractionFeedback,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::METER_SHIELD,
+                    text: ${ i18n::QUICK_TURN_180 }
+                )
+            } on Tap { game.trigger_quick_turn(); }
         }
     }
 }

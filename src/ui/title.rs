@@ -2005,8 +2005,7 @@ fn nav_row_settings(game: model!(Game)) -> Entity {
             on HoverChanged(on_title_row_hover::callback(game.clone(), TITLE_FOCUS_SETTINGS))
             on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                game.set_focus_index(0);
-                game.settings_ui().update(|s| s.open = true);
+                game.open_settings();
             }
     }
 }
@@ -2303,8 +2302,7 @@ fn compact_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
                 1 => game.meta_ui().update(|s| s.show(false)),
                 2 => game.meta_ui().update(|s| s.show(true)),
                 _ => {
-                    game.set_focus_index(0);
-                    game.settings_ui().update(|s| s.open = true);
+                    game.open_settings();
                 }
             }
         }
@@ -2326,7 +2324,7 @@ pub fn title_key(game: &GameHandle, key: &Key) -> bool {
         PhysicalKey::KeyC => game.meta_ui().update(|state| state.show(false)),
         PhysicalKey::KeyA => game.meta_ui().update(|state| state.show(true)),
         PhysicalKey::KeyR => game.meta_ui().update(|state| state.show_records()),
-        PhysicalKey::KeyS => game.settings_ui().update(|state| state.open = true),
+        PhysicalKey::KeyS => game.open_settings(),
         _ => return false,
     }
     true
@@ -2385,8 +2383,7 @@ fn portrait_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
                 1 => game.meta_ui().update(|s| s.show(false)),
                 2 => game.meta_ui().update(|s| s.show(true)),
                 _ => {
-                    game.set_focus_index(0);
-                    game.settings_ui().update(|s| s.open = true);
+                    game.open_settings();
                 }
             }
         }

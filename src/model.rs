@@ -951,7 +951,7 @@ impl Game {
         self.clear_cine();
         self.boss_warned_wave = 0;
         self.stats_panel = false;
-        self.settings_ui().update(|s| s.open = false);
+        self.close_settings();
         self.meta_ui().update(|s| s.open = false);
         self.full_map_open = false;
         self.transform_banner_tag = None;
@@ -1849,6 +1849,15 @@ impl Game {
         self.cues.push(crate::audio::UI_MOVE);
     }
 
+    /// Smooth 180-degree third-person quick-turn (`KeyX` / Gamepad `X` fallback /
+    /// 3D touch button). No-op in top-down view or while on its 260ms cooldown.
+    pub fn trigger_quick_turn(&mut self) {
+        if self.fx.rig.quick_turn_180() {
+            self.sync_camera();
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
     fn player_move(&self) -> crate::sim::MoveInput {
         let input = self.input.move_input();
         if self.fx.rig.third_person {
@@ -2122,7 +2131,7 @@ impl Game {
         if self.settings_ui().get().open {
             match action {
                 UiAction::Back | UiAction::Pause => {
-                    self.settings_ui().update(|s| s.open = false);
+                    self.close_settings();
                     // Return focus to the primary Start/Quick/Resume action instead of
                     // leaving it stranded on the Settings button.
                     self.focus_index = if self.screen == Screen::Title {
@@ -2132,6 +2141,10 @@ impl Game {
                     };
                     self.cues.push(crate::audio::UI_MOVE);
                 }
+                UiAction::TabPrev => crate::ui::settings::step_tab(self, -1),
+                UiAction::TabNext => crate::ui::settings::step_tab(self, 1),
+                UiAction::PagePrev => crate::ui::settings::step_keybind_page(self, -1),
+                UiAction::PageNext => crate::ui::settings::step_keybind_page(self, 1),
                 UiAction::Nav(NavDir::Up) => {
                     let prev = self.focus_index;
                     self.focus_index = self.focus_index.saturating_sub(1);
@@ -2141,20 +2154,21 @@ impl Game {
                 }
                 UiAction::Nav(NavDir::Down) => {
                     let prev = self.focus_index;
-                    self.focus_index =
-                        (self.focus_index + 1).min(crate::ui::settings::SETTING_ROWS - 1);
+                    let max_row = crate::ui::settings::row_count_for(self.settings_ui().get())
+                        .saturating_sub(1);
+                    self.focus_index = (self.focus_index + 1).min(max_row);
                     if self.focus_index != prev {
                         self.cues.push(crate::audio::UI_MOVE);
                     }
                 }
-                UiAction::Nav(NavDir::Left) | UiAction::TabPrev => {
+                UiAction::Nav(NavDir::Left) => {
                     crate::ui::settings::step_row(self, self.focus_index, -1);
                 }
-                UiAction::Nav(NavDir::Right)
-                | UiAction::TabNext
-                | UiAction::Confirm
-                | UiAction::PrimaryConfirm => {
+                UiAction::Nav(NavDir::Right) => {
                     crate::ui::settings::step_row(self, self.focus_index, 1);
+                }
+                UiAction::Confirm | UiAction::PrimaryConfirm => {
+                    crate::ui::settings::confirm_row(self, self.focus_index);
                 }
                 _ => {}
             }
@@ -2203,8 +2217,7 @@ impl Game {
                     true
                 }
                 UiAction::OpenSettings | UiAction::Pause => {
-                    self.focus_index = 0;
-                    self.settings_ui().update(|s| s.open = true);
+                    self.open_settings();
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
@@ -2470,8 +2483,7 @@ impl Game {
                             }
                             match self.focus_index {
                                 1 => {
-                                    self.focus_index = 0;
-                                    self.settings_ui().update(|s| s.open = true);
+                                    self.open_settings();
                                     self.cues.push(crate::audio::UI_MOVE);
                                 }
                                 2 if self.can_resume => self.save_to_title(),
@@ -2566,7 +2578,11 @@ impl Game {
                             true
                         }
                         UiAction::InteractSecondary => {
-                            self.interact_secondary();
+                            if self.hud.context_prompt != ContextPrompt::None {
+                                self.interact_secondary();
+                            } else if self.fx.rig.third_person {
+                                self.trigger_quick_turn();
+                            }
                             true
                         }
                         UiAction::InteractTertiary => {
@@ -2596,6 +2612,10 @@ impl Game {
                         }
                         UiAction::ToggleCamera => {
                             self.toggle_camera();
+                            true
+                        }
+                        UiAction::QuickTurn => {
+                            self.trigger_quick_turn();
                             true
                         }
                         UiAction::Dash => {
@@ -3186,8 +3206,14 @@ impl Game {
                 }
                 PhysicalKey::Enter => self.dispatch_action(UiAction::PrimaryConfirm),
                 PhysicalKey::Space => self.dispatch_action(UiAction::Confirm),
-                PhysicalKey::KeyQ => self.dispatch_action(UiAction::TabPrev),
-                PhysicalKey::KeyE => self.dispatch_action(UiAction::TabNext),
+                PhysicalKey::KeyQ | PhysicalKey::BracketLeft => {
+                    self.dispatch_action(UiAction::TabPrev)
+                }
+                PhysicalKey::KeyE | PhysicalKey::BracketRight => {
+                    self.dispatch_action(UiAction::TabNext)
+                }
+                PhysicalKey::PageUp => self.dispatch_action(UiAction::PagePrev),
+                PhysicalKey::PageDown => self.dispatch_action(UiAction::PageNext),
                 _ => true,
             };
         }
@@ -3335,6 +3361,7 @@ impl Game {
                 self.dispatch_action(UiAction::UseMacro)
             }
             PhysicalKey::KeyV => self.dispatch_action(UiAction::ToggleCamera),
+            PhysicalKey::KeyX if in_combat => self.dispatch_action(UiAction::QuickTurn),
             PhysicalKey::KeyR => self.dispatch_action(UiAction::Reroll),
             PhysicalKey::KeyL => self.dispatch_action(UiAction::Secondary),
             PhysicalKey::KeyQ if !in_combat => self.dispatch_action(UiAction::TabPrev),
@@ -4285,7 +4312,7 @@ impl Game {
                 self.save_progress();
                 self.focus_index = 0;
             } else {
-                self.settings_ui().update(|s| s.open = false);
+                self.close_settings();
                 self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
             }
             self.input.clear();
@@ -4740,7 +4767,7 @@ impl Game {
             self.screen = Screen::Results;
             self.paused = false;
             self.stats_panel = false;
-            self.settings_ui().update(|s| s.open = false);
+            self.close_settings();
             self.meta_ui().update(|s| s.open = false);
             self.input.clear();
         }
@@ -4916,8 +4943,7 @@ impl Game {
                 self.cues.push(crate::audio::UI_MOVE);
             }
             TITLE_FOCUS_SETTINGS => {
-                self.focus_index = 0;
-                self.settings_ui().update(|s| s.open = true);
+                self.open_settings();
                 self.cues.push(crate::audio::UI_MOVE);
             }
             TITLE_FOCUS_DAILY => self.request_run_change(RunChange::Daily),
@@ -4973,7 +4999,7 @@ impl Game {
         self.stats_panel = false;
         self.summary = None;
         self.focus_index = self.default_title_focus();
-        self.settings_ui().update(|s| s.open = false);
+        self.close_settings();
         self.meta_ui().update(|s| {
             s.open = false;
             s.records = false;
@@ -5145,7 +5171,7 @@ impl Game {
             }
             self.paused = false;
             self.stats_panel = false;
-            self.settings_ui().update(|s| s.open = false);
+            self.close_settings();
             self.meta_ui().update(|s| s.open = false);
             self.input.clear();
         }
@@ -5781,6 +5807,19 @@ impl Game {
         self.ui.settings.clone()
     }
 
+    /// Open the Settings overlay, resetting tab, focus, and selecting the
+    /// default Tab 2 sub-mode matching the active host/input mode.
+    pub fn open_settings(&mut self) {
+        let prefer_touch = self.input_mode == InputMode::Touch || crate::is_mobile_host();
+        self.focus_index = 0;
+        self.ui.settings.update(|s| s.open_for(prefer_touch));
+    }
+
+    /// Close the Settings overlay and reset transient tab/page state.
+    pub fn close_settings(&mut self) {
+        self.ui.settings.update(|s| s.close());
+    }
+
     /// Current active Shop tab (`0` = Market, `1` = Loadout).
     pub fn shop_tab(&self) -> u8 {
         self.ui.shop_tab.get()
@@ -5857,6 +5896,16 @@ impl GameHandle {
     /// Per-instance Settings overlay signal.
     pub fn settings_ui(&self) -> Signal<crate::ui::settings::SettingsUi> {
         self.read(Game::settings_ui)
+    }
+
+    /// Open the Settings overlay cleanly from any UI tap or shortcut.
+    pub fn open_settings(&self) {
+        self.update(Game::open_settings);
+    }
+
+    /// Close the Settings overlay cleanly from any UI tap or shortcut.
+    pub fn close_settings(&self) {
+        self.update(Game::close_settings);
     }
 
     /// Current active Shop tab (`0` = Market, `1` = Loadout).

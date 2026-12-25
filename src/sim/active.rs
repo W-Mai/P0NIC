@@ -512,6 +512,7 @@ impl Sim {
                     x: px,
                     y: py,
                     radius: Fixed::from_int(420),
+                    friendly: true,
                 });
             }
             ActiveArtifactId::DecoyDummy => {
@@ -567,6 +568,7 @@ impl Sim {
                         x: ex,
                         y: ey,
                         radius: Fixed::from_int(85),
+                        friendly: true,
                     });
                 } else if let Some(bi) = boss_idx {
                     let dmg = (self.enemies[bi].max_hp * Fixed::from_ratio(12, 100))
@@ -626,6 +628,7 @@ impl Sim {
                     x: px,
                     y: py,
                     radius: Fixed::from_int(260),
+                    friendly: true,
                 });
             }
             HotfixMacroId::HotfixShield => {

@@ -1239,6 +1239,7 @@ impl Sim {
                         x: px,
                         y: py,
                         radius: Fixed::from_int(320),
+                        friendly: true,
                     });
                     self.emit(SimEvent::TransformPulse {
                         tag: crate::data::TransformTag::HardwareOps,
@@ -1441,7 +1442,12 @@ impl Sim {
     ) {
         let r = radius * (Fixed::ONE + Fixed::from_int(self.stat(Stat::Explosion)) / 100);
         self.feats.scores.add(RunStat::Explosions, 1);
-        self.emit(SimEvent::Explosion { x, y, radius: r });
+        self.emit(SimEvent::Explosion {
+            x,
+            y,
+            radius: r,
+            friendly: true,
+        });
         // A direct explosive hit already paid its breach bonus on impact.
         // Splash still breaks glass and cracked walls, but cannot choose a
         // vault or hit the other shutter on behalf of an unrelated shot.
