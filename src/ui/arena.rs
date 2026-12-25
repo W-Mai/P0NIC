@@ -25,16 +25,15 @@ use crate::ui::levelup::levelup;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::minimap::{full_floor_map, tower_minimap};
 use crate::ui::pause::pause;
-use crate::ui::pixel_bar::PixelBar;
+use crate::ui::pixel_bar::{EmblemDock, GaugeRail, GaugeStyle, GoldCapsule, PixelBar};
 use crate::ui::route::objective;
 use crate::ui::shop::shop;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::touch_hud::{touch_action_arc, touch_quick_turn_button, virtual_joystick};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, FIGURE, HudGlyph, HudGlyphKind, HudGlyphStyle, LABEL, METER, METER_BAR,
-    PROMPT_ACTIVE, PROMPT_AIM, PROMPT_CAMERA, PROMPT_DASH, PROMPT_MACRO, PROMPT_PAUSE,
-    PROMPT_STATS, PromptKind, TITLE, TechIcon, is_compact, line_box, pad, pick, prompt_cap,
-    prompt_text, ratio, tier_pips,
+    CAPTION, CAPTION_START, HudGlyph, HudGlyphKind, HudGlyphStyle, LABEL, METER_BAR, PROMPT_ACTIVE,
+    PROMPT_AIM, PROMPT_CAMERA, PROMPT_DASH, PROMPT_MACRO, PROMPT_PAUSE, PROMPT_STATS, PromptKind,
+    TITLE, TechIcon, is_compact, line_box, pad, pick, prompt_cap, prompt_text, ratio, tier_pips,
 };
 
 /// Marker on the top-left vitals plate for layout tests without requiring text headers.
@@ -69,29 +68,41 @@ fn hud_shield_glyph(_game: &Game, theme: &Theme) -> HudGlyphStyle {
 }
 
 fn hud_debt_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
-    let high = game.hud.debt_pct >= 70 || game.hud.collector_eta.is_some();
-    let primary = theme.resolve(if high {
-        ColorToken::Error
+    let alarm = game.hud.collector_eta.is_some();
+    let primary = if alarm {
+        theme.resolve(ColorToken::Error)
     } else {
-        theme::METER_DEBT
-    });
+        Color::rgb(255, 198, 66)
+    };
     HudGlyphStyle {
         kind: HudGlyphKind::Debt,
         primary,
-        highlight: Color::rgb(255, 246, 200),
-        shade: primary,
-        shadow: Some(Color::rgba(8, 8, 18, 165)),
+        highlight: Color::rgb(22, 14, 24),
+        shade: Color::rgb(218, 118, 28),
+        shadow: Some(Color::rgba(8, 8, 18, 200)),
     }
 }
 
-fn hud_level_glyph(_game: &Game, theme: &Theme) -> HudGlyphStyle {
-    let xp = theme.resolve(theme::METER_XP);
-    HudGlyphStyle {
-        kind: HudGlyphKind::LevelStar,
-        primary: xp,
-        highlight: Color::rgb(255, 252, 212),
-        shade: Color::rgb(168, 124, 42),
-        shadow: Some(Color::rgba(8, 8, 18, 165)),
+fn hud_emblem_level_border(game: &Game) -> Color {
+    let hud = &game.hud;
+    if (hud.max_hp > 0 && hud.hp * 10 < hud.max_hp * 3) || hud.collector_eta.is_some() {
+        return Color::rgb(255, 76, 104);
+    }
+    if hud.ring_closed_loop {
+        return Color::rgb(255, 214, 78);
+    }
+    if hud.tower_active {
+        match hud.tower_floor {
+            2 => Color::rgb(72, 220, 236),
+            3 => Color::rgb(184, 126, 255),
+            4 => Color::rgb(255, 162, 72),
+            5 => Color::rgb(255, 214, 78),
+            6 => Color::rgb(92, 244, 255),
+            7 => Color::rgb(82, 244, 154),
+            _ => Color::rgb(246, 186, 66),
+        }
+    } else {
+        Color::rgb(246, 186, 66)
     }
 }
 
@@ -443,10 +454,10 @@ fn banner_layout(game: &crate::model::GameHandle) -> BannerLayout {
             } else {
                 326
             };
-            (132, w - margin, 8)
+            (142, w - margin, 8)
         } else {
             // Below the timer, between vitals and the map.
-            (134, w - 94, 60)
+            (142, w - 94, 60)
         };
         let span = right - left;
         return BannerLayout {
@@ -672,40 +683,16 @@ fn hud_top(game: model!(Game)) -> Entity {
             ) [
                 IgnoreHitTest,
             ] {
-                View (
-                    width: @width { Dimension::px(header_pick(width, 114, 240)) },
-                    padding: @width {
-                        Padding {
-                            top: Dimension::px(header_pick(width, 4, theme::GAP_SM)),
-                            right: Dimension::px(header_pick(width, 6, theme::GAP_MD)),
-                            bottom: Dimension::px(header_pick(width, 4, theme::GAP_SM)),
-                            left: Dimension::px(header_pick(width, 6, theme::GAP_MD)),
-                        }
-                    },
-                    column_gap: @width { header_pick(width, theme::GAP_XS, theme::GAP_LG) },
-                    align: AlignItems::Center
+                // Concept-B top-left Vitals Dock: floor/build-themed riveted emblem + bottom XP bar
+                // seamlessly paired with 3 floating single-row metallic pixel gauge rails (zero dead box!).
+                Column (
+                    gap: 3,
+                    align: AlignItems::FlexStart,
+                    shrink: 0
                 ) [
-                    Surface {
-                        skin: Skin::Plate,
-                        accent: ColorToken::Primary,
-                    },
                     VitalsPlate,
+                    IgnoreHitTest,
                 ] {
-                    View (
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::FULL,
-                        visible: ${ game.hud().max_hp > 0 && game.hud().hp * 10 < game.hud().max_hp * 3 }
-                    ) [
-                        Pulse {
-                            game: game.clone(),
-                            accent: ColorToken::Error,
-                            period_ms: 700,
-                        },
-                        IgnoreHitTest,
-                    ]
                     vitals (game.clone())
                 }
                 objective (game.clone())
@@ -729,25 +716,10 @@ fn hud_top(game: model!(Game)) -> Entity {
             Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
                 Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
                     tower_minimap (game.clone(), true)
-                    // Quick 1x / 2x combat speed toggle pill (`[T]` hotkey or click).
+                    // Quick 1x / 2x combat speed toggle chip (`[T]` hotkey or click).
                     View (
-                        height: ${
-                            Dimension::px(if crate::ui::widgets::is_portrait() {
-                                28
-                            } else if compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) {
-                                24
-                            } else {
-                                28
-                            })
-                        },
-                        padding: @width {
-                            Padding {
-                                top: Dimension::px(0),
-                                right: Dimension::px(header_pick(width, 6, 8)),
-                                bottom: Dimension::px(0),
-                                left: Dimension::px(header_pick(width, 6, 8)),
-                            }
-                        },
+                        height: @width { Dimension::px(header_pick(width, 28, 32)) },
+                        padding: @width { Padding::hv_px(header_pick(width, 6, 8), 0) },
                         border_width: 1,
                         border_color: ${ if game.fast_speed() { theme::COIN } else { theme::EDGE_SOFT } },
                         gap: 4,
@@ -775,101 +747,71 @@ fn hud_top(game: model!(Game)) -> Entity {
                             )
                         }
                     }
-                    View (
-                        padding: @width {
-                            Padding {
-                                top: Dimension::px(header_pick(width, 4, theme::GAP_SM)),
-                                right: Dimension::px(header_pick(width, 6, theme::GAP_MD)),
-                                bottom: Dimension::px(header_pick(width, 4, theme::GAP_SM)),
-                                left: Dimension::px(header_pick(width, 6, theme::GAP_MD)),
-                            }
-                        },
-                        column_gap: @width { header_pick(width, theme::GAP_XS, theme::GAP_LG) },
-                        align: AlignItems::Center
+                    // Concept-B single-row floor/state-themed riveted metallic capsule:
+                    // inline icon counters + integrated square [||] Pause & [≡] Stats buttons!
+                    Row (
+                        height: @width { Dimension::px(header_pick(width, 28, 32)) },
+                        padding: @width { Padding::hv_px(header_pick(width, 7, 10), 0) },
+                        column_gap: @width { header_pick(width, 6, 9) },
+                        row_gap: 0,
+                        align: AlignItems::Center,
+                        shrink: 0
                     ) [
-                        Surface { skin: Skin::Plate, accent: ColorToken::Primary },
+                        GoldCapsule { game: game.clone() },
                     ] {
                         run_state (game.clone())
-                    }
-                    Column (gap: theme::GAP_XS, align: AlignItems::Stretch) {
-                        View (
-                            height: ${
-                                Dimension::px(if crate::ui::widgets::is_portrait() {
-                                    26
-                                } else if compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) {
-                                    23
-                                } else {
-                                    28
-                                })
-                            },
-                            padding: @width {
-                                Padding {
-                                    top: Dimension::px(0),
-                                    right: Dimension::px(header_pick(width, 6, theme::GAP_SM)),
-                                    bottom: Dimension::px(0),
-                                    left: Dimension::px(header_pick(width, 6, theme::GAP_SM)),
-                                }
-                            },
-                            gap: theme::GAP_XS,
-                            align: AlignItems::Center,
-                            justify: JustifyContent::Center
-                        ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                            InteractionFeedback,
-                        ] on Tap { game.toggle_pause(); } {
+                        Row (gap: 4, align: AlignItems::Center, shrink: 0) {
                             View (
-                                width: Dimension::px(12),
-                                height: Dimension::px(12),
+                                height: @width { Dimension::px(header_pick(width, 20, 22)) },
+                                padding: @width { Padding::hv_px(header_pick(width, 4, 6), 0) },
+                                gap: 4,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
                                 shrink: 0
                             ) [
-                                HudGlyph {
-                                    game: game.clone(),
-                                    resolve: hud_pause_glyph,
-                                },
-                                IgnoreHitTest,
-                            ]
-                            View (visible: @width { !compact_header(width) }) {
-                                prompt_cap (game.clone(), PROMPT_PAUSE)
+                                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                                InteractionFeedback,
+                            ] on Tap { game.toggle_pause(); } {
+                                View (
+                                    width: Dimension::px(11),
+                                    height: Dimension::px(11),
+                                    shrink: 0
+                                ) [
+                                    HudGlyph {
+                                        game: game.clone(),
+                                        resolve: hud_pause_glyph,
+                                    },
+                                    IgnoreHitTest,
+                                ]
+                                View (visible: @width { !compact_header(width) }) {
+                                    prompt_cap (game.clone(), PROMPT_PAUSE)
+                                }
                             }
-                        }
-                        View (
-                            height: ${
-                                Dimension::px(if crate::ui::widgets::is_portrait() {
-                                    26
-                                } else if compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) {
-                                    23
-                                } else {
-                                    28
-                                })
-                            },
-                            padding: @width {
-                                Padding {
-                                    top: Dimension::px(0),
-                                    right: Dimension::px(header_pick(width, 6, theme::GAP_SM)),
-                                    bottom: Dimension::px(0),
-                                    left: Dimension::px(header_pick(width, 6, theme::GAP_SM)),
-                                }
-                            },
-                            gap: theme::GAP_XS,
-                            align: AlignItems::Center,
-                            justify: JustifyContent::Center
-                        ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                            InteractionFeedback,
-                        ] on Tap { game.toggle_stats(); } {
                             View (
-                                width: Dimension::px(14),
-                                height: Dimension::px(12),
+                                height: @width { Dimension::px(header_pick(width, 20, 22)) },
+                                padding: @width { Padding::hv_px(header_pick(width, 4, 6), 0) },
+                                gap: 4,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
                                 shrink: 0
                             ) [
-                                HudGlyph {
-                                    game: game.clone(),
-                                    resolve: hud_stats_glyph,
-                                },
-                                IgnoreHitTest,
-                            ]
-                            View (visible: @width { !compact_header(width) }) {
-                                prompt_cap (game.clone(), PROMPT_STATS)
+                                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                                InteractionFeedback,
+                            ] on Tap { game.toggle_stats(); } {
+                                View (
+                                    width: Dimension::px(13),
+                                    height: Dimension::px(11),
+                                    shrink: 0
+                                ) [
+                                    HudGlyph {
+                                        game: game.clone(),
+                                        resolve: hud_stats_glyph,
+                                    },
+                                    IgnoreHitTest,
+                                ]
+                                View (visible: @width { !compact_header(width) }) {
+                                    prompt_cap (game.clone(), PROMPT_STATS)
+                                }
                             }
                         }
                     }
@@ -955,314 +897,487 @@ fn flight_label(hud: &crate::model::HudView) -> &'static str {
     }
 }
 
-/// Health over experience, each an iconic pixel glyph + numeric readout + bar.
+/// Concept-B Top-Left Vitals: docked dynamic corporate-escape emblem badge +
+/// corner level plate + bottom XP bar on the left, paired with 3 tight floating
+/// metallic gauge rails (Segmented HP, Cyan Shield, Diagonal Hazard Tech Debt).
 #[compose]
 fn vitals(game: model!(Game)) -> Entity {
     ui! {
-        Column (style: METER, width: @width { header_pick(width, 102, 216) }) [
+        Column (row_gap: 3, column_gap: 0, align: AlignItems::FlexStart, shrink: 0) [
             IgnoreHitTest,
         ] {
-            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
-                View (
-                    width: @width { Dimension::px(header_pick(width, 10, 12)) },
-                    height: @width { Dimension::px(header_pick(width, 10, 12)) },
+            Row (gap: 3, align: AlignItems::FlexStart, shrink: 0) [
+                IgnoreHitTest,
+            ] {
+                // Left Column: Riveted Dynamic Emblem Dock + Corner Level + Bottom XP Bar.
+                Column (row_gap: 2, column_gap: 0, align: AlignItems::Center, shrink: 0) [
+                    IgnoreHitTest,
+                ] {
+                    View (
+                        width: @width { Dimension::px(header_pick(width, 34, 52)) },
+                        height: @width { Dimension::px(header_pick(width, 34, 52)) },
+                        padding: Padding::px(2),
+                        align: AlignItems::FlexEnd,
+                        justify: JustifyContent::FlexEnd,
+                        shrink: 0
+                    ) [
+                        EmblemDock { game: game.clone() },
+                        IgnoreHitTest,
+                    ] {
+                        // Docked corner level plate (`1` / `12`) matching Concept B!
+                        View (
+                            padding: Padding::hv_px(3, 0),
+                            bg_color: Color::rgb(16, 16, 32),
+                            border_width: 1,
+                            border_color: ${
+                                let _ = game.revision();
+                                game.read(hud_emblem_level_border)
+                            },
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${ format_args!("{}", game.hud().level) },
+                                capacity: 6
+                            )
+                        }
+                    }
+                    // Slim recessed XP bar hugging the bottom of the emblem dock.
+                    GaugeRail (
+                        width: @width { Dimension::px(header_pick(width, 34, 52)) },
+                        height: @width { Dimension::px(header_pick(width, 6, 8)) },
+                        value: ${ ratio(game.hud().xp, game.hud().xp_next) },
+                        kind: GaugeStyle::Xp,
+                        has_socket: false
+                    )
+                }
+
+                // Right Column: 3 tightly stacked interlocking pixel gauge rails.
+                Column (
+                    row_gap: @width { header_pick(width, 2, 3) },
+                    column_gap: 0,
+                    align: AlignItems::FlexStart,
                     shrink: 0
                 ) [
-                    HudGlyph {
-                        game: game.clone(),
-                        resolve: hud_heart_glyph,
-                    },
                     IgnoreHitTest,
-                ]
-                View (grow: 1) [
-                    IgnoreHitTest,
-                ]
-                Text (
-                    visible: ${ game.hud().tainted },
-                    style: CAPTION,
-                    shrink: 0,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::Tertiary,
-                    text: ${ i18n::TAINTED_HUD_PILL }
-                )
-                Text (
-                    visible: ${ game.hud().clean_arch_ready },
-                    style: CAPTION,
-                    shrink: 0,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::Success,
-                    text: ${ i18n::CLEAN_ARCH_PILL }
-                )
-                Text (
-                    style: LABEL,
-                    shrink: 0,
-                    font_size: @width { header_pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                    height: @width {
-                        Dimension::px(
-                            header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY)),
-                        )
-                    },
-                    text: ${ format_args!("{}/{}", game.hud().hp, game.hud().max_hp) },
-                    capacity: 24
-                )
-            }
-            PixelBar (
-                style: METER_BAR,
-                height: @width { Dimension::px(header_pick(width, theme::METER_H, theme::METER_H + 4)) },
-                track_color: theme::TRACK,
-                fill_color: theme::METER_HP,
-                value: ${ ratio(game.hud().hp, game.hud().max_hp) }
-            )
-            Row (
-                width: Dimension::FULL,
-                gap: theme::GAP_XS,
-                align: AlignItems::Center,
-                visible: ${
-                    game.hud().mobility != crate::sim::Mobility::Ground
-                        || game.hud().flight_charge.is_some()
+                ] {
+                    // 1. Segmented Emerald HP Rail (always visible).
+                    View (
+                        width: @width { Dimension::px(header_pick(width, 90, 178)) },
+                        height: @width { Dimension::px(header_pick(width, 16, 20)) },
+                        shrink: 0
+                    ) [
+                        IgnoreHitTest,
+                    ] {
+                        GaugeRail (
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            value: ${ ratio(game.hud().hp, game.hud().max_hp) },
+                            kind: GaugeStyle::SegmentedHp,
+                            has_socket: true
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                        View (
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            visible: ${ game.hud().max_hp > 0 && game.hud().hp * 10 < game.hud().max_hp * 3 }
+                        ) [
+                            Pulse {
+                                game: game.clone(),
+                                accent: ColorToken::Error,
+                                period_ms: 680,
+                            },
+                            IgnoreHitTest,
+                        ]
+                        Row (
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            padding: Padding::px(2),
+                            align: AlignItems::Center
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            View (
+                                width: @width { Dimension::px(header_pick(width, 14, 20)) },
+                                height: Dimension::FULL,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                shrink: 0
+                            ) [
+                                IgnoreHitTest,
+                            ] {
+                                View (
+                                    width: @width { Dimension::px(header_pick(width, 10, 12)) },
+                                    height: @width { Dimension::px(header_pick(width, 10, 12)) },
+                                    shrink: 0
+                                ) [
+                                    HudGlyph {
+                                        game: game.clone(),
+                                        resolve: hud_heart_glyph,
+                                    },
+                                    IgnoreHitTest,
+                                ]
+                            }
+                            View (grow: 1) [
+                                IgnoreHitTest,
+                            ]
+                            View (
+                                padding: Padding::hv_px(4, 0),
+                                bg_color: Color::rgba(10, 12, 22, 185),
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                shrink: 0
+                            ) [
+                                IgnoreHitTest,
+                            ] {
+                                Text (
+                                    style: LABEL,
+                                    font_size: theme::TEXT_CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text_color: ColorToken::OnSurface,
+                                    text: ${ format_args!("{}/{}", game.hud().hp, game.hud().max_hp) },
+                                    capacity: 16
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. Luminous Cyan Shield Rail (auto-hidden when 0!).
+                    View (
+                        visible: ${ game.hud().shield > 0 },
+                        width: @width { Dimension::px(header_pick(width, 90, 178)) },
+                        height: @width { Dimension::px(header_pick(width, 16, 18)) },
+                        shrink: 0
+                    ) [
+                        IgnoreHitTest,
+                    ] {
+                        GaugeRail (
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            value: ${ ratio(game.hud().shield, game.hud().max_shield) },
+                            kind: GaugeStyle::Shield,
+                            has_socket: true
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                        Row (
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            padding: Padding::px(2),
+                            align: AlignItems::Center
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            View (
+                                width: @width { Dimension::px(header_pick(width, 14, 20)) },
+                                height: Dimension::FULL,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                shrink: 0
+                            ) [
+                                IgnoreHitTest,
+                            ] {
+                                View (
+                                    width: @width { Dimension::px(header_pick(width, 9, 11)) },
+                                    height: @width { Dimension::px(header_pick(width, 9, 11)) },
+                                    shrink: 0
+                                ) [
+                                    HudGlyph {
+                                        game: game.clone(),
+                                        resolve: hud_shield_glyph,
+                                    },
+                                    IgnoreHitTest,
+                                ]
+                            }
+                            View (grow: 1) [
+                                IgnoreHitTest,
+                            ]
+                            View (
+                                padding: Padding::hv_px(4, 0),
+                                bg_color: Color::rgba(10, 12, 22, 185),
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                shrink: 0
+                            ) [
+                                IgnoreHitTest,
+                            ] {
+                                Text (
+                                    style: LABEL,
+                                    font_size: theme::TEXT_CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text_color: ColorToken::OnSurface,
+                                    text: ${ format_args!("{}/{}", game.hud().shield, game.hud().max_shield) },
+                                    capacity: 14
+                                )
+                            }
+                        }
+                    }
+
+                    // 3. Diagonal Hazard-Striped Tech Debt Rail (auto-hidden when 0!).
+                    View (
+                        visible: ${ game.hud().debt_pct > 0 },
+                        width: @width { Dimension::px(header_pick(width, 90, 178)) },
+                        height: @width { Dimension::px(header_pick(width, 16, 18)) },
+                        shrink: 0
+                    ) [
+                        IgnoreHitTest,
+                    ] {
+                        GaugeRail (
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            value: ${ ratio(i32::from(game.hud().debt_pct), 100) },
+                            kind: GaugeStyle::HazardDebt,
+                            has_socket: true
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                        Row (
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            padding: Padding::px(2),
+                            align: AlignItems::Center
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            View (
+                                width: @width { Dimension::px(header_pick(width, 14, 20)) },
+                                height: Dimension::FULL,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                shrink: 0
+                            ) [
+                                IgnoreHitTest,
+                            ] {
+                                View (
+                                    width: @width { Dimension::px(header_pick(width, 9, 11)) },
+                                    height: @width { Dimension::px(header_pick(width, 9, 11)) },
+                                    shrink: 0
+                                ) [
+                                    HudGlyph {
+                                        game: game.clone(),
+                                        resolve: hud_debt_glyph,
+                                    },
+                                    IgnoreHitTest,
+                                ]
+                            }
+                            View (grow: 1) [
+                                IgnoreHitTest,
+                            ]
+                            Row (
+                                gap: 4,
+                                padding: Padding::hv_px(4, 0),
+                                bg_color: Color::rgba(10, 12, 22, 195),
+                                align: AlignItems::Center,
+                                shrink: 0
+                            ) [
+                                IgnoreHitTest,
+                            ] {
+                                Text (
+                                    visible: ${ game.hud().collector_eta.is_some() },
+                                    style: CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text_color: ColorToken::Error,
+                                    text: ${
+                                        match game.hud().collector_eta {
+                                            Some(0) => Phrase::new("Incoming", "审计待命").get().to_string(),
+                                            Some(n) => format!("{} {n}s", Phrase::new("Audit", "审计").get()),
+                                            None => String::new(),
+                                        }
+                                    },
+                                    capacity: 20
+                                )
+                                Text (
+                                    style: LABEL,
+                                    font_size: theme::TEXT_CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text_color: ${ if game.hud().debt_pct >= 70 { ColorToken::Error } else { ColorToken::OnSurface } },
+                                    text: ${ format_args!("{}%", game.hud().debt_pct) },
+                                    capacity: 8
+                                )
+                            }
+                        }
+                    }
                 }
+            }
+
+            // Compact zero-waste status micro-badges row (visible ONLY when a special state is active!).
+            Row (
+                visible: ${
+                    game.hud().tainted || game.hud().clean_arch_ready || game.hud().blueprint_pm
+                        || game.hud().resign_tenths > 0
+                        || game.hud().mobility != crate::sim::Mobility::Ground
+                        || game.hud().flight_charge.is_some() || game.hud().transformations != 0
+                },
+                gap: 4,
+                align: AlignItems::Center
             ) [
                 IgnoreHitTest,
             ] {
-                Text (
-                    style: CAPTION_START,
-                    grow: 1,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${
+                View (
+                    visible: ${ game.hud().tainted },
+                    padding: Padding::hv_px(4, 1),
+                    bg_color: Color::rgba(28, 16, 48, 210),
+                    border_width: 1,
+                    border_color: ColorToken::Tertiary
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Tertiary,
+                        text: ${ i18n::TAINTED_HUD_PILL }
+                    )
+                }
+                View (
+                    visible: ${ game.hud().clean_arch_ready },
+                    padding: Padding::hv_px(4, 1),
+                    bg_color: Color::rgba(14, 34, 28, 210),
+                    border_width: 1,
+                    border_color: ColorToken::Success
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Success,
+                        text: ${ i18n::CLEAN_ARCH_PILL }
+                    )
+                }
+                View (
+                    visible: ${ game.hud().blueprint_pm },
+                    padding: Padding::hv_px(4, 1),
+                    bg_color: Color::rgba(32, 26, 14, 210),
+                    border_width: 1,
+                    border_color: theme::COIN
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${ format_args!("{}/4", game.hud().blueprint_frags) },
+                        capacity: 8
+                    )
+                }
+                View (
+                    visible: ${
+                        game.hud().mobility != crate::sim::Mobility::Ground
+                            || game.hud().flight_charge.is_some()
+                    },
+                    padding: Padding::hv_px(4, 1),
+                    bg_color: Color::rgba(18, 22, 42, 210),
+                    border_width: 1,
+                    border_color: ${
                         if (1..=15).contains(&game.hud().flight_tenths) {
                             ColorToken::Error
                         } else {
                             ColorToken::Tertiary
                         }
-                    },
-                    text: ${ flight_label(&game.hud()) }
-                )
-                Text (
-                    visible: ${ game.hud().flight_tenths > 0 },
-                    style: CAPTION,
-                    shrink: 0,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${ if game.hud().flight_tenths <= 15 { ColorToken::Error } else { ColorToken::Success } },
-                    text: ${ format_args!("{}.{}s", game.hud().flight_tenths / 10, game.hud().flight_tenths % 10) },
-                    capacity: 8
-                )
-            }
-            Row (
-                width: Dimension::FULL,
-                gap: theme::GAP_XS,
-                align: AlignItems::Center,
-                visible: ${ game.hud().resign_tenths > 0 }
-            ) [
-                IgnoreHitTest,
-            ] {
-                Text (
-                    style: CAPTION_START,
-                    grow: 1,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::Tertiary,
-                    text: ${ i18n::RESIGN_PHASE_PILL }
-                )
-                Text (
-                    style: CAPTION,
-                    shrink: 0,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::Tertiary,
-                    text: ${ format_args!("{}.{}s", game.hud().resign_tenths / 10, game.hud().resign_tenths % 10) },
-                    capacity: 8
-                )
-            }
-            // Blue Slack Shield meter (absorbs damage before real HP; icon + numeric readout).
-            View (
-                width: Dimension::FULL,
-                visible: @width { !compact_header(width) }
-            ) [
-                IgnoreHitTest,
-            ] {
-                Row (
-                    width: Dimension::FULL,
-                    gap: theme::GAP_XS,
-                    align: AlignItems::Center,
-                    visible: ${ game.hud().shield > 0 }
-                ) {
-                    View (
-                        width: Dimension::px(10),
-                        height: Dimension::px(10),
-                        shrink: 0
-                    ) [
-                        HudGlyph {
-                            game: game.clone(),
-                            resolve: hud_shield_glyph,
-                        },
+                    }
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Row (gap: 3, align: AlignItems::Center) [
                         IgnoreHitTest,
-                    ]
-                    View (grow: 1) [
-                        IgnoreHitTest,
-                    ]
-                    Text (
-                        style: LABEL,
-                        shrink: 0,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: theme::METER_SHIELD,
-                        text: ${ format_args!("{}/{}", game.hud().shield, game.hud().max_shield) },
-                        capacity: 16
-                    )
-                }
-            }
-            PixelBar (
-                visible: ${ game.hud().shield > 0 },
-                style: METER_BAR,
-                height: Dimension::px(theme::METER_H_THIN),
-                track_color: theme::TRACK,
-                fill_color: theme::METER_SHIELD,
-                value: ${ ratio(game.hud().shield, game.hud().max_shield) }
-            )
-            // Tech Debt meter: hazard icon + `%` (shows urgent Audit countdown text only during alarm).
-            View (
-                width: Dimension::FULL,
-                visible: ${
-                    game.hud().collector_eta.is_some()
-                        || !compact_header(
-                            Fixed::from_int(crate::ui::safe_area::current().content_width()),
-                        )
-                }
-            ) [
-                IgnoreHitTest,
-            ] {
-                Row (
-                    width: Dimension::FULL,
-                    gap: theme::GAP_XS,
-                    align: AlignItems::Center,
-                    visible: ${ game.hud().debt_pct > 0 }
-                ) {
-                    View (
-                        width: Dimension::px(10),
-                        height: Dimension::px(10),
-                        shrink: 0
-                    ) [
-                        HudGlyph {
-                            game: game.clone(),
-                            resolve: hud_debt_glyph,
-                        },
-                        IgnoreHitTest,
-                    ]
-                    Text (
-                        visible: ${ game.hud().collector_eta.is_some() },
-                        style: CAPTION_START,
-                        grow: 1,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::Error,
-                        text: ${
-                            match game.hud().collector_eta {
-                                Some(0) => Phrase::new("Incoming", "审计待命").get().to_string(),
-                                Some(n) => format!("{} {n}s", Phrase::new("Audit", "审计").get()),
-                                None => String::new(),
-                            }
-                        },
-                        capacity: 24
-                    )
-                    View (visible: ${ game.hud().collector_eta.is_none() }, grow: 1) [
-                        IgnoreHitTest,
-                    ]
-                    Text (
-                        style: LABEL,
-                        shrink: 0,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${ if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT } },
-                        text: ${ format_args!("{}%", game.hud().debt_pct) },
-                        capacity: 8
-                    )
-                }
-            }
-            PixelBar (
-                visible: ${ game.hud().debt_pct > 0 },
-                style: METER_BAR,
-                height: Dimension::px(theme::METER_H_THIN),
-                track_color: theme::TRACK,
-                fill_color: theme::METER_DEBT,
-                value: ${ ratio(i32::from(game.hud().debt_pct), 100) }
-            )
-            // Active 3-piece Transformation pills (desktop only; mobile views them via Stats panel).
-            View (
-                width: Dimension::FULL,
-                visible: @width { !compact_header(width) }
-            ) [
-                IgnoreHitTest,
-            ] {
-                Row (
-                    visible: ${ game.hud().transformations != 0 },
-                    width: Dimension::FULL,
-                    gap: theme::GAP_XS,
-                    align: AlignItems::Center
-                ) {
-                    walk ${ 0..TransformTag::COUNT } with idx by idx {
+                    ] {
                         Text (
-                            visible: ${ (game.hud().transformations & TransformTag::ALL[idx].bit()) != 0 },
                             style: CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: theme::COIN,
-                            text: ${ i18n::phrase(TransformTag::ALL[idx].def().short) }
+                            text_color: ${
+                                if (1..=15).contains(&game.hud().flight_tenths) {
+                                    ColorToken::Error
+                                } else {
+                                    ColorToken::Tertiary
+                                }
+                            },
+                            text: ${ flight_label(&game.hud()) }
+                        )
+                        Text (
+                            visible: ${ game.hud().flight_tenths > 0 },
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${ if game.hud().flight_tenths <= 15 { ColorToken::Error } else { ColorToken::Success } },
+                            text: ${ format_args!("{}.{}s", game.hud().flight_tenths / 10, game.hud().flight_tenths % 10) },
+                            capacity: 8
                         )
                     }
                 }
-            }
-            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
                 View (
-                    width: Dimension::px(10),
-                    height: Dimension::px(10),
-                    shrink: 0
+                    visible: ${ game.hud().resign_tenths > 0 },
+                    padding: Padding::hv_px(4, 1),
+                    bg_color: Color::rgba(28, 16, 48, 210),
+                    border_width: 1,
+                    border_color: ColorToken::Tertiary
                 ) [
-                    HudGlyph {
-                        game: game.clone(),
-                        resolve: hud_level_glyph,
-                    },
                     IgnoreHitTest,
-                ]
-                Text (
-                    style: LABEL,
-                    shrink: 0,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: theme::METER_XP,
-                    text: ${ format_args!("{}", game.hud().level) },
-                    capacity: 8
-                )
-                View (grow: 1) [
+                ] {
+                    Row (gap: 3, align: AlignItems::Center) [
+                        IgnoreHitTest,
+                    ] {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::Tertiary,
+                            text: ${ i18n::RESIGN_PHASE_PILL }
+                        )
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::Tertiary,
+                            text: ${ format_args!("{}.{}s", game.hud().resign_tenths / 10, game.hud().resign_tenths % 10) },
+                            capacity: 8
+                        )
+                    }
+                }
+                Row (
+                    visible: ${ game.hud().transformations != 0 },
+                    gap: 3,
+                    align: AlignItems::Center
+                ) [
                     IgnoreHitTest,
-                ]
-                Text (
-                    visible: ${ game.hud().blueprint_pm },
-                    style: CAPTION,
-                    shrink: 0,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: theme::COIN,
-                    text: ${ format_args!("{}/4", game.hud().blueprint_frags) },
-                    capacity: 8
-                )
-                View (visible: @width { !compact_header(width) }) {
-                    Text (
-                        style: CAPTION,
-                        shrink: 0,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ format_args!("{}/{}", game.hud().xp, game.hud().xp_next) },
-                        capacity: 16
-                    )
+                ] {
+                    walk ${ 0..TransformTag::COUNT } with idx by idx {
+                        View (
+                            visible: ${ (game.hud().transformations & TransformTag::ALL[idx].bit()) != 0 },
+                            padding: Padding::hv_px(4, 1),
+                            bg_color: Color::rgba(32, 24, 14, 210),
+                            border_width: 1,
+                            border_color: theme::COIN
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${ i18n::phrase(TransformTag::ALL[idx].def().short) }
+                            )
+                        }
+                    }
                 }
             }
-            PixelBar (
-                style: METER_BAR,
-                height: @width { Dimension::px(header_pick(width, theme::METER_H_THIN, theme::METER_H_THIN + 2)) },
-                track_color: theme::TRACK,
-                fill_color: theme::METER_XP,
-                value: ${ ratio(game.hud().xp, game.hud().xp_next) }
-            )
         }
     }
 }
@@ -1278,20 +1393,22 @@ fn run_state_materials(game: &crate::model::GameHandle) -> i64 {
     }
 }
 
-/// Wave, floor/timer, materials, kills, and active foes with pure pixel icons.
+/// Concept-B single-row inline counters (`[⚑ 5] · [🏢 2F] · [🪙 185] · [💀 42] · [👾 0]`).
 #[compose]
 fn run_state(game: model!(Game)) -> Entity {
     ui! {
         Row (
-            column_gap: @width { header_pick(width, 8, 12) },
-            align: AlignItems::Center
+            column_gap: @width { header_pick(width, 5, 8) },
+            align: AlignItems::Center,
+            shrink: 0
         ) [
             IgnoreHitTest,
         ] {
-            Column (row_gap: 2, column_gap: 0, align: AlignItems::Center) {
+            // Wave
+            Row (gap: 3, align: AlignItems::Center, shrink: 0) {
                 View (
-                    width: @width { Dimension::px(header_pick(width, 10, 11)) },
-                    height: @width { Dimension::px(header_pick(width, 10, 11)) },
+                    width: @width { Dimension::px(header_pick(width, 10, 12)) },
+                    height: @width { Dimension::px(header_pick(width, 10, 12)) },
                     shrink: 0
                 ) [
                     HudGlyph {
@@ -1301,21 +1418,30 @@ fn run_state(game: model!(Game)) -> Entity {
                     IgnoreHitTest,
                 ]
                 Text (
-                    style: FIGURE,
-                    font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    style: LABEL,
+                    font_size: @width { header_pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                     height: @width {
                         Dimension::px(
-                            header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE)),
+                            header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY)),
                         )
                     },
                     text: ${ format_args!("{}", game.hud().wave) },
                     capacity: 8
                 )
             }
-            Column (row_gap: 2, column_gap: 0, align: AlignItems::Center) {
+            View (
+                width: Dimension::px(2),
+                height: Dimension::px(2),
+                bg_color: theme::EDGE_SOFT,
+                shrink: 0
+            ) [
+                IgnoreHitTest,
+            ]
+            // Tower Floor / Timer
+            Row (gap: 3, align: AlignItems::Center, shrink: 0) {
                 View (
-                    width: @width { Dimension::px(header_pick(width, 10, 11)) },
-                    height: @width { Dimension::px(header_pick(width, 10, 11)) },
+                    width: @width { Dimension::px(header_pick(width, 10, 12)) },
+                    height: @width { Dimension::px(header_pick(width, 10, 12)) },
                     shrink: 0
                 ) [
                     HudGlyph {
@@ -1325,11 +1451,11 @@ fn run_state(game: model!(Game)) -> Entity {
                     IgnoreHitTest,
                 ]
                 Text (
-                    style: FIGURE,
-                    font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    style: LABEL,
+                    font_size: @width { header_pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                     height: @width {
                         Dimension::px(
-                            header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE)),
+                            header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY)),
                         )
                     },
                     text_color: ${
@@ -1388,10 +1514,19 @@ fn run_state(game: model!(Game)) -> Entity {
                     capacity: 16
                 )
             }
-            Column (row_gap: 2, column_gap: 0, align: AlignItems::Center) {
+            View (
+                width: Dimension::px(2),
+                height: Dimension::px(2),
+                bg_color: theme::EDGE_SOFT,
+                shrink: 0
+            ) [
+                IgnoreHitTest,
+            ]
+            // Materials (Gold Coin)
+            Row (gap: 3, align: AlignItems::Center, shrink: 0) {
                 View (
-                    width: @width { Dimension::px(header_pick(width, 10, 11)) },
-                    height: @width { Dimension::px(header_pick(width, 10, 11)) },
+                    width: @width { Dimension::px(header_pick(width, 10, 12)) },
+                    height: @width { Dimension::px(header_pick(width, 10, 12)) },
                     shrink: 0
                 ) [
                     HudGlyph {
@@ -1401,11 +1536,11 @@ fn run_state(game: model!(Game)) -> Entity {
                     IgnoreHitTest,
                 ]
                 Text (
-                    style: FIGURE,
-                    font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    style: LABEL,
+                    font_size: @width { header_pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                     height: @width {
                         Dimension::px(
-                            header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE)),
+                            header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY)),
                         )
                     },
                     text_color: theme::COIN,
@@ -1413,15 +1548,25 @@ fn run_state(game: model!(Game)) -> Entity {
                     capacity: 12
                 )
             }
-            Column (
-                row_gap: 2,
-                column_gap: 0,
+            View (
+                visible: @width { !compact_header(width) },
+                width: Dimension::px(2),
+                height: Dimension::px(2),
+                bg_color: theme::EDGE_SOFT,
+                shrink: 0
+            ) [
+                IgnoreHitTest,
+            ]
+            // Kills (Desktop)
+            Row (
+                visible: @width { !compact_header(width) },
+                gap: 3,
                 align: AlignItems::Center,
-                visible: @width { !compact_header(width) }
+                shrink: 0
             ) {
                 View (
-                    width: Dimension::px(11),
-                    height: Dimension::px(11),
+                    width: Dimension::px(12),
+                    height: Dimension::px(12),
                     shrink: 0
                 ) [
                     HudGlyph {
@@ -1431,21 +1576,32 @@ fn run_state(game: model!(Game)) -> Entity {
                     IgnoreHitTest,
                 ]
                 Text (
-                    style: FIGURE,
-                    height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                    style: LABEL,
+                    font_size: theme::TEXT_BODY,
+                    height: Dimension::px(line_box(theme::TEXT_BODY)),
                     text: ${ format_args!("{}", game.hud().kills) },
                     capacity: 12
                 )
             }
-            Column (
-                row_gap: 2,
-                column_gap: 0,
+            View (
+                visible: @width { !compact_header(width) },
+                width: Dimension::px(2),
+                height: Dimension::px(2),
+                bg_color: theme::EDGE_SOFT,
+                shrink: 0
+            ) [
+                IgnoreHitTest,
+            ]
+            // Active Foes (Desktop)
+            Row (
+                visible: @width { !compact_header(width) },
+                gap: 3,
                 align: AlignItems::Center,
-                visible: @width { !compact_header(width) }
+                shrink: 0
             ) {
                 View (
-                    width: Dimension::px(11),
-                    height: Dimension::px(11),
+                    width: Dimension::px(12),
+                    height: Dimension::px(12),
                     shrink: 0
                 ) [
                     HudGlyph {
@@ -1455,8 +1611,9 @@ fn run_state(game: model!(Game)) -> Entity {
                     IgnoreHitTest,
                 ]
                 Text (
-                    style: FIGURE,
-                    height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                    style: LABEL,
+                    font_size: theme::TEXT_BODY,
+                    height: Dimension::px(line_box(theme::TEXT_BODY)),
                     text: ${ format_args!("{}", game.hud().enemy_count) },
                     capacity: 12
                 )
@@ -6035,11 +6192,11 @@ fn toast_layout(game: &crate::model::GameHandle) -> ToastLayout {
     let (x0, x1, y) = if hud.phase == Phase::Shop {
         (12, w - 12, 8)
     } else if compact {
-        // Vitals are 124 px. On short touch screens the map occupies another
-        // 82 px next to the speed, run state and pause controls.
+        // Compact Concept-B vitals end at x = 137 (`6 + 34 + 3 + 94`). On short
+        // touch screens the map occupies another 82 px beside speed/capsule.
         let right = w - if beside { 304 } else { 218 };
-        if right - 138 >= 212 {
-            (138, right, if boss { 54 } else { 8 })
+        if right - 144 >= 206 {
+            (144, right, if boss { 54 } else { 8 })
         } else if h >= 420 {
             (10, w - 10, if tower || boss { 150 } else { 124 })
         } else if beside {
@@ -6048,7 +6205,7 @@ fn toast_layout(game: &crate::model::GameHandle) -> ToastLayout {
             (w - 174, w - 8, 60)
         } else {
             // Below the clock and boss strip, between buffs and minimap.
-            (136, w - if tower { 96 } else { 10 }, 60)
+            (144, w - if tower { 96 } else { 10 }, 60)
         }
     } else if w >= 1024 {
         (326, w - 400, if boss { 90 } else { 14 })

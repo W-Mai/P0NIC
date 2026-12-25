@@ -1394,22 +1394,23 @@ pub fn paint_hud_glyph(
     let transform = paint.transform();
     let ps = Fixed::from_int(scale);
 
-    // Optional crisp 1px-grid drop shadow for separation against bright/dark chrome.
+    // Optional crisp 1px-grid dark ink outline + drop shadow so pixel icons pop cleanly off chrome.
     if let Some(sh) = style.shadow {
-        let dy = scale.min(2);
         for (ry, row) in rows.iter().enumerate() {
             for (rx, &cell) in row.iter().enumerate() {
                 if cell == b'.' {
                     continue;
                 }
+                let px = ox + rx as i32 * scale;
+                let py = oy + ry as i32 * scale;
                 crate::ui::surface::fill(
                     &mut *paint,
                     transform,
                     Rect::new(
-                        Fixed::from_int(ox + rx as i32 * scale),
-                        Fixed::from_int(oy + ry as i32 * scale + dy),
-                        ps,
-                        ps,
+                        Fixed::from_int(px - 1),
+                        Fixed::from_int(py - 1),
+                        Fixed::from_int(scale + 2),
+                        Fixed::from_int(scale + 2),
                     ),
                     sh,
                     Fixed::ZERO,
