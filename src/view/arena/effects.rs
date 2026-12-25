@@ -28,6 +28,7 @@ mod sky;
 pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
     hazards_ground(p, cam, view, &game.sim, game.clock_ms);
     world_props_ground_fx(p, cam, view, &game.sim, game.clock_ms);
+    intern_ground_fx(p, cam, view, &game.sim, game.clock_ms);
     rooms::wiring(p, cam, view, game);
     boss_arena_ground_fx(p, cam, view, &game.sim, game.clock_ms);
     arena_sigils::paint_spell_mandala(p, cam, view, &game.sim, &game.fx, game.clock_ms);
@@ -160,7 +161,7 @@ pub fn paint_readouts(
     p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
     rooms::label(&mut p, cam, view, game);
     interactable_beacon(&mut p, cam, view, game);
-    health_bars(&mut p, cam, view, &game.sim, &game.fx);
+    health_bars(&mut p, cam, view, &game.sim, &game.fx, game.clock_ms);
     player_overhead_hud(&mut p, cam, view, game);
     route_bearings(&mut p, cam, view, game);
     rear_threat_arc(&mut p, cam, view, game);
@@ -13339,6 +13340,7 @@ fn health_bars(
     view: Rect,
     sim: &crate::sim::Sim,
     fx: &crate::view::arena::Fx,
+    clock_ms: u64,
 ) {
     let carrier = field::carrier(sim);
     for &uid in &fx.visible[..fx.visible_count] {
@@ -13520,28 +13522,125 @@ fn health_bars(
                     Fixed::ZERO,
                 );
             }
-            // Level pips (1..=3 crisp 3x3 gold/mint studs perched right above the bar).
-            let lv = ally.level.clamp(1, 3) as i32;
-            let total_pip_w = lv * 4 - 1;
-            let px0 = x_i + (bw - total_pip_w) / 2;
-            for k in 0..lv {
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(px0 + k * 4),
-                        Fixed::from_int(y_i - 4),
-                        Fixed::from_int(3),
-                        Fixed::from_int(2),
-                    ),
-                    if ally.graduated {
-                        Color::rgb(255, 232, 128)
-                    } else {
-                        Color::rgb(168, 255, 214)
-                    },
-                    Fixed::ZERO,
-                );
+            // Hand-crafted pixel-art rank badge perched cleanly above InternAlly's HP bar:
+            // Lv.1 lime sprout (菜芽) -> Lv.2 cyan badge star (工牌星) -> Lv.3 graduated gold crown (转正金冠).
+            let lv = ally.level.clamp(1, 3);
+            let bob = if ((clock_ms / 420) & 1) == 0 {
+                0i32
+            } else {
+                -1i32
+            };
+            let (rows, primary, hi, accent): (&[&[u8]], Color, Color, Color) =
+                if ally.graduated || lv >= 3 {
+                    (
+                        &[b"+..+..+", b"##.#.##", b"#######", b"###:###", b"#######"],
+                        Color::rgb(255, 214, 72),
+                        Color::rgb(255, 250, 206),
+                        Color::rgb(255, 76, 118),
+                    )
+                } else if lv == 2 {
+                    (
+                        &[b"...#...", b"..#+#..", b"##+++##", b"..#+#..", b"...#..."],
+                        Color::rgb(82, 232, 255),
+                        Color::rgb(240, 254, 255),
+                        Color::rgb(46, 152, 206),
+                    )
+                } else {
+                    (
+                        &[b".+#.#+.", b"+##.##+", b"..###..", b"...#...", b"...:..."],
+                        Color::rgb(104, 248, 158),
+                        Color::rgb(228, 255, 236),
+                        Color::rgb(42, 174, 102),
+                    )
+                };
+            let cell = 2i32;
+            let badge_w = 7 * cell;
+            let badge_h = 5 * cell;
+            let bx = x_i + (bw - badge_w) / 2;
+            let by = y_i - badge_h - 3 + bob;
+            let outline = Color::rgba(8, 12, 20, 225);
+            // Crisp 1px dark silhouette backing behind every lit pixel.
+            for (ry, row) in rows.iter().enumerate() {
+                for (rx, &ch) in row.iter().enumerate() {
+                    if ch == b'.' {
+                        continue;
+                    }
+                    let px = bx + rx as i32 * cell;
+                    let py = by + ry as i32 * cell;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px - 1),
+                            Fixed::from_int(py - 1),
+                            Fixed::from_int(cell + 2),
+                            Fixed::from_int(cell + 2),
+                        ),
+                        outline,
+                        Fixed::ZERO,
+                    );
+                }
+            }
+            for (ry, row) in rows.iter().enumerate() {
+                for (rx, &ch) in row.iter().enumerate() {
+                    let col = match ch {
+                        b'#' => primary,
+                        b'+' => hi,
+                        b':' => accent,
+                        _ => continue,
+                    };
+                    let px = bx + rx as i32 * cell;
+                    let py = by + ry as i32 * cell;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px),
+                            Fixed::from_int(py),
+                            Fixed::from_int(cell),
+                            Fixed::from_int(cell),
+                        ),
+                        col,
+                        Fixed::ZERO,
+                    );
+                }
             }
         }
     }
+}
+
+/// Subtle tactical companion floor bracket under `InternAlly` so the buddy stays
+/// instantaneously distinct from the hero even when playing as `CharacterId::Intern`.
+fn intern_ground_fx(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    if !sim.tower.active || !sim.intern.active || !sim.tower.live_at(sim.intern.x, sim.intern.y) {
+        return;
+    }
+    let ally = sim.intern;
+    let base = [fixed(ally.x), Fixed::ZERO, fixed(ally.y)];
+    let Some(c) = project(cam, view, base) else {
+        return;
+    };
+    if !on_screen(view, c) {
+        return;
+    }
+    let rx = radius_px(cam, view, base, Fixed::from_int(14));
+    let squash = Fixed::sin_deg(cam.pitch_deg)
+        .abs()
+        .max(Fixed::from_ratio(35, 100));
+    let ry = (rx * squash).max(Fixed::from_int(5));
+    let phase = ((clock_ms / 24) % 80) as i32;
+    let breath = 40 - (phase - 40).abs();
+    let alpha = (118 + (breath * 68) / 40).clamp(110, 200) as u8;
+    let col = if ally.graduated || ally.level >= 3 {
+        Color::rgba(255, 218, 92, alpha)
+    } else if ally.level == 2 {
+        Color::rgba(82, 232, 255, alpha)
+    } else {
+        Color::rgba(104, 248, 162, alpha)
+    };
+    pixel_floor_pad(p, c, rx, ry, col, 2);
 }
 
 /// World-space bobbing pixel-art beacon (`▼` chevron + accent ping) hovered

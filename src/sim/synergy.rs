@@ -754,6 +754,39 @@ impl Sim {
         }
     }
 
+    /// Pulse the firing weapon slot and any upstream middleware slot(s) feeding it
+    /// so the live combat 6-ring HUD visibly flashes electric signal flow on every
+    /// middleware-boosted shot (zero allocation, deterministic fixed-point).
+    pub(crate) fn pulse_ring_feeders(&mut self, rslot: usize) {
+        if rslot >= MAX_WEAPONS {
+            return;
+        }
+        let flow = self.ring_edge_flow();
+        let prev = (rslot + MAX_WEAPONS - 1) % MAX_WEAPONS;
+        let next = (rslot + 1) % MAX_WEAPONS;
+        let fed_cw = flow.cw[prev] != 0;
+        let fed_ccw = flow.ccw[next] != 0;
+        if !fed_cw && !fed_ccw && !flow.closed_loop {
+            return;
+        }
+        let weapon_pulse = Fixed::from_ratio(28, 100);
+        let mw_pulse = Fixed::from_ratio(34, 100);
+        if self.ring_pulse[rslot] < weapon_pulse {
+            self.ring_pulse[rslot] = weapon_pulse;
+        }
+        if (fed_cw || flow.closed_loop) && self.ring_pulse[prev] < mw_pulse {
+            self.ring_pulse[prev] = mw_pulse;
+            let prev2 = (prev + MAX_WEAPONS - 1) % MAX_WEAPONS;
+            let chain_pulse = Fixed::from_ratio(30, 100);
+            if flow.cw[prev2] != 0 && self.ring_pulse[prev2] < chain_pulse {
+                self.ring_pulse[prev2] = chain_pulse;
+            }
+        }
+        if fed_ccw && self.ring_pulse[next] < mw_pulse {
+            self.ring_pulse[next] = mw_pulse;
+        }
+    }
+
     /// Check if player projectiles hit the OOM fusion threshold and collapse
     /// the oldest 48 shots into a single `1.35x` damage OOM Supernova core.
     pub fn check_oom_fusion(&mut self) -> bool {

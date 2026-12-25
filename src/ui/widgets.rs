@@ -1087,6 +1087,26 @@ pub enum HudGlyphKind {
     Exit,
     /// Three-bar RPG stat equalizer sliders.
     Stats,
+    /// Ruby pixel heart for player HP.
+    Heart,
+    /// Beveled cyan heater shield for Blue Slack Shield.
+    Shield,
+    /// Warning hazard triangle for Tech Debt.
+    Debt,
+    /// Golden RPG star for Level / XP.
+    LevelStar,
+    /// Battle pennant flag for Wave number.
+    WaveFlag,
+    /// Skyscraper silhouette for Tower floor readout (`1F`..`404`).
+    TowerFloor,
+    /// Pixel hourglass for Classic / Lockdown timer.
+    Hourglass,
+    /// Faceted gold chip coin for Materials currency.
+    Coin,
+    /// Crisp pixel skull for Kill count.
+    Skull,
+    /// Menacing pixel invader for active Foe count.
+    Foes,
 }
 
 /// Resolved visual style for a [`HudGlyph`]: pixel bitmap kind + 3-tone palette.
@@ -1224,6 +1244,126 @@ fn hud_glyph_bitmap(kind: HudGlyphKind) -> &'static [&'static [u8]] {
             b"..++.......",
             b"##++#######",
             b"..++.......",
+        ],
+        // 9x9 ruby-red pixel heart with specular highlight.
+        HudGlyphKind::Heart => &[
+            b".##...##.",
+            b"#++#.#::#",
+            b"#+#####:#",
+            b"########:",
+            b"#######::",
+            b".#####::.",
+            b"..###::..",
+            b"...#::...",
+            b"....#....",
+        ],
+        // 9x9 beveled cyan heater shield.
+        HudGlyphKind::Shield => &[
+            b".#######.",
+            b"#+++###:#",
+            b"#++###::#",
+            b"#+###:::#",
+            b"#####:::#",
+            b".####::#.",
+            b"..###:#..",
+            b"...###...",
+            b"....#....",
+        ],
+        // 9x9 warning hazard triangle with crisp `!`.
+        HudGlyphKind::Debt => &[
+            b"....#....",
+            b"...###...",
+            b"..##+##..",
+            b"..##+##..",
+            b".###+###.",
+            b".#######.",
+            b"####+####",
+            b"#########",
+            b".........",
+        ],
+        // 9x9 golden RPG level star.
+        HudGlyphKind::LevelStar => &[
+            b"....+....",
+            b"...#+#...",
+            b"###+++###",
+            b".##++###.",
+            b"..#####..",
+            b"..##:##..",
+            b".###.###.",
+            b".##...##.",
+            b".........",
+        ],
+        // 9x9 battle pennant flag for Wave count.
+        HudGlyphKind::WaveFlag => &[
+            b".#+####..",
+            b".##++###.",
+            b".######:.",
+            b".#######.",
+            b".#####::.",
+            b".#.......",
+            b".#.......",
+            b".#.......",
+            b"###......",
+        ],
+        // 9x9 corporate office tower with lit floors for Tower Floor readout.
+        HudGlyphKind::TowerFloor => &[
+            b"....+....",
+            b"..#####..",
+            b"..#+#+#..",
+            b"..#####..",
+            b"..#+#+#..",
+            b"..#####..",
+            b"..#+#+#..",
+            b"..#####..",
+            b".#######.",
+        ],
+        // 9x9 gleaming pixel hourglass for Timer / Lockdown.
+        HudGlyphKind::Hourglass => &[
+            b"#########",
+            b".#+++++#.",
+            b"..#+++#..",
+            b"...#+#...",
+            b"....#....",
+            b"...#:#...",
+            b"..#:+:#..",
+            b".#:+++:#.",
+            b"#########",
+        ],
+        // 9x9 faceted golden material coin.
+        HudGlyphKind::Coin => &[
+            b"..#####..",
+            b".#+++###.",
+            b"#++####:#",
+            b"#+#+###:#",
+            b"#+#+###:#",
+            b"###+###:#",
+            b"######::#",
+            b".#####::.",
+            b"..#####..",
+        ],
+        // 9x9 crisp pixel skull for Kill count.
+        HudGlyphKind::Skull => &[
+            b"..#####..",
+            b".#++####.",
+            b"#+#######",
+            b"##..#..##",
+            b"##..#..##",
+            b".###.###.",
+            b"..#####..",
+            b"..#.#.#..",
+            b".........",
+        ],
+        // 9x9 pixel invader for live Foe count.
+        HudGlyphKind::Foes => &[
+            b"..#...#..",
+            b"...#.#...",
+            b"..#####..",
+            b".##+#+##.",
+            b"#########",
+            b"#.#####.#",
+            b"#.#...#.#",
+            b"...#.#...",
+            b".........",
         ],
     }
 }

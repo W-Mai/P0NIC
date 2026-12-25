@@ -184,6 +184,8 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::minimap::paint_minimap::view());
     app.with_widget(ui::widgets::paint_tech_icon::view());
     app.with_widget(ui::widgets::paint_hud_glyph::view());
+    app.with_widget(ui::arena::paint_combat_ring_conduit::view());
+    app.with_widget(ui::arena::paint_combat_ring_return::view());
     app.with_widget(ui::circuit::paint_ring_bus::view());
     app.with_widget(ui::paint_clipboard_host::view());
 

@@ -541,6 +541,7 @@ impl Sim {
     ) {
         let def = id.def();
         let spec = self.compiled_ring[rslot];
+        self.pulse_ring_feeders(rslot);
         let berserk = self.tainted_kind() == Some(super::tainted::TaintedKind::BerserkMonk);
         let range = if berserk {
             range * Fixed::from_ratio(8, 5)
@@ -663,6 +664,7 @@ impl Sim {
     ) {
         let def = id.def();
         let spec = self.compiled_ring[rslot];
+        self.pulse_ring_feeders(rslot);
         let base = def.damage[(tier.saturating_sub(1) as usize).min(3)] * spec.dmg_mult;
         let mut pellets = def.pellets.saturating_add(spec.extra_pellets);
         if self.has_effect(ItemEffect::ExtraProjectile) {

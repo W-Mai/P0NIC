@@ -37,6 +37,151 @@ use crate::ui::widgets::{
     prompt_text, ratio, tier_pips,
 };
 
+/// Marker on the top-left vitals plate for layout tests without requiring text headers.
+#[component]
+pub struct VitalsPlate;
+
+fn hud_heart_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let low = game.hud.max_hp > 0 && game.hud.hp * 10 < game.hud.max_hp * 3;
+    let primary = if low {
+        theme.resolve(ColorToken::Error)
+    } else {
+        Color::rgb(255, 86, 118)
+    };
+    HudGlyphStyle {
+        kind: HudGlyphKind::Heart,
+        primary,
+        highlight: Color::rgb(255, 224, 232),
+        shade: Color::rgb(176, 36, 68),
+        shadow: Some(Color::rgba(8, 8, 18, 165)),
+    }
+}
+
+fn hud_shield_glyph(_game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let cyan = theme.resolve(theme::METER_SHIELD);
+    HudGlyphStyle {
+        kind: HudGlyphKind::Shield,
+        primary: cyan,
+        highlight: Color::rgb(228, 252, 255),
+        shade: Color::rgb(42, 126, 168),
+        shadow: Some(Color::rgba(8, 8, 18, 165)),
+    }
+}
+
+fn hud_debt_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let high = game.hud.debt_pct >= 70 || game.hud.collector_eta.is_some();
+    let primary = theme.resolve(if high {
+        ColorToken::Error
+    } else {
+        theme::METER_DEBT
+    });
+    HudGlyphStyle {
+        kind: HudGlyphKind::Debt,
+        primary,
+        highlight: Color::rgb(255, 246, 200),
+        shade: primary,
+        shadow: Some(Color::rgba(8, 8, 18, 165)),
+    }
+}
+
+fn hud_level_glyph(_game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let xp = theme.resolve(theme::METER_XP);
+    HudGlyphStyle {
+        kind: HudGlyphKind::LevelStar,
+        primary: xp,
+        highlight: Color::rgb(255, 252, 212),
+        shade: Color::rgb(168, 124, 42),
+        shadow: Some(Color::rgba(8, 8, 18, 165)),
+    }
+}
+
+fn hud_wave_glyph(_game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let fg = theme.resolve(ColorToken::OnSurfaceVariant);
+    HudGlyphStyle {
+        kind: HudGlyphKind::WaveFlag,
+        primary: fg,
+        highlight: theme.resolve(ColorToken::OnSurface),
+        shade: Color::rgb(96, 106, 146),
+        shadow: Some(Color::rgba(8, 8, 18, 150)),
+    }
+}
+
+fn hud_time_or_floor_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    if game.practice.is_none() && game.hud.tower_active && game.hud.tower_lockdown_secs == 0 {
+        let cyan = theme.resolve(theme::METER_SHIELD);
+        HudGlyphStyle {
+            kind: HudGlyphKind::TowerFloor,
+            primary: Color::rgb(138, 164, 218),
+            highlight: cyan,
+            shade: Color::rgb(78, 94, 140),
+            shadow: Some(Color::rgba(8, 8, 18, 150)),
+        }
+    } else {
+        let danger = game.hud.tower_lockdown_secs > 0;
+        let primary = theme.resolve(if danger {
+            ColorToken::Error
+        } else {
+            ColorToken::OnSurfaceVariant
+        });
+        HudGlyphStyle {
+            kind: HudGlyphKind::Hourglass,
+            primary,
+            highlight: if danger {
+                Color::rgb(255, 212, 160)
+            } else {
+                theme.resolve(theme::COIN)
+            },
+            shade: Color::rgb(112, 124, 166),
+            shadow: Some(Color::rgba(8, 8, 18, 150)),
+        }
+    }
+}
+
+fn hud_materials_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let compact = compact_header(Fixed::from_int(
+        crate::ui::safe_area::current().content_width(),
+    ));
+    if game.practice.is_some() && compact {
+        hud_kills_glyph(game, theme)
+    } else {
+        let gold = theme.resolve(theme::COIN);
+        HudGlyphStyle {
+            kind: HudGlyphKind::Coin,
+            primary: gold,
+            highlight: Color::rgb(255, 252, 206),
+            shade: Color::rgb(176, 124, 34),
+            shadow: Some(Color::rgba(8, 8, 18, 155)),
+        }
+    }
+}
+
+fn hud_kills_glyph(_game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let fg = theme.resolve(ColorToken::OnSurfaceVariant);
+    HudGlyphStyle {
+        kind: HudGlyphKind::Skull,
+        primary: fg,
+        highlight: theme.resolve(ColorToken::OnSurface),
+        shade: fg,
+        shadow: Some(Color::rgba(8, 8, 18, 150)),
+    }
+}
+
+fn hud_foes_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let active = game.hud.enemy_count > 0;
+    let primary = if active {
+        Color::rgb(246, 108, 118)
+    } else {
+        theme.resolve(ColorToken::OnSurfaceVariant)
+    };
+    HudGlyphStyle {
+        kind: HudGlyphKind::Foes,
+        primary,
+        highlight: Color::rgb(255, 232, 182),
+        shade: primary,
+        shadow: Some(Color::rgba(8, 8, 18, 150)),
+    }
+}
+
 fn hud_pause_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
     let fg = theme.resolve(ColorToken::OnSurface);
     HudGlyphStyle {
@@ -528,7 +673,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 View (
-                    width: @width { Dimension::px(header_pick(width, 120, 304)) },
+                    width: @width { Dimension::px(header_pick(width, 114, 240)) },
                     padding: @width {
                         Padding {
                             top: Dimension::px(header_pick(width, 4, theme::GAP_SM)),
@@ -544,6 +689,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                         skin: Skin::Plate,
                         accent: ColorToken::Primary,
                     },
+                    VitalsPlate,
                 ] {
                     View (
                         position: Position::Absolute,
@@ -809,26 +955,28 @@ fn flight_label(hud: &crate::model::HudView) -> &'static str {
     }
 }
 
-/// Health over experience, each a caption row plus a bar. The wide layout sets
-/// the read-outs at body size and the bars thicker, so they carry at a glance.
+/// Health over experience, each an iconic pixel glyph + numeric readout + bar.
 #[compose]
 fn vitals(game: model!(Game)) -> Entity {
     ui! {
-        Column (style: METER, width: @width { header_pick(width, 108, 280) }) [
+        Column (style: METER, width: @width { header_pick(width, 102, 216) }) [
             IgnoreHitTest,
         ] {
             Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
-                Text (
-                    style: CAPTION_START,
-                    grow: 1,
-                    font_size: @width { header_pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                    height: @width {
-                        Dimension::px(
-                            header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY)),
-                        )
+                View (
+                    width: @width { Dimension::px(header_pick(width, 10, 12)) },
+                    height: @width { Dimension::px(header_pick(width, 10, 12)) },
+                    shrink: 0
+                ) [
+                    HudGlyph {
+                        game: game.clone(),
+                        resolve: hud_heart_glyph,
                     },
-                    text: ${ i18n::HP }
-                )
+                    IgnoreHitTest,
+                ]
+                View (grow: 1) [
+                    IgnoreHitTest,
+                ]
                 Text (
                     visible: ${ game.hud().tainted },
                     style: CAPTION,
@@ -927,7 +1075,7 @@ fn vitals(game: model!(Game)) -> Entity {
                     capacity: 8
                 )
             }
-            // Blue Slack Shield meter (absorbs damage before real HP; label hidden on compact mobile to stay <= 50px).
+            // Blue Slack Shield meter (absorbs damage before real HP; icon + numeric readout).
             View (
                 width: Dimension::FULL,
                 visible: @width { !compact_header(width) }
@@ -936,16 +1084,24 @@ fn vitals(game: model!(Game)) -> Entity {
             ] {
                 Row (
                     width: Dimension::FULL,
+                    gap: theme::GAP_XS,
                     align: AlignItems::Center,
                     visible: ${ game.hud().shield > 0 }
                 ) {
-                    Text (
-                        style: CAPTION_START,
-                        grow: 1,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: theme::METER_SHIELD,
-                        text: ${ i18n::SHIELD }
-                    )
+                    View (
+                        width: Dimension::px(10),
+                        height: Dimension::px(10),
+                        shrink: 0
+                    ) [
+                        HudGlyph {
+                            game: game.clone(),
+                            resolve: hud_shield_glyph,
+                        },
+                        IgnoreHitTest,
+                    ]
+                    View (grow: 1) [
+                        IgnoreHitTest,
+                    ]
                     Text (
                         style: LABEL,
                         shrink: 0,
@@ -965,8 +1121,7 @@ fn vitals(game: model!(Game)) -> Entity {
                 fill_color: theme::METER_SHIELD,
                 value: ${ ratio(game.hud().shield, game.hud().max_shield) }
             )
-            // Only reserve a caption on small displays during the alarm.
-            // This also works when the purchase happened in a different scene.
+            // Tech Debt meter: hazard icon + `%` (shows urgent Audit countdown text only during alarm).
             View (
                 width: Dimension::FULL,
                 visible: ${
@@ -980,23 +1135,39 @@ fn vitals(game: model!(Game)) -> Entity {
             ] {
                 Row (
                     width: Dimension::FULL,
+                    gap: theme::GAP_XS,
                     align: AlignItems::Center,
                     visible: ${ game.hud().debt_pct > 0 }
                 ) {
+                    View (
+                        width: Dimension::px(10),
+                        height: Dimension::px(10),
+                        shrink: 0
+                    ) [
+                        HudGlyph {
+                            game: game.clone(),
+                            resolve: hud_debt_glyph,
+                        },
+                        IgnoreHitTest,
+                    ]
                     Text (
+                        visible: ${ game.hud().collector_eta.is_some() },
                         style: CAPTION_START,
                         grow: 1,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${ if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT } },
+                        text_color: ColorToken::Error,
                         text: ${
                             match game.hud().collector_eta {
                                 Some(0) => Phrase::new("Incoming", "审计待命").get().to_string(),
                                 Some(n) => format!("{} {n}s", Phrase::new("Audit", "审计").get()),
-                                None => i18n::TECH_DEBT.get().to_string(),
+                                None => String::new(),
                             }
                         },
-                        capacity: 40
+                        capacity: 24
                     )
+                    View (visible: ${ game.hud().collector_eta.is_none() }, grow: 1) [
+                        IgnoreHitTest,
+                    ]
                     Text (
                         style: LABEL,
                         shrink: 0,
@@ -1041,13 +1212,29 @@ fn vitals(game: model!(Game)) -> Entity {
                 }
             }
             Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
+                View (
+                    width: Dimension::px(10),
+                    height: Dimension::px(10),
+                    shrink: 0
+                ) [
+                    HudGlyph {
+                        game: game.clone(),
+                        resolve: hud_level_glyph,
+                    },
+                    IgnoreHitTest,
+                ]
                 Text (
-                    style: CAPTION_START,
-                    grow: 1,
+                    style: LABEL,
+                    shrink: 0,
+                    font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("{} {}", i18n::LEVEL.get(), game.hud().level) },
-                    capacity: 24
+                    text_color: theme::METER_XP,
+                    text: ${ format_args!("{}", game.hud().level) },
+                    capacity: 8
                 )
+                View (grow: 1) [
+                    IgnoreHitTest,
+                ]
                 Text (
                     visible: ${ game.hud().blueprint_pm },
                     style: CAPTION,
@@ -1055,17 +1242,17 @@ fn vitals(game: model!(Game)) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: theme::COIN,
-                    text: ${ format_args!("{} {}/4", i18n::BLUEPRINT_FRAGS.get(), game.hud().blueprint_frags) },
-                    capacity: 16
+                    text: ${ format_args!("{}/4", game.hud().blueprint_frags) },
+                    capacity: 8
                 )
                 View (visible: @width { !compact_header(width) }) {
                     Text (
-                        style: LABEL,
+                        style: CAPTION,
                         shrink: 0,
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ format_args!("{} {}/{}", i18n::XP.get(), game.hud().xp, game.hud().xp_next) },
-                        capacity: 32
+                        text: ${ format_args!("{}/{}", game.hud().xp, game.hud().xp_next) },
+                        capacity: 16
                     )
                 }
             }
@@ -1091,22 +1278,28 @@ fn run_state_materials(game: &crate::model::GameHandle) -> i64 {
     }
 }
 
-/// Wave and timer as the large read-outs, with materials and tallies after.
+/// Wave, floor/timer, materials, kills, and active foes with pure pixel icons.
 #[compose]
 fn run_state(game: model!(Game)) -> Entity {
     ui! {
         Row (
-            column_gap: @width { header_pick(width, 6, theme::GAP_SM) },
+            column_gap: @width { header_pick(width, 8, 12) },
             align: AlignItems::Center
         ) [
             IgnoreHitTest,
         ] {
-            Column (gap: 0, align: AlignItems::Center) {
-                Text (
-                    style: CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ i18n::WAVE }
-                )
+            Column (row_gap: 2, column_gap: 0, align: AlignItems::Center) {
+                View (
+                    width: @width { Dimension::px(header_pick(width, 10, 11)) },
+                    height: @width { Dimension::px(header_pick(width, 10, 11)) },
+                    shrink: 0
+                ) [
+                    HudGlyph {
+                        game: game.clone(),
+                        resolve: hud_wave_glyph,
+                    },
+                    IgnoreHitTest,
+                ]
                 Text (
                     style: FIGURE,
                     font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
@@ -1119,24 +1312,18 @@ fn run_state(game: model!(Game)) -> Entity {
                     capacity: 8
                 )
             }
-            Column (gap: 0, align: AlignItems::Center) {
-                Text (
-                    style: CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${
-                        if game.practice() == Some(crate::model::Exercise::Retry) {
-                            Phrase::new("Dodge", "重练")
-                        } else if game.practice() == Some(crate::model::Exercise::Overtime) {
-                            Phrase::new("OT", "加班")
-                        } else if game.practice().is_some() {
-                            Phrase::new("Try", "试打")
-                        } else if game.hud().tower_active && game.hud().tower_lockdown_secs > 0 {
-                            i18n::LOCKDOWN_BADGE
-                        } else {
-                            i18n::TIME
-                        }
-                    }
-                )
+            Column (row_gap: 2, column_gap: 0, align: AlignItems::Center) {
+                View (
+                    width: @width { Dimension::px(header_pick(width, 10, 11)) },
+                    height: @width { Dimension::px(header_pick(width, 10, 11)) },
+                    shrink: 0
+                ) [
+                    HudGlyph {
+                        game: game.clone(),
+                        resolve: hud_time_or_floor_glyph,
+                    },
+                    IgnoreHitTest,
+                ]
                 Text (
                     style: FIGURE,
                     font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
@@ -1201,24 +1388,18 @@ fn run_state(game: model!(Game)) -> Entity {
                     capacity: 16
                 )
             }
-            Column (gap: 0, align: AlignItems::Center) {
-                Text (
-                    style: CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${
-                        if game.practice().is_some()
-                            && compact_header(
-                                Fixed::from_int(crate::ui::safe_area::current().content_width()),
-                            )
-                        {
-                            i18n::KILLS
-                        } else if crate::ui::safe_area::current().content_width() < 560 {
-                            Phrase::new("Mats", "材料")
-                        } else {
-                            i18n::MATERIALS
-                        }
-                    }
-                )
+            Column (row_gap: 2, column_gap: 0, align: AlignItems::Center) {
+                View (
+                    width: @width { Dimension::px(header_pick(width, 10, 11)) },
+                    height: @width { Dimension::px(header_pick(width, 10, 11)) },
+                    shrink: 0
+                ) [
+                    HudGlyph {
+                        game: game.clone(),
+                        resolve: hud_materials_glyph,
+                    },
+                    IgnoreHitTest,
+                ]
                 Text (
                     style: FIGURE,
                     font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
@@ -1233,15 +1414,22 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
             }
             Column (
-                gap: 0,
+                row_gap: 2,
+                column_gap: 0,
                 align: AlignItems::Center,
                 visible: @width { !compact_header(width) }
             ) {
-                Text (
-                    style: CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ i18n::KILLS }
-                )
+                View (
+                    width: Dimension::px(11),
+                    height: Dimension::px(11),
+                    shrink: 0
+                ) [
+                    HudGlyph {
+                        game: game.clone(),
+                        resolve: hud_kills_glyph,
+                    },
+                    IgnoreHitTest,
+                ]
                 Text (
                     style: FIGURE,
                     height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
@@ -1250,15 +1438,22 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
             }
             Column (
-                gap: 0,
+                row_gap: 2,
+                column_gap: 0,
                 align: AlignItems::Center,
                 visible: @width { !compact_header(width) }
             ) {
-                Text (
-                    style: CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ i18n::ENEMIES }
-                )
+                View (
+                    width: Dimension::px(11),
+                    height: Dimension::px(11),
+                    shrink: 0
+                ) [
+                    HudGlyph {
+                        game: game.clone(),
+                        resolve: hud_foes_glyph,
+                    },
+                    IgnoreHitTest,
+                ]
                 Text (
                     style: FIGURE,
                     height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
@@ -1912,7 +2107,7 @@ fn hud_bottom(game: model!(Game)) -> Entity {
             context_dock (game.clone())
             Row (
                 visible: ${ !context_docked(&game) },
-                column_gap: @width { pick(width, theme::GAP_XS, 0) },
+                column_gap: 0,
                 align: AlignItems::Center,
                 shrink: 0
             ) [
@@ -1921,6 +2116,18 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                 walk ${ 0..6usize } with slot by slot {
                     weapon_ring_node (game.clone(), slot)
                 }
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL
+                ) [
+                    CombatRingReturn {
+                        game: game.clone(),
+                    },
+                    IgnoreHitTest,
+                ]
                 // Closed-loop 6-Ring badge right at the end of the circuit strip.
                 View (
                     visible: @width { !is_compact(width) },
@@ -2220,6 +2427,236 @@ fn camera_toggle(game: model!(Game)) -> Entity {
 
 const HUD_CLOSED_LOOP: Phrase = Phrase::new("LOOP -15%", "闭环 -15%");
 
+/// Live pixel-art electrical conduit painted between adjacent occupied 6-Ring
+/// HUD slots in combat: shows clockwise/counter-clockwise middleware links,
+/// continuous flowing packets, and bright discharge surges when firing!
+#[component]
+pub struct CombatRingConduit {
+    pub game: model!(Game),
+    pub slot: usize,
+}
+
+#[view(component = CombatRingConduit, name = "CombatRingConduit", priority = 64)]
+pub fn paint_combat_ring_conduit(
+    conduit: component!(),
+    game: model!(component.game, watch(clock_ms, revision)),
+    paint: paint!(),
+) {
+    let rect = paint.rect();
+    let rw = rect.w.round().to_int();
+    let rh = rect.h.round().to_int();
+    if rw < 6 || rh < 6 {
+        return;
+    }
+    let rx = rect.x.round().to_int();
+    let mid_y = rect.y.round().to_int() + rh / 2;
+    let s = conduit.slot;
+    if s >= 5 {
+        return;
+    }
+    let flow = game.sim.ring_edge_flow();
+    let cw = flow.cw[s] != 0;
+    let ccw = flow.ccw[s + 1] != 0;
+    let closed = flow.closed_loop;
+    let surged = game.sim.ring_pulse[s] > Fixed::ZERO || game.sim.ring_pulse[s + 1] > Fixed::ZERO;
+    let transform = paint.transform();
+
+    let px = |p: &mut mirui::ui::view::PaintCtx<'_>, x: i32, y: i32, w: i32, h: i32, col: Color| {
+        if w > 0 && h > 0 && col.a > 0 {
+            crate::ui::surface::fill(
+                p,
+                transform,
+                Rect::new(
+                    Fixed::from_int(x),
+                    Fixed::from_int(y),
+                    Fixed::from_int(w),
+                    Fixed::from_int(h),
+                ),
+                col,
+                Fixed::ZERO,
+            );
+        }
+    };
+
+    if !cw && !ccw && !closed {
+        px(
+            &mut *paint,
+            rx + 1,
+            mid_y - 1,
+            rw - 2,
+            2,
+            Color::rgba(68, 78, 114, 125),
+        );
+        return;
+    }
+
+    let bidir = cw && ccw;
+    let gold = Color::rgb(255, 214, 88);
+    let gold_core = Color::rgb(255, 250, 206);
+    let cyan = Color::rgb(82, 232, 255);
+    let cyan_core = Color::rgb(232, 254, 255);
+    let violet = Color::rgb(206, 134, 255);
+    let violet_core = Color::rgb(248, 224, 255);
+
+    if cw || closed {
+        let y = if bidir { mid_y - 3 } else { mid_y };
+        let trace = if surged {
+            gold_core
+        } else if closed {
+            gold
+        } else {
+            cyan
+        };
+        let core = if surged || closed {
+            gold_core
+        } else {
+            cyan_core
+        };
+        // Surge halo when middleware fires!
+        if surged {
+            px(
+                &mut *paint,
+                rx,
+                y - 2,
+                rw,
+                4,
+                Color::rgba(255, 214, 92, 115),
+            );
+        }
+        px(&mut *paint, rx, y - 1, rw - 2, 2, trace);
+        // Rightward pixel arrowhead (`>`).
+        px(&mut *paint, rx + rw - 3, y - 2, 1, 4, trace);
+        px(&mut *paint, rx + rw - 2, y - 1, 2, 2, core);
+        // Gliding live signal packet (2× faster during firing surge!).
+        let period = if surged { 7 } else { 15 };
+        let phase = ((game.clock_ms / period + s as u64 * 23) % 100) as i32;
+        let pkt_x = rx + ((rw - 3).max(1) * phase) / 100;
+        px(
+            &mut *paint,
+            pkt_x - 1,
+            y - 2,
+            4,
+            4,
+            Color::rgba(trace.r, trace.g, trace.b, 145),
+        );
+        px(&mut *paint, pkt_x, y - 1, 2, 2, core);
+    }
+
+    if ccw {
+        let y = if bidir { mid_y + 3 } else { mid_y };
+        let trace = if surged { gold_core } else { violet };
+        let core = if surged { gold_core } else { violet_core };
+        px(&mut *paint, rx + 2, y - 1, rw - 2, 2, trace);
+        // Leftward pixel arrowhead (`<`).
+        px(&mut *paint, rx + 2, y - 2, 1, 4, trace);
+        px(&mut *paint, rx, y - 1, 2, 2, core);
+        let period = if surged { 7 } else { 15 };
+        let phase = ((game.clock_ms / period + s as u64 * 31) % 100) as i32;
+        let pkt_x = rx + rw - 2 - ((rw - 3).max(1) * phase) / 100;
+        px(
+            &mut *paint,
+            pkt_x - 1,
+            y - 2,
+            4,
+            4,
+            Color::rgba(trace.r, trace.g, trace.b, 145),
+        );
+        px(&mut *paint, pkt_x, y - 1, 2, 2, core);
+    }
+}
+
+/// Animated bottom `#6 -> #1` return rail directly underneath the combat 6-ring
+/// strip whenever wrap-around or full 6-Ring Closed Loop is active.
+#[component]
+pub struct CombatRingReturn {
+    pub game: model!(Game),
+}
+
+#[view(component = CombatRingReturn, name = "CombatRingReturn", priority = 64)]
+pub fn paint_combat_ring_return(
+    _ret: component!(),
+    game: model!(component.game, watch(clock_ms, revision)),
+    paint: paint!(),
+) {
+    let flow = game.sim.ring_edge_flow();
+    if flow.cw[5] == 0 && flow.ccw[0] == 0 && !flow.closed_loop {
+        return;
+    }
+    let rect = paint.rect();
+    let rx = rect.x.round().to_int();
+    let ry = rect.y.round().to_int();
+    let rw = rect.w.round().to_int();
+    let rh = rect.h.round().to_int();
+    if rw < 64 || rh < 20 {
+        return;
+    }
+    let transform = paint.transform();
+    let px = |p: &mut mirui::ui::view::PaintCtx<'_>, x: i32, y: i32, w: i32, h: i32, col: Color| {
+        if w > 0 && h > 0 && col.a > 0 {
+            crate::ui::surface::fill(
+                p,
+                transform,
+                Rect::new(
+                    Fixed::from_int(x),
+                    Fixed::from_int(y),
+                    Fixed::from_int(w),
+                    Fixed::from_int(h),
+                ),
+                col,
+                Fixed::ZERO,
+            );
+        }
+    };
+    let surged = game.sim.ring_pulse[5] > Fixed::ZERO || game.sim.ring_pulse[0] > Fixed::ZERO;
+    let is_ccw_only = flow.cw[5] == 0 && flow.ccw[0] != 0;
+    let (trace, core) = if flow.closed_loop || surged {
+        (Color::rgb(255, 214, 88), Color::rgb(255, 250, 206))
+    } else if is_ccw_only {
+        (Color::rgb(206, 134, 255), Color::rgb(248, 224, 255))
+    } else {
+        (Color::rgb(82, 232, 255), Color::rgb(232, 254, 255))
+    };
+    // Leave room on the right for the optional `LOOP -15%` badge when present.
+    let strip_w = if flow.closed_loop && rw > 180 {
+        rw - 76
+    } else {
+        rw
+    };
+    let x0 = rx + 12;
+    let x1 = (rx + strip_w - 12).max(x0 + 16);
+    let span = x1 - x0;
+    let y = ry + rh + 1;
+    px(
+        &mut *paint,
+        x0,
+        y,
+        span,
+        2,
+        Color::rgba(trace.r, trace.g, trace.b, 205),
+    );
+    px(&mut *paint, x0, y - 3, 2, 4, trace);
+    px(&mut *paint, x1 - 2, y - 3, 2, 4, trace);
+    let speed = if surged { 4 } else { 8 };
+    let t = ((game.clock_ms / speed) % 256) as i32;
+    for k in 0..2 {
+        let p = (t + k * 128) & 255;
+        let cx = if is_ccw_only {
+            x0 + (span * p) / 256
+        } else {
+            x1 - (span * p) / 256
+        };
+        px(
+            &mut *paint,
+            cx - 2,
+            y - 1,
+            5,
+            4,
+            Color::rgba(trace.r, trace.g, trace.b, 150),
+        );
+        px(&mut *paint, cx - 1, y, 3, 2, core);
+    }
+}
+
 #[compose]
 fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
     ui! {
@@ -2231,77 +2668,19 @@ fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
             IgnoreHitTest,
         ] {
             weapon_slot (game.clone(), slot)
-            // Live neon electric pulse marquee bridge between adjacent occupied slots.
-            View (visible: @width { !is_compact(width) }) [
+            // Live neon electric pulse conduit between adjacent occupied slots (desktop + mobile!).
+            View (
+                visible: ${ slot < 5 && game.ring_slots()[slot + 1].kind != RingSlotKind::Empty },
+                width: @width { Dimension::px(pick(width, 8, 14)) },
+                height: Dimension::px(14),
+                shrink: 0
+            ) [
+                CombatRingConduit {
+                    game: game.clone(),
+                    slot,
+                },
                 IgnoreHitTest,
-            ] {
-                Row (
-                    visible: ${ slot < 5 && game.ring_slots()[slot + 1].kind != RingSlotKind::Empty },
-                    width: Dimension::px(12),
-                    height: Dimension::px(12),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center,
-                    gap: 1
-                ) [
-                    IgnoreHitTest,
-                ] {
-                    View (
-                        width: Dimension::px(3),
-                        height: Dimension::px(2),
-                        bg_color: ${
-                            let s = game.ring_slots()[slot];
-                            let closed = game.hud().ring_closed_loop;
-                            let phase = ((game.clock_ms() / 110) + slot as u64) % 4;
-                            if s.pulsed {
-                                Color::rgb(255, 244, 156)
-                            } else if (s.linked_next || closed) && phase == 0 {
-                                if closed { Color::rgb(255, 214, 78) } else { Color::rgb(112, 248, 255) }
-                            } else if s.linked_next || closed {
-                                Color::rgb(52, 148, 178)
-                            } else {
-                                Color::rgb(54, 64, 94)
-                            }
-                        }
-                    )
-                    View (
-                        width: Dimension::px(4),
-                        height: Dimension::px(4),
-                        border_radius: 0,
-                        bg_color: ${
-                            let s = game.ring_slots()[slot];
-                            let closed = game.hud().ring_closed_loop;
-                            let phase = ((game.clock_ms() / 110) + slot as u64) % 4;
-                            if s.pulsed {
-                                Color::rgb(255, 252, 206)
-                            } else if (s.linked_next || closed) && phase == 1 {
-                                if closed { Color::rgb(255, 232, 118) } else { Color::rgb(162, 252, 255) }
-                            } else if s.linked_next || closed {
-                                Color::rgb(78, 198, 224)
-                            } else {
-                                Color::rgb(64, 74, 108)
-                            }
-                        }
-                    )
-                    View (
-                        width: Dimension::px(3),
-                        height: Dimension::px(2),
-                        bg_color: ${
-                            let s = game.ring_slots()[slot];
-                            let closed = game.hud().ring_closed_loop;
-                            let phase = ((game.clock_ms() / 110) + slot as u64) % 4;
-                            if s.pulsed {
-                                Color::rgb(255, 244, 156)
-                            } else if (s.linked_next || closed) && phase == 2 {
-                                if closed { Color::rgb(255, 214, 78) } else { Color::rgb(112, 248, 255) }
-                            } else if s.linked_next || closed {
-                                Color::rgb(52, 148, 178)
-                            } else {
-                                Color::rgb(54, 64, 94)
-                            }
-                        }
-                    )
-                }
-            }
+            ]
         }
     }
 }
@@ -5965,7 +6344,15 @@ mod tests {
             };
             let title = find("Disclaimer");
             let effect = find("Collector reward");
-            let hp = find("HP");
+            let hp = app
+                .world
+                .query::<VitalsPlate>()
+                .iter()
+                .find_map(|(e, _)| {
+                    let rect = app.world.get::<ComputedRect>(e)?.0;
+                    (rect.w > Fixed::ZERO && rect.h > Fixed::ZERO).then_some(rect)
+                })
+                .unwrap_or_else(|| panic!("{w}x{h} missing VitalsPlate"));
             let speed = find("1x");
             assert!(
                 title.y + title.h <= effect.y,

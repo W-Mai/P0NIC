@@ -1246,7 +1246,13 @@ fn boss_headers_do_not_hide_health_or_speed_controls_in_mid_size_windows() {
                 }
                 world.get::<ComputedRect>(e).unwrap().0
             };
-            let health = plate(&["HP", "生命"]);
+            let health = world
+                .query::<p0nic::ui::arena::VitalsPlate>()
+                .iter()
+                .find_map(|(e, _)| {
+                    (!is_hidden_in_tree(world, e)).then(|| world.get::<ComputedRect>(e).unwrap().0)
+                })
+                .unwrap_or_else(|| panic!("{w}x{h}: VitalsPlate not visible"));
             let speed = plate(&["1x"]);
             let boss = plate(&["Debt Collector", "终极审计官", "Audit", "审计官"]);
             let gap = (health.x + health.w, boss.x, boss.x + boss.w, speed.x);
