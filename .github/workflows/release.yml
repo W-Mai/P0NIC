@@ -366,8 +366,8 @@ jobs:
             echo '| 闪避 · Dash | `Shift` / 鼠标右键 | `B` / `RT` | 闪避按钮 |'
             echo '| 主动神器 / 热修宏 · Artifact / Macro | `Space` / `R` | `LB` / `RB` | 对应技能按钮 |'
             echo '| 切换 2D / 3D 视角 · Camera | `V` | `Y` (North) | 右下角视角按钮 |'
-            echo '| 3D 旋转镜头 · Turn Camera | `Q` / `E` | 自动瞄准时用右摇杆 | 右半屏空白处 1:1 滑动（不抢占自动索敌） |'
-            echo '| 切换瞄准 · Toggle Aim | `F` / 鼠标中键 | `R3` | 自动瞄准 |'
+            echo '| 3D 旋转镜头 / 快捷 180° 回身 · Turn / Quick-Turn | `Q` / `E`、`X`（180°） | 自动瞄准时右摇杆、`X`（180°） | 右半屏空白处 1:1 滑动 / 独立回身图标按钮 |'
+            echo '| 切换瞄准 · Toggle Aim | `F` / 鼠标中键（支持设置页 16 项键位改键） | `R3` | 自动瞄准 |'
             echo '| 商店刷新 / 锁定 · Reroll / Lock | `R` / `L` | `X` / `Y` | 点击对应按钮 |'
             echo ''
           } >> "$NOTES_FILE"
