@@ -1484,17 +1484,27 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                                 text_color: ColorToken::Error,
                                 text: "!"
                             )
-                            Text (
+                            View (
                                 visible: ${
                                     game.ring_guide_active()
                                         && crate::ui::safe_area::current().content_width() >= 360
                                 },
-                                style: LABEL,
-                                font_size: theme::TEXT_CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: theme::COIN,
-                                text: ${ i18n::RING_GUIDE_NEW }
-                            )
+                                padding: Padding::hv_px(4, 1),
+                                bg_color: theme::COIN,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                shrink: 0
+                            ) [
+                                IgnoreHitTest,
+                            ] {
+                                Text (
+                                    style: LABEL,
+                                    font_size: theme::TEXT_CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text_color: ColorToken::OnPrimary,
+                                    text: ${ i18n::RING_GUIDE_NEW }
+                                )
+                            }
                             View (
                                 visible: ${
                                     game.ring_guide_active()
@@ -1919,14 +1929,24 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                             text_color: ColorToken::Error,
                             text: ${ i18n::SHOP_UNLINKED_ALERT }
                         )
-                        Text (
+                        View (
                             visible: ${ game.ring_guide_active() },
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: theme::COIN,
-                            text: ${ i18n::RING_GUIDE_NEW }
-                        )
+                            padding: Padding::hv_px(5, 1),
+                            bg_color: theme::COIN,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center,
+                            shrink: 0
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ColorToken::OnPrimary,
+                                text: ${ i18n::RING_GUIDE_NEW }
+                            )
+                        }
                     }
                 }
 

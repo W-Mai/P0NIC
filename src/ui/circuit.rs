@@ -520,10 +520,18 @@ pub fn paint_ring_bus(
                         gy,
                         z_span,
                         2,
-                        alpha(col, 210),
+                        alpha(col, 225),
                     );
                     draw_px(&mut *paint, transform, right_cx - 1, gy - 2, 2, 3, col);
                     draw_px(&mut *paint, transform, left_cx - 1, gy + 1, 2, 3, col);
+                    // Crisp 3px directional pin arrowhead into the boosted card.
+                    if is_ccw_only {
+                        draw_px(&mut *paint, transform, right_cx - 3, gy - 2, 6, 1, col);
+                        draw_px(&mut *paint, transform, right_cx - 2, gy - 3, 4, 1, core);
+                    } else {
+                        draw_px(&mut *paint, transform, left_cx - 3, gy + 2, 6, 1, col);
+                        draw_px(&mut *paint, transform, left_cx - 2, gy + 3, 4, 1, core);
+                    }
                     let p = (t_q8 + g_idx as i32 * 96) & 255;
                     let px = if is_ccw_only {
                         left_cx + (z_span * p) / 256
@@ -560,6 +568,11 @@ pub fn paint_ring_bus(
                 );
                 draw_px(&mut *paint, transform, rail_x, y_top, 6, 2, col);
                 draw_px(&mut *paint, transform, rail_x, y_bot - 1, 6, 2, col);
+                if is_ccw_only {
+                    draw_chevron_h(&mut *paint, transform, rail_x + 7, y_bot, 1, col);
+                } else {
+                    draw_chevron_h(&mut *paint, transform, rail_x + 7, y_top + 1, 1, col);
+                }
                 let py = if is_ccw_only {
                     y_top + (vspan * t_q8) / 256
                 } else {
