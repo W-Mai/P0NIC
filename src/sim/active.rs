@@ -769,8 +769,9 @@ impl Sim {
     }
 
     /// An abandoned run is also shown on the results screen, but is final.
+    /// Endless Overtime runs have already settled base victory and cannot revive.
     pub fn can_hotfix_revive(&self) -> bool {
-        self.phase == Phase::Defeat && self.debt.pct < 100
+        !self.endless_continued && self.phase == Phase::Defeat && self.debt.pct < 100
     }
 
     /// Resurrects the player right back into the wave with 40% HP + 100% Shield + 2s invuln!

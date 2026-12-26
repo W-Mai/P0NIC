@@ -216,6 +216,7 @@ impl Sim {
             && !self.sandbox.active
             && self.mode == RunMode::Tower
             && self.phase == Phase::Victory
+            && self.player.alive
     }
 
     /// Resume from Tower `Phase::Victory` into `1F` of `lap + 1`, healing `+40%` Max HP

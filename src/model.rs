@@ -5388,23 +5388,40 @@ impl Game {
             self.work_order_open = false;
             self.receipt_png_status = ReceiptPngStatus::Idle;
             self.receipt_png_path.clear();
-            self.summary = Some(self.sim.summary());
+            if self.sim.endless_continued {
+                // Voluntarily ending Endless Overtime preserves the base victory
+                // honor and persists endless high-water records without re-settling.
+                self.before_defeat = None;
+                self.sim.settle_endless_extension();
+                self.sim.player.alive = false;
+                self.sim.phase = Phase::Victory;
+                let mut s = self.sim.summary();
+                s.victory = true;
+                s.ending = crate::sim::EndingId::InfiniteLap;
+                self.summary = Some(s);
+                let meta_bytes = self.sim.meta.encode();
+                self.save.update(|save| save.meta_bytes = meta_bytes);
+                let _ = self.checkpoints.flush_profile(&self.save);
+            } else {
+                self.summary = Some(self.sim.summary());
+                // Restore persisted meta so abandoned discoveries do not ghost into Codex.
+                if let Some(meta) = self.save.read(|s| MetaState::decode(&s.meta_bytes)) {
+                    self.sim.set_meta(meta);
+                }
+            }
             self.sync_ring_telemetry();
             self.results_rumor =
                 crate::rumors::pick_rumor(&self.sim.meta, Some(&self.sim), self.sim.config.seed);
             self.results_tab = ResultsTab::Report;
             self.item_page = 0;
             self.unlocks = Unlocks::default();
-            // Restore persisted meta so abandoned discoveries do not ghost into Codex.
-            if let Some(meta) = self.save.read(|s| MetaState::decode(&s.meta_bytes)) {
-                self.sim.set_meta(meta);
-            }
             self.screen = Screen::Results;
             self.paused = false;
             self.stats_panel = false;
             self.close_settings();
             self.meta_ui().update(|s| s.open = false);
             self.input.clear();
+            self.sync_hud();
         }
     }
 
@@ -5781,10 +5798,15 @@ impl Game {
                 // settled runs/victories/kills/history once. Only update
                 // high-water records and preserve the run's victory honor.
                 self.before_defeat = None;
+                let fell_in_endless = self.sim.phase == Phase::Defeat;
                 self.sim.settle_endless_extension();
+                if fell_in_endless {
+                    self.sim.player.alive = false;
+                    self.sim.phase = Phase::Victory;
+                }
                 let mut s = self.sim.summary();
                 s.victory = true;
-                if self.sim.phase == Phase::Defeat {
+                if fell_in_endless {
                     s.ending = crate::sim::EndingId::InfiniteLap;
                 }
                 self.unlocks = Unlocks::default();
@@ -5878,6 +5900,7 @@ impl Game {
             self.close_settings();
             self.meta_ui().update(|s| s.open = false);
             self.input.clear();
+            self.sync_hud();
         }
     }
 
@@ -6502,6 +6525,11 @@ impl Game {
     /// Launch the zero-save-pollution 6-Ring Staging Sandbox with `character`.
     pub fn start_sandbox(&mut self, character: CharacterId) {
         self.begin_sandbox(character);
+    }
+
+    /// Convenience alias launching the Staging Sandbox with the currently selected character.
+    pub fn enter_sandbox(&mut self) {
+        self.begin_sandbox(self.selected_character);
     }
 
     /// Exit the 6-Ring Staging Sandbox and restore the exact origin screen & meta overlay.
@@ -7417,7 +7445,6 @@ impl Game {
         Some(ReceiptPngInput {
             lang: self.lang,
             version: concat!(
-                "v",
                 env!("CARGO_PKG_VERSION_MAJOR"),
                 ".",
                 env!("CARGO_PKG_VERSION_MINOR")
@@ -8057,15 +8084,22 @@ mod v18_bridge_tests {
             assert_eq!(g.sim.meta.wins, meta_wins_once);
             assert_eq!(g.sim.meta.history_len, history_len_once);
 
-            // Victory honor is preserved for Endless Overtime continuation.
+            // Victory honor is preserved for Endless Overtime continuation without
+            // split-brain Defeat HUD, hotfix revive, or re-continuing after death.
             let summary = g.summary.expect("endless summary populated");
             assert!(summary.victory);
             assert_eq!(summary.ending, EndingId::InfiniteLap);
+            assert_eq!(g.hud.phase, Phase::Victory);
+            assert!(!g.sim.can_hotfix_revive());
+            assert!(!g.sim.can_continue_endless());
+            assert!(!g.hud.can_continue_endless);
+            assert!(g.sim.meta.best_endless_lap >= 1);
 
-            // Receipt PNG input mirrors summary + sim state accurately.
+            // Receipt PNG input mirrors summary + sim state accurately (no leading 'v').
             let input = g
                 .build_receipt_png_input()
                 .expect("receipt input available when summary exists");
+            assert!(!input.version.starts_with('v'));
             assert!(input.victory);
             assert_eq!(input.lap, 1);
             assert_eq!(input.kills, 77);
@@ -8076,6 +8110,55 @@ mod v18_bridge_tests {
             );
             assert_eq!(input.slots.len(), 6);
             assert_eq!(input.slots[0].kind, 1);
+        });
+    }
+
+    #[test]
+    fn endless_overtime_abandon_preserves_victory_and_persists_records() {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        with_game(|g| {
+            g.set_mode(RunMode::Tower);
+            g.start_run();
+            g.clear_cine();
+
+            // Settle initial Tower victory once.
+            g.sim.kills = 25;
+            g.sim.phase = Phase::Victory;
+            g.check_run_end();
+            let runs_once = g.save.runs();
+            let victories_once = g.save.victories();
+            let kills_once = g.save.total_kills();
+            let hist_once = g.sim.meta.history_len;
+
+            // Continue into Lap 2 Endless Overtime, clear 3 endless floors, then abandon.
+            assert!(g.continue_endless_lap());
+            g.sim.tower.lap = 2;
+            g.sim.endless_floors_cleared = 3;
+            g.paused = true;
+            g.abandon();
+
+            assert_eq!(g.screen, Screen::Results);
+            assert_eq!(g.hud.phase, Phase::Victory);
+            assert!(!g.sim.can_hotfix_revive());
+            assert!(!g.sim.can_continue_endless());
+            let summary = g.summary.expect("abandoned endless summary");
+            assert!(summary.victory);
+            assert_eq!(summary.ending, EndingId::InfiniteLap);
+
+            // Zero double-settlement on counters, while endless high-water marks persist.
+            assert_eq!(g.save.runs(), runs_once);
+            assert_eq!(g.save.victories(), victories_once);
+            assert_eq!(g.save.total_kills(), kills_once);
+            assert_eq!(g.sim.meta.history_len, hist_once);
+            assert!(g.sim.meta.best_endless_lap >= 2);
+            assert!(g.sim.meta.best_endless_floor >= 3);
+            let saved_meta = g
+                .save
+                .read(|s| MetaState::decode(&s.meta_bytes))
+                .expect("meta persisted after endless abandon");
+            assert!(saved_meta.best_endless_lap >= 2);
+            assert!(saved_meta.best_endless_floor >= 3);
         });
     }
 }

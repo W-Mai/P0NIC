@@ -250,9 +250,10 @@ fn draw_header(c: &mut Canvas, fonts: &ReceiptFonts, input: &ReceiptPngInput) {
 
     // 12px subtitle: v{version} · <mode> · SEED {seed_code}
     let mode_label = format_mode_label(input);
+    let ver = input.version.trim_start_matches('v');
     let sub = format!(
         "v{} \u{00B7} {} \u{00B7} SEED {}",
-        input.version, mode_label, input.seed_code
+        ver, mode_label, input.seed_code
     );
     draw_text_clipped(c, fonts, &sub, PAD_X, 58, 12, INK_SOFT, CONTENT_R - PAD_X);
 
