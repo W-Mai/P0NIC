@@ -12,7 +12,7 @@ use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::model::Game;
 use crate::theme;
-use crate::ui::circuit::execution_ring_strip;
+use crate::ui::circuit::{execution_ring_strip, ring_archetype_phrase};
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::safe_area;
 use crate::ui::surface::{Skin, Surface, SurfaceTrim};
@@ -49,6 +49,97 @@ fn abandon_armed(game: &crate::model::GameHandle) -> bool {
 
 fn clear_abandon_arm(game: &crate::model::GameHandle) {
     game.read(|g| g.ui.pause_abandon_armed.set(false));
+}
+
+#[compose]
+fn pause_run_chips(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            gap: theme::GAP_XS,
+            wrap: FlexWrap::Wrap,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            IgnoreHitTest,
+        ] {
+            Surface (
+                skin: Skin::Badge,
+                accent: theme::COIN,
+                height: Dimension::px(20),
+                padding: Padding::hv_px(6, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                shrink: 0
+            ) [
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ ring_archetype_phrase(game.hud().ring_archetype) }
+                )
+            }
+            Surface (
+                visible: ${ !game.hud().sandbox_active && game.hud().kpi_protocol.0 != 0 },
+                skin: Skin::Badge,
+                accent: ColorToken::Error,
+                height: Dimension::px(20),
+                padding: Padding::hv_px(6, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                shrink: 0
+            ) [
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${
+                        let p = game.hud().kpi_protocol;
+                        let bonus = p.score_mult_pct().saturating_sub(100);
+                        let heat = p.heat_points();
+                        match game.lang() {
+                            Lang::Zh => format!("KPI +{bonus}% · 热{heat}"),
+                            Lang::En => format!("KPI +{bonus}% · H{heat}"),
+                        }
+                    },
+                    capacity: 24
+                )
+            }
+            Surface (
+                visible: ${ game.hud().endless_mutator.is_some() },
+                skin: Skin::Badge,
+                accent: theme::TIER[2],
+                height: Dimension::px(20),
+                padding: Padding::hv_px(6, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                shrink: 0
+            ) [
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::TIER[2],
+                    text: ${
+                        if let Some(m) = game.hud().endless_mutator {
+                            let (en, zh) = m.name();
+                            format!("LAP {} · {}", game.hud().tower_lap, Phrase::new(en, zh).get())
+                        } else {
+                            String::new()
+                        }
+                    },
+                    capacity: 32
+                )
+            }
+        }
+    }
 }
 
 #[compose]
@@ -197,6 +288,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                 // Active run seed badge + one-click Copy Seed pill (authoritative `sim.config.seed`).
                 Row (
                     gap: theme::GAP_XS,
+                    wrap: FlexWrap::Wrap,
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) {
@@ -245,6 +337,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                             IgnoreHitTest,
                         ]
                     } on Tap { game.request_copy_seed(); }
+                    pause_run_chips (game.clone())
                 }
                 compact_pause_tabs (game.clone())
                 Column (

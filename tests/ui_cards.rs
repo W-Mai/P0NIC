@@ -355,3 +355,112 @@ fn v17_shop_locked_rarity_dps_debt_and_circuit_hover_stability() {
         "6-Ring slot hover must not cause horizontal text jump"
     );
 }
+
+#[test]
+fn v18_archetype_badge_refactor_freeze_and_pause_chips_render_cleanly() {
+    use mirui::ui::{ComputedRect, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::i18n::Lang;
+    use p0nic::sim::{KpiProtocol, Phase, RingArchetype, RunMode};
+
+    let _clock = mock::install();
+    for (w, h, lang) in [
+        (1280, 720, Lang::En),
+        (1280, 720, Lang::Zh),
+        (390, 844, Lang::En),
+        (390, 844, Lang::Zh),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::new(
+            FramebufSurface::builder(w, h, flush as fn(&[u8], PhysicalRect))
+                .scale(Fixed::ONE)
+                .build(),
+        );
+        let game = install(&mut app);
+        game.set_lang(lang);
+        game.set_mode(RunMode::Tower);
+        game.toggle_kpi_protocol(KpiProtocol::REFACTOR_FREEZE);
+        game.toggle_kpi_protocol(KpiProtocol::GLASS_KPI);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.sim.enter_tower_floor(1, 2); // Lap 2 -> CrossDeptSwarm
+            g.sim.debt.pct = 75; // Triggers RedHotLeverage archetype!
+            g.sim.player.materials = 300;
+            g.sim.phase = Phase::Shop;
+        });
+        settle(&mut app);
+
+        assert_eq!(game.hud().ring_archetype, RingArchetype::RedHotLeverage);
+        let i18n_res = app.world.resource::<mirui::core::i18n::I18n>();
+        let frozen_label = match lang {
+            Lang::En => "Frozen",
+            Lang::Zh => "禁重构",
+        };
+        let saw_frozen = app.world.query::<Text>().iter().any(|(e, t)| {
+            !is_hidden_in_tree(&app.world, e) && t.resolve(i18n_res).contains(frozen_label)
+        });
+        assert!(
+            saw_frozen,
+            "{w}x{h} {lang:?}: Shop must display REFACTOR_FREEZE locked label {frozen_label:?}"
+        );
+
+        // Desktop Shop Tab 1 (`execution_ring_deck`): live RingArchetype badge visible & in bounds.
+        if w >= 1080 {
+            game.switch_shop_tab(1);
+            settle(&mut app);
+            let i18n_tab1 = app.world.resource::<mirui::core::i18n::I18n>();
+            let arch_name = match lang {
+                Lang::En => RingArchetype::RedHotLeverage.name().0,
+                Lang::Zh => RingArchetype::RedHotLeverage.name().1,
+            };
+            let arch_rect = app
+                .world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    (!is_hidden_in_tree(&app.world, e) && t.resolve(i18n_tab1) == arch_name)
+                        .then(|| app.world.get::<ComputedRect>(e).map(|r| r.0))
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("{w}x{h} {lang:?}: missing archetype badge in circuit"));
+            assert!(
+                arch_rect.x >= Fixed::ZERO
+                    && arch_rect.y >= Fixed::ZERO
+                    && arch_rect.x + arch_rect.w <= Fixed::from(w)
+                    && arch_rect.y + arch_rect.h <= Fixed::from(h),
+                "{w}x{h} {lang:?}: circuit archetype badge {arch_rect:?} clips viewport"
+            );
+        }
+
+        // Pause screen: Archetype + KPI (+45%) + Endless Mutator (LAP 2) chips all render cleanly!
+        game.update(|g| {
+            g.sim.phase = Phase::Arena;
+            g.toggle_pause();
+        });
+        settle(&mut app);
+        let i18n_pause = app.world.resource::<mirui::core::i18n::I18n>();
+        let arch_name = match lang {
+            Lang::En => RingArchetype::RedHotLeverage.name().0,
+            Lang::Zh => RingArchetype::RedHotLeverage.name().1,
+        };
+        for needle in [arch_name, "KPI +45%", "LAP 2"] {
+            let rect = app
+                .world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    (!is_hidden_in_tree(&app.world, e) && t.resolve(i18n_pause).contains(needle))
+                        .then(|| app.world.get::<ComputedRect>(e).map(|r| r.0))
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("{w}x{h} {lang:?}: missing Pause chip {needle:?}"));
+            assert!(
+                rect.x >= Fixed::ZERO
+                    && rect.y >= Fixed::ZERO
+                    && rect.x + rect.w <= Fixed::from(w)
+                    && rect.y + rect.h <= Fixed::from(h),
+                "{w}x{h} {lang:?}: Pause chip {needle:?} {rect:?} clips viewport"
+            );
+        }
+    }
+}

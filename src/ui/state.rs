@@ -13,6 +13,7 @@ use crate::ui::achievements::AchievementBanner;
 use crate::ui::arena::CombatFeedback;
 use crate::ui::circuit::RingDrag;
 use crate::ui::codex::MetaUi;
+use crate::ui::sandbox::SandboxDrawerUi;
 use crate::ui::settings::{SaveTransferStatus, SettingsUi};
 use crate::ui::shop::ShopHoverTracker;
 
@@ -25,6 +26,7 @@ pub(crate) struct UiState {
     pub(crate) shop_hover_tracker: RefCell<ShopHoverTracker>,
     pub(crate) pause_compact_tab: Signal<u8>,
     pub(crate) pause_abandon_armed: Signal<bool>,
+    pub(crate) sandbox_drawer_ui: Signal<SandboxDrawerUi>,
     pub(crate) title_hover_driven_quit: Cell<bool>,
     pub(crate) title_mode_hover: Signal<Option<RunMode>>,
     pub(crate) title_row_slide: Signal<[Fixed; 9]>,
@@ -44,6 +46,7 @@ impl Default for UiState {
             shop_hover_tracker: RefCell::new(ShopHoverTracker::default()),
             pause_compact_tab: Signal::new(0),
             pause_abandon_armed: Signal::new(false),
+            sandbox_drawer_ui: Signal::new(SandboxDrawerUi::default()),
             title_hover_driven_quit: Cell::new(false),
             title_mode_hover: Signal::new(None),
             title_row_slide: Signal::new([Fixed::ZERO; 9]),

@@ -1704,3 +1704,555 @@ fn v17_hud_wave_feedback_combo_stats_overlay_and_vitals_alignment() {
         "compact Audit badge ({audit_badge:?}) must sit clear below the 90px Debt rail band ({rails_band:?})"
     );
 }
+
+#[test]
+fn v18_boss_banter_bubble_and_kpi_endless_badges_clear_hud_across_viewports() {
+    use mirui::ui::{Parent, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::data::EnemyId;
+    use p0nic::i18n::Lang;
+    use p0nic::input::InputMode;
+    use p0nic::sim::{BossRole, KpiProtocol, RunMode};
+    use p0nic::ui::arena::{BossBanterBubble, VitalsPlate};
+    use p0nic::ui::minimap::MinimapCanvas;
+    use p0nic::ui::surface::Surface as GameSurface;
+
+    let _clock = mock::install();
+    for (w, h, mode) in [
+        (1280, 720, InputMode::Keyboard),
+        (960, 640, InputMode::Keyboard),
+        (390, 844, InputMode::Touch),
+        (640, 294, InputMode::Touch),
+        (400, 225, InputMode::Keyboard),
+    ] {
+        for lang in [Lang::En, Lang::Zh] {
+            mock::set_ms(0);
+            let mut app = App::headless(w, h);
+            let game = install(&mut app);
+            game.set_mode(RunMode::Tower);
+            game.set_run_seed(7);
+            game.toggle_kpi_protocol(KpiProtocol::ELITE_QUOTA);
+            game.toggle_kpi_protocol(KpiProtocol::TEMPO_996);
+            game.start_run();
+            game.update(|g| {
+                g.skip_cine();
+                g.set_input_mode(mode);
+                g.set_lang(lang);
+                g.sim.enter_tower_floor(1, 1); // Lap 1 -> EndlessMutator::DoubleQuota
+                g.sim.spawn_debt_collector();
+                drop(g.sim.drain_events());
+                g.fx.trigger_boss_banter(EnemyId::Tyrant, BossRole::DebtCollector, 2);
+            });
+            tick(&mut app, 4);
+            app.render().unwrap();
+
+            let world = &app.world;
+            let i18n_res = world.resource::<mirui::core::i18n::I18n>();
+            let expected_quip = p0nic::view::arena::banter::boss_banter_phrase(
+                EnemyId::Tyrant,
+                BossRole::DebtCollector,
+                2,
+            );
+            let expected_str = match lang {
+                Lang::En => expected_quip.en,
+                Lang::Zh => expected_quip.zh,
+            };
+
+            let bubble = world
+                .query::<BossBanterBubble>()
+                .iter()
+                .find_map(|(e, _)| {
+                    (!is_hidden_in_tree(world, e))
+                        .then(|| world.get::<ComputedRect>(e).map(|r| r.0))
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("{w}x{h} {lang:?}: BossBanterBubble not visible"));
+            assert!(
+                bubble.w > Fixed::ZERO && bubble.h > Fixed::ZERO,
+                "{w}x{h} {lang:?}: zero-sized banter bubble {bubble:?}"
+            );
+            assert!(
+                bubble.x >= Fixed::ZERO
+                    && bubble.y >= Fixed::ZERO
+                    && bubble.x + bubble.w <= Fixed::from(w)
+                    && bubble.y + bubble.h <= Fixed::from(h),
+                "{w}x{h} {lang:?}: banter bubble {bubble:?} clips outside viewport"
+            );
+
+            // Verify actual localized banter text rendered inside the visible UI tree.
+            let saw_quip = world.query::<Text>().iter().any(|(e, t)| {
+                !is_hidden_in_tree(world, e) && t.resolve(i18n_res).contains(expected_str)
+            });
+            assert!(
+                saw_quip,
+                "{w}x{h} {lang:?}: missing banter text {expected_str:?}"
+            );
+
+            // Find the visible Boss Plate / Boss Strip rect and assert bubble sits strictly below it.
+            let boss_names = ["Debt Collector", "终极审计官", "Audit", "审计官"];
+            let boss_plate_rect = world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    if is_hidden_in_tree(world, e) {
+                        return None;
+                    }
+                    if !boss_names.contains(&t.resolve(i18n_res).as_ref()) {
+                        return None;
+                    }
+                    let mut cur = e;
+                    while world.get::<GameSurface>(cur).is_none() {
+                        cur = world.get::<Parent>(cur)?.0;
+                    }
+                    world.get::<ComputedRect>(cur).map(|r| r.0)
+                })
+                .unwrap_or_else(|| panic!("{w}x{h} {lang:?}: boss plate not visible"));
+            assert!(
+                bubble.y >= boss_plate_rect.y + boss_plate_rect.h,
+                "{w}x{h} {lang:?}: banter {bubble:?} must sit below boss plate {boss_plate_rect:?}"
+            );
+
+            // Clear of VitalsPlate and Minimap.
+            let vitals = world
+                .query::<VitalsPlate>()
+                .iter()
+                .find_map(|(e, _)| {
+                    (!is_hidden_in_tree(world, e))
+                        .then(|| world.get::<ComputedRect>(e).map(|r| r.0))
+                        .flatten()
+                })
+                .expect("VitalsPlate visible");
+            assert!(
+                bubble.intersect(&vitals).is_none(),
+                "{w}x{h} {lang:?}: banter {bubble:?} overlaps vitals {vitals:?}"
+            );
+            if let Some(map_rect) = world.query::<MinimapCanvas>().iter().find_map(|(e, m)| {
+                (!m.full && !is_hidden_in_tree(world, e))
+                    .then(|| world.get::<ComputedRect>(e).map(|r| r.0))
+                    .flatten()
+            }) {
+                assert!(
+                    bubble.intersect(&map_rect).is_none(),
+                    "{w}x{h} {lang:?}: banter {bubble:?} overlaps minimap {map_rect:?}"
+                );
+            }
+
+            // KPI Protocol (+50%) & Endless Mutator (LAP 1) micro-badges both render cleanly inside viewport.
+            let kpi_rect = world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    (!is_hidden_in_tree(world, e) && t.resolve(i18n_res).starts_with("KPI +50%"))
+                        .then(|| world.get::<ComputedRect>(e).map(|r| r.0))
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("{w}x{h} {lang:?}: missing KPI +50% micro-badge"));
+            let lap_rect = world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    (!is_hidden_in_tree(world, e) && t.resolve(i18n_res).starts_with("LAP 1"))
+                        .then(|| world.get::<ComputedRect>(e).map(|r| r.0))
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("{w}x{h} {lang:?}: missing LAP 1 mutator micro-badge"));
+            for badge in [kpi_rect, lap_rect] {
+                assert!(
+                    badge.x >= Fixed::ZERO
+                        && badge.y >= Fixed::ZERO
+                        && badge.x + badge.w <= Fixed::from(w)
+                        && badge.y + badge.h <= Fixed::from(h),
+                    "{w}x{h} {lang:?}: badge {badge:?} clips viewport"
+                );
+            }
+            assert!(
+                kpi_rect.intersect(&lap_rect).is_none(),
+                "{w}x{h} {lang:?}: KPI {kpi_rect:?} overlaps LAP {lap_rect:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn v18_work_order_modal_renders_cleanly_and_tapping_resolves_enabled_option() {
+    use mirui::input::event::input::{PointerButton, PointerKind};
+    use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+    use mirui::surface::InputEvent;
+    use mirui::ui::{branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::i18n::Lang;
+    use p0nic::sim::{RunMode, WorkOrderKind};
+    use p0nic::ui::work_order::{WorkOrderModal, WorkOrderOptionCard};
+
+    let _clock = mock::install();
+    for (w, h, lang) in [
+        (1280, 720, Lang::En),
+        (1280, 720, Lang::Zh),
+        (960, 640, Lang::Zh),
+        (390, 844, Lang::En),
+        (390, 844, Lang::Zh),
+        (844, 390, Lang::En),
+        (640, 294, Lang::Zh),
+        (400, 225, Lang::En),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        game.set_mode(RunMode::Tower);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_lang(lang);
+            g.sim.debt.pct = 0; // Makes DebtSecuritization options 0 & 1 locked, option 2 enabled!
+            g.sim.player.materials = 10;
+            g.sim.enemies.clear();
+            g.sim.tower.active_combat_room = None;
+            g.sim.work_order.active = true;
+            g.sim.work_order.resolved = false;
+            g.sim.work_order.kind = WorkOrderKind::DebtSecuritization;
+            g.sim.work_order.x = g.sim.player.x;
+            g.sim.work_order.y = g.sim.player.y;
+        });
+        tick(&mut app, 2);
+        // Open via the real ground-beacon primary interaction path (`ContextPrompt::WorkOrder`).
+        game.interact_primary();
+        tick(&mut app, 4);
+        app.render().unwrap();
+
+        let world = &app.world;
+        let i18n_res = world.resource::<mirui::core::i18n::I18n>();
+        let modal = world
+            .query::<WorkOrderModal>()
+            .iter()
+            .find_map(|(e, _)| {
+                (!is_hidden_in_tree(world, e))
+                    .then(|| world.get::<ComputedRect>(e).map(|r| r.0))
+                    .flatten()
+            })
+            .unwrap_or_else(|| panic!("{w}x{h} {lang:?}: WorkOrderModal not visible"));
+        assert!(
+            modal.x >= Fixed::ZERO
+                && modal.y >= Fixed::ZERO
+                && modal.x + modal.w <= Fixed::from(w)
+                && modal.y + modal.h <= Fixed::from(h),
+            "{w}x{h} {lang:?}: WorkOrderModal {modal:?} clips outside viewport"
+        );
+
+        let mut cards = world
+            .query::<WorkOrderOptionCard>()
+            .iter()
+            .filter(|(e, _)| !is_hidden_in_tree(world, *e))
+            .filter_map(|(e, c)| Some((c.index, world.get::<ComputedRect>(e)?.0)))
+            .collect::<Vec<_>>();
+        cards.sort_by_key(|c| c.0);
+        assert_eq!(cards.len(), 3, "{w}x{h} {lang:?}: expected 3 option cards");
+        for i in 0..3 {
+            let (idx, r) = cards[i];
+            assert_eq!(idx as usize, i);
+            assert!(
+                r.w > Fixed::ZERO
+                    && r.h > Fixed::ZERO
+                    && r.x >= modal.x
+                    && r.y >= modal.y
+                    && r.x + r.w <= modal.x + modal.w
+                    && r.y + r.h <= modal.y + modal.h,
+                "{w}x{h} {lang:?}: option {i} {r:?} escapes modal {modal:?}"
+            );
+            if i > 0 {
+                assert!(
+                    cards[i - 1].1.y + cards[i - 1].1.h <= r.y,
+                    "{w}x{h} {lang:?}: options {} and {} overlap",
+                    i - 1,
+                    i
+                );
+            }
+        }
+
+        // Verify locked hint appears for disabled options.
+        let locked_needle = match lang {
+            Lang::En => "Locked",
+            Lang::Zh => "条件不足",
+        };
+        assert!(
+            world.query::<Text>().iter().any(|(e, t)| {
+                !is_hidden_in_tree(world, e) && t.resolve(i18n_res) == locked_needle
+            }),
+            "{w}x{h} {lang:?}: missing locked hint {locked_needle:?}"
+        );
+
+        let tap = |app: &mut App<_, _>, r: Rect| {
+            let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+            for event in [
+                InputEvent::PointerDown {
+                    kind: PointerKind::Mouse,
+                    id: 0,
+                    x,
+                    y,
+                    button: PointerButton::Primary,
+                },
+                InputEvent::PointerUp {
+                    kind: PointerKind::Mouse,
+                    id: 0,
+                    x,
+                    y,
+                    button: PointerButton::Primary,
+                },
+            ] {
+                app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+                tick(app, 1);
+            }
+        };
+
+        // Tapping disabled option 0 leaves modal open and materials unchanged.
+        tap(&mut app, cards[0].1);
+        assert!(game.hud().work_order_open);
+        assert_eq!(game.read(|g| g.sim.player.materials), 10);
+
+        // Tapping enabled option 2 resolves DebtSecuritization (+20 Gold) and closes modal.
+        tap(&mut app, cards[2].1);
+        tick(&mut app, 2);
+        assert!(
+            !game.hud().work_order_open,
+            "{w}x{h} {lang:?}: tapping enabled option 2 must close Work Order modal"
+        );
+        assert!(game.read(|g| g.sim.work_order.resolved));
+        assert_eq!(game.read(|g| g.sim.player.materials), 30);
+    }
+}
+
+#[test]
+fn v18_sandbox_hud_and_hot_swap_drawer_fit_all_viewports_and_update_state() {
+    use mirui::input::event::input::{PointerButton, PointerKind};
+    use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+    use mirui::surface::InputEvent;
+    use mirui::ui::{branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::data::{CharacterId, MiddlewareId, WeaponId};
+    use p0nic::i18n::Lang;
+    use p0nic::sim::RingArchetype;
+    use p0nic::ui::arena::VitalsPlate;
+    use p0nic::ui::sandbox::{SandboxHotSwapDrawer, SandboxTelemetryBar};
+
+    let _clock = mock::install();
+    let tap_center = |app: &mut App<_, _>, r: Rect| {
+        let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+        for event in [
+            InputEvent::PointerDown {
+                kind: PointerKind::Mouse,
+                id: 0,
+                x,
+                y,
+                button: PointerButton::Primary,
+            },
+            InputEvent::PointerUp {
+                kind: PointerKind::Mouse,
+                id: 0,
+                x,
+                y,
+                button: PointerButton::Primary,
+            },
+        ] {
+            app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+            tick(app, 1);
+        }
+    };
+
+    // 1. Layout check across all 6 canonical viewports (telemetry bar + open hot-swap drawer).
+    for (w, h, lang) in [
+        (1280, 720, Lang::En),
+        (1280, 720, Lang::Zh),
+        (960, 640, Lang::Zh),
+        (390, 844, Lang::En),
+        (390, 844, Lang::Zh),
+        (844, 390, Lang::En),
+        (640, 294, Lang::Zh),
+        (400, 225, Lang::En),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        game.set_lang(lang);
+        game.start_sandbox(CharacterId::ALL[0]);
+        tick(&mut app, 4);
+        app.render().unwrap();
+
+        let bar = app
+            .world
+            .query::<SandboxTelemetryBar>()
+            .iter()
+            .find_map(|(e, _)| {
+                (!is_hidden_in_tree(&app.world, e))
+                    .then(|| app.world.get::<ComputedRect>(e).map(|r| r.0))
+                    .flatten()
+            })
+            .unwrap_or_else(|| panic!("{w}x{h} {lang:?}: SandboxTelemetryBar not visible"));
+        let vitals = app
+            .world
+            .query::<VitalsPlate>()
+            .iter()
+            .find_map(|(e, _)| {
+                (!is_hidden_in_tree(&app.world, e))
+                    .then(|| app.world.get::<ComputedRect>(e).map(|r| r.0))
+                    .flatten()
+            })
+            .expect("VitalsPlate visible in sandbox");
+        assert!(
+            bar.w > Fixed::from_int(200)
+                && bar.h > Fixed::from_int(50)
+                && bar.x >= Fixed::ZERO
+                && bar.y >= Fixed::ZERO
+                && bar.x + bar.w <= Fixed::from(w)
+                && bar.y + bar.h <= Fixed::from(h),
+            "{w}x{h} {lang:?}: SandboxTelemetryBar {bar:?} clips or collapses"
+        );
+        assert!(
+            bar.intersect(&vitals).is_none(),
+            "{w}x{h} {lang:?}: SandboxTelemetryBar {bar:?} overlaps VitalsPlate {vitals:?}"
+        );
+
+        // Open hot-swap drawer and verify zero clipping across all 6 viewports!
+        game.toggle_sandbox_drawer();
+        tick(&mut app, 4);
+        app.render().unwrap();
+
+        let drawer = app
+            .world
+            .query::<SandboxHotSwapDrawer>()
+            .iter()
+            .find_map(|(e, _)| {
+                (!is_hidden_in_tree(&app.world, e))
+                    .then(|| app.world.get::<ComputedRect>(e).map(|r| r.0))
+                    .flatten()
+            })
+            .unwrap_or_else(|| panic!("{w}x{h} {lang:?}: SandboxHotSwapDrawer not visible"));
+        assert!(
+            drawer.w > Fixed::from_int(240)
+                && drawer.h > Fixed::from_int(120)
+                && drawer.x >= Fixed::ZERO
+                && drawer.y >= Fixed::ZERO
+                && drawer.x + drawer.w <= Fixed::from(w)
+                && drawer.y + drawer.h <= Fixed::from(h),
+            "{w}x{h} {lang:?}: SandboxHotSwapDrawer {drawer:?} clips or collapses"
+        );
+        if h >= 540 {
+            let bar_with_drawer = app
+                .world
+                .query::<SandboxTelemetryBar>()
+                .iter()
+                .find_map(|(e, _)| {
+                    (!is_hidden_in_tree(&app.world, e))
+                        .then(|| app.world.get::<ComputedRect>(e).map(|r| r.0))
+                        .flatten()
+                })
+                .expect("telemetry bar stays visible on tall screens");
+            assert!(
+                drawer.intersect(&bar_with_drawer).is_none(),
+                "{w}x{h} {lang:?}: drawer {drawer:?} overlaps telemetry bar {bar_with_drawer:?}"
+            );
+        }
+    }
+
+    // 2. Interactive tapping test on 1280x720: Dummy, Debt -> RedHotLeverage, Drawer slot + middleware/weapon swap.
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    game.set_lang(Lang::En);
+    game.start_sandbox(CharacterId::Allrounder);
+    tick(&mut app, 4);
+
+    let tap_text = |app: &mut App<_, _>, needle: &str| {
+        let rect = {
+            let i18n_res = app.world.resource::<mirui::core::i18n::I18n>();
+            app.world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    (!is_hidden_in_tree(&app.world, e) && t.resolve(i18n_res) == needle)
+                        .then(|| app.world.get::<ComputedRect>(e).map(|r| r.0))
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("missing text {needle:?}"))
+        };
+        tap_center(app, rect);
+    };
+
+    // Cycle Dummy 1 -> 2 -> 3
+    assert_eq!(game.sandbox_dps().dummy_count, 1);
+    tap_text(&mut app, "Dummy 1");
+    tick(&mut app, 2);
+    assert_eq!(game.sandbox_dps().dummy_count, 2);
+    tap_text(&mut app, "Dummy 2");
+    tick(&mut app, 2);
+    assert_eq!(game.sandbox_dps().dummy_count, 3);
+
+    // Cycle Debt 0% -> 50% -> 80% (updates ring_archetype to RedHotLeverage!)
+    assert_eq!(game.sandbox_dps().debt_pct, 0);
+    tap_text(&mut app, "Debt 0%");
+    tick(&mut app, 2);
+    assert_eq!(game.sandbox_dps().debt_pct, 50);
+    tap_text(&mut app, "Debt 50%");
+    tick(&mut app, 2);
+    assert_eq!(game.sandbox_dps().debt_pct, 80);
+    assert_eq!(game.hud().ring_archetype, RingArchetype::RedHotLeverage);
+
+    // Open hot-swap drawer, select slot #2, switch to Middlewares, tap first middleware card!
+    tap_text(&mut app, "Config Tab");
+    tick(&mut app, 3);
+    assert!(game.sandbox_drawer_open());
+
+    tap_text(&mut app, "#2 Empty");
+    tick(&mut app, 2);
+    assert_eq!(game.sandbox_selected_slot(), 1);
+
+    tap_text(&mut app, "Middlewares");
+    tick(&mut app, 2);
+    let first_mw_name = MiddlewareId::ALL[0].def().name.0;
+    tap_text(&mut app, first_mw_name);
+    tick(&mut app, 2);
+    assert_eq!(
+        game.ring_slots()[1].kind,
+        p0nic::model::RingSlotKind::Middleware(MiddlewareId::ALL[0])
+    );
+
+    // Switch back to Weapons, select T4, tap slot #3 and equip WeaponId::ALL[1] at tier 4!
+    let drawer_bounds = app
+        .world
+        .query::<SandboxHotSwapDrawer>()
+        .iter()
+        .find_map(|(e, _)| {
+            (!is_hidden_in_tree(&app.world, e))
+                .then(|| app.world.get::<ComputedRect>(e).map(|r| r.0))
+                .flatten()
+        })
+        .expect("visible SandboxHotSwapDrawer");
+    let tap_drawer_text = |app: &mut App<_, _>, needle: &str| {
+        let rect = {
+            let i18n_res = app.world.resource::<mirui::core::i18n::I18n>();
+            app.world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    if is_hidden_in_tree(&app.world, e) || t.resolve(i18n_res) != needle {
+                        return None;
+                    }
+                    let r = app.world.get::<ComputedRect>(e)?.0;
+                    (r.w > Fixed::ZERO && r.intersect(&drawer_bounds).is_some()).then_some(r)
+                })
+                .unwrap_or_else(|| panic!("missing drawer text {needle:?}"))
+        };
+        tap_center(app, rect);
+    };
+    tap_drawer_text(&mut app, "Weapons");
+    tick(&mut app, 2);
+    tap_drawer_text(&mut app, "T4");
+    tick(&mut app, 2);
+    tap_drawer_text(&mut app, "#3 Empty");
+    tick(&mut app, 2);
+    let pick_wpn = WeaponId::ALL[1];
+    tap_drawer_text(&mut app, pick_wpn.def().name.0);
+    tick(&mut app, 2);
+    assert_eq!(
+        game.ring_slots()[2].kind,
+        p0nic::model::RingSlotKind::Weapon(pick_wpn)
+    );
+    assert_eq!(game.ring_slots()[2].tier, 4);
+}

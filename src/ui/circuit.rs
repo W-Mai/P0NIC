@@ -126,6 +126,11 @@ pub fn unlinked_middleware_count(game: &GameHandle) -> usize {
         .count()
 }
 
+pub fn ring_archetype_phrase(archetype: crate::sim::RingArchetype) -> Phrase {
+    let (en, zh) = archetype.name();
+    Phrase::new(en, zh)
+}
+
 pub fn ring_slot_phrase(slot: RingSlotView) -> Phrase {
     match slot.kind {
         RingSlotKind::Empty => i18n::EMPTY_SLOT,
@@ -1204,6 +1209,8 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                             capacity: 32
                         )
                     }
+                    // Live 6-Ring build archetype badge right beside the loop status chip.
+                    ring_archetype_badge (game.clone())
                     // Live 3-Piece Set Combo progress pills right inside the 6-Ring bar.
                     Row (
                         visible: @width { !is_compact(width) },
@@ -1702,6 +1709,31 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                     capacity: 320
                 )
             }
+        }
+    }
+}
+
+#[compose]
+fn ring_archetype_badge(game: model!(Game)) -> Entity {
+    ui! {
+        Surface (
+            skin: Skin::Badge,
+            accent: theme::COIN,
+            height: Dimension::px(20),
+            padding: Padding::hv_px(7, 0),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            shrink: 0
+        ) [
+            IgnoreHitTest,
+        ] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: theme::COIN,
+                text: ${ ring_archetype_phrase(game.hud().ring_archetype) }
+            )
         }
     }
 }

@@ -41,6 +41,10 @@ use crate::ui::widgets::{
 #[component]
 pub struct VitalsPlate;
 
+/// Marker on the Boss Banter speech bubble beneath the Boss HP plate/strip.
+#[component]
+pub struct BossBanterBubble;
+
 fn hud_heart_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
     let low = game.hud.max_hp > 0 && game.hud.hp * 10 < game.hud.max_hp * 3;
     let primary = if low {
@@ -666,6 +670,7 @@ fn combat_hud(game: model!(Game)) -> Entity {
                 hud_bottom (game.clone())
             }
             boss_strip (game.clone())
+            boss_banter_compact (game.clone())
             boss_arrow (game.clone())
             virtual_joystick (game.clone())
             touch_action_arc (game.clone())
@@ -748,6 +753,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                 visible: ${ plate_visible(&game) && boss_strip_width(&game) == 0 },
                 grow: 1,
                 min_width: 0,
+                row_gap: 4,
                 padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
                 align: AlignItems::Center,
                 container: true
@@ -755,6 +761,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ] {
                 boss_plate (game.clone())
+                boss_banter_bubble (game.clone())
             }
             Column (row_gap: 6, column_gap: 4, align: AlignItems::FlexEnd) {
                 Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
@@ -879,9 +886,11 @@ fn hud_top(game: model!(Game)) -> Entity {
                     }
                 }
                 // Ordered vertical column strictly beneath `GoldCapsule` (`gap = 6px`):
+                // 0) KPI Heat Protocol & Endless Overtime mutator micro-badges (when active),
                 // 1) Classic/BossRush wave progress + low-tier kill chain (`wave_feedback`),
                 // 2) Localized Concept-B `Combo Heat` badge + 2px decay bar,
                 // 3) Tower minimap — zero coordinate overlap!
+                kpi_endless_badges (game.clone())
                 wave_feedback (game.clone())
                 SurfaceTrim (
                     visible: ${ game.hud().combo_tier > 0 },
@@ -1562,6 +1571,8 @@ fn run_state(game: model!(Game)) -> Entity {
                                     }
                                 }
                             })
+                        } else if game.practice() == Some(crate::model::Exercise::Sandbox) {
+                            Phrase::new("SANDBOX", "靶场").get().to_string()
                         } else if game.practice().is_some() {
                             format!("{}s", game.practice_seconds())
                         } else if game.hud().tower_active {
@@ -1952,6 +1963,242 @@ fn boss_plate(game: model!(Game)) -> Entity {
                     }
                 }
             }
+        }
+    }
+}
+
+const BANTER_TEXT_SINGLE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Start)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+const BANTER_TEXT_WRAP: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Start)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(2)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+fn boss_banter_accent(game: &crate::model::GameHandle) -> ColorToken {
+    match game.hud().boss_banter.map(|(_, _, p)| p) {
+        Some(1) => theme::COIN,
+        Some(2) => theme::TIER[3],
+        _ => ColorToken::Error,
+    }
+}
+
+fn boss_banter_text(game: &crate::model::GameHandle) -> Phrase {
+    match game.hud().boss_banter {
+        Some((boss, role, phase)) => {
+            crate::view::arena::banter::boss_banter_phrase(boss, role, phase)
+        }
+        None => Phrase::new("", ""),
+    }
+}
+
+/// Compact KPI Heat Protocol & Endless Overtime mutator micro-badges docked cleanly
+/// beneath the top-right `GoldCapsule` without ever colliding with the minimap or speed toggle.
+#[compose]
+fn kpi_endless_badges(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${
+                (!game.hud().sandbox_active && game.hud().kpi_protocol.0 != 0)
+                    || game.hud().endless_mutator.is_some()
+            },
+            gap: 4,
+            align: AlignItems::Center,
+            justify: JustifyContent::FlexEnd
+        ) [
+            IgnoreHitTest,
+        ] {
+            Surface (
+                visible: ${ !game.hud().sandbox_active && game.hud().kpi_protocol.0 != 0 },
+                skin: Skin::Badge,
+                accent: ColorToken::Error,
+                height: Dimension::px(18),
+                padding: Padding::hv_px(6, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                shrink: 0
+            ) [
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
+                },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${
+                        let p = game.hud().kpi_protocol;
+                        let bonus = p.score_mult_pct().saturating_sub(100);
+                        let heat = p.heat_points();
+                        let narrow = compact_header(
+                            Fixed::from_int(crate::ui::safe_area::current().content_width()),
+                        );
+                        if narrow {
+                            format!("KPI +{bonus}%")
+                        } else {
+                            match game.lang() {
+                                Lang::Zh => format!("KPI +{bonus}% · 热{heat}"),
+                                Lang::En => format!("KPI +{bonus}% · H{heat}"),
+                            }
+                        }
+                    },
+                    capacity: 24
+                )
+            }
+            Surface (
+                visible: ${ game.hud().endless_mutator.is_some() },
+                skin: Skin::Badge,
+                accent: theme::TIER[2],
+                height: Dimension::px(18),
+                padding: Padding::hv_px(6, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                shrink: 0
+            ) [
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
+                },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::TIER[2],
+                    text: ${
+                        if let Some(m) = game.hud().endless_mutator {
+                            let (en, zh) = m.name();
+                            format!("LAP {} · {}", game.hud().tower_lap, Phrase::new(en, zh).get())
+                        } else {
+                            String::new()
+                        }
+                    },
+                    capacity: 32
+                )
+            }
+        }
+    }
+}
+
+/// Sleek Plan-B beveled Boss Banter speech bubble centered directly beneath the
+/// desktop Boss HP Plate (`gap: 4`, `IgnoreHitTest`, zero input blocking).
+#[compose]
+fn boss_banter_bubble(game: model!(Game)) -> Entity {
+    ui! {
+        Surface (
+            visible: ${ plate_visible(&game) && game.hud().boss_banter.is_some() },
+            skin: Skin::Plate,
+            accent: ${ boss_banter_accent(&game) },
+            direction: FlexDirection::Row,
+            max_width: 460,
+            padding: Padding::hv_px(8, 4),
+            gap: 6,
+            align: AlignItems::Center,
+            shrink: 0
+        ) [
+            BossBanterBubble,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
+            IgnoreHitTest,
+        ] {
+            View (
+                width: Dimension::px(3),
+                height: Dimension::px(14),
+                bg_color: ${ boss_banter_accent(&game) },
+                shrink: 0
+            ) [
+                IgnoreHitTest,
+            ]
+            Text (
+                style: BANTER_TEXT_SINGLE,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurface,
+                text: ${ boss_banter_text(&game) }
+            ) [
+                IgnoreHitTest,
+            ]
+        }
+    }
+}
+
+/// Compact Boss Banter speech bubble anchored directly beneath `boss_strip`
+/// on mobile/compact viewports, staying inside the exact boss-strip lane clear
+/// of Vitals, Minimap, and the player.
+#[compose]
+fn boss_banter_compact(game: model!(Game)) -> Entity {
+    ui! {
+        Surface (
+            visible: ${
+                plate_visible(&game) && boss_strip_width(&game) > 0
+                    && game.hud().boss_banter.is_some()
+            },
+            skin: Skin::Plate,
+            accent: ${ boss_banter_accent(&game) },
+            direction: FlexDirection::Row,
+            position: Position::Absolute,
+            left: 136,
+            top: ${ (if boss_below_timer() { 60 } else { 6 }) + 46 },
+            width: ${ Dimension::px(boss_strip_width(&game)) },
+            height: ${ Dimension::px(if crate::ui::widgets::is_portrait() { 38 } else { 22 }) },
+            padding: Padding::hv_px(6, 3),
+            gap: 5,
+            align: AlignItems::Center
+        ) [
+            BossBanterBubble,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
+            IgnoreHitTest,
+        ] {
+            View (
+                width: Dimension::px(3),
+                height: Dimension::px(14),
+                bg_color: ${ boss_banter_accent(&game) },
+                shrink: 0
+            ) [
+                IgnoreHitTest,
+            ]
+            Text (
+                visible: ${ crate::ui::widgets::is_portrait() },
+                grow: 1,
+                min_width: 0,
+                style: BANTER_TEXT_WRAP,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION) * 2),
+                text_color: ColorToken::OnSurface,
+                text: ${ boss_banter_text(&game) }
+            ) [
+                IgnoreHitTest,
+            ]
+            Text (
+                visible: ${ !crate::ui::widgets::is_portrait() },
+                grow: 1,
+                min_width: 0,
+                style: BANTER_TEXT_SINGLE,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurface,
+                text: ${ boss_banter_text(&game) }
+            ) [
+                IgnoreHitTest,
+            ]
         }
     }
 }
@@ -4773,6 +5020,26 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                     View (visible: ${ gate_prompt(&game) }, shrink: 0) {
                         vault_seal ()
                     }
+                    Surface (
+                        visible: ${ matches!(game.hud().context_prompt, ContextPrompt::WorkOrder { .. }) },
+                        skin: Skin::Badge,
+                        accent: ColorToken::Error,
+                        height: Dimension::px(18),
+                        padding: Padding::hv_px(5, 0),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        shrink: 0
+                    ) [
+                        IgnoreHitTest,
+                    ] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: "P0"
+                        )
+                    }
                     View (
                         visible: ${ context_has_tech_icon(game.hud().context_prompt) },
                         width: Dimension::px(20),
@@ -5292,6 +5559,26 @@ fn touch_context_card(game: model!(Game)) -> Entity {
                     View (visible: ${ gate_prompt(&game) }, shrink: 0) {
                         vault_seal ()
                     }
+                    Surface (
+                        visible: ${ matches!(game.hud().context_prompt, ContextPrompt::WorkOrder { .. }) },
+                        skin: Skin::Badge,
+                        accent: ColorToken::Error,
+                        height: Dimension::px(18),
+                        padding: Padding::hv_px(5, 0),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        shrink: 0
+                    ) [
+                        IgnoreHitTest,
+                    ] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: "P0"
+                        )
+                    }
                     View (
                         visible: ${ context_has_tech_icon(game.hud().context_prompt) },
                         width: Dimension::px(18),
@@ -5306,7 +5593,10 @@ fn touch_context_card(game: model!(Game)) -> Entity {
                         IgnoreHitTest,
                     ]
                     View (
-                        visible: ${ !gate_prompt(&game) && !context_has_tech_icon(game.hud().context_prompt) },
+                        visible: ${
+                            !gate_prompt(&game) && !context_has_tech_icon(game.hud().context_prompt)
+                                && !matches!(game.hud().context_prompt, ContextPrompt::WorkOrder { .. })
+                        },
                         width: Dimension::px(6),
                         height: Dimension::px(6),
                         bg_color: ${ context_accent(game.hud().context_prompt) },

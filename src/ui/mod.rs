@@ -20,6 +20,7 @@ pub mod results;
 mod route;
 mod run_change;
 pub mod safe_area;
+pub mod sandbox;
 pub mod settings;
 pub mod shop;
 pub mod splash;
@@ -29,6 +30,7 @@ pub mod title;
 pub mod touch_hud;
 pub mod weapon_select;
 pub mod widgets;
+pub mod work_order;
 
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
@@ -52,12 +54,14 @@ use crate::ui::codex::codex;
 use crate::ui::records::records;
 use crate::ui::results::results;
 use crate::ui::run_change::prompt;
+use crate::ui::sandbox::overlay as sandbox_overlay;
 use crate::ui::settings::settings;
 use crate::ui::splash::splash;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::title::title;
 use crate::ui::weapon_select::weapon_select;
 use crate::ui::widgets::{CAPTION, DIM, LABEL, line_box};
+use crate::ui::work_order::overlay as work_order_overlay;
 
 /// Always-visible 0x0 root clipboard host serving both Results receipt copy and
 /// Pause seed copy through `mirui 0.64`'s native clipboard pipeline.
@@ -281,6 +285,15 @@ pub fn root(game: model!(Game)) -> Entity {
                 RootScreen::Results => {
                     results (game.clone())
                 }
+            }
+            if ${ game.screen() == Screen::Arena && game.hud().sandbox_active && !game.paused() } {
+                sandbox_overlay (game.clone())
+            }
+            if ${
+                game.screen() == Screen::Arena
+                    && (game.hud().work_order_open || game.work_order_open()) && !game.paused()
+            } {
+                work_order_overlay (game.clone())
             }
             if ${
                 game.screen() == Screen::Arena && game.hud().phase == Phase::Arena && !game.paused()

@@ -793,7 +793,15 @@ fn workbench_badge(game: &GameHandle, wb: u8) -> (String, ColorToken) {
             (format!("{} {cost}", i18n::MATERIALS.get()), color)
         }
         SHOP_FOCUS_DEBT => {
-            if hud.debt_pct == 0 {
+            if hud
+                .kpi_protocol
+                .has(crate::sim::KpiProtocol::REFACTOR_FREEZE)
+            {
+                (
+                    Phrase::new("Frozen", "禁重构").get().to_string(),
+                    ColorToken::Error,
+                )
+            } else if hud.debt_pct == 0 {
                 (
                     i18n::WB_DEBT_NONE.get().to_string(),
                     ColorToken::OnSurfaceVariant,
@@ -839,7 +847,20 @@ fn workbench_subline(game: &GameHandle, wb: u8) -> (String, ColorToken) {
         ),
         SHOP_FOCUS_DEBT => {
             let hud = game.hud();
-            if hud.refactor_locked_fresh {
+            if hud
+                .kpi_protocol
+                .has(crate::sim::KpiProtocol::REFACTOR_FREEZE)
+            {
+                (
+                    Phrase::new(
+                        "KPI Protocol: cash refactor frozen",
+                        "KPI协议: 禁止现金重构",
+                    )
+                    .get()
+                    .to_string(),
+                    ColorToken::Error,
+                )
+            } else if hud.refactor_locked_fresh {
                 (
                     i18n::WB_DEBT_FRESH_LOCK.get().to_string(),
                     ColorToken::Error,
@@ -893,7 +914,22 @@ fn workbench_detail(game: &GameHandle, wb: u8) -> String {
     let lang = game.lang();
     match wb {
         SHOP_FOCUS_BOX => i18n::WB_BOX_DETAIL.get().to_string(),
-        SHOP_FOCUS_DEBT => i18n::WB_DEBT_DETAIL.get().to_string(),
+        SHOP_FOCUS_DEBT => {
+            if game
+                .hud()
+                .kpi_protocol
+                .has(crate::sim::KpiProtocol::REFACTOR_FREEZE)
+            {
+                Phrase::new(
+                    "KPI Protocol [No Refactor]: cash debt refactor is frozen this run.",
+                    "KPI协议[禁现金重构]: 本局商店禁止现金降债.",
+                )
+                .get()
+                .to_string()
+            } else {
+                i18n::WB_DEBT_DETAIL.get().to_string()
+            }
+        }
         _ => {
             let (count, dom) = game.read(|g| g.sim.refactor_merge_preview());
             if let Some(tag) = dom {
@@ -1079,7 +1115,12 @@ fn compact_box_label(game: &GameHandle) -> String {
 
 fn compact_refactor_label(game: &GameHandle) -> String {
     let hud = game.hud();
-    if hud.debt_pct == 0 {
+    if hud
+        .kpi_protocol
+        .has(crate::sim::KpiProtocol::REFACTOR_FREEZE)
+    {
+        Phrase::new("Frozen", "禁重构").get().to_string()
+    } else if hud.debt_pct == 0 {
         Phrase::new("Refactor 0%", "重构(无债)").get().to_string()
     } else if hud.refactor_locked_fresh {
         i18n::WB_DEBT_FRESH_SHORT.get().to_string()
@@ -1158,12 +1199,14 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                 )
             } on Tap { game.buy_clearance_box(); }
 
-            // Workbench 2: Refactor Tech Debt (`重构降债`) — reflects `can_refactor_debt` & `refactor_locked_fresh`.
+            // Workbench 2: Refactor Tech Debt (`重构降债`) — reflects `REFACTOR_FREEZE`, `can_refactor_debt` & `refactor_locked_fresh`.
             Surface (
                 skin: Skin::Quiet,
                 accent: ${
                     let hud = game.hud();
-                    if hud.can_refactor_debt && hud.materials >= hud.refactor_cost {
+                    if hud.kpi_protocol.has(crate::sim::KpiProtocol::REFACTOR_FREEZE) {
+                        theme::EDGE_SOFT
+                    } else if hud.can_refactor_debt && hud.materials >= hud.refactor_cost {
                         ColorToken::Secondary
                     } else if hud.refactor_locked_fresh {
                         ColorToken::Error
@@ -1193,7 +1236,9 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${
                         let hud = game.hud();
-                        if hud.can_refactor_debt && hud.materials >= hud.refactor_cost {
+                        if hud.kpi_protocol.has(crate::sim::KpiProtocol::REFACTOR_FREEZE) {
+                            ColorToken::Error
+                        } else if hud.can_refactor_debt && hud.materials >= hud.refactor_cost {
                             ColorToken::Secondary
                         } else if hud.refactor_locked_fresh {
                             ColorToken::Error
