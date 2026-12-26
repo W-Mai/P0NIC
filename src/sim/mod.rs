@@ -895,6 +895,9 @@ impl Sim {
         // On-kill explosions can freeze a branch on the last tick of the
         // window. Resolve the gate only after all damage for this tick.
         self.reap_enemies();
+        // Sweep enemy shots marked expired by post-projectile `hurt_relief_push`
+        // (contact / boss-arena / hazard / field hits after `update_projectiles`).
+        self.projectiles.retain(|p| p.life > Fixed::ZERO);
         if self.boss_arena.merge_split_done && !self.cinematic {
             self.sync_branches(dt);
         }
