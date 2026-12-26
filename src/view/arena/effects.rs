@@ -14045,6 +14045,20 @@ fn interactable_beacon(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
                 Color::rgb(112, 248, 174),
             )
         }),
+        ContextPrompt::WorkOrder { .. } => {
+            if sim.work_order.active && !sim.work_order.resolved {
+                Some((
+                    [
+                        fixed(sim.work_order.x),
+                        Fixed::from_int(42),
+                        fixed(sim.work_order.y),
+                    ],
+                    Color::rgb(255, 206, 72),
+                ))
+            } else {
+                None
+            }
+        }
         ContextPrompt::TrialWave | ContextPrompt::None => None,
     };
 

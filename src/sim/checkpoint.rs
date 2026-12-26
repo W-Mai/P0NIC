@@ -1187,6 +1187,11 @@ record!(Sim {
     shop_fresh_debt: 0,
     shop_overdraft_rerolls: 0,
     pending_code_auditor: false,
+    kpi_protocol: KpiProtocol::NONE,
+    work_order: WorkOrderState::default(),
+    endless_floors_cleared: 0,
+    endless_continued: false,
+    sandbox: SandboxState::default(),
 });
 
 // An integrity check for truncated/torn storage, not an authentication token.

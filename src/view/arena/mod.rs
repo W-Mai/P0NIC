@@ -1,5 +1,7 @@
 //! One world layer (ground, depth-tested actors, effects) under the HUD.
 
+pub mod atmosphere;
+pub mod banter;
 pub mod camera;
 pub mod effects;
 pub mod floor;

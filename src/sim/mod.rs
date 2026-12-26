@@ -7,6 +7,7 @@
 use mirui::types::{Fixed, Fixed64};
 
 pub mod active;
+pub mod archetype;
 mod architecture;
 mod discovery;
 pub use discovery::{DoorSignals, Exposure, REVEAL_TIME, Survey};
@@ -37,8 +38,10 @@ pub mod pickups;
 pub mod player;
 pub mod projectiles;
 pub mod props;
+pub mod protocol;
 pub mod rng;
 pub mod route_fork;
+pub mod sandbox;
 pub mod seed;
 pub mod shop;
 pub mod spawner;
@@ -51,6 +54,7 @@ mod vault;
 pub use terrain::{FLIGHT_DURATION, LANDING_WARNING, Mobility};
 pub mod upgrades;
 pub mod weapons;
+pub mod work_order;
 
 pub mod danmaku;
 mod meme;
@@ -66,6 +70,7 @@ pub use active::{
     ActiveState, AimMode, CherryGhost, DashState, DecoyState, RevertSnapshot, TechDebtState,
     WorkerTurret,
 };
+pub use archetype::RingArchetype;
 pub use boss_ai::{
     BOSS_DPS_CAP_PCT, BOSS_PHASE_INVULN, BOSS_STAGGER_DURATION, BossArenaState, BossCheckerboard,
     BossLaser, BossNode, BossNodeKind, BossPieState, BossRole, BossSpotlight, CHAIN_BREAK_FLASH,
@@ -95,8 +100,10 @@ pub use props::{
     MAX_PROPS, PROP_AMBUSH_DELAY, Pedestal, Prop, PropKind, ScavengeBudget, SurfaceKind,
     SurfacePatch, WorldPropsState,
 };
+pub use protocol::{EndlessMutator, KpiProtocol};
 pub use rng::Rng;
 pub use route_fork::{RouteForkKind, RouteForkState};
+pub use sandbox::{SANDBOX_BUCKETS, SandboxDpsSnapshot, SandboxState};
 pub use seed::{
     SEED_MASK_40, UrlChallenge, canonical_seed_40, format_seed_code, mode_query_slug,
     parse_seed_code, parse_url_challenge,
@@ -115,6 +122,7 @@ pub use tower::{
 };
 pub use upgrades::{UpgradeChoice, UpgradeKind};
 pub use weapons::{WeaponInspectStats, WeaponInst};
+pub use work_order::{WorkOrderKind, WorkOrderState};
 
 use crate::data::RunStat;
 use crate::data::{CharacterId, EffectSpec, ItemEffect, ItemId, STAT_COUNT, Stat, WAVES, WeaponId};
@@ -561,6 +569,16 @@ pub struct Sim {
     /// Armed when clearing every 2nd room at Red-Hot debt (`>= 70%`), deferred until
     /// entering the next uncleared combat room so Code Auditor never ambushes on room clear.
     pub(crate) pending_code_auditor: bool,
+    /// Toggleable KPI Heat Protocol modifier bitmask (forced NONE on Daily runs).
+    pub kpi_protocol: KpiProtocol,
+    /// Opt-in Tower Work Order choice encounter state for the current floor.
+    pub work_order: WorkOrderState,
+    /// Floors cleared during Endless Overtime laps (`lap >= 1`).
+    pub endless_floors_cleared: u8,
+    /// True once the player elected Endless Overtime after initial victory (prevents double settlement).
+    pub endless_continued: bool,
+    /// Zero-save-pollution 6-Ring Staging Sandbox state (never checkpointed).
+    pub sandbox: SandboxState,
     feats: feats::RunFeats,
 }
 
@@ -733,6 +751,11 @@ impl Sim {
             shop_fresh_debt: 0,
             shop_overdraft_rerolls: 0,
             pending_code_auditor: false,
+            kpi_protocol: KpiProtocol::NONE,
+            work_order: WorkOrderState::default(),
+            endless_floors_cleared: 0,
+            endless_continued: false,
+            sandbox: SandboxState::default(),
             feats: feats::RunFeats::default(),
         };
         sim.recompute_stats();

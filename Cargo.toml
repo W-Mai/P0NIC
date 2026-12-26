@@ -65,8 +65,12 @@ web-sys = { version = "0.3.99", features = [
     "AudioContextState",
     "AudioDestinationNode",
     "AudioParam",
+    "Blob",
+    "BlobPropertyBag",
     "CssStyleDeclaration",
     "DynamicsCompressorNode",
+    "File",
+    "FilePropertyBag",
     "GainNode",
     "OscillatorNode",
     "OscillatorType",
@@ -76,6 +80,7 @@ web-sys = { version = "0.3.99", features = [
     "Event",
     "Gamepad",
     "GamepadButton",
+    "HtmlAnchorElement",
     "HtmlButtonElement",
     "HtmlCanvasElement",
     "HtmlDivElement",
@@ -88,6 +93,7 @@ web-sys = { version = "0.3.99", features = [
     "Touch",
     "TouchEvent",
     "TouchList",
+    "Url",
     "Window",
 ] }
 

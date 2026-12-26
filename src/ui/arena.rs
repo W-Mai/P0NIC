@@ -4103,6 +4103,10 @@ fn context_title(prompt: ContextPrompt) -> Phrase {
         ContextPrompt::InternDesk { .. } => i18n::CTX_INTERN_TITLE,
         ContextPrompt::ShopBench => i18n::CTX_BENCH_TITLE,
         ContextPrompt::ShopBenchRobbed => i18n::CTX_BENCH_ROBBED_TITLE,
+        ContextPrompt::WorkOrder { kind } => {
+            let (en, zh) = kind.name();
+            Phrase::new(en, zh)
+        }
         ContextPrompt::None => Phrase::new("", ""),
     }
 }
@@ -4166,6 +4170,10 @@ fn context_subtitle(prompt: ContextPrompt, lang: Lang) -> String {
             }
         }
         ContextPrompt::ShopBenchRobbed => i18n::CTX_BENCH_ROBBED_DESC.get().to_owned(),
+        ContextPrompt::WorkOrder { kind } => {
+            let (en, zh) = kind.subtitle();
+            Phrase::new(en, zh).get().to_owned()
+        }
         ContextPrompt::VaultGate { .. }
         | ContextPrompt::Elevator { .. }
         | ContextPrompt::GlitchRift { .. }
@@ -4236,6 +4244,7 @@ fn context_accent(prompt: ContextPrompt) -> ColorToken {
         ContextPrompt::BlackMarketRift | ContextPrompt::ShopBenchRobbed => ColorToken::Error,
         ContextPrompt::RefactorTerminal { .. } => theme::METER_SHIELD,
         ContextPrompt::InternDesk { .. } => ColorToken::Success,
+        ContextPrompt::WorkOrder { .. } => theme::COIN,
         _ => theme::COIN,
     }
 }
@@ -4327,6 +4336,9 @@ fn context_primary_label(prompt: ContextPrompt, mode: InputMode, keybinds: &[u8;
         }
         ContextPrompt::TrialWave => Phrase::new("Next wave [G]", "下一拨 [G]").get().to_string(),
         ContextPrompt::ShopBench => i18n::CTX_BENCH_OPEN.get().to_string(),
+        ContextPrompt::WorkOrder { .. } => Phrase::new("Open Ticket [G]", "查看工单 [G]")
+            .get()
+            .to_string(),
         ContextPrompt::ShopBenchRobbed | ContextPrompt::None => String::new(),
     };
     adapt_prompt_key(raw, mode, keybinds)
@@ -4368,6 +4380,7 @@ fn context_secondary_label(prompt: ContextPrompt, mode: InputMode, keybinds: &[u
         | ContextPrompt::InternDesk { .. }
         | ContextPrompt::ShopBench
         | ContextPrompt::ShopBenchRobbed
+        | ContextPrompt::WorkOrder { .. }
         | ContextPrompt::None => String::new(),
     };
     adapt_prompt_key(raw, mode, keybinds)
@@ -4399,6 +4412,7 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
         | ContextPrompt::InternDesk { .. }
         | ContextPrompt::ShopBench
         | ContextPrompt::ShopBenchRobbed
+        | ContextPrompt::WorkOrder { .. }
         | ContextPrompt::None => false,
     }
 }

@@ -288,6 +288,9 @@ pub enum ContextPrompt {
     },
     ShopBench,
     ShopBenchRobbed,
+    WorkOrder {
+        kind: crate::sim::WorkOrderKind,
+    },
 }
 
 /// Live acquisition, fusion & clarity toast entry (fixed-size, zero heap alloc).
@@ -4501,6 +4504,7 @@ impl Game {
                 }
                 opened
             }
+            ContextPrompt::WorkOrder { .. } => self.sim.open_work_order(),
             ContextPrompt::ShopBenchRobbed | ContextPrompt::None => false,
         };
         if ok {

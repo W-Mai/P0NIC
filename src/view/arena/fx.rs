@@ -518,6 +518,10 @@ pub struct Fx {
     graze_frame_count: u8,
     /// Short decaying directional camera micro-punch `[dx, dz]` (weakpoint hits).
     punch: [Fixed; 2],
+    /// 36-mote zero-alloc per-floor ambient particle system.
+    pub atmosphere: super::atmosphere::Atmosphere,
+    /// Active boss banter bubble (countdown frozen during cinematics/pause).
+    boss_banter: Option<super::banter::BossBanterView>,
 }
 
 impl Default for Fx {
@@ -602,6 +606,8 @@ impl Default for Fx {
             cine_pitch_blend: Fixed::ZERO,
             graze_frame_count: 0,
             punch: [Fixed::ZERO; 2],
+            atmosphere: super::atmosphere::Atmosphere::new(),
+            boss_banter: None,
         }
     }
 }
@@ -609,6 +615,41 @@ impl Default for Fx {
 impl Fx {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Trigger a boss banter bubble (`phase` is 1-based: 1..=3).
+    pub fn trigger_boss_banter(
+        &mut self,
+        boss: crate::data::EnemyId,
+        role: crate::sim::BossRole,
+        phase: u8,
+    ) {
+        self.boss_banter = Some(super::banter::BossBanterView {
+            boss,
+            role,
+            phase: phase.clamp(1, 3),
+            remaining_ms: super::banter::BOSS_BANTER_MS,
+        });
+    }
+
+    /// Advance the boss banter timer (called by `Game::tick` ONLY when unpaused and `cine == Cine::None`).
+    pub fn tick_boss_banter(&mut self, dt_ms: u32) {
+        if let Some(view) = self.boss_banter.as_mut() {
+            view.remaining_ms = view.remaining_ms.saturating_sub(dt_ms);
+            if view.remaining_ms == 0 {
+                self.boss_banter = None;
+            }
+        }
+    }
+
+    /// Clear any active boss banter bubble (run reset, floor switch, boss death).
+    pub fn clear_boss_banter(&mut self) {
+        self.boss_banter = None;
+    }
+
+    /// Currently active boss banter snapshot, if any.
+    pub fn active_boss_banter(&self) -> Option<super::banter::BossBanterView> {
+        self.boss_banter
     }
 
     /// The primary sampled geometry paired 1:1 with `visible[..visible_count]`.

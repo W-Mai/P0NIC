@@ -9,6 +9,7 @@ pub mod i18n;
 pub mod input;
 pub mod materials;
 pub mod model;
+pub mod receipt_png;
 pub mod rumors;
 pub mod save;
 pub mod settings;
@@ -90,12 +91,12 @@ fn inflate_static(
     })
 }
 
-fn ui_font_bytes() -> &'static [u8] {
+pub(crate) fn ui_font_bytes() -> &'static [u8] {
     static CACHE: OnceLock<&'static [u8]> = OnceLock::new();
     inflate_static(&CACHE, UI_FONT_Z, "UI font atlas")
 }
 
-fn patch_font_bytes() -> &'static [u8] {
+pub(crate) fn patch_font_bytes() -> &'static [u8] {
     static CACHE: OnceLock<&'static [u8]> = OnceLock::new();
     inflate_static(&CACHE, PATCH_FONT_Z, "patch font atlas")
 }
