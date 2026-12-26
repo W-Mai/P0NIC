@@ -449,3 +449,26 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     );
     save
 }
+
+/// Error returned when decoding a portable save transfer code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveImportError {
+    InvalidFormat,
+    BadChecksum,
+    UnsupportedVersion,
+    DecodeFailed,
+}
+
+impl Save {
+    /// Encode persistent save fields into a portable transfer code
+    /// (Wave 1 compile-contract stub; Wave 2 `E1` implements full CRC32+Base64+zlib codec).
+    pub fn export_code(&self) -> String {
+        String::new()
+    }
+
+    /// Decode and validate a portable save transfer code
+    /// (Wave 1 compile-contract stub; Wave 2 `E1` implements full codec).
+    pub fn decode_export_code(_raw: &str) -> Result<Self, SaveImportError> {
+        Err(SaveImportError::DecodeFailed)
+    }
+}

@@ -9,6 +9,10 @@
 //!   bottom-left so mobile players immediately discover the drag zone.
 
 use mirui::core::model::ModelHandle;
+use mirui::input::event::{
+    BubbleControl,
+    input::{PointerButton, PointerDown, PointerKind},
+};
 use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
@@ -632,6 +636,46 @@ fn touch_hud_placement(game: &crate::model::GameHandle) -> TouchHudPlacement {
     }
 }
 
+fn is_primary_or_touch(event: &PointerDown) -> bool {
+    event.kind == PointerKind::Touch || event.button == PointerButton::Primary
+}
+
+#[event]
+fn on_touch_macro_down(event: event!(PointerDown), game: model!(Game)) -> BubbleControl {
+    if !is_primary_or_touch(event) {
+        return BubbleControl::Allow;
+    }
+    game.use_macro();
+    BubbleControl::Prevent
+}
+
+#[event]
+fn on_touch_active_down(event: event!(PointerDown), game: model!(Game)) -> BubbleControl {
+    if !is_primary_or_touch(event) {
+        return BubbleControl::Allow;
+    }
+    game.use_active();
+    BubbleControl::Prevent
+}
+
+#[event]
+fn on_touch_dash_down(event: event!(PointerDown), game: model!(Game)) -> BubbleControl {
+    if !is_primary_or_touch(event) {
+        return BubbleControl::Allow;
+    }
+    game.dash();
+    BubbleControl::Prevent
+}
+
+#[event]
+fn on_touch_quick_turn_down(event: event!(PointerDown), game: model!(Game)) -> BubbleControl {
+    if !is_primary_or_touch(event) {
+        return BubbleControl::Allow;
+    }
+    game.trigger_quick_turn();
+    BubbleControl::Prevent
+}
+
 /// Ergonomic Touch Action Arc (visible ONLY in `InputMode::Touch` during live
 /// combat): 1 large primary Dash button + up to 2 satellite buttons (Active
 /// Artifact + Hotfix Macro, auto-hidden when empty), honoring left-handed
@@ -665,10 +709,15 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
-                TouchHudButton { role: TouchHudRole::Macro },
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Tertiary,
+                },
+                TouchHudButton {
+                    role: TouchHudRole::Macro,
+                },
                 InteractionFeedback,
-            ] on Tap { game.use_macro(); } {
+            ] {
                 View (
                     width: @width { Dimension::px(pick(width, 28, 32)) },
                     height: @width { Dimension::px(pick(width, 28, 32)) },
@@ -681,7 +730,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                     },
                     IgnoreHitTest,
                 ]
-            }
+            } on PointerDown(on_touch_macro_down::callback(game.clone()))
             // Satellite #1: Chargeable Active Artifact pixel arcade button + charge meter.
             View (
                 position: Position::Absolute,
@@ -694,11 +743,23 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
-                TouchHudButton { role: TouchHudRole::Active },
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Primary,
+                },
+                TouchHudButton {
+                    role: TouchHudRole::Active,
+                },
                 InteractionFeedback,
-            ] on Tap { game.use_active(); } {
-                Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
+            ] {
+                Column (
+                    width: Dimension::FULL,
+                    align: AlignItems::Center,
+                    row_gap: 2,
+                    column_gap: 0
+                ) [
+                    IgnoreHitTest,
+                ] {
                     View (
                         width: @width { Dimension::px(pick(width, 22, 26)) },
                         height: @width { Dimension::px(pick(width, 22, 26)) },
@@ -715,7 +776,9 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ${
-                            if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
+                            if game.hud().active_charge >= game.hud().active_max_charge
+                                && game.hud().active_max_charge > 0
+                            {
                                 theme::COIN
                             } else {
                                 ColorToken::OnSurfaceVariant
@@ -730,16 +793,23 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                         border_radius: Fixed::ZERO,
                         track_color: theme::TRACK,
                         fill_color: ${
-                            if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
+                            if game.hud().active_charge >= game.hud().active_max_charge
+                                && game.hud().active_max_charge > 0
+                            {
                                 theme::COIN
                             } else {
                                 theme::METER_SHIELD
                             }
                         },
-                        value: ${ ratio(i32::from(game.hud().active_charge), i32::from(game.hud().active_max_charge.max(1))) }
+                        value: ${
+                            ratio(
+                                i32::from(game.hud().active_charge),
+                                i32::from(game.hud().active_max_charge.max(1)),
+                            )
+                        }
                     )
                 }
-            }
+            } on PointerDown(on_touch_active_down::callback(game.clone()))
             // Primary large Panic Dash pixel-art icon arcade button + cooldown bar.
             View (
                 position: Position::Absolute,
@@ -751,11 +821,23 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                TouchHudButton { role: TouchHudRole::Dash },
+                Surface {
+                    skin: Skin::Primary,
+                    accent: ColorToken::Primary,
+                },
+                TouchHudButton {
+                    role: TouchHudRole::Dash,
+                },
                 InteractionFeedback,
-            ] on Tap { game.dash(); } {
-                Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 6, column_gap: 0) [IgnoreHitTest] {
+            ] {
+                Column (
+                    width: Dimension::FULL,
+                    align: AlignItems::Center,
+                    row_gap: 6,
+                    column_gap: 0
+                ) [
+                    IgnoreHitTest,
+                ] {
                     View (
                         width: Dimension::px(26),
                         height: Dimension::px(18),
@@ -776,7 +858,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                         value: ${ ratio(game.hud().dash_ready_pct, 100) }
                     )
                 }
-            }
+            } on PointerDown(on_touch_dash_down::callback(game.clone()))
         }
     }
 }
@@ -833,7 +915,7 @@ pub fn touch_quick_turn_button(game: model!(Game)) -> Entity {
                     },
                     IgnoreHitTest,
                 ]
-            } on Tap { game.trigger_quick_turn(); }
+            } on PointerDown(on_touch_quick_turn_down::callback(game.clone()))
         }
     }
 }

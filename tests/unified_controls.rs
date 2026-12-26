@@ -2742,3 +2742,732 @@ fn gamepad_x_quick_turns_in_3d_without_prompt_and_respects_prompt_priority() {
         "Gamepad X with active context prompt must not fire 180° quick-turn: mid={yaw_mid} end={yaw_end}"
     );
 }
+
+#[test]
+fn touch_combat_actions_trigger_on_pointer_down_without_leaking_to_playfield() {
+    use mirui::input::event::input::{PointerButton, PointerKind};
+    use mirui::ui::{ComputedRect, branch::is_hidden_in_tree};
+    use p0nic::data::{ActiveArtifactId, HotfixMacroId};
+    use p0nic::ui::touch_hud::{TouchHudButton, TouchHudRole};
+
+    let _clock = mock::install();
+    mock::set_ms(100);
+    let mut app = App::headless(844, 390);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.set_input_mode(InputMode::Touch);
+        g.sim.player.facing = Fixed::ZERO;
+        g.toggle_camera();
+        for _ in 0..40 {
+            g.fx.rig.step(16);
+        }
+        g.sim.active.artifact = Some(ActiveArtifactId::RollbackShield);
+        g.sim.active.max_charge = 4;
+        g.sim.active.charge = 4;
+        g.sim.active.macro_slot = Some(HotfixMacroId::Kill9);
+        g.sim.dash.cooldown = Fixed::ZERO;
+    });
+    for _ in 0..4 {
+        mock::advance_ms(32);
+        app.tick();
+        app.render().unwrap();
+    }
+
+    let button_center = |app: &App<_, _>, role: TouchHudRole| -> (Fixed, Fixed) {
+        for (entity, btn) in app.world.query::<TouchHudButton>().iter() {
+            if btn.role == role && !is_hidden_in_tree(&app.world, entity) {
+                let rect = app.world.get::<ComputedRect>(entity).unwrap().0;
+                if rect.w > Fixed::ZERO && rect.h > Fixed::ZERO {
+                    return (rect.x + rect.w / 2, rect.y + rect.h / 2);
+                }
+            }
+        }
+        panic!("touch HUD button {role:?} not visible or unlaid out");
+    };
+
+    let send_touch = |app: &mut App<_, _>, ev: InputEvent| {
+        app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, ev)]));
+        mock::advance_ms(16);
+        app.tick();
+    };
+
+    // 1. Secondary mouse click on Active must NOT trigger the touch action.
+    let (ax, ay) = button_center(&app, TouchHudRole::Active);
+    send_touch(
+        &mut app,
+        InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 90,
+            button: PointerButton::Secondary,
+            x: ax,
+            y: ay,
+        },
+    );
+    send_touch(
+        &mut app,
+        InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 90,
+            button: PointerButton::Secondary,
+            x: ax,
+            y: ay,
+        },
+    );
+    assert_eq!(
+        game.hud().active_charge,
+        4,
+        "secondary mouse button must not fire Active touch button"
+    );
+    game.set_input_mode(InputMode::Touch);
+    mock::advance_ms(16);
+    app.tick();
+    app.render().unwrap();
+
+    // 2. Single PointerDown (NO PointerUp!) on Dash + 30px drag-out triggers immediately
+    //    AND never leaks to ArenaGround::playfield_down (aim_active/look_pointer_id stay clear).
+    game.update(|g| {
+        g.sim.dash.cooldown = Fixed::ZERO;
+        g.sim.dash.timer = Fixed::ZERO;
+    });
+    mock::advance_ms(16);
+    app.tick();
+    app.render().unwrap();
+    let (dx, dy) = button_center(&app, TouchHudRole::Dash);
+    send_touch(
+        &mut app,
+        InputEvent::PointerDown {
+            kind: PointerKind::Touch,
+            id: 1,
+            button: PointerButton::Primary,
+            x: dx,
+            y: dy,
+        },
+    );
+    assert!(
+        game.hud().dash_ready_pct < 100,
+        "Dash must fire immediately on PointerDown without PointerUp"
+    );
+    game.read(|g| {
+        assert!(!g.input.stick.aim_active, "Dash must not leak to aim stick");
+        assert!(
+            g.input.stick.look_pointer_id.is_none(),
+            "Dash must not leak to 3D look swipe"
+        );
+    });
+    // Drag 30px out and release: action already fired and playfield stays untouched.
+    send_touch(
+        &mut app,
+        InputEvent::PointerMove {
+            kind: PointerKind::Touch,
+            id: 1,
+            x: dx - Fixed::from_int(30),
+            y: dy - Fixed::from_int(30),
+        },
+    );
+    send_touch(
+        &mut app,
+        InputEvent::PointerUp {
+            kind: PointerKind::Touch,
+            id: 1,
+            button: PointerButton::Primary,
+            x: dx - Fixed::from_int(30),
+            y: dy - Fixed::from_int(30),
+        },
+    );
+    game.read(|g| {
+        assert!(!g.input.stick.aim_active);
+        assert!(g.input.stick.look_pointer_id.is_none());
+    });
+
+    // 3. Single PointerDown on Active triggers immediately without leaking.
+    let (ax, ay) = button_center(&app, TouchHudRole::Active);
+    send_touch(
+        &mut app,
+        InputEvent::PointerDown {
+            kind: PointerKind::Touch,
+            id: 2,
+            button: PointerButton::Primary,
+            x: ax,
+            y: ay,
+        },
+    );
+    assert_eq!(
+        game.hud().active_charge,
+        0,
+        "Active must fire immediately on PointerDown without PointerUp"
+    );
+    game.read(|g| {
+        assert!(!g.input.stick.aim_active);
+        assert!(g.input.stick.look_pointer_id.is_none());
+    });
+
+    // 4. Single PointerDown on Macro triggers immediately without leaking.
+    let (mx, my) = button_center(&app, TouchHudRole::Macro);
+    send_touch(
+        &mut app,
+        InputEvent::PointerDown {
+            kind: PointerKind::Touch,
+            id: 3,
+            button: PointerButton::Primary,
+            x: mx,
+            y: my,
+        },
+    );
+    assert!(
+        game.hud().macro_slot.is_none(),
+        "Macro must fire immediately on PointerDown without PointerUp"
+    );
+    game.read(|g| {
+        assert!(!g.input.stick.aim_active);
+        assert!(g.input.stick.look_pointer_id.is_none());
+    });
+
+    // 5. Single PointerDown on QuickTurn triggers 180° turn immediately without leaking.
+    mock::advance_ms(16);
+    app.tick();
+    app.render().unwrap();
+    let heading_before = game.read(|g| g.fx.rig.heading());
+    let (qx, qy) = button_center(&app, TouchHudRole::QuickTurn);
+    send_touch(
+        &mut app,
+        InputEvent::PointerDown {
+            kind: PointerKind::Touch,
+            id: 4,
+            button: PointerButton::Primary,
+            x: qx,
+            y: qy,
+        },
+    );
+    let heading_after = game.read(|g| g.fx.rig.heading());
+    assert!(
+        (heading_after - heading_before).abs() >= Fixed::from_int(170),
+        "QuickTurn must trigger 180° immediately on PointerDown: {heading_before} -> {heading_after}"
+    );
+    game.read(|g| {
+        assert!(!g.input.stick.aim_active);
+        assert!(g.input.stick.look_pointer_id.is_none());
+    });
+}
+
+#[test]
+fn custom_esdf_keybinds_release_symmetrically_without_clearing_held_direction() {
+    use p0nic::settings::{CombatAction, rebind_action};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+
+    // 1. Standard ESDF (`E/S/D/F`): holding F (Right) + D (Down) and releasing D
+    //    must keep Right == +1; holding D (Down) + S (Left) and releasing S must keep Down == -1.
+    let mut kb = [0u8; 16];
+    assert!(rebind_action(
+        &mut kb,
+        CombatAction::MoveUp as usize,
+        PhysicalKey::KeyE
+    ));
+    assert!(rebind_action(
+        &mut kb,
+        CombatAction::MoveLeft as usize,
+        PhysicalKey::KeyS
+    ));
+    assert!(rebind_action(
+        &mut kb,
+        CombatAction::MoveDown as usize,
+        PhysicalKey::KeyD
+    ));
+    assert!(rebind_action(
+        &mut kb,
+        CombatAction::MoveRight as usize,
+        PhysicalKey::KeyF
+    ));
+
+    game.update(|g| {
+        g.skip_cine();
+        g.save.set_keybinds(kb);
+        // Hold F (Right) + D (Down), then release D: Right must stay +1!
+        assert!(g.on_key(PhysicalKey::KeyF, true, false));
+        assert!(g.on_key(PhysicalKey::KeyD, true, false));
+        g.on_key(PhysicalKey::KeyD, false, false);
+        let mv = g.input.move_input();
+        assert_eq!(
+            mv.x,
+            Fixed::ONE,
+            "releasing ESDF Down (D) must not clear Right (F)"
+        );
+        assert_eq!(mv.y, Fixed::ZERO);
+        g.on_key(PhysicalKey::KeyF, false, false);
+
+        // Hold D (Down) + S (Left), then release S: Down must stay -1!
+        assert!(g.on_key(PhysicalKey::KeyD, true, false));
+        assert!(g.on_key(PhysicalKey::KeyS, true, false));
+        g.on_key(PhysicalKey::KeyS, false, false);
+        let mv2 = g.input.move_input();
+        assert_eq!(
+            mv2.y,
+            -Fixed::ONE,
+            "releasing ESDF Left (S) must not clear Down (D)"
+        );
+        assert_eq!(mv2.x, Fixed::ZERO);
+        g.on_key(PhysicalKey::KeyD, false, false);
+
+        // Releasing a custom movement key must never clear a held Arrow aim key.
+        assert!(g.on_key(PhysicalKey::ArrowRight, true, false));
+        assert!(g.on_key(PhysicalKey::KeyF, true, false));
+        g.on_key(PhysicalKey::KeyF, false, false);
+        assert_eq!(
+            g.input.move_input().x,
+            Fixed::ZERO,
+            "custom movement key released cleanly"
+        );
+        assert!(
+            g.on_key(PhysicalKey::KeyE, true, false),
+            "custom Up key still active alongside arrows"
+        );
+        g.on_key(PhysicalKey::KeyE, false, false);
+        g.on_key(PhysicalKey::ArrowRight, false, false);
+    });
+
+    // 2. Partial rebind (`MoveRight = KeyD`, `MoveLeft = KeyS`): hold D + S, release S -> right stays +1.
+    let mut kb2 = [0u8; 16];
+    assert!(rebind_action(
+        &mut kb2,
+        CombatAction::MoveUp as usize,
+        PhysicalKey::KeyE
+    ));
+    assert!(rebind_action(
+        &mut kb2,
+        CombatAction::MoveDown as usize,
+        PhysicalKey::KeyC
+    ));
+    assert!(rebind_action(
+        &mut kb2,
+        CombatAction::MoveLeft as usize,
+        PhysicalKey::KeyS
+    ));
+    assert!(rebind_action(
+        &mut kb2,
+        CombatAction::MoveRight as usize,
+        PhysicalKey::KeyD
+    ));
+    game.update(|g| {
+        g.save.set_keybinds(kb2);
+        assert!(g.on_key(PhysicalKey::KeyD, true, false));
+        assert!(g.on_key(PhysicalKey::KeyS, true, false));
+        g.on_key(PhysicalKey::KeyS, false, false);
+        assert_eq!(
+            g.input.move_input().x,
+            Fixed::ONE,
+            "holding D + S and releasing S must keep right movement at +1"
+        );
+        g.on_key(PhysicalKey::KeyD, false, false);
+        assert_eq!(g.input.move_input().x, Fixed::ZERO);
+    });
+}
+
+#[test]
+fn custom_camera_keybind_does_not_hijack_shop_shortcuts() {
+    use p0nic::settings::{CombatAction, rebind_action};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+
+    let mut kb = [0u8; 16];
+    assert!(rebind_action(
+        &mut kb,
+        CombatAction::Camera as usize,
+        PhysicalKey::KeyR
+    ));
+    game.update(|g| {
+        g.skip_cine();
+        g.save.set_keybinds(kb);
+        g.sim.phase = Phase::Shop;
+        g.sim.player.materials = 200;
+        g.sim.offers.clear();
+        for _ in 0..4 {
+            g.sim.offers.push(Offer {
+                kind: OfferKind::Item(ItemId::LifeStone, 1),
+                price: 15,
+                locked: false,
+                sold: false,
+            });
+        }
+        g.sim.reroll();
+    });
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(game.hud().phase, Phase::Shop);
+    assert!(!game.read(|g| g.fx.rig.third_person));
+
+    // In Shop: pressing R must reroll the shop, NOT toggle 3D camera!
+    let mat_before = game.hud().materials;
+    press(&mut app, PhysicalKey::KeyR);
+    assert!(
+        game.hud().materials < mat_before,
+        "R must reroll Shop even when Camera is rebound to R"
+    );
+    assert!(
+        !game.read(|g| g.fx.rig.third_person),
+        "Camera custom keybind must never fire inside Shop"
+    );
+
+    // Return to live Arena: pressing R now toggles 3D camera cleanly!
+    game.update(|g| g.sim.phase = Phase::Arena);
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(game.hud().phase, Phase::Arena);
+    press(&mut app, PhysicalKey::KeyR);
+    assert!(
+        game.read(|g| g.fx.rig.third_person),
+        "R toggles camera in live Arena combat"
+    );
+}
+
+#[test]
+fn gamepad_3d_manual_aim_rotates_camera_yaw_and_2d_auto_aim_overrides_with_right_stick() {
+    use p0nic::data::WeaponId;
+    use p0nic::gamepad::{deadzone_axis, radial_stick};
+    use p0nic::sim::{AiState, AimMode};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.select_weapon(WeaponId::ShortArrow);
+    game.start_run();
+
+    // 1. 3D + Manual Aim + Gamepad: 10 frames of rx = +0.8 produces substantial camera_yaw change.
+    game.update(|g| {
+        g.skip_cine();
+        g.set_input_mode(InputMode::Gamepad);
+        g.sim.player.facing = Fixed::ZERO;
+        g.toggle_camera();
+        for _ in 0..120 {
+            g.fx.rig.step(16);
+        }
+        g.sim.active.aim_mode = AimMode::Manual;
+    });
+    let yaw_start = game.read(|g| g.fx.rig.yaw().to_f32());
+    let rx_turn = deadzone_axis(0.8);
+    let [ax, ay] = radial_stick(0.8, 0.0);
+    for _ in 0..10 {
+        game.update(|g| {
+            g.input.set_analog_turn(rx_turn);
+            g.input.set_analog_aim(ax, ay);
+        });
+        mock::advance_ms(33);
+        app.tick();
+    }
+    let yaw_end = game.read(|g| g.fx.rig.yaw().to_f32());
+    assert!(
+        yaw_end - yaw_start > 15.0,
+        "3D Gamepad Manual Aim rx=+0.8 over 10 frames must substantially rotate camera_yaw: {yaw_start} -> {yaw_end}"
+    );
+
+    // 2. 2D + Auto Aim + Gamepad: right stick (1.0, 0.0) overrides aim direction to east (+x);
+    //    inside deadzone (<= 0.25) or released smoothly returns to Auto Aim.
+    game.update(|g| {
+        g.toggle_camera();
+        for _ in 0..120 {
+            g.fx.rig.step(16);
+        }
+        g.sim.active.aim_mode = AimMode::Auto;
+        g.set_input_mode(InputMode::Gamepad);
+        g.input.set_analog_turn(Fixed::ZERO);
+        g.input.set_analog_aim(Fixed::ZERO, Fixed::ZERO);
+    });
+    for _ in 0..80 {
+        if game.read(|g| !g.sim.enemies.is_empty()) {
+            break;
+        }
+        game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+        mock::advance_ms(33);
+        app.tick();
+    }
+    assert!(
+        game.read(|g| !g.sim.enemies.is_empty()),
+        "classic wave should spawn at least one enemy"
+    );
+    game.update(|g| {
+        g.sim.enemies.truncate(1);
+        g.sim.hazards.clear();
+        g.sim.world_props = Default::default();
+        let (px, py) = (g.sim.player.x, g.sim.player.y);
+        g.sim.enemies[0].x = px - Fixed::from_int(120);
+        g.sim.enemies[0].y = py;
+        g.sim.enemies[0].hp = Fixed::from_int(9999);
+        g.sim.enemies[0].max_hp = Fixed::from_int(9999);
+        g.sim.enemies[0].state = AiState::Chase;
+        g.sim.player.hp = g.sim.player.max_hp;
+        g.input.set_analog_aim(Fixed::ONE, Fixed::ZERO);
+        g.sim.weapons[0].cooldown = Fixed::ZERO;
+        g.sim.projectiles.clear();
+    });
+    mock::advance_ms(33);
+    app.tick();
+    game.read(|g| {
+        let shot = g
+            .sim
+            .projectiles
+            .iter()
+            .find(|p| p.from_player)
+            .expect("2D Gamepad right-stick override should fire");
+        assert!(
+            shot.vx > Fixed::ZERO && shot.vy.abs() < Fixed::from_int(40),
+            "2D Gamepad right stick (1, 0) must fire straight right (+x), got ({}, {})",
+            shot.vx,
+            shot.vy
+        );
+    });
+
+    // Release right stick (or hold inside <= 0.25 deadzone): returns cleanly to Auto Aim (west enemy).
+    game.update(|g| {
+        let (px, py) = (g.sim.player.x, g.sim.player.y);
+        g.sim.enemies[0].x = px - Fixed::from_int(120);
+        g.sim.enemies[0].y = py;
+        g.input.set_analog_aim(Fixed::from_f32(0.2), Fixed::ZERO);
+        g.sim.weapons[0].cooldown = Fixed::ZERO;
+        g.sim.projectiles.clear();
+    });
+    mock::advance_ms(33);
+    app.tick();
+    game.read(|g| {
+        let shot = g
+            .sim
+            .projectiles
+            .iter()
+            .find(|p| p.from_player)
+            .expect("Auto Aim should resume when right stick returns inside deadzone");
+        assert!(
+            shot.vx < Fixed::ZERO,
+            "Auto Aim should target the west enemy once right stick is inside deadzone, got vx={}",
+            shot.vx
+        );
+    });
+}
+
+#[test]
+fn camera_3d_to_2d_transition_smoothly_holds_world_movement_axes() {
+    use p0nic::input::MoveControl;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        // Enter 3D facing East (`yaw = 90°`: Up walks along +x).
+        g.sim.player.facing = Fixed::ZERO;
+        g.toggle_camera();
+        for _ in 0..160 {
+            g.fx.rig.step(16);
+        }
+        g.sim.player.hp = g.sim.player.max_hp;
+        g.input.set_move(MoveControl::Up, true);
+    });
+    assert!(
+        (game.read(|g| g.fx.rig.yaw()) - Fixed::from_int(90)).abs() <= Fixed::ONE,
+        "3D yaw should settle to 90 deg"
+    );
+
+    // Toggle 3D -> 2D while holding Up: immediate early-spring frames must NOT snap 90° to +y!
+    let (x0, y0) = game.read(|g| (g.sim.player.x, g.sim.player.y));
+    game.toggle_camera();
+    for _ in 0..3 {
+        game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+        mock::advance_ms(16);
+        app.tick();
+    }
+    let (x1, y1) = game.read(|g| (g.sim.player.x, g.sim.player.y));
+    let dx = (x1 - x0).to_f32();
+    let dy = (y1 - y0).to_f32();
+    assert!(
+        dx > 4.0 && dx > dy.abs() * 2.0,
+        "early 3D->2D spring frames should keep moving primarily east (+x), not snap sideways: dx={dx}, dy={dy}"
+    );
+
+    // Changing input direction mid-transition immediately adopts pure 2D screen axes (-x for Left).
+    game.update(|g| {
+        g.input.set_move(MoveControl::Up, false);
+        g.input.set_move(MoveControl::Left, true);
+    });
+    let x_before_left = game.read(|g| g.sim.player.x);
+    for _ in 0..4 {
+        game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+        mock::advance_ms(16);
+        app.tick();
+    }
+    let x_after_left = game.read(|g| g.sim.player.x);
+    assert!(
+        x_after_left < x_before_left - Fixed::from_int(2),
+        "changing directional input mid-transition releases hold cleanly to 2D axes: {x_before_left} -> {x_after_left}"
+    );
+}
+
+#[test]
+fn cursor_intent_ecs_resource_tracks_crosshair_text_pointer_and_touch() {
+    use mirui::input::event::{focus::FocusState, input::PointerKind};
+    use mirui::ui::widgets::TextEditing;
+    use p0nic::model::CursorIntent;
+    use p0nic::sim::AimMode;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+    });
+    mock::advance_ms(33);
+    app.tick();
+
+    // Auto Aim over open battlefield -> Default.
+    assert_eq!(
+        app.world.resource::<CursorIntent>().copied(),
+        Some(CursorIntent::Default)
+    );
+
+    // Manual Aim over open battlefield -> Crosshair.
+    game.update(|g| g.sim.active.aim_mode = AimMode::Manual);
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(
+        app.world.resource::<CursorIntent>().copied(),
+        Some(CursorIntent::Crosshair)
+    );
+
+    // Touch mode suppresses cursor shape back to Default.
+    game.set_input_mode(InputMode::Touch);
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(
+        app.world.resource::<CursorIntent>().copied(),
+        Some(CursorIntent::Default)
+    );
+
+    // Focusing CharSelect seed TextEditing widget -> Text cursor.
+    game.set_input_mode(InputMode::Keyboard);
+    game.update(|g| g.screen = Screen::CharSelect);
+    mock::advance_ms(33);
+    app.tick();
+    app.render().unwrap();
+    let editor_entity = app
+        .world
+        .query::<TextEditing>()
+        .iter()
+        .next()
+        .map(|(e, _)| e)
+        .expect("CharSelect should mount a TextEditing seed field");
+    app.world.insert_resource(FocusState {
+        focused: Some(editor_entity),
+    });
+    app.add_resource(SimulatedInput::new(vec![SimCommand::at(
+        0,
+        InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: Fixed::from_int(10),
+            y: Fixed::from_int(10),
+        },
+    )]));
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(
+        app.world.resource::<CursorIntent>().copied(),
+        Some(CursorIntent::Text)
+    );
+}
+
+#[test]
+fn wave1_bridges_hitstop_sfx_roulette_toast_hud_and_seed_error_work() {
+    use p0nic::save::{Save, SaveImportError};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+
+    // Seed validation error flag lifecycle.
+    assert!(!game.seed_error());
+    game.update(|g| assert!(!g.apply_seed_input("INVALID!!!")));
+    assert!(game.seed_error());
+    game.clear_seed_error();
+    assert!(!game.seed_error());
+    game.update(|g| assert!(!g.apply_seed_input("BAD-SEED!")));
+    assert!(game.seed_error());
+    game.update(|g| assert!(g.apply_seed_input("K7M2-9P4Q")));
+    assert!(!game.seed_error());
+
+    // Wave 2 Save / Fullscreen compile-contract stubs.
+    assert_eq!(Save::default().export_code(), "");
+    assert!(matches!(
+        Save::decode_export_code("anything"),
+        Err(SaveImportError::DecodeFailed)
+    ));
+    assert_eq!(game.export_save_code(), "");
+    assert_eq!(
+        game.import_save_code("anything").unwrap_err(),
+        SaveImportError::DecodeFailed
+    );
+    assert!(!game.is_fullscreen());
+    game.toggle_fullscreen();
+    assert!(game.is_fullscreen());
+    game.toggle_fullscreen();
+    assert!(!game.is_fullscreen());
+
+    // Start run: drain initial WaveStarted event, then verify hitstop preserved when screen shake is disabled and new HudView fields.
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+    });
+    mock::advance_ms(16);
+    app.tick();
+    game.update(|g| {
+        g.save.set_shake(false);
+        g.fx.shake = 6.0;
+        g.fx.hitstop_ms = 32;
+        g.fx.combo_count = 10;
+        g.fx.combo_ms = 1_300;
+    });
+    mock::advance_ms(16);
+    app.tick();
+    game.read(|g| {
+        assert_eq!(g.fx.shake, 0.0, "disabling shake still zeroes fx.shake");
+        assert!(
+            g.fx.hitstop_ms > 0 && g.fx.hitstop_ms < 32,
+            "disabling shake must preserve hitstop countdown, got {}",
+            g.fx.hitstop_ms
+        );
+        assert!(
+            g.hud.combo_timer_pct >= 45 && g.hud.combo_timer_pct <= 55,
+            "combo_timer_pct should map combo_ms/2600 (~50%), got {}",
+            g.hud.combo_timer_pct
+        );
+        assert!(g.hud.overdraft_debt_cost > 0);
+        assert!(!g.hud.can_refactor_debt);
+        assert!(!g.hud.refactor_locked_fresh);
+        assert!(g.hud.daily_mutator.is_none());
+        assert_eq!(
+            g.hud.hidden_floor_hint,
+            p0nic::sim::HiddenFloorHint::default()
+        );
+    });
+}

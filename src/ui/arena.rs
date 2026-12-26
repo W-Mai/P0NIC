@@ -6020,6 +6020,21 @@ pub(super) fn toast_parts(
             };
             (badge.to_string(), title, desc, col)
         }
+        ToastKind::RoulettePenalty => {
+            let (badge, title, desc) = match lang {
+                Lang::Zh => (
+                    String::from("绩效警告"),
+                    String::from("绩效约谈: +10金 / +12%债"),
+                    String::from("轮盘翻车 · 加班罚单已入账"),
+                ),
+                Lang::En => (
+                    String::from("PIP WARN"),
+                    String::from("PIP Review: +10G / +12% Debt"),
+                    String::from("Roulette backfired · overtime penalty"),
+                ),
+            };
+            (badge, title, desc, ColorToken::Error)
+        }
     }
 }
 

@@ -67,7 +67,7 @@ impl AimKeys {
         }
     }
 
-    fn axis(self) -> Option<MoveInput> {
+    pub(crate) fn axis(self) -> Option<MoveInput> {
         let (x, y) = match self.0[0]? {
             NavDir::Up => (0, 1),
             NavDir::Down => (0, -1),
@@ -127,7 +127,7 @@ pub enum MoveControl {
 }
 
 impl MoveControl {
-    fn bit(self) -> u8 {
+    pub(crate) fn bit(self) -> u8 {
         1 << self as u8
     }
 }
@@ -140,7 +140,7 @@ pub enum TurnControl {
 }
 
 impl TurnControl {
-    fn bit(self) -> u8 {
+    pub(crate) fn bit(self) -> u8 {
         1 << (self as u8 + 4)
     }
 }
@@ -235,6 +235,9 @@ impl TouchStickState {
 #[derive(Clone, Copy, Debug)]
 pub struct InputState {
     pub held: u8,
+    /// Physical keys currently latching held move/turn bits so key releases stay
+    /// symmetric under custom keybinds (e.g. ESDF) and live rebind changes.
+    pub(crate) held_keys: [Option<(PhysicalKey, u8)>; 8],
     pub(crate) arrows: AimKeys,
     pub(crate) dpad: AimKeys,
     pub focused: bool,
@@ -260,6 +263,7 @@ impl Default for InputState {
     fn default() -> Self {
         Self {
             held: 0,
+            held_keys: [None; 8],
             arrows: AimKeys::default(),
             dpad: AimKeys::default(),
             focused: true,
@@ -293,6 +297,60 @@ impl InputState {
         }
     }
 
+    pub(crate) fn set_move_key(&mut self, key: PhysicalKey, control: MoveControl, pressed: bool) {
+        self.set_control_key(key, control.bit(), pressed);
+    }
+
+    pub(crate) fn set_turn_key(&mut self, key: PhysicalKey, control: TurnControl, pressed: bool) {
+        self.set_control_key(key, control.bit(), pressed);
+    }
+
+    fn set_control_key(&mut self, key: PhysicalKey, bit: u8, pressed: bool) {
+        if pressed {
+            let mut empty = None;
+            let mut found = false;
+            for (i, slot) in self.held_keys.iter().enumerate() {
+                match *slot {
+                    Some((k, b)) if k == key && b == bit => {
+                        found = true;
+                        break;
+                    }
+                    None if empty.is_none() => empty = Some(i),
+                    _ => {}
+                }
+            }
+            if !found && let Some(i) = empty {
+                self.held_keys[i] = Some((key, bit));
+            }
+            self.held |= bit;
+        } else {
+            self.release_control_key(key, Some(bit));
+        }
+    }
+
+    /// Release any held move/turn bit latched by `key`, plus `active_bit` from
+    /// the current custom keybind table, without clearing bits still held by
+    /// other physical keys.
+    pub(crate) fn release_control_key(&mut self, key: PhysicalKey, active_bit: Option<u8>) {
+        let mut cleared = active_bit.unwrap_or(0);
+        for slot in &mut self.held_keys {
+            if let Some((k, b)) = *slot
+                && k == key
+            {
+                cleared |= b;
+                *slot = None;
+            }
+        }
+        if cleared == 0 {
+            return;
+        }
+        let mut still_held = 0u8;
+        for (_, b) in self.held_keys.into_iter().flatten() {
+            still_held |= b;
+        }
+        self.held &= !(cleared & !still_held);
+    }
+
     /// -1, 0 or +1: discrete camera turn direction (kept for existing callers).
     pub fn turn_input(&self) -> i8 {
         i8::from(self.held & TurnControl::Right.bit() != 0)
@@ -305,16 +363,12 @@ impl InputState {
         self.camera_turn(false)
     }
 
-    /// In manual aim the right stick belongs to the reticle. Keyboard
-    /// turns and touch swipes still control the camera.
-    pub(crate) fn camera_turn(&self, manual: bool) -> Fixed {
+    /// Smooth camera turn in `[-1, 1]` combining keyboard, gamepad right stick
+    /// (active in both Auto and Manual Aim for 3D over-the-shoulder control),
+    /// and touch swipes.
+    pub(crate) fn camera_turn(&self, _manual: bool) -> Fixed {
         let key = Fixed::from_int(i32::from(self.turn_input()));
-        let stick = if manual {
-            Fixed::ZERO
-        } else {
-            self.analog_turn
-        };
-        (key + stick + self.stick.look_turn).clamp(-Fixed::ONE, Fixed::ONE)
+        (key + self.analog_turn + self.stick.look_turn).clamp(-Fixed::ONE, Fixed::ONE)
     }
 
     /// Direct angular degrees accumulated by touch look-drag since last tick.
@@ -324,19 +378,14 @@ impl InputState {
 
     /// Camera turn rate from keyboard/gamepad (plus legacy `look_turn` only when
     /// direct `look_delta_deg` is not active).
-    pub(crate) fn camera_turn_rate(&self, manual: bool) -> Fixed {
+    pub(crate) fn camera_turn_rate(&self, _manual: bool) -> Fixed {
         let key = Fixed::from_int(i32::from(self.turn_input()));
-        let stick = if manual {
-            Fixed::ZERO
-        } else {
-            self.analog_turn
-        };
         let touch = if self.stick.look_delta_deg.is_zero() {
             self.stick.look_turn
         } else {
             Fixed::ZERO
         };
-        (key + stick + touch).clamp(-Fixed::ONE, Fixed::ONE)
+        (key + self.analog_turn + touch).clamp(-Fixed::ONE, Fixed::ONE)
     }
 
     /// Decay single-frame touch swipe turn after the camera consumes it.
@@ -347,6 +396,7 @@ impl InputState {
 
     pub fn clear(&mut self) {
         self.held = 0;
+        self.held_keys = [None; 8];
         self.arrows = AimKeys::default();
         self.dpad = AimKeys::default();
         self.analog_move = [Fixed::ZERO; 2];
@@ -373,6 +423,23 @@ impl InputState {
         self.analog_aim = [x, y];
     }
 
+    /// Normalized right-stick aim direction when magnitude exceeds `0.25`
+    /// deadzone (used in 2D Auto Aim for twin-stick temporary override).
+    pub(crate) fn analog_aim_override(&self) -> Option<MoveInput> {
+        let [ax, ay] = self.analog_aim;
+        let len_sq = ax * ax + ay * ay;
+        if len_sq > Fixed::from_ratio(1, 16) {
+            let len = len_sq.sqrt();
+            if len > Fixed::ZERO {
+                return Some(MoveInput {
+                    x: ax / len,
+                    y: ay / len,
+                });
+            }
+        }
+        None
+    }
+
     pub(crate) fn aim_axis(&self, mode: InputMode) -> Option<MoveInput> {
         match mode {
             InputMode::Touch => {
@@ -386,7 +453,11 @@ impl InputState {
                 }
             }
             InputMode::Keyboard => self.arrows.axis().or_else(|| self.dpad.axis()),
-            InputMode::Gamepad => self.dpad.axis().or_else(|| self.arrows.axis()),
+            InputMode::Gamepad => self
+                .dpad
+                .axis()
+                .or_else(|| self.analog_aim_override())
+                .or_else(|| self.arrows.axis()),
         }
     }
 

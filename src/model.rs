@@ -198,6 +198,19 @@ pub const TITLE_FOCUS_SETTINGS: u8 = 6;
 pub const TITLE_FOCUS_QUIT: u8 = 7;
 pub const TITLE_FOCUS_DAILY: u8 = 8;
 
+/// Desired host mouse cursor shape, updated each frame from ECS hover/focus
+/// and live combat/drag state (consumed by Wave 2 platform cursor adapters).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CursorIntent {
+    #[default]
+    Default,
+    Pointer,
+    Text,
+    Grab,
+    Grabbing,
+    Crosshair,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Splash,
@@ -316,6 +329,8 @@ pub enum ToastKind {
         kind: crate::sim::InternEventKind,
         level: u8,
     },
+    /// Performance Roulette backfired (`outcome == 4`): +10G consolation, +12% Tech Debt.
+    RoulettePenalty,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -421,9 +436,11 @@ pub struct HudView {
     pub tainted: bool,
     pub blueprint_pm: bool,
     pub blueprint_frags: u8,
-    /// Rapid kill-streak Combo Heat counter (`>= 5` activates HUD pill) and tier (`0..=4`).
+    /// Rapid kill-streak Combo Heat counter (`>= 5` activates HUD pill), tier (`0..=4`),
+    /// and remaining decay window percentage (`0..=100`, `0` when `combo_count < 5`).
     pub combo_count: u16,
     pub combo_tier: u8,
+    pub combo_timer_pct: u8,
     pub dash_ready_pct: i32,
     pub active_artifact: Option<ActiveArtifactId>,
     pub active_charge: u8,
@@ -439,6 +456,9 @@ pub struct HudView {
     pub oom_fusions: u32,
     pub refactor_cost: i32,
     pub refactor_merge_ready: bool,
+    pub overdraft_debt_cost: u8,
+    pub can_refactor_debt: bool,
+    pub refactor_locked_fresh: bool,
     pub clearance_cost: i32,
     pub tower_active: bool,
     pub tower_floor: u8,
@@ -494,6 +514,10 @@ pub struct HudView {
     pub kills: u32,
     /// True when the active run is today's fixed-seed Daily Tower Challenge.
     pub daily_run: bool,
+    /// Active deterministic Daily Tower flavor mutator (when `daily_run == true`).
+    pub daily_mutator: Option<crate::sim::DailyMutator>,
+    /// Subtle read-only readiness signals for hidden Tower floors (`5F / 404 / B2`).
+    pub hidden_floor_hint: crate::sim::HiddenFloorHint,
     /// Active simulation seed (authoritative source for Pause & Results display).
     pub seed: u64,
     /// True when the active run was started with an explicit user/URL seed.
@@ -522,6 +546,7 @@ impl Default for HudView {
             blueprint_frags: 0,
             combo_count: 0,
             combo_tier: 0,
+            combo_timer_pct: 0,
             dash_ready_pct: 100,
             active_artifact: None,
             active_charge: 0,
@@ -537,6 +562,9 @@ impl Default for HudView {
             oom_fusions: 0,
             refactor_cost: 30,
             refactor_merge_ready: false,
+            overdraft_debt_cost: 12,
+            can_refactor_debt: false,
+            refactor_locked_fresh: false,
             clearance_cost: 15,
             tower_active: false,
             tower_floor: 1,
@@ -579,6 +607,8 @@ impl Default for HudView {
             enemy_count: 0,
             kills: 0,
             daily_run: false,
+            daily_mutator: None,
+            hidden_floor_hint: crate::sim::HiddenFloorHint::default(),
             seed: DEFAULT_RUN_SEED,
             custom_seed: false,
         }
@@ -879,6 +909,16 @@ pub struct Game {
     /// Explicit player-pinned seed (`XXXX-XXXX`, CLI `--seed`, or clicked `?seed=` link).
     #[observe]
     pub pinned_seed: Option<u64>,
+    /// True when the last submitted custom seed string failed validation.
+    #[observe]
+    pub seed_error: bool,
+    /// Host fullscreen state mirrored for Settings UI & Wave 2 host adapters.
+    #[observe]
+    pub fullscreen: bool,
+    /// Pending fullscreen toggle requested via `toggle_fullscreen`.
+    pub(crate) pending_fullscreen_toggle: bool,
+    /// World-axis hold latched on 3D -> 2D camera toggle: `(captured_input, captured_yaw)`.
+    cam_exit_move_hold: Option<(crate::sim::MoveInput, Fixed)>,
     /// Transient Web `?seed=&mode=&d=` URL challenge (never mutates `Save` preferences).
     #[observe]
     pub pending_url_challenge: Option<crate::sim::seed::UrlChallenge>,
@@ -1046,6 +1086,8 @@ impl Game {
         self.unlocks = Unlocks::default();
         self.copy_modal_open = false;
         self.results_rumor = None;
+        self.seed_error = false;
+        self.cam_exit_move_hold = None;
         self.fx.reset_run();
         self.combat_audio = Default::default();
         self.before_defeat = None;
@@ -1241,6 +1283,10 @@ impl Game {
             seed_rng_state: DEFAULT_RUN_SEED,
             seed_pinned: false,
             pinned_seed: None,
+            seed_error: false,
+            fullscreen: false,
+            pending_fullscreen_toggle: false,
+            cam_exit_move_hold: None,
             pending_url_challenge: None,
             url_challenge_active: false,
             ring_telemetry: [SlotTelemetry::default(); 6],
@@ -1490,13 +1536,11 @@ impl Game {
                 }
                 self.sync_camera();
                 let step_dt = dt * self.time_scale();
-                // Layered tactile micro-hitstop (heavy crits, BSOD shatter, boss kills).
-                // Skipped during cinematics, autoplay/bot tests, or when screen shake is off.
+                // Layered tactile micro-hitstop (heavy crits, BSOD shatter, boss kills,
+                // weakpoint hits). Skipped during cinematics or autoplay/bot tests;
+                // intentionally preserved even when screen shake is disabled.
                 let hitstopped = if self.fx.hitstop_ms > 0 {
-                    if self.autoplay == Autoplay::Off
-                        && !self.blocks_sim_cine()
-                        && self.save.read(|s| s.shake)
-                    {
+                    if self.autoplay == Autoplay::Off && !self.blocks_sim_cine() {
                         self.fx.hitstop_ms = self.fx.hitstop_ms.saturating_sub(elapsed_ms);
                         true
                     } else {
@@ -1515,7 +1559,8 @@ impl Game {
                     }
                     self.sim
                         .step_with_focus(step_dt, move_input, self.aim_input());
-                    hp_damaged |= self.sim.hp_hit_pending;
+                    let step_hp_hit = self.sim.hp_hit_pending;
+                    hp_damaged |= step_hp_hit;
                     for (event, contact) in self.sim.drain_with_contacts() {
                         self.fx.ingest_contact(&event, contact);
                         let suppress_plain = matches!(
@@ -1543,7 +1588,15 @@ impl Game {
                                 self.entry_title_ms = Some(now_ms);
                             }
                             SimEvent::WaveStarted { .. } => self.entry_title_ms = Some(now_ms),
-                            SimEvent::PlayerHit { .. } => player_hit = true,
+                            SimEvent::PlayerHit { amount, x, y } => {
+                                player_hit = true;
+                                self.fx.player_hit_number(
+                                    amount.round().to_int().max(1),
+                                    x,
+                                    y,
+                                    !step_hp_hit,
+                                );
+                            }
                             SimEvent::ShieldBroken { .. } => shield_broke = true,
                             SimEvent::WeaponMerged { weapon, tier } => {
                                 merged_this_tick = true;
@@ -1570,7 +1623,7 @@ impl Game {
                                     pending_toast_n += 1;
                                 }
                                 if regular_n < CUE_SLOTS {
-                                    regular_cues[regular_n] = Some(crate::audio::SHOP_BUY);
+                                    regular_cues[regular_n] = Some(crate::audio::CRATE);
                                     regular_n += 1;
                                 }
                             }
@@ -1661,6 +1714,15 @@ impl Game {
                             SimEvent::JustDodge { .. } => {
                                 crate::haptics::queue(crate::haptics::JUST_DODGE);
                             }
+                            SimEvent::WeakpointHit { .. } => {
+                                self.fx.hitstop_ms = self.fx.hitstop_ms.max(28);
+                                crate::haptics::queue(crate::haptics::HapticPulse {
+                                    low: 0x3800,
+                                    high: 0x9000,
+                                    duration_ms: 45,
+                                    phone_ms: 12,
+                                });
+                            }
                             SimEvent::BossStaggered { .. } => {
                                 crate::haptics::queue(crate::haptics::BOSS_IMPACT);
                             }
@@ -1721,6 +1783,14 @@ impl Game {
                             {
                                 pending_toasts[pending_toast_n] =
                                     ToastKind::InternBeat { kind, level };
+                                pending_toast_n += 1;
+                            }
+                            SimEvent::FacilityUsed {
+                                kind: crate::sim::PropKind::PerformanceRoulette,
+                                outcome: 4,
+                                ..
+                            } if pending_toast_n < pending_toasts.len() => {
+                                pending_toasts[pending_toast_n] = ToastKind::RoulettePenalty;
                                 pending_toast_n += 1;
                             }
                             _ => {}
@@ -1935,6 +2005,16 @@ impl Game {
     /// Swap between the top-down and the third-person camera.
     pub fn toggle_camera(&mut self) {
         let entering_3d = !self.fx.rig.third_person;
+        if entering_3d {
+            self.cam_exit_move_hold = None;
+        } else {
+            let cur_move = self.input.move_input();
+            if !cur_move.x.is_zero() || !cur_move.y.is_zero() {
+                self.cam_exit_move_hold = Some((cur_move, self.fx.rig.yaw()));
+            } else {
+                self.cam_exit_move_hold = None;
+            }
+        }
         let boss_framing = self.boss_framing_3d();
         let facing = if entering_3d
             && let Some(bf) = boss_framing
@@ -1973,28 +2053,59 @@ impl Game {
         }
     }
 
-    fn player_move(&self) -> crate::sim::MoveInput {
+    #[model(local)]
+    fn player_move(&mut self) -> crate::sim::MoveInput {
         let input = self.input.move_input();
         if self.fx.rig.third_person {
-            Self::camera_relative(input, self.fx.rig.yaw())
-        } else {
-            input
+            self.cam_exit_move_hold = None;
+            return Self::camera_relative(input, self.fx.rig.yaw());
         }
+        // During a 3D -> 2D camera spring transition, smoothly hold/blend world
+        // movement axes until the player changes directional input or the spring
+        // passes 75% (`blend <= 0.25`) so held forward motion never snaps sideways.
+        if let Some((held_in, held_yaw)) = self.cam_exit_move_hold {
+            let blend = self.fx.rig.blend().clamp(Fixed::ZERO, Fixed::ONE);
+            let progress = Fixed::ONE - blend;
+            let input_zero = input.x.is_zero() && input.y.is_zero();
+            let dot = input.x * held_in.x + input.y * held_in.y;
+            let len_sq = input.x * input.x + input.y * input.y;
+            let held_sq = held_in.x * held_in.x + held_in.y * held_in.y;
+            let changed_dir =
+                input_zero || dot <= Fixed::ZERO || dot * dot < len_sq * held_sq * Fixed::HALF;
+            if changed_dir || progress >= Fixed::from_ratio(3, 4) {
+                self.cam_exit_move_hold = None;
+            } else {
+                let t = (progress * 4 / 3).clamp(Fixed::ZERO, Fixed::ONE);
+                let ease = t * t * (Fixed::from_int(3) - t * 2);
+                let eff_yaw = held_yaw * (Fixed::ONE - ease);
+                return Self::camera_relative(input, eff_yaw);
+            }
+        }
+        input
     }
 
     #[model(local)]
     pub(crate) fn held_aim(&self) -> Option<crate::sim::MoveInput> {
-        if self.autoplay == Autoplay::Off {
-            self.input.aim_axis(self.input_mode)
+        if self.autoplay != Autoplay::Off {
+            return None;
+        }
+        if self.input_mode == InputMode::Gamepad && self.fx.rig.third_person {
+            // In 3D over-the-shoulder view the gamepad right stick rotates
+            // `camera_yaw`; only D-pad / arrows override directional aim.
+            self.input.dpad.axis().or_else(|| self.input.arrows.axis())
         } else {
-            None
+            self.input.aim_axis(self.input_mode)
         }
     }
 
     fn aim_input(&self) -> AimInput {
         if let Some(axis) = self.held_aim() {
             let world_dir = Self::camera_relative(axis, self.fx.rig.yaw());
-            return if self.input_mode == InputMode::Touch {
+            let gamepad_stick_override = self.input_mode == InputMode::Gamepad
+                && !self.fx.rig.third_person
+                && self.input.dpad.axis().is_none()
+                && self.input.analog_aim_override().is_some();
+            return if self.input_mode == InputMode::Touch || gamepad_stick_override {
                 AimInput::Steer(world_dir)
             } else {
                 AimInput::Direction(world_dir)
@@ -2012,27 +2123,51 @@ impl Game {
         let player = [self.sim.player.x, self.sim.player.y];
         let (bw, bh) = self.sim.world_bounds();
         let [x, y] = self.input.analog_aim;
-        let direction = match self.aim_input() {
-            AimInput::Direction(dir) | AimInput::Steer(dir) => Some(dir),
-            _ if !x.is_zero() || !y.is_zero() => Some(Self::camera_relative(
-                crate::sim::MoveInput { x, y },
-                self.fx.rig.yaw(),
-            )),
-            _ => None,
-        };
-        let target = if let Some(dir) = direction {
-            let ray = [dir.x, dir.y].map(|v| f64::from(v.to_f32()) * 220.0);
-            Some(camera::clip_aim(player, ray, [bw, bh]))
-        } else if self.input.pointer_present && self.input_mode == InputMode::Keyboard {
-            camera::pointer_aim(
-                self.fx.camera(),
-                self.fx.view_rect,
-                self.input.pointer,
-                player,
-                [bw, bh],
-            )
+        let target = if self.input_mode == InputMode::Gamepad && self.fx.rig.third_person {
+            match self.aim_input() {
+                AimInput::Direction(dir) | AimInput::Steer(dir) => {
+                    let ray = [dir.x, dir.y].map(|v| f64::from(v.to_f32()) * 220.0);
+                    Some(camera::clip_aim(player, ray, [bw, bh]))
+                }
+                _ => {
+                    // In 3D Manual Aim with Gamepad, right-stick `rx` turns the
+                    // 3D camera yaw while the reticle tracks the forward tactical
+                    // aim band and `ry` fine-tunes forward aim depth.
+                    let fwd = Self::camera_relative(
+                        crate::sim::MoveInput {
+                            x: Fixed::ZERO,
+                            y: Fixed::ONE,
+                        },
+                        self.fx.rig.yaw(),
+                    );
+                    let dist = (220.0 + f64::from(y.to_f32()) * 110.0).clamp(90.0, 340.0);
+                    let ray = [fwd.x, fwd.y].map(|v| f64::from(v.to_f32()) * dist);
+                    Some(camera::clip_aim(player, ray, [bw, bh]))
+                }
+            }
         } else {
-            None
+            let direction = match self.aim_input() {
+                AimInput::Direction(dir) | AimInput::Steer(dir) => Some(dir),
+                _ if !x.is_zero() || !y.is_zero() => Some(Self::camera_relative(
+                    crate::sim::MoveInput { x, y },
+                    self.fx.rig.yaw(),
+                )),
+                _ => None,
+            };
+            if let Some(dir) = direction {
+                let ray = [dir.x, dir.y].map(|v| f64::from(v.to_f32()) * 220.0);
+                Some(camera::clip_aim(player, ray, [bw, bh]))
+            } else if self.input.pointer_present && self.input_mode == InputMode::Keyboard {
+                camera::pointer_aim(
+                    self.fx.camera(),
+                    self.fx.view_rect,
+                    self.input.pointer,
+                    player,
+                    [bw, bh],
+                )
+            } else {
+                None
+            }
         };
         if let Some([x, y]) = target {
             self.sim.set_manual_aim(x, y);
@@ -3235,35 +3370,19 @@ impl Game {
                 self.input.arrows.set(dir, false);
             }
             let keybinds = self.save.read(|s| s.keybinds);
-            if let Some(action) = crate::settings::action_for_key(&keybinds, key) {
+            let active_bit = crate::settings::action_for_key(&keybinds, key).and_then(|action| {
+                use crate::settings::CombatAction;
                 match action {
-                    crate::settings::CombatAction::MoveUp => {
-                        self.input.set_move(input::MoveControl::Up, false)
-                    }
-                    crate::settings::CombatAction::MoveDown => {
-                        self.input.set_move(input::MoveControl::Down, false)
-                    }
-                    crate::settings::CombatAction::MoveLeft => {
-                        self.input.set_move(input::MoveControl::Left, false)
-                    }
-                    crate::settings::CombatAction::MoveRight => {
-                        self.input.set_move(input::MoveControl::Right, false)
-                    }
-                    crate::settings::CombatAction::TurnLeft => {
-                        self.input.set_turn(input::TurnControl::Left, false)
-                    }
-                    crate::settings::CombatAction::TurnRight => {
-                        self.input.set_turn(input::TurnControl::Right, false)
-                    }
-                    _ => {}
+                    CombatAction::MoveUp => Some(input::MoveControl::Up.bit()),
+                    CombatAction::MoveDown => Some(input::MoveControl::Down.bit()),
+                    CombatAction::MoveLeft => Some(input::MoveControl::Left.bit()),
+                    CombatAction::MoveRight => Some(input::MoveControl::Right.bit()),
+                    CombatAction::TurnLeft => Some(input::TurnControl::Left.bit()),
+                    CombatAction::TurnRight => Some(input::TurnControl::Right.bit()),
+                    _ => None,
                 }
-            }
-            if let Some(control) = input::move_control(key) {
-                self.input.set_move(control, false);
-            }
-            if let Some(turn) = input::turn_control(key) {
-                self.input.set_turn(turn, false);
-            }
+            });
+            self.input.release_control_key(key, active_bit);
         }
         if self.settings_ui().get().open && self.settings_ui().get().capture_action.is_some() {
             if pressed && !repeat {
@@ -3338,23 +3457,28 @@ impl Game {
                 use crate::settings::CombatAction;
                 match action {
                     CombatAction::MoveUp => {
-                        self.input.set_move(input::MoveControl::Up, pressed);
+                        self.input
+                            .set_move_key(key, input::MoveControl::Up, pressed);
                         return true;
                     }
                     CombatAction::MoveDown => {
-                        self.input.set_move(input::MoveControl::Down, pressed);
+                        self.input
+                            .set_move_key(key, input::MoveControl::Down, pressed);
                         return true;
                     }
                     CombatAction::MoveLeft => {
-                        self.input.set_move(input::MoveControl::Left, pressed);
+                        self.input
+                            .set_move_key(key, input::MoveControl::Left, pressed);
                         return true;
                     }
                     CombatAction::MoveRight => {
-                        self.input.set_move(input::MoveControl::Right, pressed);
+                        self.input
+                            .set_move_key(key, input::MoveControl::Right, pressed);
                         return true;
                     }
                     CombatAction::TurnLeft => {
-                        self.input.set_turn(input::TurnControl::Left, pressed);
+                        self.input
+                            .set_turn_key(key, input::TurnControl::Left, pressed);
                         if pressed
                             && !repeat
                             && !self.fx.rig.third_person
@@ -3366,7 +3490,8 @@ impl Game {
                         return true;
                     }
                     CombatAction::TurnRight => {
-                        self.input.set_turn(input::TurnControl::Right, pressed);
+                        self.input
+                            .set_turn_key(key, input::TurnControl::Right, pressed);
                         if pressed
                             && !repeat
                             && !self.fx.rig.third_person
@@ -3565,25 +3690,23 @@ impl Game {
             return true;
         }
 
-        // Allow closing the full map overlay with the bound Map key, and toggling
-        // camera outside live combat with the bound Camera key.
+        // Allow closing the full map overlay with the bound Map key while
+        // still in live Arena phase; all other custom combat keybinds (including
+        // Camera) stay strictly gated to live combat so they never hijack menu
+        // or Shop shortcuts.
+        if self.screen == Screen::Arena
+            && self.sim.phase == Phase::Arena
+            && self.hud.phase == Phase::Arena
+            && !self.paused
+            && self.full_map_open
+            && self.sim.tower.active
         {
             let keybinds = self.save.read(|s| s.keybinds);
-            if self.screen == Screen::Arena
-                && self.sim.phase == Phase::Arena
-                && !self.paused
-                && self.sim.tower.active
-                && crate::settings::action_for_key(&keybinds, key)
-                    == Some(crate::settings::CombatAction::Map)
+            if crate::settings::action_for_key(&keybinds, key)
+                == Some(crate::settings::CombatAction::Map)
             {
                 self.toggle_full_map();
                 return true;
-            }
-            if !in_combat
-                && crate::settings::action_for_key(&keybinds, key)
-                    == Some(crate::settings::CombatAction::Camera)
-            {
-                return self.dispatch_action(UiAction::ToggleCamera);
             }
         }
 
@@ -4429,7 +4552,8 @@ impl Game {
         if self.sim.active.aim_mode == AimMode::Manual {
             self.update_manual_aim();
         }
-        if self.sim.trigger_dash(self.player_move()) {
+        let move_dir = self.player_move();
+        if self.sim.trigger_dash(move_dir) {
             self.cues.push(crate::audio::UI_MOVE);
             self.refresh();
         }
@@ -5252,6 +5376,7 @@ impl Game {
         self.aftermath = Aftermath::default();
         self.clear_cine();
         self.pinned_seed = None;
+        self.seed_error = false;
         self.copy_modal_open = false;
         self.results_rumor = None;
         // Restore personal mode/danger preferences only if a transient URL challenge overrode them.
@@ -5700,6 +5825,11 @@ impl Game {
                 0
             },
             combo_tier: self.fx.combo_tier(),
+            combo_timer_pct: if self.fx.combo_count >= 5 {
+                ((u64::from(self.fx.combo_ms) * 100 + 1_300) / 2_600).min(100) as u8
+            } else {
+                0
+            },
             dash_ready_pct,
             active_artifact: self.sim.active.artifact,
             active_charge: self.sim.active.charge,
@@ -5715,6 +5845,9 @@ impl Game {
             oom_fusions: self.sim.oom_fusions_count,
             refactor_cost: self.sim.refactor_debt_cost(),
             refactor_merge_ready: self.sim.refactor_merge_ready(),
+            overdraft_debt_cost: self.sim.overdraft_reroll_debt_cost(),
+            can_refactor_debt: self.sim.can_refactor_debt(),
+            refactor_locked_fresh: self.sim.debt.pct > 0 && self.sim.refactorable_debt() == 0,
             clearance_cost: self.sim.clearance_box_cost(),
             tower_active: self.sim.tower.active,
             tower_floor: self.sim.tower.floor,
@@ -5906,6 +6039,8 @@ impl Game {
             enemy_count: self.sim.enemies.len() as u32,
             kills: self.battle_kills(),
             daily_run: self.sim.daily_run,
+            daily_mutator: self.sim.daily_mutator(),
+            hidden_floor_hint: self.sim.hidden_floor_hint(),
             seed: self.sim.config.seed,
             custom_seed: self.sim.custom_seed,
         };
@@ -5920,11 +6055,26 @@ impl Game {
     /// Pin a custom seed for upcoming runs (`XXXX-XXXX`, CLI `--seed`, or `?seed=` URL).
     pub fn pin_custom_seed(&mut self, seed: u64) {
         self.pinned_seed = Some(seed.max(1));
+        self.seed_error = false;
     }
 
     /// Clear any explicitly pinned custom seed, returning to fresh 40-bit random seeds.
     pub fn clear_pinned_seed(&mut self) {
         self.pinned_seed = None;
+        self.seed_error = false;
+    }
+
+    /// Clear any custom-seed validation error banner on CharSelect.
+    pub fn clear_seed_error(&mut self) {
+        self.seed_error = false;
+    }
+
+    /// Toggle fullscreen state (Wave 1 bridge; Wave 2 `E1` wires desktop/Web host sync).
+    pub fn toggle_fullscreen(&mut self) {
+        self.fullscreen = !self.fullscreen;
+        self.pending_fullscreen_toggle = true;
+        #[cfg(feature = "desktop")]
+        crate::settings::toggle_fullscreen();
     }
 
     /// Store a parsed Web `?seed=&mode=&d=` URL challenge without touching saved preferences.
@@ -5938,6 +6088,7 @@ impl Game {
             return;
         };
         self.pinned_seed = Some(challenge.seed.max(1));
+        self.seed_error = false;
         self.url_challenge_active = true;
         if let Some(mode) = challenge.mode {
             self.selected_mode = mode;
@@ -6172,15 +6323,47 @@ impl Game {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             self.pinned_seed = None;
+            self.seed_error = false;
             return true;
         }
         if let Some(seed) = crate::sim::seed::parse_seed_code(trimmed) {
             self.pinned_seed = Some(seed);
+            self.seed_error = false;
             self.cues.push(crate::audio::UI_CONFIRM);
             true
         } else {
+            self.seed_error = true;
             false
         }
+    }
+
+    /// Whether the last submitted custom seed string failed validation.
+    pub fn seed_error(&self) -> bool {
+        self.seed_error
+    }
+
+    /// Whether the host window/document is currently fullscreen.
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen
+    }
+
+    /// Export persistent save into a portable transfer code and queue clipboard copy
+    /// (Wave 1 compile-contract stub; Wave 2 `E1` completes full codec & clipboard path).
+    pub fn export_save_code(&mut self) -> String {
+        let code = self.save.read(|s| s.export_code());
+        if !code.is_empty() {
+            self.pending_copy_text = code.clone();
+            self.copy_serial = self.copy_serial.wrapping_add(1);
+            self.pending_copy_request = true;
+        }
+        code
+    }
+
+    /// Validate and apply a portable save transfer code
+    /// (Wave 1 compile-contract stub; Wave 2 `E1` completes full decode & meta sync).
+    pub fn import_save_code(&mut self, raw: &str) -> Result<(), crate::save::SaveImportError> {
+        let _decoded = crate::save::Save::decode_export_code(raw)?;
+        Ok(())
     }
 
     /// Handle completion of a `mirui 0.64` clipboard copy operation.
@@ -6646,5 +6829,108 @@ impl GameHandle {
         if signal.get_untracked().is_some() {
             signal.set(None);
         }
+    }
+
+    /// Whether the host window/document is currently fullscreen (reactive).
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen()
+    }
+
+    /// Export persistent save into a portable transfer code.
+    pub fn export_save_code(&self) -> String {
+        let mut out = String::new();
+        self.update(|g| out = g.export_save_code());
+        out
+    }
+
+    /// Validate and apply a portable save transfer code.
+    pub fn import_save_code(&self, raw: &str) -> Result<(), crate::save::SaveImportError> {
+        let mut out = Err(crate::save::SaveImportError::DecodeFailed);
+        self.update(|g| out = g.import_save_code(raw));
+        out
+    }
+}
+
+#[cfg(test)]
+mod v17_bridge_tests {
+    use super::*;
+    use crate::audio;
+    use crate::sim::PropKind;
+
+    #[test]
+    fn weakpoint_crate_and_roulette_outcome_4_wire_hitstop_sfx_and_toast() {
+        let mut app = App::headless(1280, 720);
+        let save = crate::save::install(&mut app, None);
+        let mut g = Game::new(Signal::new(Locale::ZhCn), save);
+        g.set_mode(RunMode::Classic);
+        g.start_run();
+        g.cine = Cine::None;
+        g.fx.hitstop_ms = 0;
+        g.cues.take();
+
+        // Drain initial WaveStarted event cleanly first.
+        let t0 = g.clock_ms.saturating_add(16);
+        g.tick(t0);
+        g.fx.hitstop_ms = 0;
+        g.cues.take();
+
+        // 1. CrateOpened alone must play audio::CRATE (and NOT audio::SHOP_BUY).
+        g.sim.emit(SimEvent::CrateOpened {
+            item: ItemId::LifeStone,
+            tier: 1,
+        });
+        let t1 = g.clock_ms.saturating_add(16);
+        g.tick(t1);
+        let crate_cues = g.cues.take();
+        assert!(
+            crate_cues.contains(&Some(audio::CRATE)),
+            "CrateOpened must play audio::CRATE, got {crate_cues:?}"
+        );
+        assert!(
+            !crate_cues.contains(&Some(audio::SHOP_BUY)),
+            "CrateOpened must no longer play audio::SHOP_BUY, got {crate_cues:?}"
+        );
+
+        // 2. WeakpointHit + PerformanceRoulette outcome = 4 + Combo timer HUD.
+        g.fx.hitstop_ms = 0;
+        g.sim.emit(SimEvent::WeakpointHit {
+            x: g.sim.player.x,
+            y: g.sim.player.y,
+        });
+        g.sim.emit(SimEvent::FacilityUsed {
+            kind: PropKind::PerformanceRoulette,
+            outcome: 4,
+            x: g.sim.player.x,
+            y: g.sim.player.y,
+        });
+        g.fx.combo_count = 10;
+        g.fx.combo_ms = 1_300;
+
+        let t2 = g.clock_ms.saturating_add(16);
+        g.tick(t2);
+
+        assert!(
+            g.fx.hitstop_ms >= 28,
+            "WeakpointHit must trigger >=28ms micro-hitstop, got {}",
+            g.fx.hitstop_ms
+        );
+        assert!(
+            g.toasts
+                .iter()
+                .any(|t| t.kind == ToastKind::RoulettePenalty),
+            "PerformanceRoulette outcome=4 must push ToastKind::RoulettePenalty: {:?}",
+            g.toasts
+        );
+        assert!(
+            g.hud.combo_timer_pct >= 45 && g.hud.combo_timer_pct <= 55,
+            "combo_timer_pct should map combo_ms/2600 (~50%), got {}",
+            g.hud.combo_timer_pct
+        );
+
+        // When combo_count < 5, combo_timer_pct must be 0.
+        g.fx.combo_count = 4;
+        g.fx.combo_ms = 2_600;
+        g.sync_hud();
+        assert_eq!(g.hud.combo_timer_pct, 0);
     }
 }

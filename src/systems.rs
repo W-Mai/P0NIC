@@ -9,12 +9,15 @@ use mirui::audio::AudioHandle;
 use mirui::core::model::ModelHandle;
 use mirui::core::time::clock_now_ns;
 use mirui::ecs::FrameTimings;
-use mirui::input::event::{PointerCursor, input::PointerKind};
+use mirui::input::event::{PointerCursor, focus::FocusState, input::PointerKind};
 use mirui::input::gamepad::Gamepads;
 use mirui::prelude::*;
+use mirui::ui::{InteractionState, widgets::TextEditing};
 
 use crate::input::InputMode;
-use crate::model::{CUE_SLOTS, Game};
+use crate::model::{CUE_SLOTS, CursorIntent, Game, RingSlotKind, Screen};
+use crate::sim::Phase;
+use crate::ui::circuit::drag::{Board, RingCell};
 
 fn now_ms() -> u64 {
     clock_now_ns() / 1_000_000
@@ -59,14 +62,152 @@ pub fn sync_host_state(
     }
 }
 
+fn ring_cell_draggable(game: &Game, cell: RingCell) -> bool {
+    if game.screen != Screen::Arena
+        || game.pending_run_change.is_some()
+        || game.plan.is_some()
+        || !game.input.focused
+        || game.input.suspended
+        || game.settings_ui().get().open
+        || game.meta_ui().get().open
+    {
+        return false;
+    }
+    let board_active = match cell.board {
+        Board::Pause | Board::PauseStrip => game.paused,
+        _ => {
+            !game.paused
+                && game.sim.phase == Phase::Shop
+                && game.route_picker.is_none()
+                && game.shop_tab() == 1
+                && (cell.board != Board::Cards || game.selected_item_index.is_none())
+        }
+    };
+    board_active
+        && game
+            .ring_slots
+            .get(usize::from(cell.slot))
+            .is_some_and(|s| s.kind != RingSlotKind::Empty)
+}
+
+fn compute_cursor_intent(
+    game: &Game,
+    focused_editor: bool,
+    hovered_text: bool,
+    hovered_ring_cell: Option<RingCell>,
+    any_hovered: bool,
+) -> CursorIntent {
+    if game.input_mode == InputMode::Touch {
+        return CursorIntent::Default;
+    }
+    if game.ring_drag.is_some() {
+        return CursorIntent::Grabbing;
+    }
+    if focused_editor || hovered_text {
+        return CursorIntent::Text;
+    }
+    if let Some(cell) = hovered_ring_cell
+        && ring_cell_draggable(game, cell)
+    {
+        return CursorIntent::Grab;
+    }
+    if any_hovered {
+        return CursorIntent::Pointer;
+    }
+    if crate::input::combat_input_enabled(game) && game.hud.aim_manual && !game.cine.hides_hud() {
+        return CursorIntent::Crosshair;
+    }
+    CursorIntent::Default
+}
+
+/// Computes the desired host mouse cursor shape from ECS `FocusState` /
+/// `TextEditing` / `InteractionState` plus `Game` manual-aim & 6-ring drag
+/// state, updating the [`CursorIntent`] ECS resource only when it changes.
+#[system(order = Animation)]
+pub fn sync_cursor_intent(
+    game: model!(Game),
+    focus: res!(optional FocusState),
+    current_cursor: res!(optional CursorIntent),
+    editors: query!(TextEditing),
+    interactive: query!(Entity, InteractionState, optional RingCell),
+    commands: commands!(),
+) {
+    let focused_editor = focus
+        .as_deref()
+        .and_then(|f| f.focused)
+        .is_some_and(|e| editors.get(e).is_some());
+    let mut hovered_text = false;
+    let mut hovered_ring_cell = None;
+    let mut any_hovered = false;
+    for (entity, state, cell) in interactive {
+        if matches!(state, InteractionState::Hovered | InteractionState::Pressed) {
+            any_hovered = true;
+            if editors.get(entity).is_some() {
+                hovered_text = true;
+            }
+            if let Some(&ring_cell) = cell {
+                hovered_ring_cell = Some(ring_cell);
+            }
+        }
+    }
+    let next = game.read(|g| {
+        compute_cursor_intent(
+            g,
+            focused_editor,
+            hovered_text,
+            hovered_ring_cell,
+            any_hovered,
+        )
+    });
+    if current_cursor.as_deref().copied() != Some(next) {
+        commands.insert_resource(next);
+    }
+}
+
 /// Polls deferred clipboard copy requests queued by `Game` and dispatches them
-/// through `mirui 0.64`'s always-mounted root [`ClipboardHost`](crate::ui::ClipboardHost).
+/// through `mirui 0.64`'s always-mounted root [`ClipboardHost`](crate::ui::ClipboardHost),
+/// and refreshes the [`CursorIntent`] ECS resource on every animation frame.
 #[system(order = Animation)]
 pub fn flush_clipboard_requests(
     game: model!(Game),
     hosts: query!(Entity, crate::ui::ClipboardHost),
+    focus: res!(optional FocusState),
+    current_cursor: res!(optional CursorIntent),
+    editors: query!(TextEditing),
+    interactive: query!(Entity, InteractionState, optional RingCell),
     commands: commands!(),
 ) {
+    let focused_editor = focus
+        .as_deref()
+        .and_then(|f| f.focused)
+        .is_some_and(|e| editors.get(e).is_some());
+    let mut hovered_text = false;
+    let mut hovered_ring_cell = None;
+    let mut any_hovered = false;
+    for (entity, state, cell) in interactive {
+        if matches!(state, InteractionState::Hovered | InteractionState::Pressed) {
+            any_hovered = true;
+            if editors.get(entity).is_some() {
+                hovered_text = true;
+            }
+            if let Some(&ring_cell) = cell {
+                hovered_ring_cell = Some(ring_cell);
+            }
+        }
+    }
+    let next_cursor = game.read(|g| {
+        compute_cursor_intent(
+            g,
+            focused_editor,
+            hovered_text,
+            hovered_ring_cell,
+            any_hovered,
+        )
+    });
+    if current_cursor.as_deref().copied() != Some(next_cursor) {
+        commands.insert_resource(next_cursor);
+    }
+
     let mut should_copy = false;
     game.update(|state| {
         if state.pending_copy_request {
@@ -74,15 +215,14 @@ pub fn flush_clipboard_requests(
             should_copy = true;
         }
     });
-    if !should_copy {
-        return;
-    }
-    if let Some((host, _)) = hosts.into_iter().next() {
-        commands.clipboard().copy(host);
-    } else {
-        game.update(|state| {
-            state.on_clipboard_finished(Err(mirui::ui::clipboard::ClipboardError::Unavailable));
-        });
+    if should_copy {
+        if let Some((host, _)) = hosts.into_iter().next() {
+            commands.clipboard().copy(host);
+        } else {
+            game.update(|state| {
+                state.on_clipboard_finished(Err(mirui::ui::clipboard::ClipboardError::Unavailable));
+            });
+        }
     }
 }
 

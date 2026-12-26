@@ -524,25 +524,28 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             if game.fx.rig.third_person {
                 // Dedicated 360° cyan aim stick lets 3D mobile players force-aim
                 // in ANY direction without hijacking camera look.
+                let has_active = game.hud.active_artifact.is_some();
+                let has_macro = game.hud.macro_slot.is_some();
+                let has_prompt = game.hud.context_prompt != crate::model::ContextPrompt::None;
                 if game.input.stick.aim_pointer_id.is_none()
                     && in_aim_anchor_for(
                         sample.x,
                         sample.y,
                         rect,
-                        game.hud.active_artifact.is_some(),
-                        game.hud.macro_slot.is_some(),
-                        game.hud.context_prompt != crate::model::ContextPrompt::None,
+                        has_active,
+                        has_macro,
+                        has_prompt,
                         eff_scale,
                         left_handed,
                     )
                 {
-                    let ox = clamp_x(sample.x);
-                    let oy = clamp_y(sample.y);
+                    let (ax, ay, aim_r) =
+                        aim_anchor_for(rect, has_active, has_macro, eff_scale, left_handed);
                     game.input.stick.aim_active = true;
                     game.input.stick.aim_pointer_id = Some(sample.id);
-                    game.input.stick.aim_origin = [ox, oy];
-                    game.input.stick.aim_current = [ox, oy];
-                    game.input.stick.aim_radius = radius;
+                    game.input.stick.aim_origin = [ax, ay];
+                    game.input.stick.aim_current = [ax, ay];
+                    game.input.stick.aim_radius = aim_r;
                     game.input.stick.aim_axis = [Fixed::ZERO; 2];
                     return true;
                 }
@@ -558,13 +561,20 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             } else if game.input.stick.aim_pointer_id.is_none()
                 && in_look_zone_for(x, y, vw, vh, left_handed)
             {
+                let (_, _, aim_r) = aim_anchor_for(
+                    rect,
+                    game.hud.active_artifact.is_some(),
+                    game.hud.macro_slot.is_some(),
+                    eff_scale,
+                    left_handed,
+                );
                 let ox = clamp_x(sample.x);
                 let oy = clamp_y(sample.y);
                 game.input.stick.aim_active = true;
                 game.input.stick.aim_pointer_id = Some(sample.id);
                 game.input.stick.aim_origin = [ox, oy];
                 game.input.stick.aim_current = [ox, oy];
-                game.input.stick.aim_radius = radius;
+                game.input.stick.aim_radius = aim_r;
                 game.input.stick.aim_axis = [Fixed::ZERO; 2];
                 return true;
             }
@@ -609,25 +619,27 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
                 return true;
             }
             if game.input.stick.aim_pointer_id == Some(sample.id) {
+                let aim_r = game.input.stick.aim_radius.max(Fixed::ONE);
                 let mut ox = game.input.stick.aim_origin[0];
                 let mut oy = game.input.stick.aim_origin[1];
-                let dx = sample.x - ox;
-                let dy = sample.y - oy;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let follow = radius * Fixed::from_ratio(FOLLOW_RATIO.0, FOLLOW_RATIO.1);
-                if dist > follow && dist > Fixed::ZERO {
-                    let shift = dist - follow;
-                    ox = clamp_x(ox + dx * shift / dist);
-                    oy = clamp_y(oy + dy * shift / dist);
-                    game.input.stick.aim_origin = [ox, oy];
+                if !game.fx.rig.third_person {
+                    let dx = sample.x - ox;
+                    let dy = sample.y - oy;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let follow = aim_r * Fixed::from_ratio(FOLLOW_RATIO.0, FOLLOW_RATIO.1);
+                    if dist > follow && dist > Fixed::ZERO {
+                        let shift = dist - follow;
+                        ox = clamp_x(ox + dx * shift / dist);
+                        oy = clamp_y(oy + dy * shift / dist);
+                        game.input.stick.aim_origin = [ox, oy];
+                    }
                 }
                 let dx = sample.x - ox;
                 let dy = sample.y - oy;
                 let dist = (dx * dx + dy * dy).sqrt();
-                let deadzone = radius * Fixed::from_ratio(DEADZONE_RATIO.0, DEADZONE_RATIO.1);
-                if dist > radius && dist > Fixed::ZERO {
-                    game.input.stick.aim_current =
-                        [ox + dx * radius / dist, oy + dy * radius / dist];
+                let deadzone = aim_r * Fixed::from_ratio(DEADZONE_RATIO.0, DEADZONE_RATIO.1);
+                if dist > aim_r && dist > Fixed::ZERO {
+                    game.input.stick.aim_current = [ox + dx * aim_r / dist, oy + dy * aim_r / dist];
                 } else {
                     game.input.stick.aim_current = [sample.x, sample.y];
                 }
@@ -1408,6 +1420,77 @@ mod tests {
             }
         }
         // Reset safe area to desktop default.
+        crate::ui::safe_area::publish((1280, 720), [0; 4]);
+    }
+
+    #[test]
+    fn third_person_aim_stick_keeps_own_radius_and_stable_anchor_on_down_and_move() {
+        let f = Fixed::from_int;
+        for (vw, vh) in [(1280u16, 720u16), (390, 844), (640, 294)] {
+            crate::ui::safe_area::publish((vw, vh), [0; 4]);
+            let mut game = test_game();
+            game.cine = crate::model::Cine::None;
+            game.hud.context_prompt = crate::model::ContextPrompt::None;
+            game.fx.rig.restore(true, Fixed::ZERO);
+            game.input.viewport = [f(i32::from(vw)), f(i32::from(vh))];
+            let rect = controls(&game);
+            let area = crate::ui::safe_area::current();
+            let eff_scale = effective_touch_scale(area, crate::settings::touch_scale());
+            let (ax, ay, aim_r) = aim_anchor_for(
+                rect,
+                game.hud.active_artifact.is_some(),
+                game.hud.macro_slot.is_some(),
+                eff_scale,
+                false,
+            );
+
+            // Touch slightly off-center toward the right screen edge inside the hit ring:
+            // must preserve `aim_r` (never balloon to the 1.5x move-stick radius) and
+            // lock `aim_origin` to `[ax, ay]` with zero lateral snap.
+            let down = TouchSample {
+                phase: TouchPhase::Down,
+                id: 21,
+                x: ax + f(6),
+                y: ay,
+            };
+            assert!(apply_sample(&mut game, down, 100));
+            assert!(
+                game.input.stick.aim_active,
+                "{vw}x{vh}: ax={ax} ay={ay} aim_r={aim_r} rect={rect:?} prompt={:?} stick={:?}",
+                game.hud.context_prompt, game.input.stick
+            );
+            assert_eq!(game.input.stick.aim_radius, aim_r);
+            assert_eq!(game.input.stick.aim_origin, [ax, ay]);
+            assert_eq!(game.input.stick.aim_current, [ax, ay]);
+
+            // Drag far past FOLLOW_RATIO: anchor stays rock-solid at `[ax, ay]`,
+            // radius never inflates, and knob clamps cleanly to `aim_r`.
+            let drag = TouchSample {
+                phase: TouchPhase::Move,
+                id: 21,
+                x: ax - f(120),
+                y: ay,
+            };
+            assert!(apply_sample(&mut game, drag, 120));
+            assert_eq!(game.input.stick.aim_radius, aim_r);
+            assert_eq!(game.input.stick.aim_origin, [ax, ay]);
+            let knob_dist = (game.input.stick.aim_current[0] - ax).abs();
+            assert!(
+                (knob_dist - aim_r).abs() <= Fixed::ONE,
+                "{vw}x{vh}: expected knob clamped to aim_r={aim_r}, got dist={knob_dist}"
+            );
+            assert!(game.input.stick.aim_axis[0] < -Fixed::HALF);
+
+            assert!(apply_sample(
+                &mut game,
+                TouchSample {
+                    phase: TouchPhase::Up,
+                    ..drag
+                },
+                150
+            ));
+            assert!(!game.input.stick.aim_active);
+        }
         crate::ui::safe_area::publish((1280, 720), [0; 4]);
     }
 }

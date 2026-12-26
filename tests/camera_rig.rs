@@ -671,7 +671,7 @@ fn arrows_fire_on_screen_axes_while_wasd_walks_independently() {
 }
 
 #[test]
-fn manual_right_stick_follows_camera_without_turning_it_or_snapping_to_the_mouse() {
+fn manual_right_stick_turns_3d_camera_without_snapping_to_the_mouse() {
     let _clock = mock::install();
     mock::set_ms(0);
     let mut app = App::headless(1280, 720);
@@ -686,26 +686,35 @@ fn manual_right_stick_follows_camera_without_turning_it_or_snapping_to_the_mouse
         g.input
             .set_pointer(Fixed::from_int(21), Fixed::from_int(31), true);
         g.toggle_aim();
-        let (px, py) = (g.sim.player.x, g.sim.player.y);
+        let px = g.sim.player.x;
         let yaw = g.fx.rig.heading();
         assert_eq!(yaw, Fixed::from_int(90));
         g.input.set_analog_aim(Fixed::ONE, Fixed::ZERO);
         g.input.set_analog_turn(Fixed::ONE);
         g.tick(16);
-        assert_eq!(g.fx.rig.heading(), yaw);
-        let locked = (g.sim.active.manual_aim_x, g.sim.active.manual_aim_y);
-        assert!((locked.0 - px).abs() < Fixed::ONE && locked.1 < py);
+        let turned = g.fx.rig.heading();
+        assert!(
+            turned > yaw,
+            "3D Gamepad Manual Aim right stick must rotate camera yaw: {yaw} -> {turned}"
+        );
+        let aimed = (g.sim.active.manual_aim_x, g.sim.active.manual_aim_y);
+        assert!(
+            aimed.0 > px + Fixed::from_int(100),
+            "3D Gamepad Manual Aim keeps reticle in forward tactical band: {aimed:?} vs px={px}"
+        );
         g.input.set_analog_aim(Fixed::ZERO, Fixed::ZERO);
         g.input.set_analog_turn(Fixed::ZERO);
         g.tick(32);
-        assert_eq!(
-            (g.sim.active.manual_aim_x, g.sim.active.manual_aim_y),
-            locked
+        assert_eq!(g.fx.rig.heading(), turned);
+        assert!(
+            (g.sim.active.manual_aim_x - aimed.0).abs() < Fixed::from_int(24)
+                && (g.sim.active.manual_aim_y - aimed.1).abs() < Fixed::from_int(24),
+            "releasing stick must hold forward tactical aim without snapping to resting mouse"
         );
         g.toggle_aim();
         g.input.set_analog_turn(Fixed::ONE);
         g.tick(48);
-        assert!(g.fx.rig.heading() > yaw);
+        assert!(g.fx.rig.heading() > turned);
     });
 }
 
