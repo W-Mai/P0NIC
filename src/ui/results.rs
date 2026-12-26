@@ -172,7 +172,7 @@ const WIDE_CELL: i32 = 46;
 const WIDE_CELL_GAP: i32 = 5;
 /// The portrait's square at each width, and the desktop panel's width.
 const WIDE_PORTRAIT: i32 = 300;
-const WIDE_PANEL: i32 = 580;
+const WIDE_PANEL: i32 = 600;
 
 /// Shown in place of a name while no collected cell is focused.
 const HOVER_HINT: Phrase = Phrase::new("Hover or tap a cell to read it", "悬停或点击格子查看");
@@ -833,7 +833,7 @@ fn receipt_png_desktop_btn(game: model!(Game)) -> Entity {
     ui! {
         View (
             visible: @width { !is_compact(width) },
-            width: Dimension::px(116),
+            width: Dimension::px(118),
             height: @width { control_height(width) },
             padding: Padding::hv_px(6, 0),
             align: AlignItems::Center,
@@ -877,8 +877,9 @@ fn desktop_footer_actions(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center
         ) {
             View (
-                width: @width { pick(width, 112, 142) },
+                width: @width { pick(width, 112, 146) },
                 height: @width { control_height(width) },
+                padding: Padding::hv_px(6, 0),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
@@ -894,21 +895,19 @@ fn desktop_footer_actions(game: model!(Game)) -> Entity {
                 InteractionFeedback,
             ] {
                 Row (
-                    width: Dimension::FULL,
-                    height: Dimension::FULL,
-                    align: AlignItems::Center
+                    gap: 5,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
                 ) {
-                    View (width: @width { pick(width, 0, 14) }, height: Dimension::px(1))
                     Text (
-                        grow: 1,
                         style: LABEL,
+                        shrink: 0,
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                         height: Dimension::px(line_box(theme::TEXT_BODY)),
                         text_color: ColorToken::OnPrimary,
                         text: ${ i18n::RESTART }
                     )
                     View (
-                        width: @width { pick(width, 36, 36) },
                         height: Dimension::px(20),
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
@@ -924,9 +923,9 @@ fn desktop_footer_actions(game: model!(Game)) -> Entity {
             }
             View (
                 visible: @width { !is_compact(width) },
-                width: Dimension::px(120),
+                width: Dimension::px(134),
                 height: @width { control_height(width) },
-                padding: Padding::hv_px(4, 0),
+                padding: Padding::hv_px(6, 0),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
@@ -965,7 +964,7 @@ fn desktop_footer_actions(game: model!(Game)) -> Entity {
             } on Tap { game.request_copy_receipt(); }
             receipt_png_desktop_btn (game.clone())
             View (
-                width: @width { pick(width, 100, 155) },
+                width: @width { pick(width, 100, 148) },
                 height: @width { control_height(width) },
                 padding: Padding::hv_px(6, 0),
                 align: AlignItems::Center,
@@ -1000,7 +999,7 @@ fn desktop_footer_actions(game: model!(Game)) -> Entity {
                     Text (
                         style: LABEL,
                         shrink: 0,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_BODY)),
                         text: ${ i18n::TO_TITLE }
                     )

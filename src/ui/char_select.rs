@@ -289,9 +289,9 @@ pub fn char_select(game: model!(Game)) -> Entity {
                     if short_wide(width) {
                         Padding::hv_px(20, 8)
                     } else if is_compact(width) && !is_portrait()
-                        && crate::ui::safe_area::current().content_height() < 260
+                        && crate::ui::safe_area::current().content_height() < 320
                     {
-                        Padding::hv_px(8, 4)
+                        Padding::hv_px(10, 4)
                     } else {
                         pad(width, 12, 20)
                     }
@@ -302,9 +302,9 @@ pub fn char_select(game: model!(Game)) -> Entity {
                     } else if !is_compact(width) || is_portrait() {
                         Dimension::px(8)
                     } else if crate::ui::safe_area::current().content_height() < 260 {
-                        Dimension::px(3)
-                    } else {
                         Dimension::px(4)
+                    } else {
+                        Dimension::px(6)
                     }
                 },
                 column_gap: @width { gap(width, 4, 12) },
@@ -420,7 +420,14 @@ pub fn char_select(game: model!(Game)) -> Entity {
                     align: AlignItems::Stretch,
                     justify: JustifyContent::Center,
                     translate_x: ${ parallax(&game, PARALLAX_GRID).0 },
-                    translate_y: ${ parallax(&game, PARALLAX_GRID).1 },
+                    translate_y: ${
+                        let safe = crate::ui::safe_area::current();
+                        if is_compact(Fixed::from_int(safe.content_width())) && !safe.portrait() {
+                            Fixed::ZERO
+                        } else {
+                            parallax(&game, PARALLAX_GRID).1
+                        }
+                    },
                     container: true
                 ) {
                     walk ${ CharacterId::ALL.iter().enumerate() } with entry by entry.0 {
@@ -445,7 +452,14 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
         View (
             width: @width { card_width(inner_width(width), PER_ROW) },
             height: @width { Dimension::px(char_card_h(width)) },
-            translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, slot)) },
+            translate_y: ${
+                let safe = crate::ui::safe_area::current();
+                if is_compact(Fixed::from_int(safe.content_width())) && !safe.portrait() {
+                    Fixed::ZERO
+                } else {
+                    Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, slot))
+                }
+            },
             scale_x: ${ deal_scale(&game, slot) },
             scale_y: ${ deal_scale(&game, slot) }
         ) [
@@ -1298,17 +1312,12 @@ fn kpi_summary_text(game: &GameHandle) -> String {
     }
 }
 
-thread_local! {
-    /// `(hovered_bit, last_tapped_bit)` for the CharSelect KPI Protocol effect preview line.
-    static KPI_HINT: Signal<(Option<u8>, Option<u8>)> = Signal::new((None, None));
-}
-
-fn kpi_hint_signal() -> Signal<(Option<u8>, Option<u8>)> {
-    KPI_HINT.with(Clone::clone)
+fn kpi_hint_signal(game: &GameHandle) -> Signal<(Option<u8>, Option<u8>)> {
+    game.read(|g| g.ui.char_kpi_hint.clone())
 }
 
 fn kpi_desc_text(game: &GameHandle) -> String {
-    let (hover, last_tap) = kpi_hint_signal().get();
+    let (hover, last_tap) = kpi_hint_signal(game).get();
     let focus_bit = hover
         .or_else(|| last_tap.filter(|&b| game.kpi_protocol().has(b)))
         .or_else(|| {
@@ -1327,12 +1336,12 @@ fn kpi_desc_text(game: &GameHandle) -> String {
 }
 
 fn kpi_desc_active(game: &GameHandle) -> bool {
-    kpi_hint_signal().get().0.is_some() || game.kpi_protocol().0 != 0
+    kpi_hint_signal(game).get().0.is_some() || game.kpi_protocol().0 != 0
 }
 
 #[event]
-fn on_kpi_chip_hover(event: event!(HoverChanged), bit: u8) {
-    let sig = kpi_hint_signal();
+fn on_kpi_chip_hover(event: event!(HoverChanged), game: model!(Game), bit: u8) {
+    let sig = kpi_hint_signal(game);
     let (cur, tap) = sig.get_untracked();
     if event.hovered {
         if cur != Some(bit) {
@@ -1443,7 +1452,7 @@ fn kpi_protocol_bar(game: model!(Game)) -> Entity {
                             IgnoreHitTest,
                         ]
                     } on Tap {
-                        let sig = kpi_hint_signal();
+                        let sig = kpi_hint_signal(&game);
                         let (cur, _) = sig.get_untracked();
                         sig.set((cur, None));
                         game.clear_kpi_protocol();
@@ -1586,9 +1595,9 @@ fn kpi_protocol_chip(game: model!(Game), bit: u8, portrait: bool) -> Entity {
                 IgnoreHitTest,
             ]
         }
-            on HoverChanged(on_kpi_chip_hover::callback(bit))
+            on HoverChanged(on_kpi_chip_hover::callback(game.clone(), bit))
             on Tap {
-                let sig = kpi_hint_signal();
+                let sig = kpi_hint_signal(&game);
                 let (cur, _) = sig.get_untracked();
                 sig.set((cur, Some(bit)));
                 game.toggle_kpi_protocol(bit);

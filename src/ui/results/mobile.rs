@@ -618,8 +618,9 @@ fn mobile_receipt_actions_landscape(game: model!(Game)) -> Entity {
                 align: AlignItems::Center
             ) {
                 View (
-                    width: Dimension::px(84),
+                    width: Dimension::px(94),
                     height: Dimension::px(18),
+                    padding: Padding::hv_px(4, 0),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
@@ -640,8 +641,9 @@ fn mobile_receipt_actions_landscape(game: model!(Game)) -> Entity {
                     ]
                 } on Tap { game.request_copy_receipt(); }
                 View (
-                    width: Dimension::px(84),
+                    width: Dimension::px(94),
                     height: Dimension::px(18),
+                    padding: Padding::hv_px(4, 0),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [

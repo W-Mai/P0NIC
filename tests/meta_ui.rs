@@ -994,6 +994,24 @@ fn v18_sandbox_entries_kpi_protocol_chips_and_records_v16_layout() {
                 open_meta_label(&app, "150% · Heat 5").is_some(),
                 "CharSelect {w}x{h}: live multiplier & heat readout must appear"
             );
+            // Compact landscape (`640x294`): Row 3 hero cards must clear the KPI bar cleanly
+            // without any entrance-stagger overlap.
+            if w == 640 && h == 294 {
+                let kpi_label = open_meta_label(&app, "KPI Protocol")
+                    .expect("640x294: KPI Protocol header visible");
+                let max_card_bottom = app
+                    .world
+                    .query::<p0nic::view::menu::CardSlot>()
+                    .iter()
+                    .filter(|(_, c)| game.read(|g| (c.live)(g)))
+                    .filter_map(|(e, _)| app.world.get::<ComputedRect>(e).map(|r| r.0.y + r.0.h))
+                    .max()
+                    .expect("640x294: hero cards visible");
+                assert!(
+                    max_card_bottom <= kpi_label.y,
+                    "640x294: Row 3 bottom ({max_card_bottom}) overlapped KPI bar ({kpi_label:?})"
+                );
+            }
             touch_label(&mut app, "Clear");
             assert_eq!(
                 game.kpi_protocol(),
@@ -1001,6 +1019,35 @@ fn v18_sandbox_entries_kpi_protocol_chips_and_records_v16_layout() {
                 "CharSelect {w}x{h}: Clear pill must reset kpi_protocol"
             );
         }
+    }
+
+    // 2b. Verify multi-App isolation for CharSelect KPI hint (no thread_local! state leak).
+    {
+        let mut app_a = App::headless(1280, 720);
+        let game_a = install(&mut app_a);
+        app_a.add_system(sim_input_system::system());
+        game_a.set_lang(Lang::En);
+        game_a.confirm();
+        for _ in 0..6 {
+            tick(&mut app_a);
+        }
+        touch_label(&mut app_a, "Glass KPI +25%");
+        assert!(
+            open_meta_label(&app_a, "Glass KPI: Max HP -25%, Crit DMG +35% (+25%)").is_some(),
+            "App A should display Glass KPI hint after tap"
+        );
+
+        let mut app_b = App::headless(1280, 720);
+        let game_b = install(&mut app_b);
+        game_b.set_lang(Lang::En);
+        game_b.confirm();
+        for _ in 0..6 {
+            tick(&mut app_b);
+        }
+        assert!(
+            open_meta_label(&app_b, "Glass KPI: Max HP -25%, Crit DMG +35% (+25%)").is_none(),
+            "App B must not inherit App A's KPI hint state"
+        );
     }
 
     // 3. Records v16 Endgame stats (Best Endless Lap, Endless Floors, Peak KPI Heat, Peak DPS)

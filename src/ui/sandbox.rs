@@ -486,9 +486,19 @@ fn sandbox_dps_bars(game: model!(Game)) -> Entity {
 #[compose]
 fn sandbox_slot_bar(game: model!(Game), slot: usize) -> Entity {
     ui! {
-        Column (
+        Surface (
+            skin: Skin::Quiet,
+            accent: ${
+                if game.ring_slots()[slot].kind == RingSlotKind::Empty {
+                    theme::EDGE_SOFT
+                } else {
+                    ring_slot_accent(game.ring_slots()[slot])
+                }
+            },
+            direction: FlexDirection::Column,
             grow: 1,
             min_width: 0,
+            padding: Padding::hv_px(4, 2),
             row_gap: 2,
             column_gap: 0,
             align: AlignItems::Stretch
@@ -518,19 +528,25 @@ fn sandbox_slot_bar(game: model!(Game), slot: usize) -> Entity {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(12),
-                    text_color: ColorToken::OnSurfaceVariant,
+                    text_color: ${
+                        if slot_share_pct(game.sandbox_dps(), slot) > 0 {
+                            ColorToken::OnSurface
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
                     text: ${ format_args!("{}%", slot_share_pct(game.sandbox_dps(), slot)) },
                     capacity: 6
                 )
             }
             PixelBar (
                 width: Dimension::FULL,
-                height: Dimension::px(3),
+                height: Dimension::px(4),
                 border_radius: Fixed::ZERO,
-                track_color: theme::TRACK,
+                track_color: theme::EDGE_SOFT,
                 fill_color: ${
                     if game.ring_slots()[slot].kind == RingSlotKind::Empty {
-                        theme::EDGE_SOFT
+                        theme::TRACK
                     } else {
                         ring_slot_accent(game.ring_slots()[slot])
                     }

@@ -351,10 +351,12 @@ fn work_order_option_card(game: model!(Game), opt: u8) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                         height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
                         text_color: ${
-                            if option_enabled(&game, opt) {
-                                option_accent(opt, true)
-                            } else {
+                            if !option_enabled(&game, opt) {
                                 ColorToken::OnSurfaceVariant
+                            } else if opt == 0 && option_focused(&game, opt) {
+                                theme::COIN
+                            } else {
+                                option_accent(opt, true)
                             }
                         },
                         text: ${ work_order_option_label(&game, opt) }

@@ -721,5 +721,80 @@ fn v18_results_receipt_png_endless_overtime_and_badges_across_viewports() {
                 t.resolve(None)
             );
         }
+
+        // Desktop footer parent-containment check (EN + ZH + "Export Failed"):
+        // guarantees keycaps (`Enter`, `Esc`, `C`) and labels never clip past their button edges.
+        if w >= 1024 {
+            for (lang, labels) in [
+                (
+                    Lang::En,
+                    &[
+                        "Restart",
+                        "Enter",
+                        "Copy Receipt",
+                        "Export Failed",
+                        "Back to Title",
+                        "Esc",
+                    ][..],
+                ),
+                (
+                    Lang::Zh,
+                    &[
+                        "重新开始",
+                        "Enter",
+                        "复制战报",
+                        "保存失败",
+                        "返回标题",
+                        "Esc",
+                    ][..],
+                ),
+            ] {
+                game.set_lang(lang);
+                game.update(|g| {
+                    g.receipt_png_status = p0nic::receipt_png::ReceiptPngStatus::Failed;
+                });
+                settle(&mut app);
+                let i18n_res = app.world.resource::<mirui::core::i18n::I18n>();
+                for &needle in labels {
+                    let found = app.world.query::<Text>().iter().find_map(|(e, t)| {
+                        if is_hidden_in_tree(&app.world, e) {
+                            return None;
+                        }
+                        if t.resolve(i18n_res).as_ref() != needle {
+                            return None;
+                        }
+                        let tr = app.world.get::<ComputedRect>(e)?.0;
+                        if tr.w <= Fixed::ZERO || tr.h <= Fixed::ZERO {
+                            return None;
+                        }
+                        // Walk ancestors up to the enclosing footer button (`w >= 90`).
+                        let mut cur = e;
+                        let mut btn_rect = None;
+                        while let Some(p) = app.world.get::<mirui::ui::Parent>(cur).map(|p| p.0) {
+                            if let Some(pr) = app.world.get::<ComputedRect>(p).map(|c| c.0)
+                                && pr.w >= Fixed::from_int(90)
+                                && pr.h >= Fixed::from_int(28)
+                                && pr.h <= Fixed::from_int(56)
+                            {
+                                btn_rect = Some(pr);
+                                break;
+                            }
+                            cur = p;
+                        }
+                        Some((tr, btn_rect))
+                    });
+                    let (tr, btn) = found.unwrap_or_else(|| {
+                        panic!("Results {w}x{h} {lang:?}: missing footer label '{needle}'")
+                    });
+                    let btn = btn.unwrap_or_else(|| {
+                        panic!("Results {w}x{h} {lang:?}: no enclosing button for '{needle}'")
+                    });
+                    assert!(
+                        tr.x >= btn.x && tr.x + tr.w <= btn.x + btn.w,
+                        "Results {w}x{h} {lang:?}: footer '{needle}' {tr:?} clipped outside button {btn:?}"
+                    );
+                }
+            }
+        }
     }
 }
