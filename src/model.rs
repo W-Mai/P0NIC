@@ -6596,9 +6596,27 @@ impl Game {
             let dd = day % 100;
             format!("[P0NIC DAILY {yyyy:04}-{mm:02}-{dd:02}] {ending_str} | {mode_str}")
         } else if zh {
-            format!("[P0NIC v1.6 // 战报] {ending_str} | {mode_str}")
+            format!(
+                concat!(
+                    "[P0NIC v",
+                    env!("CARGO_PKG_VERSION_MAJOR"),
+                    ".",
+                    env!("CARGO_PKG_VERSION_MINOR"),
+                    " // 战报] {} | {}"
+                ),
+                ending_str, mode_str
+            )
         } else {
-            format!("[P0NIC v1.6 // RECEIPT] {ending_str} | {mode_str}")
+            format!(
+                concat!(
+                    "[P0NIC v",
+                    env!("CARGO_PKG_VERSION_MAJOR"),
+                    ".",
+                    env!("CARGO_PKG_VERSION_MINOR"),
+                    " // RECEIPT] {} | {}"
+                ),
+                ending_str, mode_str
+            )
         };
 
         let hero_def = summary.character.def();
