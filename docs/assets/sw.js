@@ -1,11 +1,12 @@
 // Offline PWA Service Worker for P0NIC (version-stamped by tools/build_web.sh).
 const BUILD_VER = "__P0NIC_BUILD__";
 const CACHE_NAME = `p0nic-${BUILD_VER}`;
+// Pre-cache only lightweight shell/icon assets during `install`.
+// `p0nic.js` and `p0nic_bg.wasm` are fetched once by the page and cached on
+// first response in `fetch` below, avoiding duplicate WASM downloads on deploy.
 const CORE_ASSETS = [
   "./",
   "./index.html",
-  `./p0nic.js?v=${BUILD_VER}`,
-  `./p0nic_bg.wasm?v=${BUILD_VER}`,
   "./favicon.svg",
   "./icon-192.png",
   "./icon-512.png",
@@ -56,6 +57,29 @@ self.addEventListener("fetch", (event) => {
           return resp;
         })
         .catch(() => caches.match("./index.html")),
+    );
+    return;
+  }
+
+  // Never permanently store `&t=` / `&_r=` cache-busting retry URLs under unique
+  // zombie keys. Fetch fresh from the network and, if it matches the active
+  // BUILD_VER, normalize into the clean `?v=${BUILD_VER}` cache key.
+  if (url.searchParams.has("t") || url.searchParams.has("_r")) {
+    event.respondWith(
+      fetch(req).then((resp) => {
+        if (
+          resp.ok &&
+          resp.type === "basic" &&
+          url.searchParams.get("v") === BUILD_VER
+        ) {
+          const cleanUrl = new URL(url.href);
+          cleanUrl.searchParams.delete("t");
+          cleanUrl.searchParams.delete("_r");
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(cleanUrl.href, copy));
+        }
+        return resp;
+      }),
     );
     return;
   }

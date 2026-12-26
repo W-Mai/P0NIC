@@ -4,9 +4,9 @@
 #   POTATO_BAKE_CONFIRM=1 tools/bake_font.sh
 #
 # 1. Rebuild assets/fonts/potato_charset.txt and potato_charset_patch.txt from
-#    src/ plus the static union (printable ASCII, UI punctuation, GB2312 level
-#    1 + level 2, a slang/meme set and the game vocabulary), split by each
-#    font's real cmap.
+#    src/**/*.rs + tests/**/*.rs plus printable ASCII, UI punctuation, game
+#    vocabulary and a compact curated fallback (~1,600-2,000 chars total, no
+#    6,286-char GB2312 bloat), split by each font's real cmap.
 # 2. Bake one 1-bit coverage strike per size with the icu tool, for both faces.
 # 3. Merge each face's strikes into one multi-representation FONT chunk.
 #
@@ -66,12 +66,12 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # 1. charsets -----------------------------------------------------------------
-python3 - "$root/src" "$ark" "$patch_font" \
+python3 - "$root/src" "$root/tests" "$ark" "$patch_font" \
     "$out_dir/potato_charset.txt" "$out_dir/potato_charset_patch.txt" <<'PY'
 #!/usr/bin/env python3
-"""Split the potato charset into an Ark primary set and a Fusion patch set.
+"""Split the compact potato charset into an Ark primary set and a Fusion patch set.
 
-usage: gen_charset.py <src_root> <ark.otf> <fusion.otf> <out_primary.txt> <out_patch.txt>
+usage: gen_charset.py <src_root> <tests_root> <ark.otf> <fusion.otf> <out_primary.txt> <out_patch.txt>
 """
 import pathlib
 import struct
@@ -82,10 +82,10 @@ UI_PUNCT = ("\u00b7\u00d7\u2192\u2190\u2191\u2193\u2026\u2014\u2013\uff05\uff0b\
             "\u201c\u201d\u2018\u2019\u3001%+-:/"
             "\u00b0\u2197\u2198\u2605")
 
-# Slang / meme hanzi that GB2312 misses; Ark covers some of them.
+# Slang / meme hanzi that common dictionaries miss; Ark covers most of them.
 EXTRA = ("\u56e7\u56cd\u55b5\u6c6a\u54d4\u86e4\u5c82\u561f\u549a\u5496\u5657\u5561\u5420\u54d2"
          "\u5570\u565c\u568e\u55d2\u545c\u5652\u5520\u5622\u56b7\u5495\u55e2\u5413\u54c4\u55f7"
-         "\u5df2\u5c34\u5fcf\u5c2a\u5c16\u5c3a\u5c4b\u5c3d\u5c3e\u5c3c\u5c3f\u5c3e\u5c3c\u5c3f")
+         "\u5df2\u5c34\u5fcf\u5c2a\u5c16\u5c3a\u5c4b\u5c3d\u5c3e\u5c3c\u5c3f")
 
 VOCAB = ("\u4f24\u5bb3 \u6b66\u5668 \u654c\u4eba \u5546\u5e97 \u8d2d\u4e70 \u51fa\u552e \u5237\u65b0 \u9501\u5b9a "
          "\u653b\u51fb \u62a4\u7532 \u95ea\u907f \u66b4\u51fb \u5c5e\u6027 \u6280\u80fd \u80dc\u5229 \u5931\u8d25 \u8bed\u8a00 "
@@ -103,16 +103,26 @@ VOCAB = ("\u4f24\u5bb3 \u6b66\u5668 \u654c\u4eba \u5546\u5e97 \u8d2d\u4e70 \u51f
          "\u603b\u8ba1 \u672c\u5c40 \u7edf\u8ba1 \u9762\u677f \u5173\u95ed \u5f00\u542f \u5207\u6362 \u4e2d\u82f1 \u53cc\u8bed "
          "\u6807\u9898 \u961f\u4f0d \u7ade\u6280\u573a \u5e78\u5b58\u8005").replace(" ", "")
 
-
-def gb2312():
-    out = []
-    for row in range(0xB0, 0xF8):
-        for col in range(0xA1, 0xFF):
-            try:
-                out.append(bytes([row, col]).decode("gb2312"))
-            except UnicodeDecodeError:
-                pass
-    return out
+# Curated compact fallback covering common UI, save transfer, controls, audio,
+# diagnostics, and tower/combat vocabulary without pulling in 6,000+ unused
+# GB2312 glyphs.
+FALLBACK = (
+    "一二三四五六七八九十百千万亿零壹贰叁肆伍陆柒捌玖拾"
+    "上下左右前后内外高低大小长短快慢轻重强弱新旧好坏真假"
+    "开关启用禁用显示隐藏全屏窗口缩放画质帧率静音音量均衡"
+    "导出导入复制粘贴剪贴板校验错误格式版本损坏覆盖保留清除"
+    "默认自定义重置恢复保存读取加载重试刷新诊断崩溃异常离线"
+    "键盘鼠标触屏手柄摇杆按钮点击长按滑动拖拽光标准星瞄准"
+    "视角俯视越肩镜头灵敏度震动反馈顿帧连击热度倍率衰减"
+    "爬塔楼层房间奇遇安全金库增援清光轮盘翻车借债透支重构"
+    "中间件蓝图碎片隐藏进度解锁成就图鉴历史战报种子挑战每日"
+    "词条高杠杆热潮冲刺节奏秒伤有效面板对比排序筛选翻页详情"
+    "请您输入粘贴合法有效无效失败成功警告提示说明注意确认取消"
+    "待机运行暂停继续放弃撤离结算通关阵亡复活护盾血量体力"
+    "甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥春夏秋冬"
+    "东南西北红橙黄绿青蓝紫黑白灰金银铜铁钢木水火土风雷电冰"
+    "星月云雾雨雪霜露烟尘光影暗明昼夜晨昏岁年月日周时分秒"
+)
 
 
 def literal_chars(source):
@@ -195,14 +205,15 @@ def write(path, chars):
 
 
 def main():
-    src_root, ark_path, fusion_path, out_primary, out_patch = sys.argv[1:6]
+    src_root, tests_root, ark_path, fusion_path, out_primary, out_patch = sys.argv[1:7]
     wanted = set(chr(code) for code in range(0x20, 0x7F))
     wanted |= set(UI_PUNCT)
     wanted |= set(EXTRA)
     wanted |= set(VOCAB)
-    wanted |= set(gb2312())
-    for path in sorted(pathlib.Path(src_root).rglob("*.rs")):
-        wanted |= literal_chars(path.read_text(encoding="utf-8"))
+    wanted |= set(FALLBACK)
+    for root in (src_root, tests_root):
+        for path in sorted(pathlib.Path(root).rglob("*.rs")):
+            wanted |= literal_chars(path.read_text(encoding="utf-8"))
     wanted = {char for char in wanted if char == " " or not char.isspace()}
 
     ark = read_cmap(ark_path)

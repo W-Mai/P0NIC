@@ -9,11 +9,12 @@ use mirui::prelude::*;
 use mirui::surface::sdl::SdlSurface;
 use p0nic::data::WeaponId;
 use p0nic::install_with_storage;
-use p0nic::model::Autoplay;
+use p0nic::model::{Autoplay, CursorIntent};
 use p0nic::save;
 use p0nic::settings;
 use p0nic::sim::RunMode;
 use p0nic::surface::ScaledSurface;
+use sdl2::mouse::{Cursor as SdlCursor, SystemCursor};
 
 const USAGE: &str = "\
 usage: desktop [options]
@@ -244,7 +245,7 @@ fn main() {
             ScalePolicy::virtual_stretch(w, h)
         }
     } else {
-        ScalePolicy::integer_capped(2, 2560 * 1440)
+        ScalePolicy::Native
     };
 
     let sdl = SdlSurface::builder()
@@ -268,6 +269,45 @@ fn main() {
     run_desktop(&mut app, &options, explicit);
 }
 
+#[derive(Default)]
+struct SdlCursorCache {
+    last: Option<CursorIntent>,
+    arrow: Option<SdlCursor>,
+    hand: Option<SdlCursor>,
+    ibeam: Option<SdlCursor>,
+    size_all: Option<SdlCursor>,
+    crosshair: Option<SdlCursor>,
+}
+
+impl SdlCursorCache {
+    fn apply(&mut self, intent: CursorIntent) {
+        if self.last == Some(intent) {
+            return;
+        }
+        let (slot, sys) = match intent {
+            CursorIntent::Default => (&mut self.arrow, SystemCursor::Arrow),
+            CursorIntent::Pointer | CursorIntent::Grab => (&mut self.hand, SystemCursor::Hand),
+            CursorIntent::Text => (&mut self.ibeam, SystemCursor::IBeam),
+            CursorIntent::Grabbing => (&mut self.size_all, SystemCursor::SizeAll),
+            CursorIntent::Crosshair => (&mut self.crosshair, SystemCursor::Crosshair),
+        };
+        if slot.is_none() {
+            *slot = SdlCursor::from_system(sys).ok();
+        }
+        if let Some(cursor) = slot.as_ref() {
+            cursor.set();
+        }
+        self.last = Some(intent);
+    }
+}
+
+#[system(order = Animation)]
+fn apply_sdl_cursor(intent: res!(optional CursorIntent), cache: res!(mut SdlCursorCache)) {
+    if let Some(&desired) = intent.as_deref() {
+        cache.apply(desired);
+    }
+}
+
 fn run_desktop<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
     options: &Options,
@@ -277,6 +317,8 @@ fn run_desktop<B: Surface, F: RendererFactory<B>>(
         p0nic::view::arena::resolution::enable(app);
     }
     let game = install_with_storage(app, save::open_storage());
+    app.add_resource(SdlCursorCache::default());
+    app.add_system(apply_sdl_cursor::system());
     if let Some(fps) = options.fps {
         app.set_max_fps(fps);
     } else {

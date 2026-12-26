@@ -31,34 +31,40 @@ if [ -z "$bindgen" ]; then
     exit 1
 fi
 
-# Keep target_features custom section intact for wasm-bindgen, then let wasm-opt
-# strip & shrink the final wasm output if installed.
-CARGO_PROFILE_RELEASE_STRIP=none "$cargo_bin" build --release --lib --target wasm32-unknown-unknown --no-default-features
+# Build with the hybrid `wasm-release` profile (p0nic at opt-level="s", hot
+# mirui/mirui-sprite-stack/mirx crates at opt-level=3) and strip="none" so
+# wasm-bindgen sees target_features cleanly before wasm-opt shrinks the output.
+target_dir="${CARGO_TARGET_DIR:-target}"
+"$cargo_bin" build --profile wasm-release --lib --target wasm32-unknown-unknown --no-default-features
 "$bindgen" --target web --out-dir web-dist \
-    target/wasm32-unknown-unknown/release/p0nic.wasm
+    "${target_dir}/wasm32-unknown-unknown/wasm-release/p0nic.wasm"
 if command -v wasm-opt >/dev/null 2>&1; then
     # Cap combined inlined function size so WebKit/JavaScriptCore's OMG JIT
-    # (`maximumOMGCandidateCost = 100000`) still optimizes hot render loops.
-    # Older distro binaryen builds (<117) lack the flag; fall back to -O2.
+    # (`maximumOMGCandidateCost = 100000`) optimizes every function in the binary.
+    # Older distro binaryen builds (<117) lack the inline cap flag; fall back to -Os.
     if wasm-opt --help 2>&1 | grep -q -- '--inline-max-combined-binary-size'; then
-        wasm-opt -O3 --inline-max-combined-binary-size=40000 --strip-debug --strip-producers \
+        wasm-opt -Os --inline-max-combined-binary-size=32000 --strip-debug --strip-producers \
             web-dist/p0nic_bg.wasm -o web-dist/p0nic_bg.wasm
     else
-        wasm-opt -O2 --strip-debug --strip-producers \
+        wasm-opt -Os --strip-debug --strip-producers \
             web-dist/p0nic_bg.wasm -o web-dist/p0nic_bg.wasm
     fi
 fi
 
 # Compute a deterministic content hash of the JS glue + WASM binary so index.html
-# always fetches a matching pair and never hits stale-cache LinkErrors on deploy.
+# always fetches a matching pair and never hits stale-cache LinkErrors on deploy,
+# plus exact uncompressed WASM byte size for accurate streaming download progress.
 if command -v sha256sum >/dev/null 2>&1; then
     build_ver="$(cat web-dist/p0nic.js web-dist/p0nic_bg.wasm | sha256sum | cut -c1-12)"
 else
     build_ver="$(cat web-dist/p0nic.js web-dist/p0nic_bg.wasm | shasum -a 256 | cut -c1-12)"
 fi
-sed "s/__P0NIC_BUILD__/${build_ver}/g" index.html > web-dist/index.html
+wasm_bytes="$(wc -c < web-dist/p0nic_bg.wasm | tr -d '[:space:]')"
+sed -e "s/__P0NIC_BUILD__/${build_ver}/g" \
+    -e "s/__P0NIC_WASM_BYTES__/${wasm_bytes}/g" \
+    index.html > web-dist/index.html
 sed "s/__P0NIC_BUILD__/${build_ver}/g" docs/assets/sw.js > web-dist/sw.js
-echo "Stamped web-dist/index.html and web-dist/sw.js with build ${build_ver}"
+echo "Stamped web-dist/index.html and web-dist/sw.js with build ${build_ver} (${wasm_bytes} wasm bytes)"
 
 cp docs/assets/favicon.svg web-dist/favicon.svg
 cp docs/assets/icon-192.png web-dist/icon-192.png

@@ -3809,9 +3809,21 @@ impl Game {
             tainted,
             custom_seed,
         );
-        let mut meta = self
-            .save
-            .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
+        let (decoded_meta, corrupt_meta) = self.save.read(|s| {
+            if s.meta_bytes.is_empty() {
+                (MetaState::default(), false)
+            } else if let Some(m) = MetaState::decode(&s.meta_bytes) {
+                (m, false)
+            } else {
+                (MetaState::default(), true)
+            }
+        });
+        let mut meta = decoded_meta;
+        if corrupt_meta {
+            mirui::warn!(
+                "p0nic meta_bytes unreadable on start_run; keeping stored bytes untouched and starting with default MetaState in memory"
+            );
+        }
         if !custom_seed {
             meta.last_mode = match self.selected_mode {
                 RunMode::Classic => 1,
@@ -3822,8 +3834,10 @@ impl Game {
             meta.last_weapon = self.selected_weapon as u8;
             meta.last_danger = self.danger.min(5);
             meta.last_tainted = tainted;
-            let encoded_meta = meta.encode();
-            self.save.update(|s| s.meta_bytes = encoded_meta);
+            if !corrupt_meta {
+                let encoded_meta = meta.encode();
+                self.save.update(|s| s.meta_bytes = encoded_meta);
+            }
         }
         self.sim.set_meta(meta);
         self.enter_run(false);
@@ -6069,12 +6083,21 @@ impl Game {
         self.seed_error = false;
     }
 
-    /// Toggle fullscreen state (Wave 1 bridge; Wave 2 `E1` wires desktop/Web host sync).
+    /// Toggle fullscreen state across desktop (`WindowModeControl`) and Web
+    /// (`document.documentElement`).
     pub fn toggle_fullscreen(&mut self) {
-        self.fullscreen = !self.fullscreen;
-        self.pending_fullscreen_toggle = true;
-        #[cfg(feature = "desktop")]
-        crate::settings::toggle_fullscreen();
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.fullscreen = crate::web::toggle_fullscreen();
+            self.pending_fullscreen_toggle = false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.fullscreen = !self.fullscreen;
+            self.pending_fullscreen_toggle = true;
+            #[cfg(feature = "desktop")]
+            crate::settings::toggle_fullscreen();
+        }
     }
 
     /// Store a parsed Web `?seed=&mode=&d=` URL challenge without touching saved preferences.
@@ -6102,16 +6125,14 @@ impl Game {
 
     /// Queue copying the formatted cyber-terminal Run Receipt to the host clipboard.
     pub fn request_copy_receipt(&mut self) {
-        self.pending_copy_text = self.format_run_receipt();
-        self.copy_serial = self.copy_serial.wrapping_add(1);
-        self.pending_copy_request = true;
+        let text = self.format_run_receipt();
+        self.queue_clipboard_copy(text);
     }
 
     /// Queue copying the active run's canonical seed code to the host clipboard.
     pub fn request_copy_seed(&mut self) {
-        self.pending_copy_text = crate::sim::seed::format_seed_code(self.sim.config.seed);
-        self.copy_serial = self.copy_serial.wrapping_add(1);
-        self.pending_copy_request = true;
+        let text = crate::sim::seed::format_seed_code(self.sim.config.seed);
+        self.queue_clipboard_copy(text);
     }
 
     /// Dismiss the desktop/headless manual-copy modal.
@@ -6347,22 +6368,104 @@ impl Game {
         self.fullscreen
     }
 
-    /// Export persistent save into a portable transfer code and queue clipboard copy
-    /// (Wave 1 compile-contract stub; Wave 2 `E1` completes full codec & clipboard path).
+    /// Store `text` for clipboard copy, attempting a synchronous gesture write
+    /// on Web before falling back to the async `mirui` clipboard pipeline.
+    fn queue_clipboard_copy(&mut self, text: String) {
+        self.pending_copy_text = text;
+        self.copy_serial = self.copy_serial.wrapping_add(1);
+        #[cfg(target_arch = "wasm32")]
+        {
+            if crate::web::try_copy_text_sync(&self.pending_copy_text) {
+                self.pending_copy_request = false;
+                self.copy_feedback_until_ms = self.clock_ms.saturating_add(2_200);
+                self.cues.push(crate::audio::UI_CONFIRM);
+                return;
+            }
+        }
+        self.pending_copy_request = true;
+    }
+
+    /// Export persistent save into a portable transfer code and trigger clipboard
+    /// copy (with synchronous Web gesture attempt / fallback copy sheet).
     pub fn export_save_code(&mut self) -> String {
         let code = self.save.read(|s| s.export_code());
         if !code.is_empty() {
-            self.pending_copy_text = code.clone();
-            self.copy_serial = self.copy_serial.wrapping_add(1);
-            self.pending_copy_request = true;
+            self.queue_clipboard_copy(code.clone());
         }
         code
     }
 
-    /// Validate and apply a portable save transfer code
-    /// (Wave 1 compile-contract stub; Wave 2 `E1` completes full decode & meta sync).
+    /// Validate and apply a portable save transfer code into persistent storage,
+    /// refreshing `MetaState`, language, runtime settings, and HUD state.
     pub fn import_save_code(&mut self, raw: &str) -> Result<(), crate::save::SaveImportError> {
-        let _decoded = crate::save::Save::decode_export_code(raw)?;
+        let decoded = crate::save::Save::decode_export_code(raw)?;
+        let lang = Lang::ALL
+            .get(usize::from(decoded.lang))
+            .copied()
+            .unwrap_or_default();
+        let music = decoded.music;
+        let sfx = decoded.sfx;
+        let shake = decoded.shake;
+        let transform_cine = decoded.transform_cine;
+        let fps_cap = decoded.fps_cap;
+        let render_res = decoded.render_res;
+        let friendly_vfx_alpha = decoded.friendly_vfx_alpha;
+        let enemy_bullet_contrast = decoded.enemy_bullet_contrast;
+        let haptics = decoded.haptics;
+        let touch_left_handed = decoded.touch_left_handed;
+        let touch_scale = decoded.touch_scale;
+        let touch_opacity = decoded.touch_opacity;
+        let touch_fixed_stick = decoded.touch_fixed_stick;
+        let keybinds = decoded.keybinds;
+
+        let meta = if !decoded.meta_bytes.is_empty() {
+            MetaState::decode(&decoded.meta_bytes).unwrap_or_default()
+        } else {
+            let char_best = decoded.best_waves();
+            let best_wave = char_best.iter().copied().max().unwrap_or(0) as u32;
+            MetaState {
+                runs: decoded.runs,
+                wins: decoded.victories,
+                best_wave,
+                char_best,
+                ..MetaState::default()
+            }
+        };
+
+        self.save.update(|s| {
+            s.apply_from(decoded);
+            if s.meta_bytes.is_empty() {
+                s.meta_bytes = meta.encode();
+            }
+        });
+        self.sim.set_meta(meta);
+        self.lang = lang;
+        self.locale.set(lang.locale());
+        self.lang_thumb = if lang == Lang::En {
+            Fixed::ONE
+        } else {
+            Fixed::ZERO
+        };
+        crate::settings::apply_values(music, sfx, shake, fps_cap, render_res);
+        crate::settings::set_transform_cine(transform_cine);
+        crate::settings::apply_extended(
+            friendly_vfx_alpha,
+            enemy_bullet_contrast,
+            haptics,
+            touch_left_handed,
+            touch_scale,
+            touch_opacity,
+            touch_fixed_stick,
+            keybinds,
+        );
+        if !shake {
+            self.fx.shake = 0.0;
+        }
+        let _ = self.checkpoints.flush_profile(&self.save);
+        self.sync_hud();
+        self.sync_menus();
+        self.revision = self.revision.wrapping_add(1);
+        self.cues.push(crate::audio::UI_CONFIRM);
         Ok(())
     }
 

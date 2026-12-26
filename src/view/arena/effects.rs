@@ -2208,6 +2208,7 @@ fn boss_arena_ground_fx(
 
 /// Elevated BossNodes, beams, weakpoint antennas, and blackout overlay painted
 /// above the 3D stage.
+#[inline(never)]
 fn boss_arena_airborne_fx(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
@@ -2216,11 +2217,87 @@ fn boss_arena_airborne_fx(
     third_person: bool,
     clock_ms: u64,
 ) {
+    // 1. Elevated Boss Arena Nodes (pixel-art sprites for Alarm/Sticky/Egg/Drone;
+    //    real 3D voxel meshes for Pillars/ServerRack/CryoCooler live on StackStage!).
+    boss_arena_nodes_airborne(p, cam, view, sim, clock_ms);
+
+    // 2. Golem / Deadline / LegacyMonolith rotating laser beam (shadow cones already on ground).
+    boss_arena_laser_airborne(p, cam, view, sim, clock_ms);
+
+    // 2b. Hero-inside-ApprovalZone emerald shield aura + block-ripple pulse + Gold-buff uplift shimmer!
+    boss_arena_hero_auras_airborne(p, cam, view, sim, clock_ms);
+
+    // 2c-2d. PieChart / Alarm / Frog counterplay rebounds + KunIdol spotlight & dunk arc!
+    boss_arena_rebounds_and_spotlight_airborne(p, cam, view, sim, clock_ms);
+
+    // 2e. MilkFrogKing cheek-inflate vacuum wind vortex (12 inward-rushing golden-white
+    //     wind streaks converging radially from FROG_INHALE_RADIUS into MilkFrogKing's mouth!).
+    paint_frog_inhale_vortex_airborne(p, cam, view, sim, clock_ms);
+
+    // 2f. ScopeCreep Golden P0 Domino Chain-Peel fluttering paper cascade & recoil flash!
+    paint_scope_peel_cascade_airborne(p, cam, view, sim, clock_ms);
+
+    // 2g. Brood umbilical BugEgg backlash burning magenta-acid surge bolt & armor-shatter flash!
+    paint_brood_backlash_airborne(p, cam, view, sim, clock_ms);
+
+    // 2h. TheBurnout CryoCooler shatter diamond ice shards & freezing cryo cloud nova!
+    paint_cryo_shatter_airborne(p, cam, view, sim, clock_ms);
+
+    // 2i. MergeHell P1 translucent cyan-blue phantom mirror silhouette + scissor arcs + symmetry line!
+    paint_merge_mirror_phantom_airborne(p, cam, view, sim, clock_ms);
+
+    // 2j. MergeHell P2/P3 downed-twin rebase revival channel beam + circular 0..360° gauge ring!
+    paint_merge_revival_airborne(p, cam, view, sim, clock_ms);
+
+    // 2k. Tyrant floor-planted Judgment Greatswords (hilt-up pixel blade + crimson-gold recall sightline)!
+    paint_planted_swords_airborne(p, cam, view, sim, clock_ms);
+
+    // 2l. Tyrant P3 Golden PayRaisePack executive shockwave halo & fluttering golden sparkles!
+    paint_pay_raise_blast_airborne(p, cam, view, sim, clock_ms);
+
+    // 2m. DebtCollector live crimson-gold slot-lock chain tether + padlock icon & chain-break burst!
+    paint_debt_slot_lock_chain_airborne(p, cam, view, sim, clock_ms);
+    paint_debt_chain_break_airborne(p, cam, view, sim, clock_ms);
+
+    // 2n. NasdaqBehemoth Bull Green candlesticks & FOMO vacuum vs Bear Red crash & flip shockwave!
+    paint_nasdaq_market_theater_airborne(p, cam, view, sim, clock_ms);
+
+    // 2o. Undefined404 corrupted mosaic VoidRift rising RGB glitch sparks & drifting squares!
+    paint_void_rifts_airborne(p, cam, view, sim, clock_ms);
+
+    // 2p. LegacyMonolith orthogonal SQL matrix laser beams, linked emerald DbShard shield wall & shatter!
+    paint_sql_grid_lock_airborne(p, cam, view, sim, clock_ms);
+    paint_monolith_shard_shield_wall_airborne(p, cam, view, sim, clock_ms);
+
+    // 4. Elevated Boss FX (entrance rubble, 404 chromatic scanlines, Mechanic-Shell,
+    //    MergeHell conflict tether, BSOD stagger glitch, and 3D weakpoint antenna).
+    boss_arena_entities_airborne(p, cam, view, sim, third_person, clock_ms);
+
+    // 4b. Airborne Boss Charge embers / sonic plow & Blink glitch dissolve / vertical tear.
+    mobility::paint_airborne(p, cam, view, sim, clock_ms);
+
+    // 5. Bayer 4×4 radial ProdOutage Blackout + 3D-anchored ServerRack fire/smoke/arc VFX
+    //    + glowing crimson stalker eyes, emerald rack-repair power surge, & fluorescent lights-on flashbang!
+    arena_sigils::paint_blackout_overlay(p, cam, view, sim, clock_ms);
+    arena_sigils::paint_server_rack_vfx(p, cam, view, sim, clock_ms);
+    paint_prod_outage_stalker_eyes(p, cam, view, sim, clock_ms);
+    paint_rack_repaired_surge_airborne(p, cam, view, sim, clock_ms);
+    paint_lights_on_flashbang(p, cam, view, sim, clock_ms);
+}
+
+#[inline(never)]
+fn boss_arena_nodes_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
     use crate::materials::{
         FX_NODE_ALARM, FX_NODE_BILL_DRONE, FX_NODE_BUG_EGG, FX_NODE_STICKY, FX_NODE_STICKY_GOLD,
         with_pixel_fx,
     };
-    use crate::sim::{BossNodeKind, BossRole};
+    use crate::sim::BossNodeKind;
 
     let bob_world =
         Fixed::sin_deg(Fixed::from_int(((clock_ms / 8) % 360) as i32)) * Fixed::from_ratio(5, 2);
@@ -3145,6 +3222,17 @@ fn boss_arena_airborne_fx(
             BossNodeKind::None => {}
         }
     }
+}
+
+#[inline(never)]
+fn boss_arena_laser_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    use crate::sim::BossRole;
 
     // 2. Golem / Deadline / LegacyMonolith rotating laser beam (shadow cones already on ground).
     //    Uses `sim.laser_clip()` so the beam physically stops right on any ApprovalZone shield dome
@@ -3463,7 +3551,16 @@ fn boss_arena_airborne_fx(
             }
         }
     }
+}
 
+#[inline(never)]
+fn boss_arena_hero_auras_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
     // 2b. Hero-inside-ApprovalZone emerald shield aura + block-ripple pulse + Gold-buff uplift shimmer!
     if sim.player.alive {
         let hero_mid = [fixed(sim.player.x), fixed(16.0), fixed(sim.player.y)];
@@ -3850,7 +3947,16 @@ fn boss_arena_airborne_fx(
             );
         }
     }
+}
 
+#[inline(never)]
+fn boss_arena_rebounds_and_spotlight_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
     // 2c. PieChartOverlord `PieSlice` counterplay recoil beam snapping back into the Boss / dividers!
     if sim.boss_arena.pie.slice_rebound_flash > Fixed::ZERO
         && let Some(pie_boss) = sim
@@ -4124,45 +4230,18 @@ fn boss_arena_airborne_fx(
             });
         }
     }
+}
 
-    // 2e. MilkFrogKing cheek-inflate vacuum wind vortex (12 inward-rushing golden-white
-    //     wind streaks converging radially from FROG_INHALE_RADIUS into MilkFrogKing's mouth!).
-    paint_frog_inhale_vortex_airborne(p, cam, view, sim, clock_ms);
-
-    // 2f. ScopeCreep Golden P0 Domino Chain-Peel fluttering paper cascade & recoil flash!
-    paint_scope_peel_cascade_airborne(p, cam, view, sim, clock_ms);
-
-    // 2g. Brood umbilical BugEgg backlash burning magenta-acid surge bolt & armor-shatter flash!
-    paint_brood_backlash_airborne(p, cam, view, sim, clock_ms);
-
-    // 2h. TheBurnout CryoCooler shatter diamond ice shards & freezing cryo cloud nova!
-    paint_cryo_shatter_airborne(p, cam, view, sim, clock_ms);
-
-    // 2i. MergeHell P1 translucent cyan-blue phantom mirror silhouette + scissor arcs + symmetry line!
-    paint_merge_mirror_phantom_airborne(p, cam, view, sim, clock_ms);
-
-    // 2j. MergeHell P2/P3 downed-twin rebase revival channel beam + circular 0..360° gauge ring!
-    paint_merge_revival_airborne(p, cam, view, sim, clock_ms);
-
-    // 2k. Tyrant floor-planted Judgment Greatswords (hilt-up pixel blade + crimson-gold recall sightline)!
-    paint_planted_swords_airborne(p, cam, view, sim, clock_ms);
-
-    // 2l. Tyrant P3 Golden PayRaisePack executive shockwave halo & fluttering golden sparkles!
-    paint_pay_raise_blast_airborne(p, cam, view, sim, clock_ms);
-
-    // 2m. DebtCollector live crimson-gold slot-lock chain tether + padlock icon & chain-break burst!
-    paint_debt_slot_lock_chain_airborne(p, cam, view, sim, clock_ms);
-    paint_debt_chain_break_airborne(p, cam, view, sim, clock_ms);
-
-    // 2n. NasdaqBehemoth Bull Green candlesticks & FOMO vacuum vs Bear Red crash & flip shockwave!
-    paint_nasdaq_market_theater_airborne(p, cam, view, sim, clock_ms);
-
-    // 2o. Undefined404 corrupted mosaic VoidRift rising RGB glitch sparks & drifting squares!
-    paint_void_rifts_airborne(p, cam, view, sim, clock_ms);
-
-    // 2p. LegacyMonolith orthogonal SQL matrix laser beams, linked emerald DbShard shield wall & shatter!
-    paint_sql_grid_lock_airborne(p, cam, view, sim, clock_ms);
-    paint_monolith_shard_shield_wall_airborne(p, cam, view, sim, clock_ms);
+#[inline(never)]
+fn boss_arena_entities_airborne(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    third_person: bool,
+    clock_ms: u64,
+) {
+    use crate::sim::BossRole;
 
     // 4. Elevated Boss FX (entrance rubble, 404 chromatic scanlines, Mechanic-Shell
     //    orbiting armor pips, BSOD stagger lightning, and 3D weakpoint antenna).
@@ -4598,17 +4677,6 @@ fn boss_arena_airborne_fx(
             });
         }
     }
-
-    // 4b. Airborne Boss Charge embers / sonic plow & Blink glitch dissolve / vertical tear.
-    mobility::paint_airborne(p, cam, view, sim, clock_ms);
-
-    // 5. Bayer 4×4 radial ProdOutage Blackout + 3D-anchored ServerRack fire/smoke/arc VFX
-    //    + glowing crimson stalker eyes, emerald rack-repair power surge, & fluorescent lights-on flashbang!
-    arena_sigils::paint_blackout_overlay(p, cam, view, sim, clock_ms);
-    arena_sigils::paint_server_rack_vfx(p, cam, view, sim, clock_ms);
-    paint_prod_outage_stalker_eyes(p, cam, view, sim, clock_ms);
-    paint_rack_repaired_surge_airborne(p, cam, view, sim, clock_ms);
-    paint_lights_on_flashbang(p, cam, view, sim, clock_ms);
 }
 
 /// MilkFrogKing cheek-inflate vacuum wind vortex: 12 inward-rushing golden-white wind streaks

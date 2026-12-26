@@ -81,3 +81,17 @@ fn play_font_draws_every_string() {
         }
     }
 }
+
+#[test]
+fn font_atlases_stay_compact_without_gb2312_bloat() {
+    assert!(
+        FONT_BYTES.len() < 700_000,
+        "play_ui.mirx should stay compact after dropping gb2312 bulk, got {} bytes",
+        FONT_BYTES.len()
+    );
+    assert!(
+        PATCH_BYTES.len() < 40_000,
+        "play_ui_patch.mirx should stay compact, got {} bytes",
+        PATCH_BYTES.len()
+    );
+}

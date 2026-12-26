@@ -24,6 +24,7 @@ fn now_ms() -> u64 {
 }
 
 /// Syncs host capabilities, pure-CPU frame budget timings, safe-area insets,
+/// fullscreen state (`WindowModeControl` on desktop / `documentElement` on Web),
 /// live FPS cap, and quit requests with `mirui`'s native ECS resources.
 #[system(order = Animation)]
 pub fn sync_host_state(
@@ -32,6 +33,7 @@ pub fn sync_host_state(
     caps: res!(optional HostCapabilities),
     timings: res!(optional FrameTimings),
     safe_area: res!(optional SafeAreaInsets),
+    window_mode: res!(optional WindowModeControl),
     fps_limit: res!(mut FpsLimit),
     commands: commands!(),
 ) {
@@ -55,6 +57,38 @@ pub fn sync_host_state(
     let (vp_w, vp_h) = viewport.0.logical_size();
     if let Some(insets) = safe_area.as_deref() {
         crate::ui::safe_area::sync_from_host((vp_w, vp_h), *insets);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = window_mode;
+        crate::web::poll_housekeeping();
+        let fs = crate::web::is_fullscreen();
+        if game.read(|g| g.fullscreen) != fs {
+            game.update(|g| g.fullscreen = fs);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(ctrl) = window_mode.as_deref() {
+            let mut want_toggle = false;
+            game.update(|g| {
+                if g.pending_fullscreen_toggle {
+                    g.pending_fullscreen_toggle = false;
+                    want_toggle = true;
+                }
+            });
+            if crate::settings::take_fullscreen_toggle() {
+                want_toggle = true;
+            }
+            if want_toggle {
+                let _ = ctrl.toggle_fullscreen();
+            }
+            let state = ctrl.state_untracked();
+            let actual = state.requested.unwrap_or(state.actual) == WindowMode::FullscreenDesktop;
+            if game.read(|g| g.fullscreen) != actual {
+                game.update(|g| g.fullscreen = actual);
+            }
+        }
     }
     if game.quit_requested() {
         game.save_progress();
@@ -120,6 +154,47 @@ fn compute_cursor_intent(
     CursorIntent::Default
 }
 
+fn scan_cursor_intent<'a>(
+    game: &Game,
+    focused_editor: bool,
+    interactive: impl IntoIterator<Item = (Entity, &'a InteractionState, Option<&'a RingCell>)>,
+    mut is_editor: impl FnMut(Entity) -> bool,
+) -> CursorIntent {
+    let mut hovered_text = false;
+    let mut hovered_ring_cell = None;
+    let mut any_hovered = false;
+    for (entity, state, cell) in interactive {
+        if matches!(state, InteractionState::Hovered | InteractionState::Pressed) {
+            any_hovered = true;
+            if is_editor(entity) {
+                hovered_text = true;
+            }
+            if let Some(&ring_cell) = cell {
+                hovered_ring_cell = Some(ring_cell);
+            }
+        }
+    }
+    compute_cursor_intent(
+        game,
+        focused_editor,
+        hovered_text,
+        hovered_ring_cell,
+        any_hovered,
+    )
+}
+
+fn publish_cursor_intent(
+    next: CursorIntent,
+    current: Option<CursorIntent>,
+    insert: impl FnOnce(CursorIntent),
+) {
+    if current != Some(next) {
+        insert(next);
+        #[cfg(target_arch = "wasm32")]
+        crate::web::apply_cursor(next);
+    }
+}
+
 /// Computes the desired host mouse cursor shape from ECS `FocusState` /
 /// `TextEditing` / `InteractionState` plus `Game` manual-aim & 6-ring drag
 /// state, updating the [`CursorIntent`] ECS resource only when it changes.
@@ -136,32 +211,11 @@ pub fn sync_cursor_intent(
         .as_deref()
         .and_then(|f| f.focused)
         .is_some_and(|e| editors.get(e).is_some());
-    let mut hovered_text = false;
-    let mut hovered_ring_cell = None;
-    let mut any_hovered = false;
-    for (entity, state, cell) in interactive {
-        if matches!(state, InteractionState::Hovered | InteractionState::Pressed) {
-            any_hovered = true;
-            if editors.get(entity).is_some() {
-                hovered_text = true;
-            }
-            if let Some(&ring_cell) = cell {
-                hovered_ring_cell = Some(ring_cell);
-            }
-        }
-    }
-    let next = game.read(|g| {
-        compute_cursor_intent(
-            g,
-            focused_editor,
-            hovered_text,
-            hovered_ring_cell,
-            any_hovered,
-        )
+    let next = game
+        .read(|g| scan_cursor_intent(g, focused_editor, interactive, |e| editors.get(e).is_some()));
+    publish_cursor_intent(next, current_cursor.as_deref().copied(), |c| {
+        commands.insert_resource(c);
     });
-    if current_cursor.as_deref().copied() != Some(next) {
-        commands.insert_resource(next);
-    }
 }
 
 /// Polls deferred clipboard copy requests queued by `Game` and dispatches them
@@ -181,32 +235,11 @@ pub fn flush_clipboard_requests(
         .as_deref()
         .and_then(|f| f.focused)
         .is_some_and(|e| editors.get(e).is_some());
-    let mut hovered_text = false;
-    let mut hovered_ring_cell = None;
-    let mut any_hovered = false;
-    for (entity, state, cell) in interactive {
-        if matches!(state, InteractionState::Hovered | InteractionState::Pressed) {
-            any_hovered = true;
-            if editors.get(entity).is_some() {
-                hovered_text = true;
-            }
-            if let Some(&ring_cell) = cell {
-                hovered_ring_cell = Some(ring_cell);
-            }
-        }
-    }
-    let next_cursor = game.read(|g| {
-        compute_cursor_intent(
-            g,
-            focused_editor,
-            hovered_text,
-            hovered_ring_cell,
-            any_hovered,
-        )
+    let next_cursor = game
+        .read(|g| scan_cursor_intent(g, focused_editor, interactive, |e| editors.get(e).is_some()));
+    publish_cursor_intent(next_cursor, current_cursor.as_deref().copied(), |c| {
+        commands.insert_resource(c);
     });
-    if current_cursor.as_deref().copied() != Some(next_cursor) {
-        commands.insert_resource(next_cursor);
-    }
 
     let mut should_copy = false;
     game.update(|state| {

@@ -3416,16 +3416,19 @@ fn wave1_bridges_hitstop_sfx_roulette_toast_hud_and_seed_error_work() {
     game.update(|g| assert!(g.apply_seed_input("K7M2-9P4Q")));
     assert!(!game.seed_error());
 
-    // Wave 2 Save / Fullscreen compile-contract stubs.
-    assert_eq!(Save::default().export_code(), "");
+    // Wave 2 Save export/import codec & Fullscreen host bridge.
+    let default_code = Save::default().export_code();
+    assert!(default_code.starts_with("P0N1-"));
+    assert!(Save::decode_export_code(&default_code).is_ok());
     assert!(matches!(
         Save::decode_export_code("anything"),
-        Err(SaveImportError::DecodeFailed)
+        Err(SaveImportError::InvalidFormat)
     ));
-    assert_eq!(game.export_save_code(), "");
+    let game_code = game.export_save_code();
+    assert!(game_code.starts_with("P0N1-"));
     assert_eq!(
         game.import_save_code("anything").unwrap_err(),
-        SaveImportError::DecodeFailed
+        SaveImportError::InvalidFormat
     );
     assert!(!game.is_fullscreen());
     game.toggle_fullscreen();

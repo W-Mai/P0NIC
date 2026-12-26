@@ -13,18 +13,71 @@
 
 pub(crate) mod mip;
 use std::cell::RefCell;
+use std::sync::OnceLock;
 
 use mirui::render::texture::{ColorFormat, IndexedFormat, IndexedPalette, Texture};
 use mirx::image::ImageView;
 
-const TITLE_LOGO_MIRX: &[u8] = include_bytes!("../assets/materials/title_logo.mirx");
-const FLOOR_TILES_MIRX: &[u8] = include_bytes!("../assets/materials/floor_tiles.mirx");
-const UI_METAL_MIRX: &[u8] = include_bytes!("../assets/materials/ui_metal.mirx");
-const UI_CHROME_MIRX: &[u8] = include_bytes!("../assets/materials/ui_chrome.mirx");
-const TOWER_FLOORS_MIRX: &[u8] = include_bytes!("../assets/materials/tower_floors.mirx");
-const TOWER_WALLS_MIRX: &[u8] = include_bytes!("../assets/materials/tower_walls.mirx");
-const TECH_ICONS_MIRX: &[u8] = include_bytes!("../assets/materials/tech_icons.mirx");
-const PIXEL_FX_MIRX: &[u8] = include_bytes!("../assets/materials/pixel_fx.mirx");
+const TITLE_LOGO_MIRX_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/title_logo.mirx.z"));
+const FLOOR_TILES_MIRX_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/floor_tiles.mirx.z"));
+const UI_METAL_MIRX_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui_metal.mirx.z"));
+const UI_CHROME_MIRX_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui_chrome.mirx.z"));
+const TOWER_FLOORS_MIRX_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tower_floors.mirx.z"));
+const TOWER_WALLS_MIRX_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tower_walls.mirx.z"));
+const TECH_ICONS_MIRX_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tech_icons.mirx.z"));
+const PIXEL_FX_MIRX_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pixel_fx.mirx.z"));
+
+fn inflate_material(
+    slot: &'static OnceLock<Vec<u8>>,
+    compressed: &[u8],
+    label: &str,
+) -> &'static [u8] {
+    slot.get_or_init(|| {
+        miniz_oxide::inflate::decompress_to_vec_zlib(compressed)
+            .unwrap_or_else(|e| panic!("inflate material {label}: {e:?}"))
+    })
+    .as_slice()
+}
+
+fn title_logo_mirx() -> &'static [u8] {
+    static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+    inflate_material(&CACHE, TITLE_LOGO_MIRX_Z, "title_logo.mirx")
+}
+
+fn floor_tiles_mirx() -> &'static [u8] {
+    static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+    inflate_material(&CACHE, FLOOR_TILES_MIRX_Z, "floor_tiles.mirx")
+}
+
+fn ui_metal_mirx() -> &'static [u8] {
+    static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+    inflate_material(&CACHE, UI_METAL_MIRX_Z, "ui_metal.mirx")
+}
+
+fn ui_chrome_mirx() -> &'static [u8] {
+    static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+    inflate_material(&CACHE, UI_CHROME_MIRX_Z, "ui_chrome.mirx")
+}
+
+fn tower_floors_mirx() -> &'static [u8] {
+    static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+    inflate_material(&CACHE, TOWER_FLOORS_MIRX_Z, "tower_floors.mirx")
+}
+
+fn tower_walls_mirx() -> &'static [u8] {
+    static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+    inflate_material(&CACHE, TOWER_WALLS_MIRX_Z, "tower_walls.mirx")
+}
+
+fn tech_icons_mirx() -> &'static [u8] {
+    static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+    inflate_material(&CACHE, TECH_ICONS_MIRX_Z, "tech_icons.mirx")
+}
+
+fn pixel_fx_mirx() -> &'static [u8] {
+    static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+    inflate_material(&CACHE, PIXEL_FX_MIRX_Z, "pixel_fx.mirx")
+}
 
 pub const LOGO_GLYPH_COUNT: usize = 5;
 pub const FLOOR_TILE_SIZE: u16 = 48;
@@ -599,7 +652,7 @@ impl ParsedAssets {
             core::array::from_fn(|_| None);
         let mut logo_pulse_palettes =
             Box::new([[[0u8; 16 * 4]; LOGO_PULSE_STEPS]; LOGO_GLYPH_COUNT]);
-        if let Ok(reader) = mirx::Reader::open(TITLE_LOGO_MIRX) {
+        if let Ok(reader) = mirx::Reader::open(title_logo_mirx()) {
             let mut slot = 0usize;
             for entry in reader.chunks() {
                 if slot >= LOGO_GLYPH_COUNT {
@@ -636,7 +689,7 @@ impl ParsedAssets {
             }
         }
 
-        let floor = mirx::Reader::open(FLOOR_TILES_MIRX)
+        let floor = mirx::Reader::open(floor_tiles_mirx())
             .ok()
             .and_then(|r| r.primary())
             .and_then(|c| c.image().ok().flatten())
@@ -646,7 +699,7 @@ impl ParsedAssets {
             TOWER_FLOOR_COUNT] = core::array::from_fn(|_| core::array::from_fn(|_| None));
         let mut tower_floor_rgba: [[Vec<u8>; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT] =
             core::array::from_fn(|_| core::array::from_fn(|_| Vec::new()));
-        if let Ok(reader) = mirx::Reader::open(TOWER_FLOORS_MIRX) {
+        if let Ok(reader) = mirx::Reader::open(tower_floors_mirx()) {
             let mut fl = 0usize;
             for entry in reader.chunks() {
                 if fl >= TOWER_FLOOR_COUNT {
@@ -734,7 +787,7 @@ impl ParsedAssets {
         let mut tower_walls: [Option<Texture<'static>>; WALL_TILE_COUNT] =
             core::array::from_fn(|_| None);
         let mut tower_wall_rgba: [Vec<u8>; WALL_TILE_COUNT] = core::array::from_fn(|_| Vec::new());
-        if let Ok(reader) = mirx::Reader::open(TOWER_WALLS_MIRX) {
+        if let Ok(reader) = mirx::Reader::open(tower_walls_mirx()) {
             let mut idx = 0usize;
             for entry in reader.chunks() {
                 if idx >= WALL_TILE_COUNT {
@@ -769,7 +822,7 @@ impl ParsedAssets {
 
         let mut ui_chrome: [Option<Texture<'static>>; UI_CHROME_COUNT] =
             core::array::from_fn(|_| None);
-        if let Ok(reader) = mirx::Reader::open(UI_CHROME_MIRX) {
+        if let Ok(reader) = mirx::Reader::open(ui_chrome_mirx()) {
             let mut idx = 0usize;
             for entry in reader.chunks() {
                 if idx >= UI_CHROME_COUNT {
@@ -804,7 +857,7 @@ impl ParsedAssets {
             core::array::from_fn(|_| core::array::from_fn(|_| None));
         let mut poof_fx: [[Option<Texture<'static>>; FX_POOF_FRAMES]; 3] =
             core::array::from_fn(|_| core::array::from_fn(|_| None));
-        if let Ok(reader) = mirx::Reader::open(PIXEL_FX_MIRX) {
+        if let Ok(reader) = mirx::Reader::open(pixel_fx_mirx()) {
             let mut idx = 0usize;
             for entry in reader.chunks() {
                 if idx >= PIXEL_FX_COUNT {
@@ -856,7 +909,7 @@ impl ParsedAssets {
 
         let mut tech_icons: [Option<Texture<'static>>; TECH_ICON_COUNT] =
             core::array::from_fn(|_| None);
-        if let Ok(reader) = mirx::Reader::open(TECH_ICONS_MIRX) {
+        if let Ok(reader) = mirx::Reader::open(tech_icons_mirx()) {
             let mut idx = 0usize;
             for entry in reader.chunks() {
                 if idx >= TECH_ICON_COUNT {
@@ -870,7 +923,7 @@ impl ParsedAssets {
             }
         }
 
-        let ui_metal = mirx::Reader::open(UI_METAL_MIRX)
+        let ui_metal = mirx::Reader::open(ui_metal_mirx())
             .ok()
             .and_then(|r| r.primary())
             .and_then(|c| c.image().ok().flatten())

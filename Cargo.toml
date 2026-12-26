@@ -123,3 +123,23 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Size-optimized WASM release profile: keeps cold UI/logic compact ("s") so
+# WebAssembly downloads shrink dramatically and functions stay under WebKit's
+# 100 KB OMG JIT limit, while preserving full -O3 speed for hot raster/voxel crates.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "none"
+
+[profile.wasm-release.package.mirui]
+opt-level = 3
+
+[profile.wasm-release.package.mirui-sprite-stack]
+opt-level = 3
+
+[profile.wasm-release.package.mirx]
+opt-level = 3

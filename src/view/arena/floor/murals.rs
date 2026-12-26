@@ -382,8 +382,8 @@ fn paint_pillar_bumper(g: &mut Canvas<32>) {
     g.rect(2, 24, 28, 1, 0x111827);
 }
 
-fn build_atlas() -> Vec<MuralDecal> {
-    let mut out: Vec<Option<MuralDecal>> = (0..SLOT_COUNT).map(|_| None).collect();
+#[inline(never)]
+fn build_wide_murals(out: &mut [Option<MuralDecal>]) {
     let mut put = |s: Slot, d: MuralDecal| out[s as usize] = Some(d);
 
     // ── Wide 2×1 Panoramas (64×32 -> split into L/R 32×32) ─────────────────
@@ -528,6 +528,11 @@ fn build_atlas() -> Vec<MuralDecal> {
         put(Slot::WideNeonP0L, g.slice_decal(0));
         put(Slot::WideNeonP0R, g.slice_decal(32));
     }
+}
+
+#[inline(never)]
+fn build_solo_murals(out: &mut [Option<MuralDecal>]) {
+    let mut put = |s: Slot, d: MuralDecal| out[s as usize] = Some(d);
 
     // ── Solo 1×1 Murals (varied frame sizes & hang heights!) ───────────────
     {
@@ -728,6 +733,11 @@ fn build_atlas() -> Vec<MuralDecal> {
         g.rect(24, 17, 5, 5, 0x38bdf8);
         put(Slot::GalleryB, g.slice_decal(0));
     }
+}
+
+#[inline(never)]
+fn build_pillar_murals(out: &mut [Option<MuralDecal>]) {
+    let mut put = |s: Slot, d: MuralDecal| out[s as usize] = Some(d);
 
     // ── Pillar Vertical Taped Posters + Bottom Yellow-Black Safety Bumper ──
     {
@@ -861,7 +871,14 @@ fn build_atlas() -> Vec<MuralDecal> {
         paint_pillar_bumper(&mut g);
         put(Slot::PillarPlain, g.slice_decal(0));
     }
+}
 
+#[inline(never)]
+fn build_atlas() -> Vec<MuralDecal> {
+    let mut out: Vec<Option<MuralDecal>> = (0..SLOT_COUNT).map(|_| None).collect();
+    build_wide_murals(&mut out);
+    build_solo_murals(&mut out);
+    build_pillar_murals(&mut out);
     out.into_iter().map(Option::unwrap).collect()
 }
 

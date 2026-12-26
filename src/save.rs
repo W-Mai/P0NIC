@@ -459,16 +459,389 @@ pub enum SaveImportError {
     DecodeFailed,
 }
 
-impl Save {
-    /// Encode persistent save fields into a portable transfer code
-    /// (Wave 1 compile-contract stub; Wave 2 `E1` implements full CRC32+Base64+zlib codec).
-    pub fn export_code(&self) -> String {
-        String::new()
+const EXPORT_PREFIX: &str = "P0N1-";
+const EXPORT_MAGIC: &[u8; 4] = b"P0NS";
+const EXPORT_VERSION: u8 = 1;
+const EXPORT_MAX_CODE_LEN: usize = 64 * 1024;
+const EXPORT_MAX_INFLATED_LEN: usize = 256 * 1024;
+const EXPORT_MAX_BEST_WAVE_EXT: usize = 256;
+const EXPORT_MAX_META_BYTES: usize = 64 * 1024;
+
+const B64URL_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320u32 & mask);
+        }
+    }
+    !crc
+}
+
+fn b64url_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity((input.len() * 4).div_ceil(3));
+    let (chunks, remainder) = input.as_chunks::<3>();
+    for chunk in chunks {
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
+        out.push(B64URL_TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(B64URL_TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(B64URL_TABLE[((n >> 6) & 0x3F) as usize] as char);
+        out.push(B64URL_TABLE[(n & 0x3F) as usize] as char);
+    }
+    match remainder {
+        [a] => {
+            let n = u32::from(*a) << 16;
+            out.push(B64URL_TABLE[((n >> 18) & 0x3F) as usize] as char);
+            out.push(B64URL_TABLE[((n >> 12) & 0x3F) as usize] as char);
+        }
+        [a, b] => {
+            let n = (u32::from(*a) << 16) | (u32::from(*b) << 8);
+            out.push(B64URL_TABLE[((n >> 18) & 0x3F) as usize] as char);
+            out.push(B64URL_TABLE[((n >> 12) & 0x3F) as usize] as char);
+            out.push(B64URL_TABLE[((n >> 6) & 0x3F) as usize] as char);
+        }
+        _ => {}
+    }
+    out
+}
+
+fn b64url_val(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'-' => Some(62),
+        b'_' => Some(63),
+        _ => None,
+    }
+}
+
+fn b64url_decode(input: &str) -> Option<Vec<u8>> {
+    let raw = input.as_bytes();
+    let unpadded = raw
+        .strip_suffix(b"==")
+        .or_else(|| raw.strip_suffix(b"="))
+        .unwrap_or(raw);
+    if unpadded.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(unpadded.len() * 3 / 4);
+    let (chunks, remainder) = unpadded.as_chunks::<4>();
+    for chunk in chunks {
+        let a = u32::from(b64url_val(chunk[0])?);
+        let b = u32::from(b64url_val(chunk[1])?);
+        let c = u32::from(b64url_val(chunk[2])?);
+        let d = u32::from(b64url_val(chunk[3])?);
+        let n = (a << 18) | (b << 12) | (c << 6) | d;
+        out.push(((n >> 16) & 0xFF) as u8);
+        out.push(((n >> 8) & 0xFF) as u8);
+        out.push((n & 0xFF) as u8);
+    }
+    match remainder {
+        [] => {}
+        [a, b] => {
+            let a = u32::from(b64url_val(*a)?);
+            let b = u32::from(b64url_val(*b)?);
+            if (b & 0x0F) != 0 {
+                return None;
+            }
+            out.push(((a << 2) | (b >> 4)) as u8);
+        }
+        [a, b, c] => {
+            let a = u32::from(b64url_val(*a)?);
+            let b = u32::from(b64url_val(*b)?);
+            let c = u32::from(b64url_val(*c)?);
+            if (c & 0x03) != 0 {
+                return None;
+            }
+            let n = (a << 18) | (b << 12) | (c << 6);
+            out.push(((n >> 16) & 0xFF) as u8);
+            out.push(((n >> 8) & 0xFF) as u8);
+        }
+        _ => return None,
+    }
+    Some(out)
+}
+
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
     }
 
-    /// Decode and validate a portable save transfer code
-    /// (Wave 1 compile-contract stub; Wave 2 `E1` implements full codec).
-    pub fn decode_export_code(_raw: &str) -> Result<Self, SaveImportError> {
-        Err(SaveImportError::DecodeFailed)
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let end = self.pos.checked_add(n)?;
+        let slice = self.bytes.get(self.pos..end)?;
+        self.pos = end;
+        Some(slice)
+    }
+
+    fn read_u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+
+    fn read_bool(&mut self) -> Option<bool> {
+        match self.read_u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
+    fn read_u16(&mut self) -> Option<u16> {
+        let b: [u8; 2] = self.take(2)?.try_into().ok()?;
+        Some(u16::from_le_bytes(b))
+    }
+
+    fn read_u32(&mut self) -> Option<u32> {
+        let b: [u8; 4] = self.take(4)?.try_into().ok()?;
+        Some(u32::from_le_bytes(b))
+    }
+
+    fn is_eof(&self) -> bool {
+        self.pos == self.bytes.len()
+    }
+}
+
+impl Save {
+    /// Combined per-character best waves across the legacy ten and extended tail.
+    pub fn best_waves(&self) -> [u16; CharacterId::COUNT] {
+        combined_best_waves(&self.best_wave, &self.best_wave_ext)
+    }
+
+    /// Overwrite all persistent fields from a validated imported [`Save`].
+    pub(crate) fn apply_from(&mut self, src: Self) {
+        self.best_wave = src.best_wave;
+        self.best_wave_ext = src.best_wave_ext;
+        self.total_kills = src.total_kills;
+        self.runs = src.runs;
+        self.victories = src.victories;
+        self.lang = src.lang;
+        self.volume = src.volume;
+        self.shake = src.shake;
+        self.dmg_numbers = src.dmg_numbers;
+        self.transform_cine = src.transform_cine;
+        self.music = src.music;
+        self.sfx = src.sfx;
+        self.fps_cap = src.fps_cap;
+        self.render_res = src.render_res;
+        self.meta_bytes = src.meta_bytes;
+        self.friendly_vfx_alpha = src.friendly_vfx_alpha;
+        self.enemy_bullet_contrast = src.enemy_bullet_contrast;
+        self.haptics = src.haptics;
+        self.touch_left_handed = src.touch_left_handed;
+        self.touch_scale = src.touch_scale;
+        self.touch_opacity = src.touch_opacity;
+        self.touch_fixed_stick = src.touch_fixed_stick;
+        self.keybinds = src.keybinds;
+        self.ring_guide_seen = src.ring_guide_seen;
+    }
+
+    fn encode_payload(&self) -> Vec<u8> {
+        let ext_len = self.best_wave_ext.len().min(EXPORT_MAX_BEST_WAVE_EXT);
+        let meta_len = self.meta_bytes.len().min(EXPORT_MAX_META_BYTES);
+        let mut out = Vec::with_capacity(96 + ext_len * 2 + meta_len);
+        for w in self.best_wave {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        out.extend_from_slice(&(ext_len as u16).to_le_bytes());
+        for &w in &self.best_wave_ext[..ext_len] {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        out.extend_from_slice(&self.total_kills.to_le_bytes());
+        out.extend_from_slice(&self.runs.to_le_bytes());
+        out.extend_from_slice(&self.victories.to_le_bytes());
+        out.push(self.lang);
+        out.push(self.volume);
+        out.push(u8::from(self.shake));
+        out.push(u8::from(self.dmg_numbers));
+        out.push(u8::from(self.transform_cine));
+        out.push(self.music);
+        out.push(self.sfx);
+        out.push(self.fps_cap);
+        out.push(self.render_res);
+        out.extend_from_slice(&(meta_len as u32).to_le_bytes());
+        out.extend_from_slice(&self.meta_bytes[..meta_len]);
+        out.push(self.friendly_vfx_alpha);
+        out.push(u8::from(self.enemy_bullet_contrast));
+        out.push(u8::from(self.haptics));
+        out.push(u8::from(self.touch_left_handed));
+        out.push(self.touch_scale);
+        out.push(self.touch_opacity);
+        out.push(u8::from(self.touch_fixed_stick));
+        out.extend_from_slice(&self.keybinds);
+        out.push(u8::from(self.ring_guide_seen));
+        out
+    }
+
+    fn decode_payload(bytes: &[u8]) -> Result<Self, SaveImportError> {
+        let mut cur = Cursor::new(bytes);
+        let mut best_wave = [0u16; 10];
+        for slot in &mut best_wave {
+            *slot = cur.read_u16().ok_or(SaveImportError::DecodeFailed)?;
+        }
+        let ext_len = usize::from(cur.read_u16().ok_or(SaveImportError::DecodeFailed)?);
+        if ext_len > EXPORT_MAX_BEST_WAVE_EXT {
+            return Err(SaveImportError::DecodeFailed);
+        }
+        let mut best_wave_ext = Vec::with_capacity(ext_len);
+        for _ in 0..ext_len {
+            best_wave_ext.push(cur.read_u16().ok_or(SaveImportError::DecodeFailed)?);
+        }
+        let total_kills = cur.read_u32().ok_or(SaveImportError::DecodeFailed)?;
+        let runs = cur.read_u32().ok_or(SaveImportError::DecodeFailed)?;
+        let victories = cur.read_u32().ok_or(SaveImportError::DecodeFailed)?;
+        let lang = cur.read_u8().ok_or(SaveImportError::DecodeFailed)?;
+        let volume = cur.read_u8().ok_or(SaveImportError::DecodeFailed)?;
+        let shake = cur.read_bool().ok_or(SaveImportError::DecodeFailed)?;
+        let dmg_numbers = cur.read_bool().ok_or(SaveImportError::DecodeFailed)?;
+        let transform_cine = cur.read_bool().ok_or(SaveImportError::DecodeFailed)?;
+        let music = cur.read_u8().ok_or(SaveImportError::DecodeFailed)?.min(100);
+        let sfx = cur.read_u8().ok_or(SaveImportError::DecodeFailed)?.min(100);
+        let fps_cap = cur.read_u8().ok_or(SaveImportError::DecodeFailed)?;
+        let render_res = cur
+            .read_u8()
+            .ok_or(SaveImportError::DecodeFailed)?
+            .min(crate::settings::RENDER_CHOICES.len() as u8 - 1);
+        let meta_len = cur.read_u32().ok_or(SaveImportError::DecodeFailed)? as usize;
+        if meta_len > EXPORT_MAX_META_BYTES {
+            return Err(SaveImportError::DecodeFailed);
+        }
+        let meta_bytes = cur
+            .take(meta_len)
+            .ok_or(SaveImportError::DecodeFailed)?
+            .to_vec();
+        if !meta_bytes.is_empty() && MetaState::decode(&meta_bytes).is_none() {
+            return Err(SaveImportError::DecodeFailed);
+        }
+        let friendly_vfx_alpha = crate::settings::clamp_friendly_vfx_alpha(
+            cur.read_u8().ok_or(SaveImportError::DecodeFailed)?,
+        );
+        let enemy_bullet_contrast = cur.read_bool().ok_or(SaveImportError::DecodeFailed)?;
+        let haptics = cur.read_bool().ok_or(SaveImportError::DecodeFailed)?;
+        let touch_left_handed = cur.read_bool().ok_or(SaveImportError::DecodeFailed)?;
+        let touch_scale =
+            crate::settings::clamp_touch_scale(cur.read_u8().ok_or(SaveImportError::DecodeFailed)?);
+        let touch_opacity = crate::settings::clamp_touch_opacity(
+            cur.read_u8().ok_or(SaveImportError::DecodeFailed)?,
+        );
+        let touch_fixed_stick = cur.read_bool().ok_or(SaveImportError::DecodeFailed)?;
+        let keybinds: [u8; 16] = cur
+            .take(16)
+            .ok_or(SaveImportError::DecodeFailed)?
+            .try_into()
+            .map_err(|_| SaveImportError::DecodeFailed)?;
+        let ring_guide_seen = cur.read_bool().ok_or(SaveImportError::DecodeFailed)?;
+        if !cur.is_eof() {
+            return Err(SaveImportError::DecodeFailed);
+        }
+        Ok(Self {
+            best_wave,
+            best_wave_ext,
+            total_kills,
+            runs,
+            victories,
+            lang,
+            volume,
+            shake,
+            dmg_numbers,
+            transform_cine,
+            music,
+            sfx,
+            fps_cap,
+            render_res,
+            meta_bytes,
+            friendly_vfx_alpha,
+            enemy_bullet_contrast,
+            haptics,
+            touch_left_handed,
+            touch_scale,
+            touch_opacity,
+            touch_fixed_stick,
+            keybinds,
+            ring_guide_seen,
+        })
+    }
+
+    /// Encode persistent save fields into a portable, integrity-checked transfer code:
+    /// `"P0N1-" + base64url(b"P0NS" + 1u8 + crc32_le + zlib(payload))`.
+    pub fn export_code(&self) -> String {
+        let payload = self.encode_payload();
+        let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&payload, 9);
+        let crc = crc32_ieee(&compressed);
+        let mut envelope = Vec::with_capacity(9 + compressed.len());
+        envelope.extend_from_slice(EXPORT_MAGIC);
+        envelope.push(EXPORT_VERSION);
+        envelope.extend_from_slice(&crc.to_le_bytes());
+        envelope.extend_from_slice(&compressed);
+        let mut code =
+            String::with_capacity(EXPORT_PREFIX.len() + (envelope.len() * 4).div_ceil(3));
+        code.push_str(EXPORT_PREFIX);
+        code.push_str(&b64url_encode(&envelope));
+        code
+    }
+
+    /// Decode and strictly validate a portable save transfer code.
+    ///
+    /// Rejects malformed prefixes, inputs over 64 KB, invalid magic/version,
+    /// checksum mismatches, truncated/invalid payloads, and corrupt `meta_bytes`.
+    pub fn decode_export_code(raw: &str) -> Result<Self, SaveImportError> {
+        if raw.len() > EXPORT_MAX_CODE_LEN {
+            return Err(SaveImportError::InvalidFormat);
+        }
+        let trimmed = raw.trim();
+        let body = trimmed
+            .strip_prefix(EXPORT_PREFIX)
+            .ok_or(SaveImportError::InvalidFormat)?;
+        if body.is_empty() {
+            return Err(SaveImportError::InvalidFormat);
+        }
+        let envelope = b64url_decode(body).ok_or(SaveImportError::InvalidFormat)?;
+        if envelope.len() < 9 || &envelope[0..4] != EXPORT_MAGIC {
+            return Err(SaveImportError::InvalidFormat);
+        }
+        if envelope[4] != EXPORT_VERSION {
+            return Err(SaveImportError::UnsupportedVersion);
+        }
+        let expected_crc = u32::from_le_bytes([envelope[5], envelope[6], envelope[7], envelope[8]]);
+        let compressed = &envelope[9..];
+        if crc32_ieee(compressed) != expected_crc {
+            return Err(SaveImportError::BadChecksum);
+        }
+        let payload = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
+            compressed,
+            EXPORT_MAX_INFLATED_LEN,
+        )
+        .map_err(|_| SaveImportError::DecodeFailed)?;
+        Self::decode_payload(&payload)
+    }
+}
+
+#[cfg(test)]
+mod codec_tests {
+    use super::*;
+
+    #[test]
+    fn ieee_crc32_matches_standard_check_vector() {
+        assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn base64url_roundtrips_all_remainders() {
+        for len in 0..=16usize {
+            let data: Vec<u8> = (0..len).map(|i| (i * 37 + 13) as u8).collect();
+            let enc = b64url_encode(&data);
+            assert!(!enc.contains('+'));
+            assert!(!enc.contains('/'));
+            assert!(!enc.contains('='));
+            assert_eq!(b64url_decode(&enc), Some(data));
+        }
     }
 }

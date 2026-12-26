@@ -491,7 +491,18 @@ pub fn key(
     let Some(key) = event.physical else {
         return false;
     };
-    #[cfg(any(feature = "desktop", target_arch = "wasm32"))]
+    #[cfg(target_arch = "wasm32")]
+    if key == PhysicalKey::F11
+        || (matches!(key, PhysicalKey::Enter | PhysicalKey::NumpadEnter)
+            && event.modifiers.is_some_and(|mods| mods.alt))
+    {
+        if event.pressed && event.repeat != Some(true) {
+            let fs = crate::web::toggle_fullscreen();
+            game.update(|g| g.fullscreen = fs);
+        }
+        return true;
+    }
+    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
     if key == PhysicalKey::F11
         || (matches!(key, PhysicalKey::Enter | PhysicalKey::NumpadEnter)
             && event.modifiers.is_some_and(|mods| mods.alt))
@@ -500,13 +511,12 @@ pub fn key(
             if let Some(ctrl) = window_mode.as_deref() {
                 let _ = ctrl.toggle_fullscreen();
             } else {
-                #[cfg(feature = "desktop")]
                 crate::settings::toggle_fullscreen();
             }
         }
         return true;
     }
-    #[cfg(not(any(feature = "desktop", target_arch = "wasm32")))]
+    #[cfg(not(all(feature = "desktop", not(target_arch = "wasm32"))))]
     let _ = window_mode;
     // While a TextInput (such as the CharSelect seed box) holds keyboard focus,
     // let typing, Enter/Submitted, and Ctrl/Cmd+A/C/V/X reach TextEditing; only

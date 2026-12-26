@@ -375,6 +375,22 @@ impl Default for Output {
     }
 }
 
+fn swallow_promise_rejection(promise: &js_sys::Promise) {
+    thread_local! {
+        static NOOP: wasm_bindgen::closure::Closure<dyn FnMut(JsValue)> =
+            wasm_bindgen::closure::Closure::wrap(Box::new(|_: JsValue| {}));
+    }
+    NOOP.with(|cb| {
+        let _ = promise.catch(cb);
+    });
+}
+
+impl Graph {
+    fn ctx_running(&self) -> bool {
+        self.ctx.state() == AudioContextState::Running
+    }
+}
+
 impl AudioSink for Output {
     type Error = JsValue;
 
@@ -388,12 +404,21 @@ impl AudioSink for Output {
 
     fn unlock(&mut self) -> Result {
         if self.graph.is_none() {
-            let graph = Graph::new()?;
+            let Ok(graph) = Graph::new() else {
+                // Keep Locked instead of returning Err so mirui::AudioPlugin
+                // does not wedge permanently and retries on the next gesture.
+                self.state = AudioOutputState::Locked;
+                return Ok(());
+            };
             for bus in [MixBus::MUSIC, MixBus::SFX, MixBus::VOICE] {
                 graph.set_bus_gain(bus, self.bus_gains[bus.index()]);
             }
+            graph.master.gain().set_value(if self.muted {
+                0.
+            } else {
+                f32::from(self.master) / 255.
+            });
             self.graph = Some(graph);
-            self.submit(AudioCommand::SetMasterGain(self.master))?;
         }
         self.resume()
     }
@@ -401,27 +426,71 @@ impl AudioSink for Output {
     fn update(&mut self) -> Result {
         if self.state() == AudioOutputState::Ready
             && let Some(graph) = &mut self.graph
+            && graph.schedule().is_err()
         {
-            graph.schedule()?;
+            // Transient Safari interruption or non-running state: step back to
+            // Locked so the next user gesture re-unlocks without RuntimeFailed.
+            self.state = AudioOutputState::Locked;
         }
         Ok(())
     }
 
     fn submit(&mut self, command: AudioCommand) -> Result {
-        if let AudioCommand::SetBusGain { bus, gain } = command {
-            self.bus_gains[bus.index()] = gain;
-            if let Some(graph) = &self.graph {
-                graph.set_bus_gain(bus, gain);
+        match command {
+            AudioCommand::SetBusGain { bus, gain } => {
+                self.bus_gains[bus.index()] = gain;
+                if let Some(graph) = &self.graph {
+                    graph.set_bus_gain(bus, gain);
+                }
+                return Ok(());
             }
+            AudioCommand::SetMasterGain(gain) => {
+                self.master = gain;
+                if let Some(graph) = &self.graph {
+                    graph.master.gain().set_value(if self.muted {
+                        0.
+                    } else {
+                        f32::from(self.master) / 255.
+                    });
+                }
+                return Ok(());
+            }
+            AudioCommand::SetMuted(muted) => {
+                self.muted = muted;
+                if let Some(graph) = &self.graph {
+                    graph.master.gain().set_value(if self.muted {
+                        0.
+                    } else {
+                        f32::from(self.master) / 255.
+                    });
+                }
+                return Ok(());
+            }
+            AudioCommand::SetCueGain { .. }
+            | AudioCommand::SetDucking(_)
+            | AudioCommand::ClearDucking { .. } => return Ok(()),
+            _ => {}
+        }
+
+        let Some(graph) = self.graph.as_mut() else {
+            self.state = AudioOutputState::Locked;
+            return Ok(());
+        };
+        if !graph.ctx_running() {
+            // Safari can move AudioContext into "interrupted" or "suspended"
+            // asynchronously; return Ok(()) and hold Locked for gesture recovery.
+            self.state = AudioOutputState::Locked;
             return Ok(());
         }
-        let graph = self.graph.as_mut().ok_or("audio locked")?;
-        match command {
-            AudioCommand::Play { cue, gain, .. } => graph.play(
-                self.bank.and_then(|b| b.cue(cue)).ok_or("unknown cue")?,
-                gain,
-                &self.bus_gains,
-            ),
+
+        let res = match command {
+            AudioCommand::Play { cue, gain, .. } => {
+                if let Some(sound) = self.bank.and_then(|b| b.cue(cue)) {
+                    graph.play(sound, gain, &self.bus_gains)
+                } else {
+                    Ok(())
+                }
+            }
             AudioCommand::Tone { tone, .. } => {
                 let at = graph.ctx.current_time() + 0.006 + f64::from(tone.delay_ms) / 1000.;
                 graph.note(
@@ -435,59 +504,52 @@ impl AudioSink for Output {
             AudioCommand::Stop { cue } => graph.stop(Some(cue)),
             AudioCommand::StopBus { bus } => graph.stop_bus(bus),
             AudioCommand::StopAll => graph.stop(None),
-            AudioCommand::SetMasterGain(_) | AudioCommand::SetMuted(_) => {
-                if let AudioCommand::SetMasterGain(gain) = command {
-                    self.master = gain;
-                }
-                if let AudioCommand::SetMuted(muted) = command {
-                    self.muted = muted;
-                }
-                graph.master.gain().set_value(if self.muted {
-                    0.
-                } else {
-                    f32::from(self.master) / 255.
-                });
-                Ok(())
-            }
-            AudioCommand::SetBusGain { .. }
-            | AudioCommand::SetCueGain { .. }
-            | AudioCommand::SetDucking(_)
-            | AudioCommand::ClearDucking { .. } => Ok(()),
+            _ => Ok(()),
+        };
+        if res.is_err() {
+            self.state = AudioOutputState::Locked;
         }
+        Ok(())
     }
 
     fn suspend(&mut self) {
-        if let Some(graph) = &self.graph {
-            let _ = graph.ctx.suspend();
+        if let Some(graph) = &self.graph
+            && let Ok(promise) = graph.ctx.suspend()
+        {
+            swallow_promise_rejection(&promise);
         }
         self.state = AudioOutputState::Suspended;
     }
 
     fn resume(&mut self) -> Result {
-        if let Some(graph) = &self.graph {
-            drop(graph.ctx.resume()?);
+        if let Some(graph) = &self.graph
+            && let Ok(promise) = graph.ctx.resume()
+        {
+            swallow_promise_rejection(&promise);
         }
         self.state = AudioOutputState::Locked;
         Ok(())
     }
 
     fn stop(&mut self) {
-        if let Some(graph) = self.graph.take() {
-            let _ = graph.ctx.close();
+        if let Some(graph) = self.graph.take()
+            && let Ok(promise) = graph.ctx.close()
+        {
+            swallow_promise_rejection(&promise);
         }
         self.state = AudioOutputState::Stopped;
     }
 
     fn state(&self) -> AudioOutputState {
-        if self.state == AudioOutputState::Locked
-            && self
-                .graph
-                .as_ref()
-                .is_some_and(|g| g.ctx.state() == AudioContextState::Running)
-        {
-            AudioOutputState::Ready
-        } else {
-            self.state
+        match self.state {
+            AudioOutputState::Locked | AudioOutputState::Ready => {
+                if self.graph.as_ref().is_some_and(Graph::ctx_running) {
+                    AudioOutputState::Ready
+                } else {
+                    AudioOutputState::Locked
+                }
+            }
+            other => other,
         }
     }
 }

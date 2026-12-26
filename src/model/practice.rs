@@ -250,7 +250,9 @@ impl Game {
         let hero = self.sim.config.character;
         for (event, contact) in self.sim.drain_with_contacts() {
             self.fx.ingest_contact(&event, contact);
-            if matches!(event, SimEvent::PlayerHit { .. }) {
+            if let SimEvent::PlayerHit { amount, x, y } = event {
+                self.fx
+                    .player_hit_number(amount.round().to_int().max(1), x, y, !lost_hp);
                 self.cues
                     .push_front(crate::audio::player_hurt_cue(hero, !lost_hp));
             } else if !self.combat_audio.collect(&event, contact)

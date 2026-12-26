@@ -1106,3 +1106,242 @@ fn resumed_inventory_keeps_page_and_transaction_indices_past_byte_boundaries() {
     game.read(|g| assert!(g.sim.items.iter().all(|it| it.def == ItemId::Disclaimer)));
     let _ = fs::remove_dir_all(path.parent().unwrap());
 }
+
+#[test]
+fn export_import_save_code_roundtrips_all_fields_and_refreshes_game() {
+    use p0nic::save::Save;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+
+    let mut meta = MetaState {
+        runs: 27,
+        wins: 9,
+        tower_best_floor: 5,
+        tower_best_lap: 2,
+        collectors_slain_total: 4,
+        max_debt_survived: 75,
+        oom_fusions_total: 11,
+        ..MetaState::default()
+    };
+    meta.record_item(ItemId::LifeStone, 4);
+    meta.ach[0] = 0b1010_1101;
+    meta.unlock_tainted(CharacterId::Mage);
+    let meta_bytes = meta.encode();
+
+    let mut src_app = App::headless(640, 360);
+    let src_game = p0nic::install(&mut src_app);
+    let src_save = src_game.read(|g| g.save.clone());
+    src_save.update(|s| {
+        s.record_run(CharacterId::Mage, 14, 321, false);
+        s.record_run(CharacterId::Tank, WAVE_COUNT, 888, true);
+        // Exercise extended roster tail (index >= 10).
+        if let Some(&ext_char) = CharacterId::ALL.get(12) {
+            s.record_run(ext_char, 19, 456, true);
+        }
+        s.set_lang(Lang::En as u8);
+        s.set_volume(42);
+        s.set_shake(false);
+        s.set_dmg_numbers(false);
+        s.set_transform_cine(false);
+        s.set_music(65);
+        s.set_sfx(35);
+        s.set_fps_cap(60);
+        s.set_render_res(2);
+        s.meta_bytes = meta_bytes.clone();
+        s.set_friendly_vfx_alpha(50);
+        s.set_enemy_bullet_contrast(true);
+        s.set_haptics(false);
+        s.set_touch_left_handed(true);
+        s.set_touch_scale(120);
+        s.set_touch_opacity(70);
+        s.set_touch_fixed_stick(true);
+        s.set_keybinds([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        s.set_ring_guide_seen(true);
+    });
+
+    let code = src_game.export_save_code();
+    assert!(code.starts_with("P0N1-"), "unexpected code prefix: {code}");
+    assert!(
+        code.len() < 4096,
+        "compressed save code should stay compact, got {} bytes",
+        code.len()
+    );
+
+    // Direct Save roundtrip check.
+    let decoded = Save::decode_export_code(&code).expect("decode valid export code");
+    assert_eq!(decoded.best_waves(), src_save.best_waves());
+    assert_eq!(decoded.total_kills, src_save.total_kills());
+    assert_eq!(decoded.runs, src_save.runs());
+    assert_eq!(decoded.victories, src_save.victories());
+    assert_eq!(decoded.lang, Lang::En as u8);
+    assert_eq!(decoded.volume, 42);
+    assert!(!decoded.shake);
+    assert!(!decoded.dmg_numbers);
+    assert!(!decoded.transform_cine);
+    assert_eq!(decoded.music, 65);
+    assert_eq!(decoded.sfx, 35);
+    assert_eq!(decoded.fps_cap, 60);
+    assert_eq!(decoded.render_res, 2);
+    assert_eq!(decoded.meta_bytes, meta_bytes);
+    assert_eq!(decoded.friendly_vfx_alpha, 50);
+    assert!(decoded.enemy_bullet_contrast);
+    assert!(!decoded.haptics);
+    assert!(decoded.touch_left_handed);
+    assert_eq!(decoded.touch_scale, 120);
+    assert_eq!(decoded.touch_opacity, 70);
+    assert!(decoded.touch_fixed_stick);
+    assert_eq!(
+        decoded.keybinds,
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    );
+    assert!(decoded.ring_guide_seen);
+
+    // Import into a brand-new Game with FileStorage and verify live refresh + persistence.
+    let path = temp_save("export-import");
+    {
+        let mut dst_app = App::headless(640, 360);
+        let dst_game = install_with_storage(&mut dst_app, open(&path));
+        dst_game
+            .import_save_code(&format!("  {code}\n"))
+            .expect("import trimmed export code");
+        assert_eq!(dst_game.lang(), Lang::En);
+        assert_eq!(p0nic::settings::levels(), (65, 35));
+        assert!(!p0nic::settings::shake());
+        assert!(!p0nic::settings::transform_cine());
+        assert_eq!(p0nic::settings::fps_cap(), 60);
+        assert_eq!(p0nic::settings::render_res(), 2);
+        assert_eq!(p0nic::settings::friendly_vfx_alpha(), 50);
+        assert!(p0nic::settings::enemy_bullet_contrast());
+        assert!(!p0nic::settings::haptics());
+        assert!(p0nic::settings::touch_left_handed());
+        assert_eq!(p0nic::settings::touch_scale(), 120);
+        assert_eq!(p0nic::settings::touch_opacity(), 70);
+        assert!(p0nic::settings::touch_fixed_stick());
+        assert_eq!(
+            p0nic::settings::keybinds(),
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        );
+        dst_game.read(|g| {
+            assert_eq!(g.sim.meta, meta);
+            assert_eq!(g.save.best_waves(), src_save.best_waves());
+            assert_eq!(g.save.total_kills(), src_save.total_kills());
+            assert!(g.save.ring_guide_seen());
+        });
+        let dst_save = dst_game.read(|g| g.save.clone());
+        dst_app.persistence().save(&dst_save).expect("flush save");
+    }
+    {
+        let mut reopen_app = App::headless(640, 360);
+        let reopen_game = install_with_storage(&mut reopen_app, open(&path));
+        assert_eq!(reopen_game.lang(), Lang::En);
+        reopen_game.read(|g| {
+            assert_eq!(g.sim.meta, meta);
+            assert_eq!(g.save.total_kills(), src_save.total_kills());
+        });
+    }
+    let _ = fs::remove_dir_all(path.parent().expect("temp dir"));
+}
+
+#[test]
+fn export_code_rejects_tamper_bad_prefix_oversized_and_corrupt_meta_without_mutating_save() {
+    use p0nic::save::{Save, SaveImportError};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(400, 225);
+    let game = p0nic::install(&mut app);
+    let save = game.read(|g| g.save.clone());
+    save.record_run(CharacterId::Mage, 11, 222, true);
+    game.set_lang(Lang::En);
+    let baseline_code = game.export_save_code();
+    let baseline_kills = save.total_kills();
+    let baseline_runs = save.runs();
+
+    // 1. Bad prefix / empty / invalid base64 -> InvalidFormat.
+    for bad in ["", "P0N1-", "P0N2-AAAA", "garbage", "P0N1-!!!not-b64!!!"] {
+        assert_eq!(
+            game.import_save_code(bad),
+            Err(SaveImportError::InvalidFormat),
+            "expected InvalidFormat for {bad:?}"
+        );
+    }
+
+    // 2. Oversized (> 64 KB) -> InvalidFormat.
+    let huge = format!("P0N1-{}", "A".repeat(65 * 1024));
+    assert_eq!(
+        game.import_save_code(&huge),
+        Err(SaveImportError::InvalidFormat)
+    );
+
+    // 3. Single-bit tamper in the payload section -> BadChecksum.
+    let mut tampered = baseline_code.as_bytes().to_vec();
+    let idx = tampered.len() - 6;
+    tampered[idx] = if tampered[idx] == b'A' { b'B' } else { b'A' };
+    let tampered_str = String::from_utf8(tampered).unwrap();
+    assert_eq!(
+        game.import_save_code(&tampered_str),
+        Err(SaveImportError::BadChecksum)
+    );
+
+    // 4. Corrupt non-empty meta_bytes inside an otherwise valid checksummed code -> DecodeFailed.
+    let mut corrupt_save = Save::default();
+    corrupt_save.meta_bytes = vec![0xFF, 0xDE, 0xAD, 0xBE, 0xEF];
+    let corrupt_code = corrupt_save.export_code();
+    assert_eq!(
+        Save::decode_export_code(&corrupt_code).err(),
+        Some(SaveImportError::DecodeFailed)
+    );
+    assert_eq!(
+        game.import_save_code(&corrupt_code),
+        Err(SaveImportError::DecodeFailed)
+    );
+
+    // 5. Unsupported envelope version -> UnsupportedVersion.
+    // b"P0NS" + ver(99) + 4 dummy crc bytes = 9 bytes -> base64url "UDBOU2MAAAAA".
+    assert_eq!(
+        Save::decode_export_code("P0N1-UDBOU2MAAAAA").err(),
+        Some(SaveImportError::UnsupportedVersion)
+    );
+    assert_eq!(
+        game.import_save_code("P0N1-UDBOU2MAAAAA"),
+        Err(SaveImportError::UnsupportedVersion)
+    );
+
+    // 5. Current save, language, and meta remain completely untouched after all rejections.
+    assert_eq!(save.total_kills(), baseline_kills);
+    assert_eq!(save.runs(), baseline_runs);
+    assert_eq!(game.lang(), Lang::En);
+    assert_eq!(game.export_save_code(), baseline_code);
+}
+
+#[test]
+fn start_run_preserves_corrupt_meta_bytes_on_disk() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let path = temp_save("corrupt-meta-start-run");
+    let corrupt_blob = vec![0xFE, 0xCA, 0x13, 0x37, 0x99, 0x42];
+    {
+        let mut app = App::headless(640, 360);
+        let game = install_with_storage(&mut app, open(&path));
+        let save = game.read(|g| g.save.clone());
+        save.update(|s| s.meta_bytes = corrupt_blob.clone());
+        app.persistence().save(&save).expect("persist corrupt meta");
+    }
+    {
+        let mut app = App::headless(640, 360);
+        let game = install_with_storage(&mut app, open(&path));
+        let save = game.read(|g| g.save.clone());
+        assert_eq!(save.read(|s| s.meta_bytes.clone()), corrupt_blob);
+        game.start_run();
+        assert_eq!(
+            save.read(|s| s.meta_bytes.clone()),
+            corrupt_blob,
+            "start_run must never overwrite undecodable meta_bytes with defaults"
+        );
+        game.read(|g| {
+            assert_eq!(g.sim.meta.runs, 0, "in-memory fallback starts cleanly");
+        });
+    }
+    let _ = fs::remove_dir_all(path.parent().expect("temp dir"));
+}

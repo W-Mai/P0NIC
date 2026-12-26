@@ -4,13 +4,13 @@ Two baked MIRX atlases back every string the game draws.
 
 | file | face | bytes | mapped scalars | raster glyphs | strikes |
 |---|---|---|---|---|---|
-| `play_ui.mirx` | Ark Pixel 12px Mono zh-Hans (primary) | 1,915,104 | 6,414 | 6,416 | 1-bit coverage @ 12 / 24 |
-| `play_ui_patch.mirx` | Fusion Pixel 12px Mono zh-Hans (fallback) | 114,556 | 342 | 343 | 1-bit coverage @ 12 / 24 |
+| `play_ui.mirx` | Ark Pixel 12px Mono zh-Hans (primary) | 429,780 | 1,509 | 1,511 | 1-bit coverage @ 12 / 24 |
+| `play_ui_patch.mirx` | Fusion Pixel 12px Mono zh-Hans (fallback) | 15,500 | 40 | 41 | 1-bit coverage @ 12 / 24 |
 
 SHA256:
 
-- `play_ui.mirx` `cda79820f058db8c1c8334670c85baffaddf789c746777637e40525935ca5ad1`
-- `play_ui_patch.mirx` `4fdeb34fc081a27c96cba514f73a9f6b8902076945253a30ecaa71ec53a337dc`
+- `play_ui.mirx` `5ee6c237a3b50c026331b438558cea4033c354e92252e53b3a8b1871bd5bd30b`
+- `play_ui_patch.mirx` `8e06e817f1d5013fcf6ef4609c0930e53f2daa28fecbf90e9ec2e83a51834426`
 
 ## Source fonts
 
@@ -47,12 +47,12 @@ Neither font has these 143 GB2312 hanzi, so they cannot be drawn at all:
 
 ## Charsets
 
-- `potato_charset.txt` — 6,414 characters baked into `play_ui.mirx`: printable ASCII (0x20–0x7E),
+- `potato_charset.txt` — 1,509 characters baked into `play_ui.mirx`: printable ASCII (0x20–0x7E),
   UI punctuation (`· × → ← ↑ ↓ … — – ％ ＋ － ： ； ， 。 ！ ？ （ ） 【 】 《 》 “ ” ‘ ’ 、 % + - : /`
-  and `° ↗ ↘ ★`), GB2312 level 1 + level 2 hanzi, a slang/meme hanzi set, the game vocabulary and
-  every character in a `src/**/*.rs` string literal — intersected with Ark's cmap
-  (6,286 hanzi, of which 3,583 are GB2312 level 1).
-- `potato_charset_patch.txt` — 342 characters baked into `play_ui_patch.mirx`: the same union minus
+  and `° ↗ ↘ ★`), slang/meme hanzi, game vocabulary, curated compact fallback, and every character
+  in `src/**/*.rs` + `tests/**/*.rs` string literals — intersected with Ark's cmap (no 6,286-char
+  GB2312 bulk bloat).
+- `potato_charset_patch.txt` — 40 characters baked into `play_ui_patch.mirx`: the same union minus
   everything Ark covers, plus U+2026.
 
 ## Bake

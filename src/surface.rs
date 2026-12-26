@@ -444,6 +444,10 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
         self.inner.size_control()
     }
 
+    fn window_mode_control(&mut self) -> Option<mirui::surface::WindowModeControl> {
+        self.inner.window_mode_control()
+    }
+
     fn set_text_input(&mut self, state: Option<mirui::ui::text_input::TextInputState>) {
         self.inner.set_text_input(state);
     }
@@ -487,14 +491,25 @@ impl<S: FramebufferAccess> FramebufferAccess for ScaledSurface<S> {
     }
 }
 
-/// Pick a bounded UI framebuffer size (`<= 2560×1440`) that prefers an exact
-/// integer multiple (`1×` or `2×`) of the logical viewport. This prevents
-/// Windows 125%/150% DPI laptops, MacBook Pro 14"/16" fullscreen, and 4K
-/// fullscreen windows from landing on fractional `display.scale` values that
-/// force `SwRenderer::blit_fractional` every frame, while preserving crisp
-/// integer bitmap glyphs and unlocking `ScaledSurface`'s 2× Retina fast path.
-fn ui_surface_size(physical: (u16, u16), logical: (u16, u16)) -> (u16, u16) {
-    let (cw, ch) = crate::settings::fit_size(physical, 2560, 1440);
+/// Pick a bounded UI framebuffer size that prefers an exact integer multiple
+/// (`1×` or `2×`) of the logical viewport.
+///
+/// Desktop hosts get native 1:1 / Retina crispness up to `3840×2160` (matching
+/// 4K and MacBook Pro 14"/16" fullscreen without dropping back to 1×), while
+/// mobile hosts stay capped at `2560×1440` to preserve 60 FPS headroom.
+fn ui_surface_size_for_budget(
+    physical: (u16, u16),
+    logical: (u16, u16),
+    mobile_cap: bool,
+) -> (u16, u16) {
+    let (pw, ph) = (physical.0.max(1), physical.1.max(1));
+    let (cw, ch) = if mobile_cap {
+        crate::settings::fit_size((pw, ph), 2560, 1440)
+    } else if u32::from(pw) * u32::from(ph) <= 3840 * 2160 && pw.max(ph) <= 3840 {
+        (pw, ph)
+    } else {
+        crate::settings::fit_size((pw, ph), 3840, 2160)
+    };
     let (lw, lh) = (logical.0.max(1), logical.1.max(1));
     let scale = (cw / lw).min(ch / lh).clamp(1, 2);
     let (sw, sh) = (lw.saturating_mul(scale), lh.saturating_mul(scale));
@@ -503,6 +518,11 @@ fn ui_surface_size(physical: (u16, u16), logical: (u16, u16)) -> (u16, u16) {
     } else {
         (cw, ch)
     }
+}
+
+fn ui_surface_size(physical: (u16, u16), logical: (u16, u16)) -> (u16, u16) {
+    let mobile_cap = cfg!(feature = "mobile") || crate::is_mobile_host();
+    ui_surface_size_for_budget(physical, logical, mobile_cap)
 }
 
 /// Nearest-neighbour sampling of `inner` output pixels over `outer` output
@@ -819,18 +839,64 @@ mod tests {
 
     #[test]
     fn for_ui_snaps_fractional_desktop_dpi_and_fullscreen_to_integer_scale() {
-        // Retina 1280x720 window (2x) stays passthrough at 2560x1440.
-        assert_eq!(ui_surface_size((2560, 1440), (1280, 720)), (2560, 1440));
-        // 1080p @ 100% DPI stays passthrough.
-        assert_eq!(ui_surface_size((1920, 1080), (1920, 1080)), (1920, 1080));
-        // Windows 1080p @ 150% / 125% DPI snaps to crisp 1x instead of fractional 1.5x / 1.25x.
-        assert_eq!(ui_surface_size((1920, 1080), (1280, 720)), (1280, 720));
-        assert_eq!(ui_surface_size((1920, 1080), (1536, 864)), (1536, 864));
-        // MacBook Pro 14"/16" and 4K @ 200% fullscreen snap to 1x, unlocking exact 2x flush.
-        assert_eq!(ui_surface_size((3024, 1964), (1512, 982)), (1512, 982));
-        assert_eq!(ui_surface_size((3456, 2234), (1728, 1117)), (1728, 1117));
-        assert_eq!(ui_surface_size((3840, 2160), (1920, 1080)), (1920, 1080));
-        // 4K @ 100% DPI remains capped at 2560x1440.
-        assert_eq!(ui_surface_size((3840, 2160), (3840, 2160)), (2560, 1440));
+        // Desktop path: Retina 1280x720 window (2x), 1080p, MacBook Pro 14"/16"
+        // Retina fullscreen, and 4K (both 200% and 100%) all stay native 1:1.
+        assert_eq!(
+            ui_surface_size_for_budget((2560, 1440), (1280, 720), false),
+            (2560, 1440)
+        );
+        assert_eq!(
+            ui_surface_size_for_budget((1920, 1080), (1920, 1080), false),
+            (1920, 1080)
+        );
+        // Windows 1080p @ 150% / 125% DPI snaps to crisp 1x integer scale.
+        assert_eq!(
+            ui_surface_size_for_budget((1920, 1080), (1280, 720), false),
+            (1280, 720)
+        );
+        assert_eq!(
+            ui_surface_size_for_budget((1920, 1080), (1536, 864), false),
+            (1536, 864)
+        );
+        // MacBook Pro 14"/16" and 4K desktop fullscreen stay native 1:1 (<= 3840x2160 budget).
+        assert_eq!(
+            ui_surface_size_for_budget((3024, 1964), (1512, 982), false),
+            (3024, 1964)
+        );
+        assert_eq!(
+            ui_surface_size_for_budget((3456, 2234), (1728, 1117), false),
+            (3456, 2234)
+        );
+        assert_eq!(
+            ui_surface_size_for_budget((3840, 2160), (1920, 1080), false),
+            (3840, 2160)
+        );
+        assert_eq!(
+            ui_surface_size_for_budget((3840, 2160), (3840, 2160), false),
+            (3840, 2160)
+        );
+        // 5K desktop exceeds the 4K ceiling and snaps cleanly to 1x integer scale.
+        assert_eq!(
+            ui_surface_size_for_budget((5120, 2880), (2560, 1440), false),
+            (2560, 1440)
+        );
+
+        // Mobile path: keeps the 2560x1440 ceiling to protect 60 FPS frame budgets.
+        assert_eq!(
+            ui_surface_size_for_budget((2560, 1440), (1280, 720), true),
+            (2560, 1440)
+        );
+        assert_eq!(
+            ui_surface_size_for_budget((3024, 1964), (1512, 982), true),
+            (1512, 982)
+        );
+        assert_eq!(
+            ui_surface_size_for_budget((3840, 2160), (1920, 1080), true),
+            (1920, 1080)
+        );
+        assert_eq!(
+            ui_surface_size_for_budget((3840, 2160), (3840, 2160), true),
+            (2560, 1440)
+        );
     }
 }
