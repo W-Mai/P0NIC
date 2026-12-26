@@ -33,10 +33,8 @@ fn accent(a: Aftermath) -> ColorToken {
 
 fn size(a: Aftermath) -> u16 {
     let bounds = current();
-    if !a.blocking || bounds.content_width() < 320 {
+    if !a.blocking || bounds.content_width() < 600 || bounds.short_landscape() {
         theme::TEXT_BODY
-    } else if bounds.short_landscape() || bounds.content_width() < 600 {
-        theme::TEXT_TITLE
     } else {
         theme::TEXT_HEADLINE
     }

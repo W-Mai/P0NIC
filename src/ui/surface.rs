@@ -287,6 +287,7 @@ const fn look(skin: Skin) -> Look {
         Skin::Toast => Look {
             tone: theme::PLATE,
             edge: theme::EDGE,
+            left_pillar: true,
             chrome: ChromeKind::Steel,
             notch: 2,
             border: 2,
@@ -298,7 +299,7 @@ const fn look(skin: Skin) -> Look {
             tone: theme::CARD,
             accent_edge: true,
             chrome: ChromeKind::Steel,
-            notch: 0,
+            notch: 1,
             border: 1,
             lift: 1,
             lip: 1,
@@ -340,6 +341,24 @@ impl Default for Surface {
             accent: ColorToken::Primary,
         }
     }
+}
+
+/// Optional companion ECS component overriding [`Surface`] decorative trims
+/// and/or supplying a runtime dynamic colour without modifying existing
+/// `Surface { skin, accent }` call sites.
+#[component]
+#[derive(Clone, Copy, Default)]
+pub struct SurfaceTrim {
+    #[property]
+    pub accent_edge: Option<bool>,
+    #[property]
+    pub left_pillar: Option<bool>,
+    #[property]
+    pub accent_band: Option<bool>,
+    /// Optional runtime dynamic colour (overrides `Surface.accent` token,
+    /// e.g. for Toast semantic colours or Combo Heat tiers).
+    #[property]
+    pub accent_color: Option<Color>,
 }
 
 /// Menu backdrop: the page colour, a faint floor grid that strengthens toward
@@ -559,9 +578,18 @@ fn pixel_box_border(
         color,
         Fixed::ZERO,
     );
-    // Diagonal pixel stair blocks linking edges cleanly around all 4 chamfered corners.
-    let s = Fixed::from_int(2).max(t);
-    let step = Fixed::from_int(2).min(nf);
+    // Diagonal pixel stair blocks linking edges cleanly around all 4 chamfered corners
+    // without ever drawing a square corner past the chamfer notch.
+    let s = if n == 1 && thick <= 1 {
+        Fixed::ONE
+    } else {
+        Fixed::from_int(2).max(t).min(nf)
+    };
+    let step = if n == 1 {
+        Fixed::ONE
+    } else {
+        Fixed::from_int(2).min(nf)
+    };
     let far_x = r.x + r.w - step - s;
     let far_y = r.y + r.h - step - s;
     fill(
@@ -644,12 +672,32 @@ fn tile_ui_chrome(paint: &mut PaintCtx<'_>, body: Rect, chrome: ChromeKind, inse
 }
 
 #[view(component = Surface, name = "Surface", priority = 60)]
-pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!()) {
-    paint_skin(surface, &theme, paint);
+pub fn paint_surface(
+    entity: entity!(),
+    surface: component!(),
+    trims: query!(SurfaceTrim),
+    theme: res!(Theme),
+    paint: paint!(),
+) {
+    let trim = trims.get(entity).copied();
+    paint_skin_with_trim(surface, trim.as_ref(), &theme, paint);
 }
 
 pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<'_>) {
+    paint_skin_with_trim(surface, None, theme, paint);
+}
+
+fn paint_skin_with_trim(
+    surface: &Surface,
+    trim: Option<&SurfaceTrim>,
+    theme: &Theme,
+    paint: &mut PaintCtx<'_>,
+) {
     let look = look(surface.skin);
+    let accent_edge = trim.and_then(|t| t.accent_edge).unwrap_or(look.accent_edge);
+    let left_pillar = trim.and_then(|t| t.left_pillar).unwrap_or(look.left_pillar);
+    let accent_band = trim.and_then(|t| t.accent_band).unwrap_or(look.accent_band);
+    let dynamic_accent = trim.and_then(|t| t.accent_color);
     let rect = paint.rect();
     let transform = paint.transform();
     let state = if look.interactive {
@@ -668,17 +716,29 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
     } else {
         theme.resolve_in(look.tone, state)
     };
-    let edge_token = if look.accent_edge {
-        surface.accent
-    } else {
-        look.edge
-    };
-    let edge = if hovered {
+    let resolved_accent = dynamic_accent.unwrap_or_else(|| theme.resolve(surface.accent));
+    let edge = if accent_edge {
+        if let Some(col) = dynamic_accent {
+            if hovered {
+                col.blend_with(Color::rgb(255, 252, 240), Fixed::from_f32(0.45))
+            } else if pressed {
+                scale(col, 88)
+            } else {
+                col
+            }
+        } else if hovered {
+            theme
+                .resolve(surface.accent)
+                .blend_with(Color::rgb(255, 252, 240), Fixed::from_f32(0.45))
+        } else {
+            theme.resolve_in(surface.accent, state)
+        }
+    } else if hovered {
         theme
-            .resolve(edge_token)
+            .resolve(look.edge)
             .blend_with(Color::rgb(255, 252, 240), Fixed::from_f32(0.45))
     } else {
-        theme.resolve_in(edge_token, state)
+        theme.resolve_in(look.edge, state)
     };
     let full_lip = Fixed::from_int(look.lip);
     let lip = if pressed { Fixed::ZERO } else { full_lip };
@@ -746,64 +806,57 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
     tile_ui_chrome(&mut *paint, body, look.chrome, notch.max(2) + 1);
 
     // 6. Crisp stepped accent header stripe & wash on highlighted/rarity cards & slots.
-    let inner_ins = Fixed::from_int(notch.max(2));
+    let inner_ins = Fixed::from_int(notch.max(look.border).max(2));
     let inner_w = (body.w - inner_ins * 2).max(Fixed::ONE);
-    if look.accent_band && body.h >= Fixed::from_int(20) {
-        let accent = theme.resolve(surface.accent);
+    if accent_band && body.h >= Fixed::from_int(16) {
+        let accent = resolved_accent;
         let wash_h = (body.h * Fixed::from_ratio(28, 100))
             .min(Fixed::from_int(36))
             .round();
+        let top_y = body.y + Fixed::from_int(look.border.max(1));
         fill(
             &mut *paint,
             transform,
-            Rect::new(
-                body.x + inner_ins,
-                body.y + Fixed::from_int(2),
-                inner_w,
-                wash_h,
-            ),
+            Rect::new(body.x + inner_ins, top_y, inner_w, wash_h),
             alpha(accent, if look.accent_glow { 28 } else { 18 }),
             Fixed::ZERO,
         );
-        // Solid 2px crisp pixel accent LED bar across top edge.
+        // Solid 2px crisp pixel accent LED bar inset cleanly inside chamfered corners.
         fill(
             &mut *paint,
             transform,
-            Rect::new(
-                body.x + inner_ins,
-                body.y + Fixed::from_int(2),
-                inner_w,
-                Fixed::from_int(2),
-            ),
+            Rect::new(body.x + inner_ins, top_y, inner_w, Fixed::from_int(2)),
             alpha(accent, 215),
             Fixed::ZERO,
         );
     }
-    if look.left_pillar && body.h >= Fixed::from_int(18) {
-        let accent = theme.resolve(surface.accent);
-        let ph = (body.h - Fixed::from_int(6)).max(Fixed::from_int(6));
-        let py = body.y + Fixed::from_int(3);
+    if left_pillar && body.h >= Fixed::from_int(14) {
+        let accent = resolved_accent;
+        let v_ins = Fixed::from_int(look.border.max(1).max(notch.min(4)));
+        let ph = (body.h - v_ins * 2).max(Fixed::from_int(6));
+        let py = body.y + v_ins;
+        let px_left = body.x + Fixed::from_int(look.border.max(1));
         // Subtle left-side glowing accent wash behind badge/icon.
         let wash_w = (body.w / 4).min(Fixed::from_int(64)).round();
         fill(
             &mut *paint,
             transform,
-            Rect::new(body.x + Fixed::from_int(6), py, wash_w, ph),
+            Rect::new(px_left + Fixed::from_int(4), py, wash_w, ph),
             alpha(accent, 28),
             Fixed::ZERO,
         );
-        // Bold 4px vertical glowing LED pillar + bright 1px specular spine.
+        // Bold 4px vertical glowing LED pillar spanning full inner height (`h - 2*border`).
         fill(
             &mut *paint,
             transform,
-            Rect::new(body.x + Fixed::from_int(2), py, Fixed::from_int(4), ph),
+            Rect::new(px_left, py, Fixed::from_int(4), ph),
             alpha(accent, 240),
             Fixed::ZERO,
         );
         fill(
             &mut *paint,
             transform,
-            Rect::new(body.x + Fixed::from_int(2), py, Fixed::ONE, ph),
+            Rect::new(px_left, py, Fixed::ONE, ph),
             Color::rgba(255, 252, 240, 175),
             Fixed::ZERO,
         );
@@ -813,7 +866,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
             &mut *paint,
             transform,
             Rect::new(
-                body.x + body.w - Fixed::from_int(6),
+                body.x + body.w - Fixed::from_int(look.border.max(1) + 4),
                 body.y + ((body.h - pip_h) / 2).round(),
                 Fixed::from_int(2),
                 pip_h,
@@ -1082,7 +1135,7 @@ pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<
         && body.h >= Fixed::from_int(20)
     {
         let brk_col = if look.accent_glow {
-            theme.resolve(surface.accent)
+            resolved_accent
         } else {
             Color::rgba(255, 250, 224, 215)
         };
@@ -1693,5 +1746,16 @@ mod tests {
                 assert!(drift <= 0.02 * want, "{width} wide: {got:?} vs {want}");
             }
         }
+    }
+
+    #[test]
+    fn surface_trim_defaults_and_toast_native_left_pillar() {
+        let trim = SurfaceTrim::default();
+        assert_eq!(trim.accent_edge, None);
+        assert_eq!(trim.left_pillar, None);
+        assert_eq!(trim.accent_band, None);
+        assert_eq!(trim.accent_color, None);
+        assert!(look(Skin::Toast).left_pillar);
+        assert_eq!(look(Skin::Badge).notch, 1);
     }
 }

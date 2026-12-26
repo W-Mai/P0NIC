@@ -1,43 +1,62 @@
-//! Categorized 3-tab Settings overlay, opened from Title (`S`) or Pause and
+//! Categorized 4-tab Settings overlay, opened from Title (`S`) or Pause and
 //! closed with `Esc`:
-//! - Tab 0 (`Audio & Display`, 5 rows): Music, SFX, Render Resolution, FPS Cap, Language.
+//! - Tab 0 (`Audio & Display`, 6 rows): Music, SFX, Render Resolution, FPS Cap,
+//!   Language, Display Mode (Fullscreen / Windowed).
 //! - Tab 1 (`Combat & Clarity`, 6 rows): Screen Shake, Damage Numbers, 3D Transform
 //!   Cinematic, Friendly VFX Opacity, Enemy Shot Outline, Haptics / Rumble.
 //! - Tab 2 (`Controls & Touch`, 6 rows): Row 0 stable sub-mode toggle (`Touch Layout`
 //!   / `Keybinds` + clickable `< 1/4 >` pager), Rows 1..=4 controls or 4 keybinds per
-//!   page, Row 5 dedicated Reset row (confirm-only so left/right never wipes binds).
+//!   page, Row 5 dedicated Reset row (two-step confirm-only so accidental taps or
+//!   left/right never wipe binds).
+//! - Tab 3 (`Save`, 3 rows): Portable backup code Export, Transfer Code input,
+//!   Import with localized `SaveImportError` status feedback.
 //!
-//! Every tab stays `<= 6` rows so desktop (`1280x720`), portrait (`390x844`),
-//! short landscape (`640x294`), and headless (`400x225`) viewports fit cleanly
-//! with zero scrolling or clipping.
+//! Every tab stays `<= 6` rows so desktop (`1280x720`, `960x640`), portrait
+//! (`390x844`), short landscape (`640x294`), and headless (`400x225`) viewports
+//! fit cleanly with zero scrolling or clipping.
 
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
+use mirui::ui::widgets::{
+    ParagraphStyle, Placeholder, Text, TextAlign, TextEditing, TextOverflow, TextVerticalAlign,
+};
 use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle};
+use crate::save::SaveImportError;
 use crate::settings;
 use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::safe_area;
-use crate::ui::surface::{Skin, Surface};
+use crate::ui::surface::{Skin, Surface, SurfaceTrim};
 use crate::ui::widgets::{
-    CAPTION, DIM, LABEL, PANEL_HEAD, PROMPT_BACK, PROMPT_SETTINGS, ROW_LABEL, STAT_VALUE, TITLE,
-    gap, is_compact, line_box, pad, pick, prompt_cap,
+    CAPTION, CAPTION_START, DIM, LABEL, PANEL_HEAD, PROMPT_BACK, PROMPT_SETTINGS, PROMPT_TAB_NEXT,
+    PROMPT_TAB_PREV, ROW_LABEL, STAT_VALUE, TITLE, gap, is_compact, line_box, pad, pick,
+    prompt_cap,
 };
 
-/// Number of top-level Settings tabs (`Audio & Display`, `Combat & Clarity`, `Controls & Touch`).
-pub const TAB_COUNT: u8 = 3;
+/// Number of top-level Settings tabs (`Audio & Display`, `Combat & Clarity`, `Controls & Touch`, `Save`).
+pub const TAB_COUNT: u8 = 4;
 /// Sub-mode indices inside Tab 2 (`Controls & Touch`).
 pub const CONTROLS_SUB_TOUCH: u8 = 0;
 pub const CONTROLS_SUB_KEYS: u8 = 1;
 /// Number of 4-action pages covering the 16 rebindable combat actions.
 pub const KEYBIND_PAGES: u8 = 4;
+
+/// Transient status message for the Settings `Save` export/import panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SaveTransferStatus {
+    #[default]
+    Idle,
+    Exported,
+    Imported,
+    Err(SaveImportError),
+}
 
 /// Tabbed Settings overlay state stored per `Game` instance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,6 +67,8 @@ pub struct SettingsUi {
     pub keybind_page: u8,
     /// When `Some(idx)`, the next physical key press binds `CombatAction[idx]` (Esc cancels).
     pub capture_action: Option<u8>,
+    /// Two-step confirmation latch for destructive Reset buttons on Tab 2 Row 5.
+    pub confirm_reset: bool,
 }
 
 impl SettingsUi {
@@ -61,6 +82,7 @@ impl SettingsUi {
         };
         self.keybind_page = 0;
         self.capture_action = None;
+        self.confirm_reset = false;
     }
 
     pub fn close(&mut self) {
@@ -68,15 +90,30 @@ impl SettingsUi {
         self.tab = 0;
         self.keybind_page = 0;
         self.capture_action = None;
+        self.confirm_reset = false;
     }
 
     pub fn row_count(self) -> u8 {
         match self.tab {
-            0 => 5,
+            0 => 6,
             1 => 6,
-            _ => 6,
+            2 => 6,
+            _ => 3,
         }
     }
+}
+
+/// Read the current per-`Game` Save transfer status (reactive inside `ui!`).
+pub fn save_transfer_status(game: &GameHandle) -> SaveTransferStatus {
+    game.read(|g| g.ui.save_transfer_status.clone()).get()
+}
+
+fn set_save_transfer_status(game: &GameHandle, status: SaveTransferStatus) {
+    game.read(|g| g.ui.save_transfer_status.clone()).set(status);
+}
+
+fn set_save_transfer_status_mut(game: &Game, status: SaveTransferStatus) {
+    game.ui.save_transfer_status.set(status);
 }
 
 /// Number of keyboard/gamepad navigable rows on the active tab (legacy alias kept for callers).
@@ -115,6 +152,7 @@ enum Action {
     Res(u8),
     Fps(u8),
     Lang(Lang),
+    Fullscreen(bool),
     Shake(bool),
     Numbers(bool),
     TransformCine(bool),
@@ -135,6 +173,11 @@ enum Action {
 
 /// Writes one setting and pushes the whole record into the runtime sinks.
 fn apply_action(game: &GameHandle, action: Action) {
+    if !matches!(action, Action::ResetTouch | Action::ResetKeys)
+        && game.settings_ui().get().confirm_reset
+    {
+        game.settings_ui().update(|s| s.confirm_reset = false);
+    }
     let save = game.read(|state| state.save.clone());
     match action {
         Action::Music(level) => save.update(|s| s.set_music(level)),
@@ -142,6 +185,13 @@ fn apply_action(game: &GameHandle, action: Action) {
         Action::Res(index) => save.update(|s| s.set_render_res(index)),
         Action::Fps(cap) => save.update(|s| s.set_fps_cap(cap)),
         Action::Lang(lang) => game.set_lang(lang),
+        Action::Fullscreen(want) => {
+            if game.is_fullscreen() != want {
+                game.update(|g| g.toggle_fullscreen());
+            }
+            audio::queue_ui(game, audio::UI_MOVE);
+            return;
+        }
         Action::Shake(on) => save.update(|s| s.set_shake(on)),
         Action::Numbers(on) => save.update(|s| s.set_dmg_numbers(on)),
         Action::TransformCine(on) => save.update(|s| s.set_transform_cine(on)),
@@ -152,16 +202,33 @@ fn apply_action(game: &GameHandle, action: Action) {
         Action::TouchScale(pct) => save.update(|s| s.set_touch_scale(pct)),
         Action::TouchOpacity(pct) => save.update(|s| s.set_touch_opacity(pct)),
         Action::TouchFixedStick(on) => save.update(|s| s.set_touch_fixed_stick(on)),
-        Action::ResetTouch => save.update(|s| s.reset_touch_defaults()),
+        Action::ResetTouch => {
+            if !game.settings_ui().get().confirm_reset {
+                game.settings_ui().update(|s| s.confirm_reset = true);
+                audio::queue_ui(game, audio::UI_MOVE);
+                return;
+            }
+            save.update(|s| s.reset_touch_defaults());
+            game.settings_ui().update(|s| s.confirm_reset = false);
+        }
         Action::ResetKeys => {
+            if !game.settings_ui().get().confirm_reset {
+                game.settings_ui().update(|s| s.confirm_reset = true);
+                audio::queue_ui(game, audio::UI_MOVE);
+                return;
+            }
             save.update(|s| s.reset_keybinds());
-            game.settings_ui().update(|s| s.capture_action = None);
+            game.settings_ui().update(|s| {
+                s.capture_action = None;
+                s.confirm_reset = false;
+            });
         }
         Action::SelectTab(tab) => {
             game.settings_ui().update(|s| {
                 s.tab = tab.min(TAB_COUNT - 1);
                 s.keybind_page = 0;
                 s.capture_action = None;
+                s.confirm_reset = false;
             });
             game.set_focus_index(0);
             audio::queue_ui(game, audio::UI_MOVE);
@@ -172,6 +239,7 @@ fn apply_action(game: &GameHandle, action: Action) {
                 s.controls_sub = sub.min(CONTROLS_SUB_KEYS);
                 s.keybind_page = 0;
                 s.capture_action = None;
+                s.confirm_reset = false;
             });
             game.set_focus_index(0);
             audio::queue_ui(game, audio::UI_MOVE);
@@ -183,12 +251,14 @@ fn apply_action(game: &GameHandle, action: Action) {
                 s.keybind_page =
                     (i16::from(s.keybind_page) + i16::from(delta)).rem_euclid(len) as u8;
                 s.capture_action = None;
+                s.confirm_reset = false;
             });
             audio::queue_ui(game, audio::UI_MOVE);
             return;
         }
         Action::CaptureKey(idx) => {
             game.settings_ui().update(|s| {
+                s.confirm_reset = false;
                 s.capture_action = if s.capture_action == Some(idx) {
                     None
                 } else {
@@ -269,6 +339,7 @@ pub fn step_tab(game: &mut Game, dir: i8) {
         s.tab = (i16::from(s.tab) + i16::from(dir)).rem_euclid(len) as u8;
         s.keybind_page = 0;
         s.capture_action = None;
+        s.confirm_reset = false;
     });
     game.focus_index = 0;
     game.cues.push(audio::UI_MOVE);
@@ -284,6 +355,7 @@ pub fn step_keybind_page(game: &mut Game, dir: i8) {
         let len = i16::from(KEYBIND_PAGES);
         s.keybind_page = (i16::from(s.keybind_page) + i16::from(dir)).rem_euclid(len) as u8;
         s.capture_action = None;
+        s.confirm_reset = false;
     });
     game.cues.push(audio::UI_MOVE);
 }
@@ -294,10 +366,13 @@ pub fn step_row(game: &mut Game, row: u8, dir: i8) {
     step_row_in_tab(game, tab, row, dir);
 }
 
-/// Step or toggle one setting row in an explicit tab (`0..3`) via Left/Right.
-/// Dedicated Reset rows (`Tab 2 Row 5`) intentionally ignore Left/Right to
-/// prevent accidental wipes; use [`confirm_row`] for Confirm / PrimaryConfirm.
+/// Step or toggle one setting row in an explicit tab (`0..4`) via Left/Right.
+/// Dedicated Reset rows (`Tab 2 Row 5`) and Save transfer rows (`Tab 3`)
+/// intentionally ignore Left/Right to prevent accidental wipes; use [`confirm_row`].
 pub fn step_row_in_tab(game: &mut Game, tab: u8, row: u8, dir: i8) {
+    if game.settings_ui().get().confirm_reset && !(tab == 2 && row == 5) {
+        game.settings_ui().update(|s| s.confirm_reset = false);
+    }
     let up = dir >= 0;
     let save = game.save.clone();
     match tab {
@@ -330,9 +405,14 @@ pub fn step_row_in_tab(game: &mut Game, tab: u8, row: u8, dir: i8) {
                 let next = cycle_slice(&settings::FPS_CAPS, cur, up);
                 save.update(|s| s.set_fps_cap(next));
             }
-            _ => {
+            4 => {
                 let next = game.lang.toggle();
                 game.set_lang(next);
+            }
+            _ => {
+                game.toggle_fullscreen();
+                game.cues.push(audio::UI_MOVE);
+                return;
             }
         },
         1 => match row {
@@ -362,7 +442,7 @@ pub fn step_row_in_tab(game: &mut Game, tab: u8, row: u8, dir: i8) {
                 save.update(|s| s.set_haptics(!cur));
             }
         },
-        _ => {
+        2 => {
             let sub = game.settings_ui().get().controls_sub;
             if row == 0 {
                 game.settings_ui().update(|s| {
@@ -372,6 +452,7 @@ pub fn step_row_in_tab(game: &mut Game, tab: u8, row: u8, dir: i8) {
                         CONTROLS_SUB_TOUCH
                     };
                     s.keybind_page = 0;
+                    s.confirm_reset = false;
                 });
                 game.cues.push(audio::UI_MOVE);
                 return;
@@ -407,6 +488,7 @@ pub fn step_row_in_tab(game: &mut Game, tab: u8, row: u8, dir: i8) {
                 return;
             }
         }
+        _ => return,
     }
     push_save_to_runtime(game);
     game.cues.push(audio::UI_MOVE);
@@ -416,13 +498,21 @@ pub fn step_row_in_tab(game: &mut Game, tab: u8, row: u8, dir: i8) {
 pub fn confirm_row(game: &mut Game, row: u8) {
     let st = game.settings_ui().get();
     if st.tab == 2 && row == 5 {
+        if !st.confirm_reset {
+            game.settings_ui().update(|s| s.confirm_reset = true);
+            game.cues.push(audio::UI_MOVE);
+            return;
+        }
         let save = game.save.clone();
         if st.controls_sub == CONTROLS_SUB_TOUCH {
             save.update(|s| s.reset_touch_defaults());
         } else {
             save.update(|s| s.reset_keybinds());
-            game.settings_ui().update(|s| s.capture_action = None);
         }
+        game.settings_ui().update(|s| {
+            s.capture_action = None;
+            s.confirm_reset = false;
+        });
         push_save_to_runtime(game);
         game.cues.push(audio::UI_CONFIRM);
         return;
@@ -430,6 +520,7 @@ pub fn confirm_row(game: &mut Game, row: u8) {
     if st.tab == 2 && st.controls_sub == CONTROLS_SUB_KEYS && (1..=4).contains(&row) {
         let idx = (st.keybind_page * 4 + (row - 1)).min(15);
         game.settings_ui().update(|s| {
+            s.confirm_reset = false;
             s.capture_action = if s.capture_action == Some(idx) {
                 None
             } else {
@@ -437,6 +528,12 @@ pub fn confirm_row(game: &mut Game, row: u8) {
             };
         });
         game.cues.push(audio::UI_MOVE);
+        return;
+    }
+    if st.tab == 3 && row == 0 {
+        let _ = game.export_save_code();
+        set_save_transfer_status_mut(game, SaveTransferStatus::Exported);
+        game.cues.push(audio::UI_CONFIRM);
         return;
     }
     step_row_in_tab(game, st.tab, row, 1);
@@ -532,12 +629,12 @@ fn settings_row_h() -> i32 {
         return 20;
     }
     if !is_compact(Fixed::from_int(safe.content_width())) {
-        return 32;
+        return 34;
     }
     if h >= 480 {
-        34
+        36
     } else if h >= 320 {
-        26
+        28
     } else {
         22
     }
@@ -550,14 +647,26 @@ fn settings_ctrl_h() -> i32 {
         return 16;
     }
     if !is_compact(Fixed::from_int(safe.content_width())) {
-        return 24;
+        return 28;
     }
     if h >= 480 {
-        28
+        30
     } else if h >= 320 {
-        22
+        24
     } else {
-        17
+        18
+    }
+}
+
+fn vu_hit_h() -> i32 {
+    let safe = safe_area::current();
+    let h = safe.content_height();
+    if h < 260 {
+        18
+    } else if h >= 320 || !is_compact(Fixed::from_int(safe.content_width())) {
+        settings_ctrl_h().max(28)
+    } else {
+        22
     }
 }
 
@@ -572,7 +681,8 @@ fn settings_content(game: model!(Game)) -> Entity {
             container: true
         ) {
             Column (
-                width: @width { pick(width, Dimension::FULL, Dimension::px(560)) },
+                width: Dimension::FULL,
+                max_width: Dimension::px(560),
                 padding: @width { if tiny_height() { Padding::px(6) } else { pad(width, 10, 18) } },
                 row_gap: @width { if tiny_height() { Dimension::px(2) } else { gap(width, 3, 5) } },
                 column_gap: @width { gap(width, 3, 4) },
@@ -581,6 +691,10 @@ fn settings_content(game: model!(Game)) -> Entity {
                 Surface {
                     skin: Skin::Panel,
                     accent: ColorToken::Primary,
+                },
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
                 },
             ] {
                 Row (style: PANEL_HEAD) {
@@ -623,7 +737,7 @@ fn settings_content(game: model!(Game)) -> Entity {
                 }
                 settings_tab_bar (game.clone())
                 rule ()
-                // Tab 0: Audio & Display (5 rows)
+                // Tab 0: Audio & Display (6 rows)
                 Column (
                     visible: ${ game.settings_ui().get().tab == 0 },
                     width: Dimension::FULL,
@@ -647,6 +761,7 @@ fn settings_content(game: model!(Game)) -> Entity {
                     res_row (game.clone(), 2, ${ game.read(|g| g.save.render_res()) })
                     fps_row (game.clone(), 3, ${ game.read(|g| g.save.fps_cap()) })
                     lang_row (game.clone(), 4, ${ game.lang() })
+                    fullscreen_row (game.clone(), 5, ${ game.is_fullscreen() })
                 }
                 // Tab 1: Combat & Clarity (6 rows)
                 Column (
@@ -754,12 +869,14 @@ fn settings_content(game: model!(Game)) -> Entity {
                         reset_row (game.clone(), 5, ${ i18n::RESET_KEYBINDS }, Action::ResetKeys)
                     }
                 }
+                // Tab 3: Save Transfer (Export / Transfer Code / Import + Status)
+                save_transfer_tab (game.clone())
             }
         }
     }
 }
 
-/// Top 3-tab machined switcher bar with Q/E / LB/RB visual hint on non-touch hosts.
+/// Top 4-tab Concept B machined switcher bar with Q/E / LB/RB visual hint on non-touch hosts.
 #[compose]
 fn settings_tab_bar(game: model!(Game)) -> Entity {
     ui! {
@@ -774,35 +891,61 @@ fn settings_tab_bar(game: model!(Game)) -> Entity {
                 accent: ColorToken::Primary,
             },
         ] {
+            View (
+                visible: @width { !is_compact(width) && game.input_mode() != InputMode::Touch },
+                shrink: 0
+            ) {
+                prompt_cap (game.clone(), PROMPT_TAB_PREV)
+            }
             tab_chip (game.clone(), 0, ${ i18n::SETTINGS_TAB_AUDIO })
             tab_chip (game.clone(), 1, ${ i18n::SETTINGS_TAB_COMBAT })
             tab_chip (game.clone(), 2, ${ i18n::SETTINGS_TAB_CONTROLS })
+            tab_chip (game.clone(), 3, ${ i18n::SETTINGS_TAB_SAVE })
+            View (
+                visible: @width { !is_compact(width) && game.input_mode() != InputMode::Touch },
+                shrink: 0
+            ) {
+                prompt_cap (game.clone(), PROMPT_TAB_NEXT)
+            }
         }
     }
 }
 
+const TAB_LABEL: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
 #[compose]
 fn tab_chip(game: model!(Game), tab: u8, label: prop!(Phrase)) -> Entity {
     ui! {
-        Surface (
-            skin: ${ if game.settings_ui().get().tab == tab { Skin::Primary } else { Skin::Quiet } },
-            accent: ColorToken::Primary,
+        SurfaceTrim (
+            accent_edge: ${ Some(game.settings_ui().get().tab == tab) },
+            accent_band: ${ Some(game.settings_ui().get().tab == tab) },
             grow: 1,
             min_width: 0,
-            height: ${ Dimension::px(if tiny_height() { 20 } else { settings_ctrl_h() + 2 }) },
+            height: ${ Dimension::px(if tiny_height() { 20 } else { settings_ctrl_h() }) },
             padding: (Dimension::px(4), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
         ] {
             Text (
-                style: LABEL,
-                font_size: theme::TEXT_CAPTION,
+                style: TAB_LABEL,
+                width: Dimension::FULL,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ${
                     if game.settings_ui().get().tab == tab {
-                        ColorToken::OnPrimary
+                        theme::COIN
                     } else {
                         ColorToken::OnSurfaceVariant
                     }
@@ -966,24 +1109,268 @@ fn reset_row(game: model!(Game), row: u8, label: prop!(Phrase), action: Action) 
             align: AlignItems::Center,
             justify: JustifyContent::FlexEnd
         ) {
-            Surface (
-                skin: Skin::Quiet,
-                accent: ColorToken::Error,
+            SurfaceTrim (
+                accent_edge: Some(true),
+                accent_band: ${ Some(game.settings_ui().get().confirm_reset) },
                 height: ${ Dimension::px(settings_ctrl_h()) },
                 padding: (Dimension::px(10), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Error,
+                },
                 InteractionFeedback,
             ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ label }
+                    text_color: ${
+                        if game.settings_ui().get().confirm_reset {
+                            ColorToken::OnSurface
+                        } else {
+                            ColorToken::Error
+                        }
+                    },
+                    text: ${
+                        if game.settings_ui().get().confirm_reset {
+                            i18n::CONFIRM_RESET
+                        } else {
+                            label.get()
+                        }
+                    }
                 )
             } on Tap { apply_action(&game, action); }
+        }
+    }
+}
+
+/// Marker identifying the Settings `Save` transfer code `TextInput`.
+#[component]
+struct SaveCodeInputField;
+
+#[event]
+fn on_save_export_tap(
+    _ev: event!(Tap),
+    fields: query!(SaveCodeInputField, mut TextEditing),
+    game: model!(Game),
+) {
+    let code = game.export_save_code();
+    for (_, mut ed) in fields {
+        let _ = ed.set_text(&code);
+    }
+    set_save_transfer_status(game, SaveTransferStatus::Exported);
+    audio::queue_ui(game, audio::UI_CONFIRM);
+}
+
+#[event]
+fn on_save_import_tap(
+    _ev: event!(Tap),
+    fields: query!(SaveCodeInputField, TextEditing),
+    game: model!(Game),
+    commands: commands!(),
+) {
+    let raw = fields
+        .into_iter()
+        .next()
+        .map(|(_, ed)| ed.read(|s| s.to_string()))
+        .unwrap_or_default();
+    match game.import_save_code(&raw) {
+        Ok(()) => {
+            set_save_transfer_status(game, SaveTransferStatus::Imported);
+            audio::queue_ui(game, audio::UI_CONFIRM);
+        }
+        Err(err) => {
+            set_save_transfer_status(game, SaveTransferStatus::Err(err));
+            audio::queue_ui(game, audio::UI_MOVE);
+        }
+    }
+    commands.blur();
+}
+
+#[event]
+fn on_save_code_submit(
+    node: entity!(),
+    _ev: event!(mirui::ui::widgets::text_editing::Submitted),
+    editors: query!(TextEditing),
+    game: model!(Game),
+    commands: commands!(),
+) {
+    let Some(ed) = editors.get(node) else {
+        return;
+    };
+    let raw = ed.read(|s| s.to_string());
+    match game.import_save_code(&raw) {
+        Ok(()) => {
+            set_save_transfer_status(game, SaveTransferStatus::Imported);
+            audio::queue_ui(game, audio::UI_CONFIRM);
+        }
+        Err(err) => {
+            set_save_transfer_status(game, SaveTransferStatus::Err(err));
+            audio::queue_ui(game, audio::UI_MOVE);
+        }
+    }
+    commands.blur();
+}
+
+fn save_status_phrase(status: SaveTransferStatus) -> Phrase {
+    match status {
+        SaveTransferStatus::Idle => i18n::SAVE_IDLE_HINT,
+        SaveTransferStatus::Exported => i18n::SAVE_EXPORTED_OK,
+        SaveTransferStatus::Imported => i18n::SAVE_IMPORTED_OK,
+        SaveTransferStatus::Err(SaveImportError::InvalidFormat) => i18n::SAVE_ERR_FORMAT,
+        SaveTransferStatus::Err(SaveImportError::BadChecksum) => i18n::SAVE_ERR_CHECKSUM,
+        SaveTransferStatus::Err(SaveImportError::UnsupportedVersion) => i18n::SAVE_ERR_VERSION,
+        SaveTransferStatus::Err(SaveImportError::DecodeFailed) => i18n::SAVE_ERR_DECODE,
+    }
+}
+
+fn save_status_accent(status: SaveTransferStatus) -> Color {
+    match status {
+        SaveTransferStatus::Idle => Color::rgb(96, 114, 152),
+        SaveTransferStatus::Exported | SaveTransferStatus::Imported => Color::rgb(74, 222, 128),
+        SaveTransferStatus::Err(_) => Color::rgb(244, 71, 71),
+    }
+}
+
+/// Tab 3: Portable Save Export / Import with live validation status feedback.
+#[compose]
+fn save_transfer_tab(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            visible: ${ game.settings_ui().get().tab == 3 },
+            width: Dimension::FULL,
+            row_gap: @width { if tiny_height() { Dimension::px(2) } else { gap(width, 4, 6) } },
+            align: AlignItems::Stretch
+        ) {
+            Row (
+                width: Dimension::FULL,
+                height: ${ Dimension::px(settings_row_h()) },
+                padding: (Dimension::px(6), Dimension::px(0)),
+                border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+                bg_color: ${ row_focus_bg(&game, 0) },
+                gap: theme::GAP_SM,
+                align: AlignItems::Center
+            ) {
+                row_label (${ i18n::SAVE_EXPORT })
+                View (
+                    height: ${ Dimension::px(settings_ctrl_h()) },
+                    padding: Padding::hv_px(12, 0),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Primary,
+                        accent: ColorToken::Primary,
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnPrimary,
+                        text: ${ i18n::SAVE_EXPORT_BTN }
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                } on Tap(on_save_export_tap::callback(game.clone()))
+            }
+            Row (
+                width: Dimension::FULL,
+                height: ${ Dimension::px(settings_row_h()) },
+                padding: (Dimension::px(6), Dimension::px(0)),
+                border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+                bg_color: ${ row_focus_bg(&game, 1) },
+                gap: theme::GAP_XS,
+                align: AlignItems::Center
+            ) {
+                Text (
+                    style: CAPTION_START,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ i18n::SAVE_CODE_LABEL }
+                )
+                TextInput (
+                    capacity: 512,
+                    preedit_capacity: 64,
+                    grow: 1,
+                    min_width: 0,
+                    height: ${ Dimension::px(settings_ctrl_h()) },
+                    font_size: theme::TEXT_CAPTION,
+                    bg_color: ColorToken::SurfaceVariant,
+                    border_width: 1,
+                    border_color: ${
+                        if matches!(save_transfer_status(& game), SaveTransferStatus::Err(_)) {
+                            ColorToken::Error
+                        } else {
+                            ColorToken::Outline
+                        }
+                    },
+                    border_radius: 0
+                ) [
+                    SaveCodeInputField,
+                    Placeholder::new("P0NIC1:..."),
+                ] on TextEditing::Submitted(on_save_code_submit::callback(game.clone()))
+                View (
+                    height: ${ Dimension::px(settings_ctrl_h()) },
+                    padding: Padding::hv_px(10, 0),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Secondary,
+                        accent: ColorToken::Primary,
+                    },
+                    SurfaceTrim {
+                        accent_edge: Some(true),
+                        ..Default::default()
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::SAVE_IMPORT_BTN }
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                } on Tap(on_save_import_tap::callback(game.clone()))
+            }
+            SurfaceTrim (
+                left_pillar: Some(true),
+                accent_edge: Some(true),
+                accent_color: ${ Some(save_status_accent(save_transfer_status(&game))) },
+                width: Dimension::FULL,
+                min_height: ${ Dimension::px(settings_row_h()) },
+                padding: Padding::hv_px(10, 4),
+                align: AlignItems::Center,
+                justify: JustifyContent::FlexStart
+            ) [
+                Surface {
+                    skin: Skin::Badge,
+                    accent: ColorToken::Primary,
+                },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: CAPTION_START,
+                    width: Dimension::FULL,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${
+                        match save_transfer_status(&game) {
+                            SaveTransferStatus::Idle => ColorToken::OnSurfaceVariant,
+                            SaveTransferStatus::Exported | SaveTransferStatus::Imported => {
+                                ColorToken::Success
+                            }
+                            SaveTransferStatus::Err(_) => ColorToken::Error,
+                        }
+                    },
+                    text: ${ save_status_phrase(save_transfer_status(&game)) }
+                )
+            }
         }
     }
 }
@@ -1080,7 +1467,16 @@ fn level_row(
         ) {
             row_label (${ label })
             step (game.clone(), ${ level_action(music.get(), value.get(), false) }, false)
-            Row (gap: Dimension::px(2), align: AlignItems::Center) {
+            Row (
+                padding: Padding::hv_px(2, 0),
+                gap: Dimension::px(0),
+                align: AlignItems::Center
+            ) [
+                Surface {
+                    skin: Skin::Well,
+                    accent: ColorToken::Primary,
+                },
+            ] {
                 walk ${ 0..10u8 } with index by index {
                     segment (
                         game.clone(),
@@ -1153,31 +1549,38 @@ fn step(game: model!(Game), action: prop!(Action), up: prop!(bool)) -> Entity {
     }
 }
 
-/// One tenth of a mix level: machined LED VU-meter block with crisp frame and
-/// specular top highlight while lit.
+/// One tenth of a mix level: generous touch/click hit target (`>= 28px` tall on
+/// normal viewports, zero dead gaps between segments) wrapping a crisp LED VU block.
 #[compose]
 fn segment(game: model!(Game), action: prop!(Action), lit: prop!(bool)) -> Entity {
     ui! {
         View (
-            width: @width { pick(width, Dimension::px(8), Dimension::px(13)) },
-            height: @width { pick(width, Dimension::px(10), Dimension::px(16)) },
-            border_width: 1,
-            border_color: ${ if lit.get() { theme::COIN } else { theme::EDGE_SOFT } },
-            bg_color: ${ if lit.get() { ColorToken::Primary } else { theme::TRACK } }
+            width: @width { pick(width, Dimension::px(13), Dimension::px(17)) },
+            height: ${ Dimension::px(vu_hit_h()) },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
         ) [
             InteractionFeedback,
         ] {
             View (
-                visible: ${ lit.get() },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::px(2),
-                bg_color: theme::COIN
+                width: @width { pick(width, Dimension::px(10), Dimension::px(14)) },
+                height: ${ Dimension::px(if tiny_height() { 10 } else { 16 }) },
+                bg_color: ${ if lit.get() { ColorToken::Primary } else { theme::TRACK } }
             ) [
                 IgnoreHitTest,
-            ]
+            ] {
+                View (
+                    visible: ${ lit.get() },
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::px(2),
+                    bg_color: theme::COIN
+                ) [
+                    IgnoreHitTest,
+                ]
+            }
         } on Tap { apply_action(&game, action.get()); }
     }
 }
@@ -1532,6 +1935,43 @@ fn lang_row(game: model!(Game), row: u8, lang: prop!(Lang)) -> Entity {
                     ${ Action::Lang(Lang::En) },
                     ${ i18n::LANG_EN },
                     ${ lang.get() == Lang::En }
+                )
+            }
+        }
+    }
+}
+
+/// Display mode row (Windowed / Fullscreen) wired directly to `Game::toggle_fullscreen`.
+#[compose]
+fn fullscreen_row(game: model!(Game), row: u8, fullscreen: prop!(bool)) -> Entity {
+    ui! {
+        Row (
+            width: Dimension::FULL,
+            height: ${ Dimension::px(settings_row_h()) },
+            padding: (Dimension::px(6), Dimension::px(0)),
+            border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+            bg_color: ${ row_focus_bg(&game, row) },
+            gap: theme::GAP_SM,
+            align: AlignItems::Center
+        ) {
+            row_label (${ i18n::FULLSCREEN })
+            Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
+                Surface {
+                    skin: Skin::Well,
+                    accent: ColorToken::Primary,
+                },
+            ] {
+                chip (
+                    game.clone(),
+                    ${ Action::Fullscreen(false) },
+                    ${ i18n::FULLSCREEN_OFF },
+                    ${ !fullscreen.get() }
+                )
+                chip (
+                    game.clone(),
+                    ${ Action::Fullscreen(true) },
+                    ${ i18n::FULLSCREEN_ON },
+                    ${ fullscreen.get() }
                 )
             }
         }

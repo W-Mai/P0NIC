@@ -21,7 +21,7 @@ use crate::sim::MetaState;
 use crate::theme;
 use crate::ui::codex::{jump_page, last_page_of};
 use crate::ui::pixel_bar::PixelBar;
-use crate::ui::surface::{Backdrop, Skin, Surface};
+use crate::ui::surface::{Backdrop, Skin, Surface, SurfaceTrim};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, LABEL, METER_BAR, PROMPT_BACK, is_compact, line_box, pick, prompt_cap,
     ratio,
@@ -667,24 +667,31 @@ fn achievements_head(game: model!(Game)) -> Entity {
 #[compose]
 fn ach_filter_chip(game: model!(Game), filter: usize) -> Entity {
     ui! {
-        View (
-            height: ${ layout().filter },
-            grow: 1,
-            padding: (Dimension::px(5), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            border_width: 1,
-            border_color: ${
+        Surface (
+            skin: ${
+                if game.meta_ui().get().ach_filter == filter as u8 {
+                    Skin::Secondary
+                } else {
+                    Skin::Quiet
+                }
+            },
+            accent: ${
                 if game.meta_ui().get().ach_filter == filter as u8 {
                     theme::COIN
                 } else {
                     theme::EDGE_SOFT
                 }
-            }
+            },
+            height: ${ layout().filter },
+            grow: 1,
+            padding: (Dimension::px(5), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
         ) [
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                ..Default::default()
             },
             InteractionFeedback,
         ] {
@@ -872,7 +879,10 @@ fn ach_card_border(game: &GameHandle, slot: usize) -> ColorToken {
 fn achievement_card(game: model!(Game), slot: usize, height: i32) -> Entity {
     let icon = (height - 8).clamp(18, 38);
     ui! {
-        Column (
+        Surface (
+            skin: ${ if focused_slot(&game) == Some(slot) { Skin::CardSelected } else { Skin::Card } },
+            accent: ${ ach_card_border(&game, slot) },
+            direction: FlexDirection::Column,
             width: ${ layout().card_width() },
             height: Dimension::px(height),
             padding: Padding {
@@ -882,30 +892,18 @@ fn achievement_card(game: model!(Game), slot: usize, height: i32) -> Entity {
                 bottom: Dimension::px(3),
             },
             align: AlignItems::Stretch,
-            justify: JustifyContent::Center,
-            border_width: ${ if focused_slot(&game) == Some(slot) { 2 } else { 1 } },
-            border_color: ${ ach_card_border(&game, slot) }
+            justify: JustifyContent::Center
         ) [
-            Surface {
-                skin: Skin::Card,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                left_pillar: Some(true),
+                ..Default::default()
             },
             CardSlot {
                 slot: slot as u8,
                 live: achievements_live,
             },
         ] {
-            View (
-                visible: ${ focused_slot(&game) == Some(slot) },
-                position: Position::Absolute,
-                left: 2,
-                top: 5,
-                width: 3,
-                height: Dimension::px(height - 10),
-                bg_color: theme::METER_SHIELD
-            ) [
-                IgnoreHitTest,
-            ]
             card_model (game.clone(), slot as u8, icon, 6, (height - icon) / 2)
             card_lines (game.clone(), slot)
         } on Tap { pin_card(slot as u8); }

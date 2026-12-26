@@ -1587,3 +1587,120 @@ fn tower_3d_to_2d_final_settle_has_no_wall_or_floor_pop() {
         "3D->2D final settle popped visibly: mean_rgb_diff={mean_channel_diff:.2}, big_jumps={big_jumps}, floor_jumps={floor_jumps}, north_wall_jumps={north_wall_jumps}"
     );
 }
+
+#[test]
+fn v17_hud_wave_feedback_combo_stats_overlay_and_vitals_alignment() {
+    use mirui::ui::{branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::i18n::Lang;
+    use p0nic::input::InputMode;
+    use p0nic::ui::arena::VitalsPlate;
+
+    let _clock = mock::install();
+
+    // 1. Mid-width desktop (960x640): [Tab] stats overlay must NOT push GoldCapsule off-screen,
+    //    and Combo Heat must localize cleanly in ZH without colliding with wave_feedback.
+    mock::set_ms(0);
+    let mut app = App::headless(960, 640);
+    let game = install(&mut app);
+    enter_arena(&game);
+    game.update(|g| {
+        g.skip_cine();
+        g.set_lang(Lang::Zh);
+        g.set_input_mode(InputMode::Keyboard);
+    });
+    tick(&mut app, 2);
+    game.update(|g| {
+        g.fx.combo_count = 18;
+        g.fx.combo_ms = 1800;
+        g.sim.player.materials = 1234;
+    });
+    tick(&mut app, 2);
+
+    let find_text = |app: &App<_, _>, needle: &str| {
+        let i18n_res = app.world.resource::<mirui::core::i18n::I18n>();
+        app.world
+            .query::<Text>()
+            .iter()
+            .filter(|(e, t)| !is_hidden_in_tree(&app.world, *e) && t.resolve(i18n_res) == needle)
+            .filter_map(|(e, _)| app.world.get::<ComputedRect>(e).map(|r| r.0))
+            .find(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+    };
+    assert_eq!(game.hud().combo_tier, 2);
+    let combo_zh = find_text(&app, "回滚").expect("localized ZH Combo Heat tier label");
+    assert!(
+        find_text(&app, "ROLLBACK").is_none(),
+        "must not show hardcoded English ROLLBACK in ZH mode"
+    );
+    let gold_before = find_text(&app, "1234").expect("GoldCapsule materials readout");
+    assert!(gold_before.y + gold_before.h <= combo_zh.y);
+
+    // Open [Tab] stats panel overlay and assert GoldCapsule stays cleanly inside 960px.
+    game.toggle_stats();
+    tick(&mut app, 4);
+    let gold_after = find_text(&app, "1234").expect("GoldCapsule stays visible with stats open");
+    assert!(
+        gold_after.x + gold_after.w <= Fixed::from_int(960),
+        "opening [Tab] stats panel must not push GoldCapsule off-screen: {gold_after:?}"
+    );
+    assert_eq!(gold_before.x, gold_after.x);
+
+    // 2. Desktop 1280x720: Concept B Vitals width == 233px.
+    app.resize(1280, 720);
+    game.toggle_stats();
+    tick(&mut app, 4);
+    let vitals_rect = app
+        .world
+        .query::<VitalsPlate>()
+        .iter()
+        .find_map(|(e, _)| {
+            (!is_hidden_in_tree(&app.world, e))
+                .then(|| app.world.get::<ComputedRect>(e).map(|r| r.0))
+                .flatten()
+        })
+        .expect("VitalsPlate rect");
+    assert!(
+        vitals_rect.w <= Fixed::from_int(235),
+        "desktop Vitals width should match 233px Concept B rail: {vitals_rect:?}"
+    );
+
+    // 3. Compact 640x294: Audit Collector countdown badge renders cleanly outside compact Debt rail.
+    app.resize(640, 294);
+    game.update(|g| {
+        g.set_lang(Lang::En);
+        g.sim.add_tech_debt(100, false);
+    });
+    tick(&mut app, 4);
+    let i18n_en = app.world.resource::<mirui::core::i18n::I18n>();
+    let audit_badge = app
+        .world
+        .query::<Text>()
+        .iter()
+        .filter(|(e, t)| {
+            !is_hidden_in_tree(&app.world, *e) && t.resolve(i18n_en).starts_with("Audit")
+        })
+        .filter_map(|(e, _)| app.world.get::<ComputedRect>(e).map(|r| r.0))
+        .find(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+        .expect("compact Audit countdown micro-badge");
+    // Compact Audit micro-badge must sit cleanly beneath the compact Vitals emblem & Debt rail
+    // (Emblem 34 + gap 2 + XP 6 = 42px at y = 6 -> bottom at y = 48px; badge sits at y >= 48px).
+    let vitals_compact = app
+        .world
+        .query::<VitalsPlate>()
+        .iter()
+        .find_map(|(e, _)| {
+            (!is_hidden_in_tree(&app.world, e))
+                .then(|| app.world.get::<ComputedRect>(e).map(|r| r.0))
+                .flatten()
+        })
+        .expect("compact VitalsPlate rect");
+    let rails_band = mirui::types::Rect {
+        x: vitals_compact.x,
+        y: vitals_compact.y,
+        w: vitals_compact.w,
+        h: Fixed::from_int(42),
+    };
+    assert!(
+        audit_badge.intersect(&rails_band).is_none(),
+        "compact Audit badge ({audit_badge:?}) must sit clear below the 90px Debt rail band ({rails_band:?})"
+    );
+}

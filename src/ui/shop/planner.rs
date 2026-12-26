@@ -436,20 +436,21 @@ fn socket_info(g: &GameHandle, slot: usize) -> (String, ColorToken) {
 #[compose]
 fn socket(game: model!(Game), i: usize) -> Entity {
     ui! {
-        Column (
+        Surface (
+            skin: Skin::Quiet,
+            accent: ${ color(&game, i) },
+            direction: FlexDirection::Column,
             grow: 1,
             min_width: 0,
             height: Dimension::FULL,
             padding: Padding::hv_px(4, 0),
             gap: 2,
-            border_width: 2,
-            border_color: ${ color(&game, i) },
             justify: JustifyContent::Center,
             align: AlignItems::Stretch
         ) [
-            Surface {
-                skin: Skin::Quiet,
-                accent: theme::METER_SHIELD,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
             },
             InteractionFeedback,
         ] {

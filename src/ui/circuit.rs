@@ -30,10 +30,10 @@ use crate::sim::{EDGE_CRIT, EDGE_HEAT, EDGE_SHOCK, RingEntry};
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::shop::{ShopHoverTarget, on_shop_target_hover};
-use crate::ui::surface::{Skin, Surface, alpha, fill};
+use crate::ui::surface::{Skin, Surface, SurfaceTrim, alpha, fill};
 use crate::ui::widgets::{
-    CAPTION, CARD_NAME, LABEL, SECTION_LABEL, TechIcon, is_compact, line_box, tier_pips,
-    weapon_damage, weapon_range,
+    CAPTION, CARD_NAME, LABEL, SECTION_LABEL, TechIcon, format_weapon_inspect, is_compact,
+    line_box, tier_pips, weapon_damage,
 };
 
 /// Base `Game::focus_index` for the 6-Ring slots (`10..=15`) in Shop & Pause.
@@ -911,8 +911,8 @@ pub fn ring_slot_core_stats(game: &GameHandle, s: usize) -> String {
     };
     match slot.kind {
         RingSlotKind::Weapon(id) => {
-            let dmg = weapon_damage(id, slot.tier);
-            let rng = weapon_range(id);
+            let eff = game.read(|g| g.sim.effective_weapon_stats(id, slot.tier));
+            let base = format_weapon_inspect(eff, lang);
             let tel = game.ring_telemetry()[s];
             if tel.total > 0 {
                 let total_s = format_compact_damage(tel.total);
@@ -921,32 +921,23 @@ pub fn ring_slot_core_stats(game: &GameHandle, s: usize) -> String {
                     Lang::Zh => {
                         if tel.encounter_dps > 0 {
                             format!(
-                                "伤害 {dmg} · 射程 {rng} · 本局 {total_s} ({}%) · 上场 {dps_s}/s",
+                                "{base} · 本局 {total_s} ({}%) · 实战 {dps_s}/s",
                                 tel.share_pct
                             )
                         } else {
-                            format!(
-                                "伤害 {dmg} · 射程 {rng} · 本局 {total_s} ({}%)",
-                                tel.share_pct
-                            )
+                            format!("{base} · 本局 {total_s} ({}%)", tel.share_pct)
                         }
                     }
                     Lang::En => {
                         if tel.encounter_dps > 0 {
-                            format!(
-                                "DMG {dmg} · RNG {rng} · Run {total_s} ({}%) · {dps_s}/s",
-                                tel.share_pct
-                            )
+                            format!("{base} · Run {total_s} ({}%) · {dps_s}/s", tel.share_pct)
                         } else {
-                            format!("DMG {dmg} · RNG {rng} · Run {total_s} ({}%)", tel.share_pct)
+                            format!("{base} · Run {total_s} ({}%)", tel.share_pct)
                         }
                     }
                 }
             } else {
-                match lang {
-                    Lang::Zh => format!("伤害 {dmg} · 射程 {rng}"),
-                    Lang::En => format!("DMG {dmg} · RNG {rng}"),
-                }
+                base
             }
         }
         RingSlotKind::Middleware(id) => i18n::phrase(id.def().short).get().to_string(),
@@ -1152,34 +1143,24 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
     let r_gap = if studio { 8 } else { 5 };
     let return_h = if studio { 64 } else { 38 };
     ui! {
-        Column (
+        Surface (
+            skin: Skin::Well,
+            accent: ${ if game.hud().ring_closed_loop { theme::COIN } else { theme::METER_SHIELD } },
+            direction: FlexDirection::Column,
             width: Dimension::FULL,
             height: if studio { Dimension::px(196) } else { Dimension::Auto },
             padding: (Dimension::px(12), Dimension::px(pad_v)),
             row_gap: r_gap,
             column_gap: r_gap,
             justify: if studio { JustifyContent::SpaceBetween } else { JustifyContent::FlexStart },
-            align: AlignItems::Stretch,
-            border_width: 1,
-            border_color: ${ if game.hud().ring_closed_loop { theme::COIN } else { theme::EDGE } }
+            align: AlignItems::Stretch
         ) [
-            Surface {
-                skin: Skin::Well,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                ..Default::default()
             },
         ] {
-            // Top luminous PCB bus accent rail (gold on Closed-Loop, cyan otherwise).
-            View (
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::px(2),
-                bg_color: ${ if game.hud().ring_closed_loop { theme::COIN } else { theme::METER_SHIELD } }
-            ) [
-                IgnoreHitTest,
-            ]
-
             // Header: title, Closed-Loop status/progress, 5-Set Combo pills, and live gesture hint.
             Row (
                 width: Dimension::FULL,
@@ -1195,32 +1176,17 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         text: ${ i18n::RING_CIRCUIT }
                     )
                     // Closed-Loop active badge OR deterministic X/4 link progress machined chip!
-                    View (
+                    Surface (
+                        skin: Skin::Badge,
+                        accent: ${ if game.hud().ring_closed_loop { theme::COIN } else { theme::EDGE_SOFT } },
                         height: Dimension::px(20),
                         padding: Padding::hv_px(7, 0),
-                        border_width: 1,
-                        border_color: ${ if game.hud().ring_closed_loop { theme::COIN } else { theme::EDGE_SOFT } },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
                         shrink: 0
                     ) [
-                        Surface {
-                            skin: Skin::Quiet,
-                            accent: theme::COIN,
-                        },
                         IgnoreHitTest,
                     ] {
-                        View (
-                            visible: ${ game.hud().ring_closed_loop },
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::px(2),
-                            bg_color: theme::COIN
-                        ) [
-                            IgnoreHitTest,
-                        ]
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
@@ -1362,38 +1328,23 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                     ]
                 }
                 // Explicit glowing clockwise return bus (`-> #1`) hardware cap.
-                View (
-                    shrink: 0,
-                    height: Dimension::px(return_h),
-                    padding: Padding::hv_px(8, 0),
-                    border_width: 1,
-                    border_color: ${
+                Surface (
+                    skin: Skin::Badge,
+                    accent: ${
                         if game.hud().ring_closed_loop || ring_wraps_active(&game) {
                             theme::COIN
                         } else {
                             theme::EDGE_SOFT
                         }
                     },
+                    shrink: 0,
+                    height: Dimension::px(return_h),
+                    padding: Padding::hv_px(8, 0),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface {
-                        skin: Skin::Quiet,
-                        accent: theme::COIN,
-                    },
                     IgnoreHitTest,
                 ] {
-                    View (
-                        visible: ${ game.hud().ring_closed_loop || ring_wraps_active(&game) },
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::px(2),
-                        bg_color: theme::COIN
-                    ) [
-                        IgnoreHitTest,
-                    ]
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -1528,13 +1479,15 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                 row_gap: 4,
                 column_gap: 4,
                 justify: JustifyContent::Center,
-                align: AlignItems::Stretch,
-                border_width: 1,
-                border_color: theme::EDGE
+                align: AlignItems::Stretch
             ) [
                 Surface {
                     skin: Skin::CardMuted,
-                    accent: ColorToken::Primary,
+                    accent: theme::EDGE,
+                },
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
                 },
             ] {
                 Text (
@@ -1654,16 +1607,19 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                             )
                         }
                         // Direct jump-swap arm toggle.
-                        View (
+                        Surface (
                             visible: @width { !is_compact(width) },
+                            skin: Skin::Quiet,
+                            accent: ${ if game.ring_swap_armed() { theme::COIN } else { theme::EDGE_SOFT } },
                             height: Dimension::px(24),
                             padding: (Dimension::px(8), Dimension::px(0)),
-                            border_width: ${ if game.ring_swap_armed() { 1 } else { 0 } },
-                            border_color: theme::COIN,
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+                            SurfaceTrim {
+                                accent_edge: Some(true),
+                                ..Default::default()
+                            },
                             InteractionFeedback,
                         ] on Tap { game.toggle_ring_swap_arm(); } {
                             Text (
@@ -1793,32 +1749,19 @@ pub fn shop_combo_pill(game: model!(Game), tag: TransformTag) -> Entity {
     let bit = tag.bit();
     let short = i18n::phrase(tag.def().short);
     ui! {
-        Row (
+        Surface (
             visible: ${ game.hud().tag_counts[idx] > 0 || (game.hud().transformations & bit) != 0 },
+            skin: Skin::Badge,
+            accent: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::TIER[1] } },
+            direction: FlexDirection::Row,
             height: Dimension::px(20),
             padding: Padding::hv_px(6, 0),
-            border_width: 1,
-            border_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::EDGE } },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             shrink: 0
         ) [
-            Surface {
-                skin: Skin::Quiet,
-                accent: theme::COIN,
-            },
             IgnoreHitTest,
         ] {
-            View (
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::px(2),
-                bg_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::TIER[1] } }
-            ) [
-                IgnoreHitTest,
-            ]
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -1852,7 +1795,8 @@ fn circuit_bus_connector(_game: model!(Game), slot: usize) -> Entity {
 fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
     let focus_slot = RING_FOCUS_BASE + slot as u8;
     let slot_h = if studio { SLOT_H_STUDIO } else { SLOT_H_WIDE };
-    let shift_w = if studio { 20 } else { 16 };
+    let shift_w = if studio { 18 } else { 15 };
+    let shift_h = 22;
     let name_size = if studio {
         theme::TEXT_BODY
     } else {
@@ -1861,22 +1805,9 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
     let icon_px = if studio { 18 } else { 14 };
     ui! {
         Row (grow: 1, min_width: 0, gap: 0, align: AlignItems::Center) {
-            Row (
-                grow: 1,
-                min_width: 0,
-                height: Dimension::px(slot_h),
-                align: AlignItems::Stretch,
-                border_width: ${
-                    if game.selected_ring_slot() == Some(slot as u8)
-                        || inspected_ring_slot(&game) == Some(slot)
-                        || slot_linked_to_selected(&game, slot)
-                    {
-                        2
-                    } else {
-                        1
-                    }
-                },
-                border_color: ${
+            Surface (
+                skin: Skin::Slot,
+                accent: ${
                     if game.selected_ring_slot() == Some(slot as u8) {
                         theme::COIN
                     } else if inspected_ring_slot(&game) == Some(slot) {
@@ -1890,39 +1821,18 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     } else {
                         ring_slot_accent(game.ring_slots()[slot])
                     }
-                }
+                },
+                direction: FlexDirection::Row,
+                grow: 1,
+                min_width: 0,
+                height: Dimension::px(slot_h),
+                align: AlignItems::Stretch
             ) [
                 ShopHoverTarget {
                     focus: focus_slot,
                 },
-                Surface {
-                    skin: Skin::Slot,
-                    accent: ColorToken::Primary,
-                },
                 InteractionFeedback,
             ] {
-                // Top 3px full-width neon LED rail identifying role, link partner, or warning!
-                View (
-                    position: Position::Absolute,
-                    top: 0,
-                    left: 0,
-                    width: Dimension::FULL,
-                    height: Dimension::px(3),
-                    bg_color: ${
-                        if game.selected_ring_slot() == Some(slot as u8) {
-                            theme::COIN
-                        } else if inspected_ring_slot(&game) == Some(slot) {
-                            ColorToken::Primary
-                        } else if slot_linked_to_selected(&game, slot) {
-                            theme::METER_SHIELD
-                        } else if slot_is_unlinked_middleware(&game, slot) {
-                            ColorToken::Error
-                        } else {
-                            ring_slot_accent(game.ring_slots()[slot])
-                        }
-                    }
-                ) [IgnoreHitTest]
-
                 // Focus / selected / hovered ambient pulse halo.
                 View (
                     position: Position::Absolute,
@@ -1936,7 +1846,11 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                             || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
                     }
                 ) [
-                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1200 },
+                    Pulse {
+                        game: game.clone(),
+                        accent: ColorToken::Primary,
+                        period_ms: 1200,
+                    },
                     IgnoreHitTest,
                 ]
                 View (
@@ -1947,35 +1861,15 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     height: Dimension::FULL,
                     visible: ${ slot_linked_to_selected(&game, slot) }
                 ) [
-                    Glint { game: game.clone(), period_ms: 1600 },
+                    Glint {
+                        game: game.clone(),
+                        period_ms: 1600,
+                    },
                     IgnoreHitTest,
                 ]
 
-                // Inline Left quick-shift tab (`<`) directly on hovered or selected occupied module (0-10px travel!).
-                View (
-                    visible: ${
-                        game.ring_drag().is_none()
-                            && inspected_ring_slot(&game) == Some(slot)
-                            && slot_occupied(game.ring_slots()[slot])
-                    },
-                    width: Dimension::px(shift_w),
-                    height: Dimension::FULL,
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center,
-                    bg_color: theme::CARD_SELECTED
-                ) [
-                    InteractionFeedback,
-                ] on Tap { game.move_ring_slot_at(slot, -1); } {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: theme::COIN,
-                        text: "<"
-                    )
-                }
-
-                // Center clickable telemetry body (clicking selects / swaps cleanly).
+                // Center clickable telemetry body: keeps constant full width at all times
+                // so hovering NEVER shifts text horizontally!
                 Column (
                     grow: 1,
                     min_width: 0,
@@ -1989,12 +1883,22 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween
                 ) [
-                    RingCell { board: if studio { Board::Shop } else { Board::Pause }, slot: slot as u8 },
-                    Draggable::new(if studio { Board::Shop } else { Board::Pause } as u32).with_payload(slot as u64),
+                    RingCell {
+                        board: if studio { Board::Shop } else { Board::Pause },
+                        slot: slot as u8,
+                    },
+                    Draggable::new(if studio { Board::Shop } else { Board::Pause } as u32)
+                        .with_payload(slot as u64),
                     DropTarget::new(if studio { Board::Shop } else { Board::Pause } as u32),
                 ] {
                     // Row 1: Slot badge (#1..#6) + Tier Pips OR Middleware TechIcon & Scope.
-                    Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) [IgnoreHitTest] {
+                    Row (
+                        width: Dimension::FULL,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::SpaceBetween
+                    ) [
+                        IgnoreHitTest,
+                    ] {
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
@@ -2012,7 +1916,7 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                             capacity: 4
                         )
                         Row (
-                            visible: ${ matches!(game.ring_slots()[slot].kind, RingSlotKind::Middleware(_)) },
+                            visible: ${ matches!(game.ring_slots() [slot].kind, RingSlotKind::Middleware(_)) },
                             gap: 3,
                             align: AlignItems::Center
                         ) {
@@ -2052,32 +1956,47 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                                 }
                             )
                         }
-                        View (visible: ${ matches!(game.ring_slots()[slot].kind, RingSlotKind::Weapon(_)) }) {
+                        View (
+                            visible: ${ matches!(game.ring_slots() [slot].kind, RingSlotKind::Weapon(_)) }
+                        ) {
                             tier_pips (${ game.ring_slots()[slot].tier })
                         }
                     }
 
-                    // Row 2: Crisp module name (16px TEXT_BODY in spacious Loadout Studio!).
-                    Text (
-                        style: CARD_NAME,
-                        font_size: name_size,
-                        height: Dimension::px(line_box(name_size)),
-                        text_color: ${
-                            if slot_occupied(game.ring_slots()[slot]) {
-                                ColorToken::OnSurface
-                            } else {
-                                ColorToken::OnSurfaceVariant
-                            }
-                        },
-                        text: ${ ring_slot_phrase(game.ring_slots()[slot]) }
-                    )
+                    // Row 2: Crisp module name with fixed reserved side clearance for `<` / `>` overlay tabs
+                    // so hover visibility toggles cause ZERO horizontal text jump!
+                    View (
+                        width: Dimension::FULL,
+                        padding: Padding::hv_px(shift_w, 0),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        IgnoreHitTest,
+                    ] {
+                        Text (
+                            width: Dimension::FULL,
+                            style: CARD_NAME,
+                            font_size: name_size,
+                            height: Dimension::px(line_box(name_size)),
+                            text_color: ${
+                                if slot_occupied(game.ring_slots()[slot]) {
+                                    ColorToken::OnSurface
+                                } else {
+                                    ColorToken::OnSurfaceVariant
+                                }
+                            },
+                            text: ${ ring_slot_phrase(game.ring_slots()[slot]) }
+                        )
+                    }
 
                     // Row 3: Set badge + At-a-glance live telemetry (`+3 增幅`, `分裂 x2`, `移至武器旁`).
                     Row (
                         gap: 4,
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
-                    ) [IgnoreHitTest] {
+                    ) [
+                        IgnoreHitTest,
+                    ] {
                         View (
                             visible: ${ studio && slot_occupied(game.ring_slots()[slot]) },
                             height: Dimension::px(18),
@@ -2086,7 +2005,10 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                             justify: JustifyContent::Center,
                             shrink: 0
                         ) [
-                            Surface { skin: Skin::Badge, accent: theme::COIN },
+                            Surface {
+                                skin: Skin::Badge,
+                                accent: theme::COIN,
+                            },
                             IgnoreHitTest,
                         ] {
                             Text (
@@ -2114,28 +2036,67 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     on DragLeave(drag::leave::callback(game.clone()))
                     on Dropped(drag::dropped::callback(game.clone()))
 
-                // Inline Right quick-shift tab (`>`) directly on hovered or selected occupied module (0-10px travel!).
-                View (
+                // Fixed-anchor overlay `<` / `>` quick-shift badges: zero text jump on hover!
+                Row (
                     visible: ${
-                        game.ring_drag().is_none()
-                            && inspected_ring_slot(&game) == Some(slot)
+                        game.ring_drag().is_none() && inspected_ring_slot(&game) == Some(slot)
                             && slot_occupied(game.ring_slots()[slot])
                     },
-                    width: Dimension::px(shift_w),
+                    position: Position::Absolute,
+                    left: 0,
+                    top: 0,
+                    width: Dimension::FULL,
                     height: Dimension::FULL,
+                    padding: Padding::hv_px(3, 0),
                     align: AlignItems::Center,
-                    justify: JustifyContent::Center,
-                    bg_color: theme::CARD_SELECTED
+                    justify: JustifyContent::SpaceBetween
                 ) [
-                    InteractionFeedback,
-                ] on Tap { game.move_ring_slot_at(slot, 1); } {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: theme::COIN,
-                        text: ">"
-                    )
+                    IgnoreHitTest,
+                ] {
+                    View (
+                        width: Dimension::px(shift_w),
+                        height: Dimension::px(shift_h),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Badge,
+                            accent: theme::COIN,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: "<"
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap { game.move_ring_slot_at(slot, -1); }
+                    View (
+                        width: Dimension::px(shift_w),
+                        height: Dimension::px(shift_h),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Badge,
+                            accent: theme::COIN,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ">"
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap { game.move_ring_slot_at(slot, 1); }
                 }
                 drag_outline (game.clone(), slot, studio)
             } on HoverChanged(on_shop_target_hover::callback(game.clone(), focus_slot))
@@ -2148,15 +2109,9 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
 fn ring_node_compact(game: model!(Game), slot: usize, studio: bool) -> Entity {
     let focus_slot = RING_FOCUS_BASE + slot as u8;
     ui! {
-        View (
-            grow: 1,
-            min_width: 0,
-            height: Dimension::px(SLOT_H_COMPACT),
-            padding: (Dimension::px(4), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            border_width: 1,
-            border_color: ${
+        Surface (
+            skin: Skin::Badge,
+            accent: ${
                 if game.selected_ring_slot() == Some(slot as u8) {
                     theme::COIN
                 } else if slot_linked_to_selected(&game, slot) {
@@ -2164,12 +2119,14 @@ fn ring_node_compact(game: model!(Game), slot: usize, studio: bool) -> Entity {
                 } else {
                     ring_slot_accent(game.ring_slots()[slot])
                 }
-            }
-        ) [
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Primary,
             },
+            grow: 1,
+            min_width: 0,
+            height: Dimension::px(SLOT_H_COMPACT),
+            padding: (Dimension::px(4), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
             InteractionFeedback,
             RingCell {
                 board: if studio { Board::ShopStrip } else { Board::PauseStrip },

@@ -22,7 +22,7 @@ use crate::model::{Game, Screen};
 use crate::sim::Phase;
 use crate::theme;
 use crate::ui::pixel_bar::PixelBar;
-use crate::ui::surface::{Skin, Surface};
+use crate::ui::surface::{Skin, Surface, SurfaceTrim, fill};
 use crate::ui::widgets::{
     CAPTION, HudGlyph, HudGlyphKind, HudGlyphStyle, TechIcon, line_box, pick, ratio,
 };
@@ -41,6 +41,62 @@ pub enum TouchHudRole {
 #[component]
 pub struct TouchHudButton {
     pub role: TouchHudRole,
+}
+
+/// Concept-B corner hardware brackets painted over each touch action keycap at
+/// `priority = 61` (pure visual chrome; zero impact on Wave 1 `PointerDown` or layout).
+#[view(component = TouchHudButton, name = "TouchHudButton", priority = 61)]
+pub fn paint_touch_hud_button(btn: component!(), theme: res!(Theme), paint: paint!()) {
+    let rect = paint.rect();
+    let rx = rect.x.round().to_int();
+    let ry = rect.y.round().to_int();
+    let rw = rect.w.round().to_int();
+    let rh = rect.h.round().to_int();
+    if rw < 20 || rh < 20 {
+        return;
+    }
+    let transform = paint.transform();
+    let accent = match btn.role {
+        TouchHudRole::Dash => Color::rgb(255, 244, 192),
+        TouchHudRole::Active => theme.resolve(ColorToken::Primary),
+        TouchHudRole::Macro => theme.resolve(ColorToken::Tertiary),
+        TouchHudRole::QuickTurn => theme.resolve(theme::METER_SHIELD),
+    };
+    let ink = Color::rgba(7, 8, 16, 220);
+    let arm = 5;
+    let draw =
+        |p: &mut mirui::ui::view::PaintCtx<'_>, x: i32, y: i32, w: i32, h: i32, col: Color| {
+            fill(
+                p,
+                transform,
+                Rect::new(
+                    Fixed::from_int(x),
+                    Fixed::from_int(y),
+                    Fixed::from_int(w),
+                    Fixed::from_int(h),
+                ),
+                col,
+                Fixed::ZERO,
+            );
+        };
+    // Crisp 1px Concept-B corner brackets & inset micro-rivet pins on all 4 corners.
+    draw(&mut *paint, rx + 2, ry + 1, arm, 1, accent);
+    draw(&mut *paint, rx + 1, ry + 2, 1, arm, accent);
+    draw(&mut *paint, rx + rw - 2 - arm, ry + 1, arm, 1, accent);
+    draw(&mut *paint, rx + rw - 2, ry + 2, 1, arm, accent);
+    draw(&mut *paint, rx + 2, ry + rh - 5, arm, 1, accent);
+    draw(&mut *paint, rx + 1, ry + rh - 5 - arm, 1, arm, accent);
+    draw(&mut *paint, rx + rw - 2 - arm, ry + rh - 5, arm, 1, accent);
+    draw(&mut *paint, rx + rw - 2, ry + rh - 5 - arm, 1, arm, accent);
+    for (px, py) in [
+        (rx + 3, ry + 3),
+        (rx + rw - 5, ry + 3),
+        (rx + 3, ry + rh - 7),
+        (rx + rw - 5, ry + rh - 7),
+    ] {
+        draw(&mut *paint, px, py, 2, 2, ink);
+        draw(&mut *paint, px, py, 1, 1, accent);
+    }
 }
 
 fn touch_dash_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
@@ -710,8 +766,12 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface {
-                    skin: Skin::Quiet,
+                    skin: Skin::Secondary,
                     accent: ColorToken::Tertiary,
+                },
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
                 },
                 TouchHudButton {
                     role: TouchHudRole::Macro,
@@ -746,6 +806,10 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 Surface {
                     skin: Skin::Secondary,
                     accent: ColorToken::Primary,
+                },
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
                 },
                 TouchHudButton {
                     role: TouchHudRole::Active,
@@ -896,8 +960,12 @@ pub fn touch_quick_turn_button(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface {
-                    skin: Skin::Quiet,
+                    skin: Skin::Secondary,
                     accent: theme::METER_SHIELD,
+                },
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
                 },
                 TouchHudButton {
                     role: TouchHudRole::QuickTurn,

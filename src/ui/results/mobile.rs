@@ -159,6 +159,17 @@ pub(super) fn small_results(game: model!(Game)) -> Entity {
                 accent: ColorToken::Primary,
             },
         ] {
+            // Portrait mobile keeps a dedicated bold Victory / Defeat headline row
+            // above the tabs & Review/Overtime card so outcome is never hidden!
+            Text (
+                visible: ${ tall() },
+                style: TITLE,
+                width: Dimension::FULL,
+                font_size: theme::TEXT_HEADLINE,
+                height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                text_color: ${ outcome(&game).1 },
+                text: ${ outcome(&game).0 }
+            )
             Row (
                 gap: 4,
                 align: AlignItems::Stretch,
@@ -273,7 +284,13 @@ fn action(game: model!(Game), slot: u8) -> Entity {
                 style: LABEL,
                 width: Dimension::FULL,
                 height: 20,
-                font_size: ${ if safe_area::current().content_width() < 530 { 12 } else { 16 } },
+                font_size: ${
+                    if safe_area::current().content_width() < 530 {
+                        theme::TEXT_CAPTION
+                    } else {
+                        theme::TEXT_BODY
+                    }
+                },
                 text_color: ${
                     match slot {
                         0 => ColorToken::OnPrimary,
@@ -341,15 +358,31 @@ fn tile(game: model!(Game), i: usize, profile: bool) -> Entity {
         ] {
             Text (
                 style: FIGURE,
-                font_size: ${ if metric(&game, i, profile).1 >= 100_000 || short() { 16 } else { 22 } },
-                height: ${ if short() { 20 } else { 28 } },
+                font_size: ${
+                    if metric(&game, i, profile).1 >= 100_000 || short() {
+                        theme::TEXT_BODY
+                    } else {
+                        theme::TEXT_HEADLINE
+                    }
+                },
+                height: ${
+                    Dimension::px(
+                        line_box(
+                            if metric(&game, i, profile).1 >= 100_000 || short() {
+                                theme::TEXT_BODY
+                            } else {
+                                theme::TEXT_HEADLINE
+                            },
+                        ),
+                    )
+                },
                 text_color: ${ [theme::COIN, theme::ROUTE_TWINS, theme::METER_SHIELD, ColorToken::Secondary][i] },
                 text: ${ format_args!("{}", figure(& game, i, profile, false)) },
                 capacity: 16
             )
             Text (
                 style: CAPTION,
-                height: 15,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ metric(&game, i, profile).0 }
             )
         }
@@ -436,9 +469,9 @@ fn report(game: model!(Game)) -> Entity {
                 Text (
                     visible: ${ finished(&game) },
                     width: Dimension::FULL,
-                    height: ${ if short() { 16 } else { 24 } },
+                    height: ${ Dimension::px(line_box(if short() { theme::TEXT_CAPTION } else { theme::TEXT_BODY })) },
                     style: LABEL,
-                    font_size: ${ if short() { 12 } else { 16 } },
+                    font_size: ${ if short() { theme::TEXT_CAPTION } else { theme::TEXT_BODY } },
                     text_color: ${ game.summary().map(|s| ending_meta(s.ending).3).unwrap_or(theme::COIN) },
                     text: ${ ending_copy(&game).0 }
                 )

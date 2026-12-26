@@ -275,8 +275,6 @@ fn cine_title_font_size(viewport_w: Fixed, inner_px: i32, title: &str) -> u16 {
         theme::TEXT_DISPLAY
     } else if fits(theme::TEXT_HEADLINE) {
         theme::TEXT_HEADLINE
-    } else if fits(theme::TEXT_TITLE) {
-        theme::TEXT_TITLE
     } else {
         theme::TEXT_BODY
     }

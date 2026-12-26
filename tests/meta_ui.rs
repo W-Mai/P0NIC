@@ -694,3 +694,148 @@ fn settle_trophies<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     }
     app.render().unwrap();
 }
+
+#[test]
+fn v17_char_select_records_and_pause_mid_width_layout_and_guards() {
+    use mirui::ui::{ComputedRect, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::i18n::Lang;
+
+    let _clock = mock::install();
+
+    // 1. CharSelect at 960x640: zero horizontal/vertical overflow, locked Tainted short hint,
+    //    and red invalid-seed feedback badge.
+    mock::set_ms(0);
+    let mut app = App::headless(960, 640);
+    let game = install(&mut app);
+    game.set_lang(Lang::En);
+    game.confirm(); // Title -> CharSelect
+    game.update(|g| {
+        assert!(!g.apply_seed_input("NOT-A-VALID-SEED!!!"));
+    });
+    for _ in 0..6 {
+        tick(&mut app);
+    }
+    assert!(game.seed_error());
+    let mut saw_invalid = false;
+    let mut saw_tainted_lock = false;
+    for (e, t) in app.world.query::<Text>().iter() {
+        if is_hidden_in_tree(&app.world, e) {
+            continue;
+        }
+        let Some(r) = app.world.get::<ComputedRect>(e).map(|c| c.0) else {
+            continue;
+        };
+        if r.w <= Fixed::ZERO || r.h <= Fixed::ZERO {
+            continue;
+        }
+        let s = t.resolve(None);
+        if s == "Invalid seed" {
+            saw_invalid = true;
+        }
+        if s == "Win/Secret" {
+            saw_tainted_lock = true;
+        }
+        assert!(
+            r.x >= Fixed::ZERO
+                && r.y >= Fixed::ZERO
+                && r.x + r.w <= Fixed::from_int(960)
+                && r.y + r.h <= Fixed::from_int(640),
+            "CharSelect 960x640 text '{s}' overflowed: {r:?}"
+        );
+    }
+    assert!(saw_invalid, "invalid seed red error badge must be visible");
+    assert!(
+        saw_tainted_lock,
+        "locked Tainted button must display clear short unlock hint"
+    );
+
+    // 2. CharSelect at 640x294 compact landscape: Seed Apply button stays reachable.
+    app.resize(640, 294);
+    for _ in 0..6 {
+        tick(&mut app);
+    }
+    let set_btn = app
+        .world
+        .query::<Text>()
+        .iter()
+        .find(|(e, t)| !is_hidden_in_tree(&app.world, *e) && t.resolve(None) == "Set")
+        .and_then(|(e, _)| app.world.get::<ComputedRect>(e).map(|r| r.0))
+        .expect("Seed Apply button must be reachable on 640x294 compact landscape");
+    assert!(
+        set_btn.x + set_btn.w <= Fixed::from_int(640)
+            && set_btn.y + set_btn.h <= Fixed::from_int(294)
+    );
+
+    // 3. Records at 960x640 (zero horizontal overflow) & 390x844 portrait (3 Ending Seals visible).
+    game.back(); // CharSelect -> Title
+    game.meta_ui().update(|s| s.show_records());
+    app.resize(960, 640);
+    for _ in 0..6 {
+        tick(&mut app);
+    }
+    for (e, t) in app.world.query::<Text>().iter() {
+        if is_hidden_in_tree(&app.world, e) {
+            continue;
+        }
+        let Some(r) = app.world.get::<ComputedRect>(e).map(|c| c.0) else {
+            continue;
+        };
+        if r.w <= Fixed::ZERO || r.h <= Fixed::ZERO {
+            continue;
+        }
+        assert!(
+            r.x >= Fixed::ZERO && r.x + r.w <= Fixed::from_int(960),
+            "Records 960x640 text '{}' overflowed horizontally: {r:?}",
+            t.resolve(None)
+        );
+    }
+    app.resize(390, 844);
+    for _ in 0..6 {
+        tick(&mut app);
+    }
+    for seal in [
+        "5F Hostile Takeover",
+        "B2 Drop Prod DB",
+        "404 Infinite Loop",
+    ] {
+        let r = app
+            .world
+            .query::<Text>()
+            .iter()
+            .find(|(e, t)| !is_hidden_in_tree(&app.world, *e) && t.resolve(None) == seal)
+            .and_then(|(e, _)| app.world.get::<ComputedRect>(e).map(|c| c.0))
+            .unwrap_or_else(|| panic!("portrait Records must keep Ending Seal '{seal}' visible"));
+        assert!(r.w > Fixed::ZERO && r.x + r.w <= Fixed::from_int(390));
+    }
+
+    // 4. Pause at 960x640: zero horizontal overflow.
+    game.meta_ui().update(|s| s.open = false);
+    app.resize(960, 640);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+    });
+    game.toggle_pause();
+    for _ in 0..6 {
+        tick(&mut app);
+    }
+    for (e, t) in app.world.query::<Text>().iter() {
+        if is_hidden_in_tree(&app.world, e) {
+            continue;
+        }
+        let Some(r) = app.world.get::<ComputedRect>(e).map(|c| c.0) else {
+            continue;
+        };
+        if r.w <= Fixed::ZERO || r.h <= Fixed::ZERO {
+            continue;
+        }
+        assert!(
+            r.x >= Fixed::ZERO
+                && r.y >= Fixed::ZERO
+                && r.x + r.w <= Fixed::from_int(960)
+                && r.y + r.h <= Fixed::from_int(640),
+            "Pause 960x640 text '{}' overflowed: {r:?}",
+            t.resolve(None)
+        );
+    }
+}

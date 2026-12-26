@@ -40,7 +40,7 @@ use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::records::tower_floor_badge;
 use crate::ui::settings::settings_key;
-use crate::ui::surface::{Backdrop, Skin, Surface, fill};
+use crate::ui::surface::{Backdrop, Skin, Surface, SurfaceTrim, fill};
 use crate::ui::widgets::{
     CAPTION, LABEL, PROMPT_CONFIRM, is_compact, is_portrait, line_box, prompt_cap_on_primary,
 };
@@ -1517,13 +1517,24 @@ fn mode_card(
                         Skin::Quiet
                     }
                 },
-                accent: accent,
+                accent: ${
+                    if game.selected_mode() == mode || title_mode_hover(&game) == Some(mode) {
+                        accent
+                    } else {
+                        theme::EDGE_SOFT
+                    }
+                },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    accent_band: Some(true),
+                    ..Default::default()
+                },
                 IgnoreHitTest,
             ]
             View (
@@ -1643,7 +1654,7 @@ fn compact_mode_tab(
     ui! {
         Surface (
             skin: ${ if game.selected_mode() == mode { Skin::Secondary } else { Skin::Quiet } },
-            accent: accent,
+            accent: ${ if game.selected_mode() == mode { accent } else { theme::EDGE_SOFT } },
             grow: 1,
             min_width: 0,
             height: ${
@@ -1654,6 +1665,11 @@ fn compact_mode_tab(
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
+            SurfaceTrim {
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                ..Default::default()
+            },
             InteractionFeedback,
         ] {
             Text (

@@ -11,8 +11,8 @@ use crate::sim::Phase;
 use crate::sim::route_fork::BountyPrize;
 use crate::theme;
 use crate::ui::pixel_bar::PixelBar;
-use crate::ui::surface::{Skin, Surface};
-use crate::ui::widgets::{LABEL, METER_BAR, pick, ratio};
+use crate::ui::surface::{Skin, Surface, SurfaceTrim};
+use crate::ui::widgets::{LABEL, METER_BAR, is_compact, pick, ratio};
 
 pub(super) struct Label(pub Option<RouteView>, pub Lang, pub bool);
 
@@ -98,14 +98,18 @@ pub(super) fn objective(game: model!(Game)) -> Entity {
     ui! {
         Column (
             visible: ${ game.hud().phase == Phase::Arena && game.hud().route.is_some() && !game.stats_panel() },
-            width: @width { pick(width, 124, 304) },
-            padding: Padding::hv_px(4, 3),
+            width: @width { if is_compact(width) || width < Fixed::from_int(940) { 127 } else { 233 } },
+            padding: Padding::hv_px(5, 4),
             gap: 2,
             align: AlignItems::Stretch
         ) [
             Surface {
                 skin: Skin::Plate,
                 accent: ColorToken::Primary,
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
             },
             IgnoreHitTest,
         ] {

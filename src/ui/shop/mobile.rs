@@ -475,17 +475,18 @@ fn board_header(game: model!(Game)) -> Entity {
                     text: ${ Phrase::new("Undo", "撤销") }
                 )
             } on Tap { game.update(Game::undo_swap); }
-            View (
+            Surface (
+                skin: ${ if item(&game).is_none() { Skin::Secondary } else { Skin::Quiet } },
+                accent: ${ if item(&game).is_none() { theme::METER_SHIELD } else { theme::EDGE_SOFT } },
                 grow: 1,
                 min_width: 0,
                 justify: JustifyContent::Center,
-                align: AlignItems::Center,
-                border_width: ${ if item(&game).is_none() { 2 } else { 1 } },
-                border_color: ${ if item(&game).is_none() { theme::METER_SHIELD } else { theme::EDGE_SOFT } }
+                align: AlignItems::Center
             ) [
-                Surface {
-                    skin: Skin::Quiet,
-                    accent: theme::METER_SHIELD,
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    accent_band: Some(true),
+                    ..Default::default()
                 },
                 InteractionFeedback,
             ] {
@@ -502,17 +503,18 @@ fn board_header(game: model!(Game)) -> Entity {
                     capacity: 40
                 )
             } on Tap { tab(&game, false); }
-            View (
+            Surface (
+                skin: ${ if item(&game).is_some() { Skin::Secondary } else { Skin::Quiet } },
+                accent: ${ if item(&game).is_some() { theme::COIN } else { theme::EDGE_SOFT } },
                 grow: 1,
                 min_width: 0,
                 justify: JustifyContent::Center,
-                align: AlignItems::Center,
-                border_width: ${ if item(&game).is_some() { 2 } else { 1 } },
-                border_color: ${ if item(&game).is_some() { theme::COIN } else { theme::EDGE_SOFT } }
+                align: AlignItems::Center
             ) [
-                Surface {
-                    skin: Skin::Quiet,
-                    accent: theme::COIN,
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    accent_band: Some(true),
+                    ..Default::default()
                 },
                 InteractionFeedback,
             ] {

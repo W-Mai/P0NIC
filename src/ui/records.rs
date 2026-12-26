@@ -18,7 +18,7 @@ use crate::sim::{
 };
 use crate::theme;
 use crate::ui::pixel_bar::PixelBar;
-use crate::ui::surface::{Backdrop, Skin, Surface};
+use crate::ui::surface::{Backdrop, Skin, Surface, SurfaceTrim};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, PROMPT_BACK, TITLE, gap, is_compact, line_box, pad,
     pick, prompt_cap, ratio,
@@ -112,7 +112,8 @@ pub fn records(game: model!(Game)) -> Entity {
                 container: true
             ) {
                 Column (
-                    width: @width { pick(width, Dimension::FULL, Dimension::px(940)) },
+                    width: Dimension::FULL,
+                    max_width: Dimension::px(940),
                     padding: @width { pad(width, 8, 18) },
                     row_gap: @width { gap(width, 6, 12) },
                     column_gap: @width { gap(width, 6, 12) },
@@ -250,18 +251,19 @@ pub fn records(game: model!(Game)) -> Entity {
                         )
                     }
 
-                    // Section 2: 3 Signature Ending Seals + Today's Daily Tower Status (wide desktop).
+                    // Section 2: 3 Signature Ending Seals + Today's Daily Tower Status (wide desktop & portrait mobile!).
                     Column (
-                        visible: @width { !is_compact(width) },
+                        visible: @width { !is_compact(width) || crate::ui::widgets::is_portrait() },
                         width: Dimension::FULL,
-                        row_gap: 6,
+                        row_gap: @width { gap(width, 4, 6) },
                         column_gap: 6,
                         align: AlignItems::Stretch
                     ) {
                         Row (
                             width: Dimension::FULL,
                             align: AlignItems::Center,
-                            justify: JustifyContent::SpaceBetween
+                            justify: JustifyContent::SpaceBetween,
+                            gap: 4
                         ) {
                             Text (
                                 style: CAPTION_START,
@@ -278,7 +280,8 @@ pub fn records(game: model!(Game)) -> Entity {
                         }
                         Row (
                             width: Dimension::FULL,
-                            gap: theme::GAP_SM,
+                            row_gap: @width { gap(width, 4, theme::GAP_SM) },
+                            column_gap: @width { gap(width, 4, theme::GAP_SM) },
                             align: AlignItems::Stretch
                         ) {
                             ending_seal (game.clone(), end_takeover, lbl_takeover, primary)
@@ -472,20 +475,33 @@ fn ending_seal(game: model!(Game), ending: EndingId, title: Phrase, accent: Colo
     ui! {
         Row (
             grow: 1,
-            padding: (Dimension::px(12), Dimension::px(8)),
+            min_width: 0,
+            padding: @width { if is_compact(width) { Padding::hv_px(6, 5) } else { Padding::hv_px(12, 8) } },
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween,
-            gap: theme::GAP_SM
+            row_gap: @width { gap(width, 4, theme::GAP_SM) },
+            column_gap: @width { gap(width, 4, theme::GAP_SM) }
         ) [
             Surface {
                 skin: Skin::Stat,
                 accent,
             },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
         ] {
-            Column (grow: 1, row_gap: 2, column_gap: 2, align: AlignItems::FlexStart) {
+            Column (
+                grow: 1,
+                min_width: 0,
+                row_gap: 2,
+                column_gap: 2,
+                align: AlignItems::FlexStart
+            ) {
                 Text (
                     style: SEAL_TITLE,
-                    height: Dimension::px(line_box(theme::TEXT_BODY)),
+                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
                     text_color: ${
                         if game.read(|g| g.sim.meta.has_ending(ending)) {
                             ColorToken::OnSurface
@@ -793,7 +809,7 @@ fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
     ui! {
         Surface (
             skin: ${ if game.meta_ui().get().records_tab == tab { Skin::Secondary } else { Skin::Quiet } },
-            accent: ColorToken::Primary,
+            accent: ${ if game.meta_ui().get().records_tab == tab { theme::COIN } else { theme::EDGE_SOFT } },
             height: ${
                 Dimension::px(
                     if crate::ui::safe_area::current().content_height() >= 340 { 28 } else { 22 },
@@ -803,6 +819,11 @@ fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
+            SurfaceTrim {
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                ..Default::default()
+            },
             InteractionFeedback,
         ] {
             Text (

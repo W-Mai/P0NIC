@@ -43,13 +43,13 @@ use crate::ui::circuit::{
 };
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::route;
-use crate::ui::surface::{Skin, Surface};
+use crate::ui::surface::{Skin, Surface, SurfaceTrim};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, PROMPT_CONFIRM,
     PROMPT_REROLL, PromptKind, SECTION_LABEL, STAT_LABEL, STAT_VALUE, TechIcon, card_width,
-    digit_cap, item_mod, line_box, offer_grant, offer_grant_stat, offer_grant_value, offer_note,
-    offer_phrase, offer_tier, prompt_cap, prompt_cap_on_primary, tier_pips, weapon_damage,
-    weapon_range,
+    digit_cap, format_weapon_inspect, item_mod, line_box, offer_grant, offer_grant_stat,
+    offer_grant_value, offer_note, offer_phrase, offer_tier, prompt_cap, prompt_cap_on_primary,
+    tier_pips,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_entry, card_model_fitted};
 use crate::view::models::EntryKind;
@@ -698,12 +698,8 @@ fn offer_inspect_detail(game: &GameHandle, index: usize) -> String {
     }
     match offer.kind {
         OfferKind::Weapon(id, tier) => {
-            let dmg = weapon_damage(id, tier);
-            let rng = weapon_range(id);
-            let stats = match lang {
-                Lang::Zh => format!("伤害 {dmg} · 射程 {rng}"),
-                Lang::En => format!("DMG {dmg} · RNG {rng}"),
-            };
+            let eff = game.read(|g| g.sim.effective_weapon_stats(id, tier));
+            let stats = format_weapon_inspect(eff, lang);
             let note = offer_note(offer).get();
             if note.is_empty() {
                 stats
@@ -777,7 +773,7 @@ fn workbench_can_exec(game: &GameHandle, wb: u8) -> bool {
     let hud = game.hud();
     match wb {
         SHOP_FOCUS_BOX => hud.materials >= hud.clearance_cost,
-        SHOP_FOCUS_DEBT => hud.debt_pct > 0 && hud.materials >= hud.refactor_cost,
+        SHOP_FOCUS_DEBT => hud.can_refactor_debt && hud.materials >= hud.refactor_cost,
         SHOP_FOCUS_MERGE => hud.refactor_merge_ready,
         _ => false,
     }
@@ -800,6 +796,16 @@ fn workbench_badge(game: &GameHandle, wb: u8) -> (String, ColorToken) {
             if hud.debt_pct == 0 {
                 (
                     i18n::WB_DEBT_NONE.get().to_string(),
+                    ColorToken::OnSurfaceVariant,
+                )
+            } else if hud.refactor_locked_fresh {
+                (
+                    i18n::WB_DEBT_FRESH_SHORT.get().to_string(),
+                    ColorToken::Error,
+                )
+            } else if !hud.can_refactor_debt {
+                (
+                    i18n::WB_DEBT_LIMIT_SHORT.get().to_string(),
                     ColorToken::OnSurfaceVariant,
                 )
             } else {
@@ -831,14 +837,29 @@ fn workbench_subline(game: &GameHandle, wb: u8) -> (String, ColorToken) {
             i18n::WB_BOX_SUB.get().to_string(),
             ColorToken::OnSurfaceVariant,
         ),
-        SHOP_FOCUS_DEBT => (
-            i18n::WB_DEBT_SUB.get().to_string(),
-            if game.hud().debt_pct > 0 {
-                ColorToken::Secondary
+        SHOP_FOCUS_DEBT => {
+            let hud = game.hud();
+            if hud.refactor_locked_fresh {
+                (
+                    i18n::WB_DEBT_FRESH_LOCK.get().to_string(),
+                    ColorToken::Error,
+                )
+            } else if hud.debt_pct > 0 && !hud.can_refactor_debt {
+                (
+                    i18n::WB_DEBT_LIMIT.get().to_string(),
+                    ColorToken::OnSurfaceVariant,
+                )
             } else {
-                ColorToken::OnSurfaceVariant
-            },
-        ),
+                (
+                    i18n::WB_DEBT_SUB.get().to_string(),
+                    if hud.can_refactor_debt {
+                        ColorToken::Secondary
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    },
+                )
+            }
+        }
         _ => {
             let (count, dom) = game.read(|g| g.sim.refactor_merge_preview());
             if let Some(tag) = dom {
@@ -1060,6 +1081,10 @@ fn compact_refactor_label(game: &GameHandle) -> String {
     let hud = game.hud();
     if hud.debt_pct == 0 {
         Phrase::new("Refactor 0%", "重构(无债)").get().to_string()
+    } else if hud.refactor_locked_fresh {
+        i18n::WB_DEBT_FRESH_SHORT.get().to_string()
+    } else if !hud.can_refactor_debt {
+        i18n::WB_DEBT_LIMIT_SHORT.get().to_string()
     } else if crate::ui::safe_area::current().content_width() < 400 {
         format!(
             "{} {}",
@@ -1094,44 +1119,29 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
             align: AlignItems::Stretch
         ) {
             // Workbench 1: Blind Box (`清仓盲盒`).
-            View (
-                grow: 1,
-                min_width: 0,
-                height: Dimension::FULL,
-                padding: Padding::hv_px(4, 0),
-                align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                border_width: 1,
-                border_color: ${
+            Surface (
+                skin: Skin::Quiet,
+                accent: ${
                     if game.hud().materials >= game.hud().clearance_cost {
                         theme::COIN
                     } else {
                         theme::EDGE_SOFT
                     }
-                }
+                },
+                grow: 1,
+                min_width: 0,
+                height: Dimension::FULL,
+                padding: Padding::hv_px(4, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
             ) [
-                Surface {
-                    skin: Skin::Quiet,
-                    accent: ColorToken::Primary,
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    accent_band: Some(true),
+                    ..Default::default()
                 },
                 InteractionFeedback,
             ] {
-                View (
-                    position: Position::Absolute,
-                    top: 0,
-                    left: 0,
-                    width: Dimension::FULL,
-                    height: Dimension::px(2),
-                    bg_color: ${
-                        if game.hud().materials >= game.hud().clearance_cost {
-                            theme::COIN
-                        } else {
-                            theme::EDGE_SOFT
-                        }
-                    }
-                ) [
-                    IgnoreHitTest,
-                ]
                 Text (
                     style: OFFER_ACTION,
                     width: Dimension::FULL,
@@ -1148,58 +1158,46 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                 )
             } on Tap { game.buy_clearance_box(); }
 
-            // Workbench 2: Refactor Tech Debt (`重构降债`) — always visible so players
-            // immediately know where Refactor lives even at 0% debt.
-            View (
+            // Workbench 2: Refactor Tech Debt (`重构降债`) — reflects `can_refactor_debt` & `refactor_locked_fresh`.
+            Surface (
+                skin: Skin::Quiet,
+                accent: ${
+                    let hud = game.hud();
+                    if hud.can_refactor_debt && hud.materials >= hud.refactor_cost {
+                        ColorToken::Secondary
+                    } else if hud.refactor_locked_fresh {
+                        ColorToken::Error
+                    } else if hud.can_refactor_debt {
+                        theme::METER_SHIELD
+                    } else {
+                        theme::EDGE_SOFT
+                    }
+                },
                 grow: 1,
                 min_width: 0,
                 height: Dimension::FULL,
                 padding: Padding::hv_px(4, 0),
                 align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                border_width: 1,
-                border_color: ${
-                    if game.hud().debt_pct > 0 && game.hud().materials >= game.hud().refactor_cost {
-                        ColorToken::Secondary
-                    } else if game.hud().debt_pct > 0 {
-                        theme::METER_SHIELD
-                    } else {
-                        theme::EDGE_SOFT
-                    }
-                }
+                justify: JustifyContent::Center
             ) [
-                Surface {
-                    skin: Skin::Quiet,
-                    accent: ColorToken::Secondary,
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    accent_band: Some(true),
+                    ..Default::default()
                 },
                 InteractionFeedback,
             ] {
-                View (
-                    position: Position::Absolute,
-                    top: 0,
-                    left: 0,
-                    width: Dimension::FULL,
-                    height: Dimension::px(2),
-                    bg_color: ${
-                        if game.hud().debt_pct > 0 && game.hud().materials >= game.hud().refactor_cost {
-                            ColorToken::Secondary
-                        } else if game.hud().debt_pct > 0 {
-                            theme::METER_SHIELD
-                        } else {
-                            theme::EDGE_SOFT
-                        }
-                    }
-                ) [
-                    IgnoreHitTest,
-                ]
                 Text (
                     style: OFFER_ACTION,
                     width: Dimension::FULL,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${
-                        if game.hud().debt_pct > 0 && game.hud().materials >= game.hud().refactor_cost {
+                        let hud = game.hud();
+                        if hud.can_refactor_debt && hud.materials >= hud.refactor_cost {
                             ColorToken::Secondary
-                        } else if game.hud().debt_pct > 0 {
+                        } else if hud.refactor_locked_fresh {
+                            ColorToken::Error
+                        } else if hud.can_refactor_debt {
                             ColorToken::OnSurface
                         } else {
                             ColorToken::OnSurfaceVariant
@@ -1211,32 +1209,23 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
             } on Tap { game.refactor_debt(); }
 
             // Workbench 3: 3-in-1 Merge (`三合一重构`) — always visible and lights up gold when ready.
-            View (
+            Surface (
+                skin: Skin::Quiet,
+                accent: ${ if game.hud().refactor_merge_ready { theme::COIN } else { theme::EDGE_SOFT } },
                 grow: 1,
                 min_width: 0,
                 height: Dimension::FULL,
                 padding: Padding::hv_px(4, 0),
                 align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                border_width: 1,
-                border_color: ${ if game.hud().refactor_merge_ready { theme::COIN } else { theme::EDGE_SOFT } }
+                justify: JustifyContent::Center
             ) [
-                Surface {
-                    skin: Skin::Quiet,
-                    accent: theme::COIN,
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    accent_band: Some(true),
+                    ..Default::default()
                 },
                 InteractionFeedback,
             ] {
-                View (
-                    position: Position::Absolute,
-                    top: 0,
-                    left: 0,
-                    width: Dimension::FULL,
-                    height: Dimension::px(2),
-                    bg_color: ${ if game.hud().refactor_merge_ready { theme::COIN } else { theme::EDGE_SOFT } }
-                ) [
-                    IgnoreHitTest,
-                ]
                 Text (
                     style: OFFER_ACTION,
                     width: Dimension::FULL,
@@ -1324,37 +1313,20 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                     align: AlignItems::Stretch
                 ) {
                     // Tab 0: Market (`商店货架`)
-                    View (
+                    Surface (
+                        skin: ${ if game.shop_tab() == 0 { Skin::Secondary } else { Skin::Well } },
+                        accent: ${ if game.shop_tab() == 0 { theme::COIN } else { theme::EDGE } },
                         grow: 1,
                         min_width: 0,
-                        height: Dimension::FULL,
-                        border_width: ${ if game.shop_tab() == 0 { 2 } else { 1 } },
-                        border_color: ${ if game.shop_tab() == 0 { theme::COIN } else { theme::EDGE } }
+                        height: Dimension::FULL
                     ) [
+                        SurfaceTrim {
+                            accent_edge: Some(true),
+                            accent_band: Some(true),
+                            ..Default::default()
+                        },
                         InteractionFeedback,
                     ] on Tap { game.switch_shop_tab(0); } {
-                        Surface (
-                            skin: ${ if game.shop_tab() == 0 { Skin::Secondary } else { Skin::Well } },
-                            accent: ColorToken::Primary,
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL
-                        ) [
-                            IgnoreHitTest,
-                        ]
-                        View (
-                            visible: ${ game.shop_tab() == 0 },
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::px(3),
-                            bg_color: theme::COIN
-                        ) [
-                            IgnoreHitTest,
-                        ]
                         Row (
                             width: Dimension::FULL,
                             height: Dimension::FULL,
@@ -1375,12 +1347,9 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                     }
 
                     // Tab 1: 6-Ring Loadout (`构型编排 N/6`)
-                    View (
-                        grow: 1,
-                        min_width: 0,
-                        height: Dimension::FULL,
-                        border_width: ${ if game.shop_tab() == 1 || game.ring_guide_active() { 2 } else { 1 } },
-                        border_color: ${
+                    Surface (
+                        skin: ${ if game.shop_tab() == 1 { Skin::Secondary } else { Skin::Well } },
+                        accent: ${
                             if game.shop_tab() == 1 {
                                 theme::METER_SHIELD
                             } else if game.ring_guide_active() {
@@ -1390,21 +1359,18 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                             } else {
                                 theme::EDGE
                             }
-                        }
+                        },
+                        grow: 1,
+                        min_width: 0,
+                        height: Dimension::FULL
                     ) [
+                        SurfaceTrim {
+                            accent_edge: Some(true),
+                            accent_band: Some(true),
+                            ..Default::default()
+                        },
                         InteractionFeedback,
                     ] on Tap { game.switch_shop_tab(1); } {
-                        Surface (
-                            skin: ${ if game.shop_tab() == 1 { Skin::Secondary } else { Skin::Well } },
-                            accent: ColorToken::Secondary,
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL
-                        ) [
-                            IgnoreHitTest,
-                        ]
                         View (
                             visible: ${ game.ring_guide_active() && game.shop_tab() != 1 },
                             position: Position::Absolute,
@@ -1418,29 +1384,6 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                                 accent: theme::COIN,
                                 period_ms: 1400,
                             },
-                            IgnoreHitTest,
-                        ]
-                        View (
-                            visible: ${
-                                game.shop_tab() == 1
-                                    || game.ring_guide_active()
-                                    || unlinked_middleware_count(&game) > 0
-                            },
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::px(3),
-                            bg_color: ${
-                                if game.shop_tab() == 1 {
-                                    theme::METER_SHIELD
-                                } else if game.ring_guide_active() {
-                                    theme::COIN
-                                } else {
-                                    ColorToken::Error
-                                }
-                            }
-                        ) [
                             IgnoreHitTest,
                         ]
                         Row (
@@ -1785,34 +1728,19 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
             justify: JustifyContent::SpaceBetween
         ) {
             Row (gap: theme::GAP_SM, align: AlignItems::Center) {
-                // Tab 0: Market (`商店货架`) — raised Secondary when active, recessed Well when inactive.
-                View (
-                    height: Dimension::px(34),
-                    border_width: ${ if game.shop_tab() == 0 { 2 } else { 1 } },
-                    border_color: ${ if game.shop_tab() == 0 { theme::COIN } else { theme::EDGE } }
+                // Tab 0: Market (`商店货架`) — Concept-B unified active tab with accent edge + top band.
+                Surface (
+                    skin: ${ if game.shop_tab() == 0 { Skin::Secondary } else { Skin::Well } },
+                    accent: ${ if game.shop_tab() == 0 { theme::COIN } else { theme::EDGE } },
+                    height: Dimension::px(34)
                 ) [
+                    SurfaceTrim {
+                        accent_edge: Some(true),
+                        accent_band: Some(true),
+                        ..Default::default()
+                    },
                     InteractionFeedback,
                 ] on Tap { game.switch_shop_tab(0); } {
-                    Surface (
-                        skin: ${ if game.shop_tab() == 0 { Skin::Secondary } else { Skin::Well } },
-                        accent: ColorToken::Primary,
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::FULL
-                    ) [
-                        IgnoreHitTest,
-                    ]
-                    View (
-                        visible: ${ game.shop_tab() == 0 },
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::px(3),
-                        bg_color: theme::COIN
-                    ) [IgnoreHitTest]
                     Row (
                         height: Dimension::FULL,
                         padding: Padding::hv_px(16, 0),
@@ -1829,11 +1757,10 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                     }
                 }
 
-                // Tab 1: Loadout Studio (`构型编排`) — raised Secondary when active, recessed Well when inactive.
-                View (
-                    height: Dimension::px(34),
-                    border_width: ${ if game.shop_tab() == 1 { 2 } else { 1 } },
-                    border_color: ${
+                // Tab 1: Loadout Studio (`构型编排`) — Concept-B unified active tab.
+                Surface (
+                    skin: ${ if game.shop_tab() == 1 { Skin::Secondary } else { Skin::Well } },
+                    accent: ${
                         if game.shop_tab() == 1 {
                             theme::METER_SHIELD
                         } else if game.ring_guide_active() {
@@ -1843,21 +1770,16 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                         } else {
                             theme::EDGE
                         }
-                    }
+                    },
+                    height: Dimension::px(34)
                 ) [
+                    SurfaceTrim {
+                        accent_edge: Some(true),
+                        accent_band: Some(true),
+                        ..Default::default()
+                    },
                     InteractionFeedback,
                 ] on Tap { game.switch_shop_tab(1); } {
-                    Surface (
-                        skin: ${ if game.shop_tab() == 1 { Skin::Secondary } else { Skin::Well } },
-                        accent: ColorToken::Secondary,
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::FULL
-                    ) [
-                        IgnoreHitTest,
-                    ]
                     View (
                         visible: ${ game.ring_guide_active() && game.shop_tab() != 1 },
                         position: Position::Absolute,
@@ -1873,27 +1795,6 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                         },
                         IgnoreHitTest,
                     ]
-                    View (
-                        visible: ${
-                            game.shop_tab() == 1
-                                || game.ring_guide_active()
-                                || unlinked_middleware_count(&game) > 0
-                        },
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::px(3),
-                        bg_color: ${
-                            if game.shop_tab() == 1 {
-                                theme::METER_SHIELD
-                            } else if game.ring_guide_active() {
-                                theme::COIN
-                            } else {
-                                ColorToken::Error
-                            }
-                        }
-                    ) [IgnoreHitTest]
                     Row (
                         height: Dimension::FULL,
                         padding: Padding::hv_px(16, 0),
@@ -1994,34 +1895,31 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                 capacity: 80
             )
             Row (gap: theme::GAP_MD, align: AlignItems::Center) {
-                // Hoverable Tech Debt machined telemetry badge with left LED bar.
-                Row (
+                // Hoverable Tech Debt machined telemetry badge with native SurfaceTrim left pillar.
+                Surface (
+                    skin: Skin::Well,
+                    accent: ${ debt_tier_caption(game.hud().debt_pct).1 },
+                    direction: FlexDirection::Row,
                     height: Dimension::px(26),
-                    padding: Padding::hv_px(10, 0),
+                    padding: Padding {
+                        top: Dimension::px(0),
+                        right: Dimension::px(10),
+                        bottom: Dimension::px(0),
+                        left: Dimension::px(12),
+                    },
                     gap: theme::GAP_XS,
-                    border_width: ${ if game.shop_hover().get() == Some(SHOP_FOCUS_DEBT_INFO) { 2 } else { 1 } },
-                    border_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
                     align: AlignItems::Center
                 ) [
                     ShopHoverTarget {
                         focus: SHOP_FOCUS_DEBT_INFO,
                     },
                     HitTarget,
-                    Surface {
-                        skin: Skin::Well,
-                        accent: theme::METER_DEBT,
+                    SurfaceTrim {
+                        accent_edge: Some(true),
+                        left_pillar: Some(true),
+                        ..Default::default()
                     },
                 ] {
-                    View (
-                        position: Position::Absolute,
-                        top: 2,
-                        left: 2,
-                        width: Dimension::px(3),
-                        height: Dimension::px(20),
-                        bg_color: ${ debt_tier_caption(game.hud().debt_pct).1 }
-                    ) [
-                        IgnoreHitTest,
-                    ]
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -2054,9 +1952,7 @@ fn market_build_ribbon(game: model!(Game)) -> Entity {
             padding: Padding::hv_px(10, 0),
             gap: theme::GAP_SM,
             align: AlignItems::Center,
-            justify: JustifyContent::SpaceBetween,
-            border_width: 1,
-            border_color: theme::EDGE_SOFT
+            justify: JustifyContent::SpaceBetween
         ) [
             Surface {
                 skin: Skin::Well,
@@ -2076,14 +1972,9 @@ fn market_build_ribbon(game: model!(Game)) -> Entity {
                 }
             }
             // Clickable right-side 6-Ring status link jumping directly to Tab 1 (`构型编排`).
-            Row (
-                height: Dimension::px(22),
-                padding: Padding::hv_px(8, 0),
-                gap: theme::GAP_XS,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                border_width: 1,
-                border_color: ${
+            Surface (
+                skin: Skin::Badge,
+                accent: ${
                     if unlinked_middleware_count(&game) > 0 {
                         ColorToken::Error
                     } else if game.hud().ring_closed_loop {
@@ -2091,9 +1982,14 @@ fn market_build_ribbon(game: model!(Game)) -> Entity {
                     } else {
                         theme::EDGE
                     }
-                }
+                },
+                direction: FlexDirection::Row,
+                height: Dimension::px(22),
+                padding: Padding::hv_px(8, 0),
+                gap: theme::GAP_XS,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
                 InteractionFeedback,
             ] on Tap { game.switch_shop_tab(1); } {
                 Text (
@@ -2167,9 +2063,7 @@ fn market_route_band(game: model!(Game)) -> Entity {
                 height: Dimension::FULL,
                 padding: Padding::hv_px(14, 0),
                 align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                border_width: 1,
-                border_color: theme::EDGE_SOFT
+                justify: JustifyContent::Center
             ) [
                 Surface {
                     skin: Skin::Well,
@@ -2205,13 +2099,15 @@ fn owned_items_grid_studio(game: model!(Game)) -> Entity {
             padding: Padding::hv_px(12, 10),
             row_gap: 8,
             column_gap: 8,
-            align: AlignItems::Stretch,
-            border_width: 1,
-            border_color: theme::EDGE
+            align: AlignItems::Stretch
         ) [
             Surface {
                 skin: Skin::Well,
-                accent: ColorToken::Primary,
+                accent: theme::EDGE,
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
             },
         ] {
             // Header: Owned count + spacious `< 1 / N >` pagination controls.
@@ -2293,9 +2189,7 @@ fn owned_items_grid_studio(game: model!(Game)) -> Entity {
                 grow: 1,
                 width: Dimension::FULL,
                 align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                border_width: 1,
-                border_color: theme::EDGE_SOFT
+                justify: JustifyContent::Center
             ) [
                 Surface {
                     skin: Skin::CardMuted,
@@ -2360,9 +2254,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
             View (
                 visible: ${ visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE).is_none() },
                 width: Dimension::FULL,
-                height: Dimension::FULL,
-                border_width: 1,
-                border_color: theme::EDGE_SOFT
+                height: Dimension::FULL
             ) [
                 Surface {
                     skin: Skin::CardMuted,
@@ -2375,28 +2267,10 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
             // - Hover previews safely in Inspector Dock (zero misclick risk).
             // - 1st Click safely pins tile (gold border) & morphs bottom row in-place into
             //   direct `[拆 -X%]` + `[售 +N]` buttons (12px travel, zero row-crossing!).
-            View (
+            Surface (
                 visible: ${ visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE).is_some() },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                padding: Padding {
-                    top: Dimension::px(6),
-                    right: Dimension::px(7),
-                    bottom: Dimension::px(5),
-                    left: Dimension::px(7),
-                },
-                border_width: ${
-                    if game.shop_hover().get() == Some(focus_slot)
-                        || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
-                        || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
-                            .is_some_and(|i| game.selected_item_index() == Some(i))
-                    {
-                        2
-                    } else {
-                        1
-                    }
-                },
-                border_color: ${
+                skin: Skin::Slot,
+                accent: ${
                     if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
                         if game.selected_item_index() == Some(i) {
                             theme::COIN
@@ -2411,39 +2285,21 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                     } else {
                         theme::EDGE_SOFT
                     }
+                },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: Padding {
+                    top: Dimension::px(6),
+                    right: Dimension::px(7),
+                    bottom: Dimension::px(5),
+                    left: Dimension::px(7),
                 }
             ) [
                 ShopHoverTarget {
                     focus: focus_slot,
                 },
                 HitTarget,
-                Surface {
-                    skin: Skin::Slot,
-                    accent: ColorToken::Primary,
-                },
             ] {
-                // Top 3px tier rarity LED rail.
-                View (
-                    position: Position::Absolute,
-                    top: 0,
-                    left: 0,
-                    width: Dimension::FULL,
-                    height: Dimension::px(3),
-                    bg_color: ${
-                        if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
-                            if game.selected_item_index() == Some(i) {
-                                theme::COIN
-                            } else {
-                                theme::tier(item_tier_at(&game, i))
-                            }
-                        } else {
-                            theme::EDGE_SOFT
-                        }
-                    }
-                ) [
-                    IgnoreHitTest,
-                ]
-
                 // Focus / hover / selected pulse halo.
                 View (
                     position: Position::Absolute,
@@ -2632,35 +2488,25 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
 #[compose]
 fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
     ui! {
-        Column (
+        Surface (
+            skin: Skin::CardMuted,
+            accent: ${ inspector_accent(&game) },
+            direction: FlexDirection::Column,
             width: Dimension::FULL,
             height: Dimension::px(INSPECTOR_H_WIDE),
             padding: Padding::hv_px(12, 8),
             row_gap: 6,
             column_gap: 6,
             justify: JustifyContent::Center,
-            align: AlignItems::Stretch,
-            border_width: 1,
-            border_color: ${ inspector_accent(&game) }
+            align: AlignItems::Stretch
         ) [
             HitTarget,
-            Surface {
-                skin: Skin::CardMuted,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                left_pillar: Some(true),
+                ..Default::default()
             },
         ] {
-            // Left vertical LED accent bar tracking current inspected category.
-            View (
-                position: Position::Absolute,
-                top: 3,
-                left: 3,
-                width: Dimension::px(3),
-                height: Dimension::px(INSPECTOR_H_WIDE - 8),
-                bg_color: ${ inspector_accent(&game) }
-            ) [
-                IgnoreHitTest,
-            ]
-
             // Mode 1: Idle calm prompt (left-aligned to match every active mode).
             Column (
                 visible: ${ active_inspect_target(&game) == InspectTarget::Idle },
@@ -2833,26 +2679,26 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                                 game.move_ring_slot_at(s, 1);
                             }
                         }
-                        View (
-                            height: Dimension::px(26),
-                            padding: Padding::hv_px(10, 0),
-                            border_width: ${
+                        Surface (
+                            skin: Skin::Quiet,
+                            accent: ${
                                 if game.ring_swap_armed()
                                     && inspected_ring_index(&game)
                                         .is_some_and(|s| game.selected_ring_slot() == Some(s as u8))
                                 {
-                                    1
+                                    theme::COIN
                                 } else {
-                                    0
+                                    theme::EDGE_SOFT
                                 }
                             },
-                            border_color: theme::COIN,
+                            height: Dimension::px(26),
+                            padding: Padding::hv_px(10, 0),
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface {
-                                skin: Skin::Quiet,
-                                accent: ColorToken::Secondary,
+                            SurfaceTrim {
+                                accent_edge: Some(true),
+                                ..Default::default()
                             },
                             InteractionFeedback,
                         ] {
@@ -3372,55 +3218,31 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
         theme::COIN
     };
     ui! {
-        View (
-            grow: 1,
-            min_width: 0,
-            height: Dimension::FULL,
-            padding: Padding::hv_px(12, 9),
-            border_width: ${
+        Surface (
+            skin: Skin::Quiet,
+            accent: ${
                 if game.shop_hover().get() == Some(wb)
                     || (game.focus_index() == wb && game.input_mode() != InputMode::Touch)
-                {
-                    2
-                } else {
-                    1
-                }
-            },
-            border_color: ${
-                if game.shop_hover().get() == Some(wb)
-                    || (game.focus_index() == wb && game.input_mode() != InputMode::Touch)
+                    || workbench_can_exec(&game, wb)
                 {
                     accent
-                } else if workbench_can_exec(&game, wb) {
-                    theme::EDGE
                 } else {
                     theme::EDGE_SOFT
                 }
-            }
+            },
+            grow: 1,
+            min_width: 0,
+            height: Dimension::FULL,
+            padding: Padding::hv_px(12, 9)
         ) [
             ShopHoverTarget { focus: wb },
-            Surface {
-                skin: Skin::Quiet,
-                accent,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                ..Default::default()
             },
             InteractionFeedback,
         ] {
-            View (
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::px(3),
-                bg_color: ${
-                    if workbench_can_exec(&game, wb) || game.shop_hover().get() == Some(wb) {
-                        accent
-                    } else {
-                        theme::EDGE_SOFT
-                    }
-                }
-            ) [
-                IgnoreHitTest,
-            ]
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -3536,21 +3358,19 @@ fn offer_card(game: model!(Game), index: usize, small: bool) -> Entity {
                 resolve: offer_slot,
             },
         ] {
-            // Keep buy and lock in the same positions for every offer.
+            // Keep buy and lock in the same positions for every offer, and preserve
+            // the rarity gold/purple/blue border even while the offer is locked!
             Surface (
                 skin: ${
-                    let o = game.offers()[index];
-                    if o.sold {
+                    if game.offers()[index].sold {
                         Skin::CardMuted
-                    } else if o.locked {
-                        Skin::Card
                     } else {
                         Skin::Rarity
                     }
                 },
                 accent: ${
                     let o = game.offers()[index];
-                    if o.sold || o.locked {
+                    if o.sold {
                         ColorToken::Primary
                     } else {
                         theme::TIER[usize::from(offer_tier(o).clamp(1, 4) - 1)]
@@ -4144,7 +3964,8 @@ fn reroll_label(game: model!(Game)) -> Entity {
                     if game.reroll_cost() == 0 {
                         i18n::FREE_PRICE.get().to_string()
                     } else if game.hud().materials < game.reroll_cost() && game.hud().debt_pct < 100 {
-                        let dc = game.read(|g| g.sim.preview_tech_debt(10, true));
+                        let base_debt = game.hud().overdraft_debt_cost;
+                        let dc = game.read(|g| g.sim.preview_tech_debt(base_debt, true));
                         format!("+{dc}%")
                     } else {
                         format!("{}", game.reroll_cost())

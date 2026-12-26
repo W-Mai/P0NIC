@@ -27,7 +27,7 @@ use crate::input::{InputMode, NavDir, UiAction};
 use crate::model::{Game, GameHandle};
 use crate::theme;
 use crate::ui::pixel_bar::PixelBar;
-use crate::ui::surface::{Backdrop, Skin, Surface};
+use crate::ui::surface::{Backdrop, Skin, Surface, SurfaceTrim};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, LABEL, METER_BAR, PROMPT_BACK, TechIcon, card_width, gap, is_compact,
     line_box, pad, prompt_cap, ratio,
@@ -1239,13 +1239,17 @@ fn codex_head(game: model!(Game)) -> Entity {
                     Text (
                         style: LABEL,
                         font_size: @width { if is_compact(width) { theme::TEXT_CAPTION } else { theme::TEXT_BODY } },
-                        height: @width { Dimension::px(if is_compact(width) { 14 } else { line_box(theme::TEXT_BODY) }) },
+                        height: @width {
+                            Dimension::px(
+                                line_box(if is_compact(width) { theme::TEXT_CAPTION } else { theme::TEXT_BODY }),
+                            )
+                        },
                         text_color: ColorToken::OnSurface,
                         text: ${ CODEX_TITLE }
                     )
                     Text (
                         style: CAPTION,
-                        height: @width { Dimension::px(if is_compact(width) { 14 } else { line_box(theme::TEXT_CAPTION) }) },
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: theme::COIN,
                         text: ${
                             let tab = usize::from(game.meta_ui().get().tab.min(TABS as u8 - 1));
@@ -1315,7 +1319,9 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
         _ => TAB_TECH,
     };
     ui! {
-        View (
+        Surface (
+            skin: ${ if game.meta_ui().get().tab == index as u8 { Skin::Secondary } else { Skin::Quiet } },
+            accent: ${ if game.meta_ui().get().tab == index as u8 { theme::COIN } else { theme::EDGE_SOFT } },
             grow: 1,
             min_width: 0,
             height: ${
@@ -1326,27 +1332,15 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
                 )
             },
             align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            border_width: ${ if game.meta_ui().get().tab == index as u8 { 2 } else { 1 } },
-            border_color: ${ if game.meta_ui().get().tab == index as u8 { theme::COIN } else { theme::EDGE_SOFT } }
+            justify: JustifyContent::Center
         ) [
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                ..Default::default()
             },
             InteractionFeedback,
         ] {
-            View (
-                visible: ${ game.meta_ui().get().tab == index as u8 },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::px(2),
-                bg_color: theme::COIN
-            ) [
-                IgnoreHitTest,
-            ]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
@@ -1448,7 +1442,15 @@ fn tier_chip_color(tier: usize) -> ColorToken {
 #[compose]
 fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
     ui! {
-        View (
+        Surface (
+            skin: Skin::Badge,
+            accent: ${
+                if game.meta_ui().get().rarity == tier as u8 {
+                    tier_chip_color(tier)
+                } else {
+                    theme::EDGE_SOFT
+                }
+            },
             height: ${
                 Dimension::px(
                     codex_btn_h(
@@ -1458,20 +1460,8 @@ fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
             },
             padding: (Dimension::px(8), Dimension::px(0)),
             align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            border_width: 1,
-            border_color: ${
-                if game.meta_ui().get().rarity == tier as u8 {
-                    tier_chip_color(tier)
-                } else {
-                    theme::EDGE_SOFT
-                }
-            }
+            justify: JustifyContent::Center
         ) [
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Primary,
-            },
             InteractionFeedback,
         ] {
             Text (
@@ -1504,7 +1494,9 @@ fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
 #[compose]
 fn exclusive_chip(game: model!(Game)) -> Entity {
     ui! {
-        View (
+        Surface (
+            skin: Skin::Badge,
+            accent: ${ if game.meta_ui().get().exclusive { theme::COIN } else { theme::EDGE_SOFT } },
             height: ${
                 Dimension::px(
                     codex_btn_h(
@@ -1514,14 +1506,8 @@ fn exclusive_chip(game: model!(Game)) -> Entity {
             },
             padding: (Dimension::px(10), Dimension::px(0)),
             align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            border_width: 1,
-            border_color: ${ if game.meta_ui().get().exclusive { theme::COIN } else { theme::EDGE_SOFT } }
+            justify: JustifyContent::Center
         ) [
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Primary,
-            },
             InteractionFeedback,
         ] {
             Text (
@@ -1695,7 +1681,10 @@ fn codex_has_tech_icon(game: &GameHandle, index: usize) -> bool {
 fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
     let slot = (index - page_range(&game, WIDE_PER_PAGE).start) as u8;
     ui! {
-        Column (
+        Surface (
+            skin: ${ if card_emphasized(&game, index, slot) { Skin::CardSelected } else { Skin::Card } },
+            accent: ${ card_border(&game, index, slot) },
+            direction: FlexDirection::Column,
             width: @width { card_width(width, WIDE_COLUMNS) },
             height: Dimension::px(WIDE_CARD_H),
             padding: Padding {
@@ -1707,26 +1696,15 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
             align: AlignItems::Stretch,
             justify: JustifyContent::SpaceBetween,
             row_gap: 0,
-            column_gap: 0,
-            border_width: ${ if card_emphasized(&game, index, slot) { 2 } else { 1 } },
-            border_color: ${ card_border(&game, index, slot) }
+            column_gap: 0
         ) [
-            Surface {
-                skin: Skin::Card,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                ..Default::default()
             },
             CardSlot { slot, live: codex_live },
         ] {
-            View (
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::px(2),
-                bg_color: ${ card_border(&game, index, slot) }
-            ) [
-                IgnoreHitTest,
-            ]
             card_model (game.clone(), slot, WIDE_SLOT, 8, (WIDE_CARD_H - WIDE_SLOT) / 2)
             Row (
                 width: Dimension::FULL,
@@ -1810,7 +1788,10 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
 fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
     let slot = (index - page_range(&game, COMPACT_PER_PAGE).start) as u8;
     ui! {
-        Column (
+        Surface (
+            skin: Skin::Card,
+            accent: ${ card_border(&game, index, slot) },
+            direction: FlexDirection::Column,
             width: @width { card_width(width, COMPACT_COLUMNS) },
             height: Dimension::px(COMPACT_CARD_H),
             padding: Padding {
@@ -1822,13 +1803,11 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
             align: AlignItems::Stretch,
             justify: JustifyContent::Center,
             row_gap: 0,
-            column_gap: 0,
-            border_width: 1,
-            border_color: ${ card_border(&game, index, slot) }
+            column_gap: 0
         ) [
-            Surface {
-                skin: Skin::Card,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
             },
             CardSlot { slot, live: codex_live },
         ] {

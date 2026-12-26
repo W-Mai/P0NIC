@@ -15,7 +15,7 @@ use crate::theme;
 use crate::ui::circuit::execution_ring_strip;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::safe_area;
-use crate::ui::surface::{Skin, Surface};
+use crate::ui::surface::{Skin, Surface, SurfaceTrim};
 use crate::ui::widgets::{
     DIM, LABEL, PROMPT_AIM, PROMPT_BACK, PROMPT_CONFIRM, TITLE, control_height, gap, is_compact,
     line_box, pad, pick, prompt_cap, prompt_cap_on_primary, title_size,
@@ -43,6 +43,14 @@ fn action_height(portrait_h: i32) -> Dimension {
     })
 }
 
+fn abandon_armed(game: &crate::model::GameHandle) -> bool {
+    game.paused() && game.read(|g| g.ui.pause_abandon_armed.get())
+}
+
+fn clear_abandon_arm(game: &crate::model::GameHandle) {
+    game.read(|g| g.ui.pause_abandon_armed.set(false));
+}
+
 #[compose]
 fn compact_pause_tabs(game: model!(Game)) -> Entity {
     ui! {
@@ -52,17 +60,18 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) {
-            View (
+            Surface (
+                skin: ${ if game.pause_compact_tab().get() == 0 { Skin::Secondary } else { Skin::Quiet } },
+                accent: ${ if game.pause_compact_tab().get() == 0 { theme::COIN } else { theme::EDGE_SOFT } },
                 width: Dimension::px(92),
                 height: ${ compact_tab_height() },
-                border_width: ${ if game.pause_compact_tab().get() == 0 { 2 } else { 1 } },
-                border_color: ${ if game.pause_compact_tab().get() == 0 { theme::COIN } else { theme::EDGE_SOFT } },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface {
-                    skin: Skin::Quiet,
-                    accent: ColorToken::Primary,
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    accent_band: Some(true),
+                    ..Default::default()
                 },
                 InteractionFeedback,
             ] {
@@ -80,26 +89,28 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                     text: ${ i18n::PAUSE_TAB_MENU }
                 )
             } on Tap {
+                clear_abandon_arm(&game);
                 audio::queue_ui(&game, audio::UI_MOVE);
                 game.pause_compact_tab().set(0);
             }
-            View (
-                width: Dimension::px(104),
-                height: ${ compact_tab_height() },
-                border_width: ${ if game.pause_compact_tab().get() == 1 { 2 } else { 1 } },
-                border_color: ${
+            Surface (
+                skin: ${ if game.pause_compact_tab().get() == 1 { Skin::Secondary } else { Skin::Quiet } },
+                accent: ${
                     if game.pause_compact_tab().get() == 1 {
                         theme::METER_SHIELD
                     } else {
                         theme::EDGE_SOFT
                     }
                 },
+                width: Dimension::px(104),
+                height: ${ compact_tab_height() },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface {
-                    skin: Skin::Quiet,
-                    accent: ColorToken::Secondary,
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    accent_band: Some(true),
+                    ..Default::default()
                 },
                 InteractionFeedback,
             ] {
@@ -117,6 +128,7 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                     text: ${ i18n::RING_CIRCUIT }
                 )
             } on Tap {
+                clear_abandon_arm(&game);
                 audio::queue_ui(&game, audio::UI_MOVE);
                 game.pause_compact_tab().set(1);
             }
@@ -154,7 +166,8 @@ fn pause_content(game: model!(Game)) -> Entity {
             container: true
         ) {
             Column (
-                width: @width { pick(width, Dimension::FULL, Dimension::px(800)) },
+                width: Dimension::FULL,
+                max_width: Dimension::px(800),
                 padding: @width { pad(width, 8, 22) },
                 row_gap: @width { gap(width, 4, 12) },
                 column_gap: @width { gap(width, 4, 12) },
@@ -248,10 +261,23 @@ fn pause_content(game: model!(Game)) -> Entity {
                         justify: JustifyContent::Center
                     ) [
                         Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
                         Glint { game: game.clone(), period_ms: 3200 },
                         InteractionFeedback,
-                    ] on Tap { game.toggle_pause(); } {
+                    ] on Tap {
+                        clear_abandon_arm(&game);
+                        game.toggle_pause();
+                    } {
+                        View (
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            visible: ${ game.focus_index() == 0 && game.input_mode() != InputMode::Touch }
+                        ) [
+                            Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2000 },
+                            IgnoreHitTest,
+                        ]
                         Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
                             View (
                                 visible: ${ game.input_mode() != InputMode::Touch },
@@ -271,7 +297,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                                 height: Dimension::px(20),
                                 align: AlignItems::Center,
                                 justify: JustifyContent::Center,
-                                visible: ${ game.input_mode() != InputMode::Touch && (game.input_mode() != InputMode::Gamepad || game.focus_index() == 0) }
+                                visible: ${ game.input_mode() != InputMode::Touch && game.focus_index() == 0 }
                             ) {
                                 prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                             }
@@ -286,6 +312,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                         Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
                         InteractionFeedback,
                     ] on Tap {
+                        clear_abandon_arm(&game);
                         audio::queue_ui(&game, audio::UI_MOVE);
                         game.open_settings();
                     } {
@@ -317,7 +344,10 @@ fn pause_content(game: model!(Game)) -> Entity {
                         ) [
                             Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
                             InteractionFeedback,
-                        ] on Tap { game.save_to_title(); } {
+                        ] on Tap {
+                            clear_abandon_arm(&game);
+                            game.save_to_title();
+                        } {
                             View (
                                 position: Position::Absolute,
                                 top: 0,
@@ -337,31 +367,46 @@ fn pause_content(game: model!(Game)) -> Entity {
                                 text: ${ if game.checkpoint_failed() { i18n::RETRY_SAVE } else { i18n::SAVE_RETURN } }
                             )
                         }
-                        View (
+                        SurfaceTrim (
+                            accent_edge: Some(true),
+                            accent_band: ${ Some(abandon_armed(&game)) },
                             grow: 1,
                             height: ${ action_height(38) },
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                            Surface { skin: Skin::Secondary, accent: ColorToken::Error },
                             InteractionFeedback,
-                        ] on Tap { game.request_run_change(crate::model::RunChange::Abandon); } {
+                        ] on Tap {
+                            if !game.can_resume() && !abandon_armed(&game) {
+                                game.read(|g| g.ui.pause_abandon_armed.set(true));
+                                audio::queue_ui(&game, audio::UI_MOVE);
+                            } else {
+                                clear_abandon_arm(&game);
+                                game.request_run_change(crate::model::RunChange::Abandon);
+                            }
+                        } {
                             View (
                                 position: Position::Absolute,
                                 top: 0,
                                 left: 0,
                                 width: Dimension::FULL,
                                 height: Dimension::FULL,
-                                visible: ${ game.focus_index() == (if game.can_resume() { 5 } else { 2 }) && game.input_mode() != InputMode::Touch }
+                                visible: ${
+                                    abandon_armed(&game)
+                                        || (game.focus_index() == (if game.can_resume() { 5 } else { 2 })
+                                            && game.input_mode() != InputMode::Touch)
+                                }
                             ) [
-                                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                                Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 1400 },
                                 IgnoreHitTest,
                             ]
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_BODY)),
-                                text: ${ i18n::ABANDON }
+                                text_color: ColorToken::Error,
+                                text: ${ if abandon_armed(&game) { i18n::CONFIRM_ABANDON } else { i18n::ABANDON } }
                             )
                         }
                     }
@@ -373,17 +418,23 @@ fn pause_content(game: model!(Game)) -> Entity {
                     ) {
                         language_switch (game.clone())
                         // 1x / 2x combat speed toggle (accessible on Gamepad/Touch too!).
-                        View (
+                        Surface (
+                            skin: Skin::Secondary,
+                            accent: ${ if game.fast_speed() { theme::COIN } else { theme::EDGE_SOFT } },
                             width: Dimension::px(110),
                             height: Dimension::px(34),
                             align: AlignItems::Center,
-                            justify: JustifyContent::Center,
-                            border_width: 1,
-                            border_color: ${ if game.fast_speed() { theme::COIN } else { theme::EDGE_SOFT } }
+                            justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                            SurfaceTrim {
+                                accent_edge: Some(true),
+                                ..Default::default()
+                            },
                             InteractionFeedback,
-                        ] on Tap { game.toggle_speed(); } {
+                        ] on Tap {
+                            clear_abandon_arm(&game);
+                            game.toggle_speed();
+                        } {
                             View (
                                 position: Position::Absolute,
                                 top: 0,

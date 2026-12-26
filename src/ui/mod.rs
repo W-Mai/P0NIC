@@ -248,7 +248,7 @@ pub fn root(game: model!(Game)) -> Entity {
             grow: 1,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            font_size: 12,
+            font_size: theme::TEXT_CAPTION,
             text_color: ColorToken::OnSurface,
             bg_color: ColorToken::Surface,
             container: true

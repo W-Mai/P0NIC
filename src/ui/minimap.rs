@@ -1,7 +1,6 @@
 //! Real-time Tower of Crunch blueprint minimap (corner card) and full-floor
 //! schematic overlay (`M` or tap minimap). Zero per-frame heap allocation.
 
-use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
@@ -9,8 +8,10 @@ use crate::i18n;
 use crate::model::{Game, Screen};
 use crate::sim::{Phase, RoomKind, TOWER_COLS, TOWER_ROWS, TileKind};
 use crate::theme;
-use crate::ui::surface::{Skin, Surface, fill};
-use crate::ui::widgets::{CAPTION, DIM, LABEL, TITLE, is_compact, line_box, pad, pick};
+use crate::ui::surface::{Skin, Surface, SurfaceTrim, fill};
+use crate::ui::widgets::{
+    CAPTION, DIM, LABEL, PROMPT_MAP, TITLE, is_compact, line_box, pad, pick, prompt_cap,
+};
 
 /// Vector blueprint canvas painting discovered rooms, doors, elevator beacon,
 /// and pulsing player dot inside the `48x32` Tower coordinate frame.
@@ -33,14 +34,86 @@ pub fn paint_minimap(
     let transform = paint.transform();
     let tower = &game.sim.tower;
 
-    // Subtle dark blueprint grid backdrop.
+    // Concept-B 1px cut-corner octagonal dark-steel recessed blueprint well (zero rounded corners!).
+    let rx0 = rect.x.round();
+    let ry0 = rect.y.round();
+    let rw0 = rect.w.round().max(Fixed::from_int(4));
+    let rh0 = rect.h.round().max(Fixed::from_int(4));
+    let well_bg = Color::rgba(11, 15, 28, if canvas.full { 242 } else { 222 });
+    let shell = Color::rgba(7, 8, 16, 245);
+    // 1px cut-corner dark shell
     fill(
         &mut *paint,
         transform,
-        rect,
-        Color::rgba(10, 14, 26, if canvas.full { 235 } else { 205 }),
-        Fixed::from_int(4),
+        Rect::new(rx0 + Fixed::ONE, ry0, rw0 - Fixed::from_int(2), rh0),
+        shell,
+        Fixed::ZERO,
     );
+    fill(
+        &mut *paint,
+        transform,
+        Rect::new(rx0, ry0 + Fixed::ONE, rw0, rh0 - Fixed::from_int(2)),
+        shell,
+        Fixed::ZERO,
+    );
+    // Recessed blueprint cavity fill
+    let cav = Rect::new(
+        rx0 + Fixed::ONE,
+        ry0 + Fixed::ONE,
+        (rw0 - Fixed::from_int(2)).max(Fixed::ONE),
+        (rh0 - Fixed::from_int(2)).max(Fixed::ONE),
+    );
+    fill(&mut *paint, transform, cav, well_bg, Fixed::ZERO);
+    // Carved top inner shadow + bottom metallic lip
+    fill(
+        &mut *paint,
+        transform,
+        Rect::new(cav.x, cav.y, cav.w, Fixed::from_int(2)),
+        Color::rgba(0, 0, 0, 130),
+        Fixed::ZERO,
+    );
+    fill(
+        &mut *paint,
+        transform,
+        Rect::new(cav.x, cav.y + cav.h - Fixed::ONE, cav.w, Fixed::ONE),
+        Color::rgba(162, 186, 240, 42),
+        Fixed::ZERO,
+    );
+    // Subtle pixel blueprint grid lines inside recessed cavity
+    let grid_step = if canvas.full { 18 } else { 12 };
+    let grid_col = Color::rgba(110, 156, 224, if canvas.full { 18 } else { 14 });
+    let mut gx = cav.x.to_int() + grid_step;
+    while gx < (cav.x + cav.w).to_int() - 2 {
+        fill(
+            &mut *paint,
+            transform,
+            Rect::new(
+                Fixed::from_int(gx),
+                cav.y + Fixed::ONE,
+                Fixed::ONE,
+                cav.h - Fixed::from_int(2),
+            ),
+            grid_col,
+            Fixed::ZERO,
+        );
+        gx += grid_step;
+    }
+    let mut gy = cav.y.to_int() + grid_step;
+    while gy < (cav.y + cav.h).to_int() - 2 {
+        fill(
+            &mut *paint,
+            transform,
+            Rect::new(
+                cav.x + Fixed::ONE,
+                Fixed::from_int(gy),
+                cav.w - Fixed::from_int(2),
+                Fixed::ONE,
+            ),
+            grid_col,
+            Fixed::ZERO,
+        );
+        gy += grid_step;
+    }
 
     // Fit only explored rooms. Even the zoom and centre must not disclose
     // the size or direction of an unseen wing.
@@ -151,18 +224,72 @@ pub fn paint_minimap(
         } else {
             Fixed::ONE
         };
-        fill(
-            &mut *paint,
-            transform,
-            Rect::new(
-                rx + inset,
-                ry + inset,
-                (rw - inset * 2).max(Fixed::from_int(2)),
-                (rh - inset * 2).max(Fixed::from_int(2)),
-            ),
-            room_fill,
-            Fixed::ZERO,
+        let box_rect = Rect::new(
+            (rx + inset).round(),
+            (ry + inset).round(),
+            (rw - inset * 2).round().max(Fixed::from_int(2)),
+            (rh - inset * 2).round().max(Fixed::from_int(2)),
         );
+        fill(&mut *paint, transform, box_rect, room_fill, Fixed::ZERO);
+        // Crisp bright pixel-square border around the player's current room!
+        if rm.id == tower.current_room {
+            let rim = Color::rgba(232, 248, 255, 245);
+            let t = if canvas.full {
+                Fixed::from_int(2)
+            } else {
+                Fixed::ONE
+            };
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(box_rect.x, box_rect.y, box_rect.w, t),
+                rim,
+                Fixed::ZERO,
+            );
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(box_rect.x, box_rect.y + box_rect.h - t, box_rect.w, t),
+                rim,
+                Fixed::ZERO,
+            );
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(box_rect.x, box_rect.y, t, box_rect.h),
+                rim,
+                Fixed::ZERO,
+            );
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(box_rect.x + box_rect.w - t, box_rect.y, t, box_rect.h),
+                rim,
+                Fixed::ZERO,
+            );
+        } else {
+            // Subtle dark pixel outline separating adjacent discovered rooms.
+            let dim_rim = Color::rgba(8, 10, 20, 165);
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(box_rect.x, box_rect.y, box_rect.w, Fixed::ONE),
+                dim_rim,
+                Fixed::ZERO,
+            );
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    box_rect.x,
+                    box_rect.y + box_rect.h - Fixed::ONE,
+                    box_rect.w,
+                    Fixed::ONE,
+                ),
+                dim_rim,
+                Fixed::ZERO,
+            );
+        }
     }
 
     let signals = game.sim.door_signals();
@@ -246,40 +373,88 @@ pub fn paint_minimap(
         }
     }
 
-    // Elevator golden beacon once Boss is cleared.
+    // Elevator golden pixel-square beacon once Boss is cleared (zero rounded dots!).
     if tower.elevator_ready && tower.rooms[6].discovered {
         let (ec, er) = crate::sim::TowerState::world_to_tile(tower.elevator_x, tower.elevator_y);
-        let ex = map_x(ec as i32) + cell / 2;
-        let ey = map_y(er as i32 + 1) + cell / 2;
+        let ex = (map_x(ec as i32) + cell / 2).round();
+        let ey = (map_y(er as i32 + 1) + cell / 2).round();
         let sz = if canvas.full {
-            Fixed::from_int(12)
+            Fixed::from_int(10)
         } else {
             Fixed::from_int(6)
         };
         fill(
             &mut *paint,
             transform,
+            Rect::new(
+                ex - sz / 2 - Fixed::ONE,
+                ey - sz / 2 - Fixed::ONE,
+                sz + Fixed::from_int(2),
+                sz + Fixed::from_int(2),
+            ),
+            Color::rgba(8, 9, 18, 240),
+            Fixed::ZERO,
+        );
+        fill(
+            &mut *paint,
+            transform,
             Rect::new(ex - sz / 2, ey - sz / 2, sz, sz),
-            Color::rgba(255, 228, 96, 250),
-            sz / 2,
+            Color::rgba(255, 214, 72, 255),
+            Fixed::ZERO,
+        );
+        fill(
+            &mut *paint,
+            transform,
+            Rect::new(
+                ex - Fixed::ONE,
+                ey - Fixed::ONE,
+                Fixed::from_int(2),
+                Fixed::from_int(2),
+            ),
+            Color::rgb(255, 252, 224),
+            Fixed::ZERO,
         );
     }
 
-    // Pulsing cyan player dot.
+    // Crisp pixel-square cyan player marker with obsidian outline & bright center pip.
     let (pc, pr) = crate::sim::TowerState::world_to_tile(game.sim.player.x, game.sim.player.y);
-    let px = map_x(pc as i32) + cell / 2;
-    let py = map_y(pr as i32 + 1) + cell / 2;
+    let px = (map_x(pc as i32) + cell / 2).round();
+    let py = (map_y(pr as i32 + 1) + cell / 2).round();
     let dot = if canvas.full {
-        Fixed::from_int(12)
+        Fixed::from_int(10)
     } else {
         Fixed::from_int(6)
     };
     fill(
         &mut *paint,
         transform,
+        Rect::new(
+            px - dot / 2 - Fixed::ONE,
+            py - dot / 2 - Fixed::ONE,
+            dot + Fixed::from_int(2),
+            dot + Fixed::from_int(2),
+        ),
+        Color::rgba(8, 9, 18, 245),
+        Fixed::ZERO,
+    );
+    fill(
+        &mut *paint,
+        transform,
         Rect::new(px - dot / 2, py - dot / 2, dot, dot),
-        Color::rgba(96, 248, 255, 255),
-        dot / 2,
+        Color::rgba(78, 236, 255, 255),
+        Fixed::ZERO,
+    );
+    fill(
+        &mut *paint,
+        transform,
+        Rect::new(
+            px - Fixed::ONE,
+            py - Fixed::ONE,
+            Fixed::from_int(2),
+            Fixed::from_int(2),
+        ),
+        Color::rgb(240, 254, 255),
+        Fixed::ZERO,
     );
 }
 
@@ -332,6 +507,10 @@ pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
                 skin: Skin::Plate,
                 accent: ColorToken::Secondary,
             },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
             InteractionFeedback,
         ] {
             Row (
@@ -347,21 +526,9 @@ pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
                     text: ${ floor_badge(game.hud().tower_floor, game.hud().tower_lap) },
                     capacity: 16
                 )
-                Text (
-                    visible: @width { !is_compact(width) },
-                    style: CAPTION,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${
-                        let key = crate::ui::widgets::prompt_text_for(
-                            game.input_mode(),
-                            crate::ui::widgets::PromptKind::Map,
-                            &game.read(|g| g.save.clone()).keybinds(),
-                        );
-                        if key.is_empty() { String::new() } else { format!("[{key}]") }
-                    },
-                    capacity: 12
-                )
+                View (visible: @width { !is_compact(width) }) {
+                    prompt_cap (game.clone(), PROMPT_MAP)
+                }
             }
             View (
                 width: ${ if shallow_map(&game) { Dimension::Auto } else { Dimension::FULL } },

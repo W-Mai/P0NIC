@@ -28,12 +28,13 @@ use crate::ui::pause::pause;
 use crate::ui::pixel_bar::{EmblemDock, GaugeRail, GaugeStyle, GoldCapsule, PixelBar};
 use crate::ui::route::objective;
 use crate::ui::shop::shop;
-use crate::ui::surface::{Skin, Surface};
+use crate::ui::surface::{Skin, Surface, SurfaceTrim};
 use crate::ui::touch_hud::{touch_action_arc, touch_quick_turn_button, virtual_joystick};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, HudGlyph, HudGlyphKind, HudGlyphStyle, LABEL, METER_BAR, PROMPT_ACTIVE,
     PROMPT_AIM, PROMPT_CAMERA, PROMPT_DASH, PROMPT_MACRO, PROMPT_PAUSE, PROMPT_STATS, PromptKind,
-    TITLE, TechIcon, is_compact, line_box, pad, pick, prompt_cap, prompt_text, ratio, tier_pips,
+    TITLE, TechIcon, is_compact, key_cap, line_box, pad, pick, prompt_cap, prompt_text, ratio,
+    tier_pips,
 };
 
 /// Marker on the top-left vitals plate for layout tests without requiring text headers.
@@ -248,6 +249,55 @@ fn hud_aim_glyph(game: &Game, theme: &Theme) -> HudGlyphStyle {
             shade: dim,
             shadow: Some(Color::rgba(8, 8, 18, 160)),
         }
+    }
+}
+
+fn hud_blueprint_glyph(_game: &Game, theme: &Theme) -> HudGlyphStyle {
+    let gold = theme.resolve(theme::COIN);
+    HudGlyphStyle {
+        kind: HudGlyphKind::Blueprint,
+        primary: gold,
+        highlight: Color::rgb(255, 252, 224),
+        shade: Color::rgb(168, 114, 28),
+        shadow: Some(Color::rgba(8, 8, 18, 170)),
+    }
+}
+
+fn combo_tier_color(tier: u8) -> Color {
+    match tier {
+        1 => Color::rgb(250, 204, 21),
+        2 => Color::rgb(249, 115, 22),
+        3 => Color::rgb(232, 121, 249),
+        _ => Color::rgb(255, 68, 92),
+    }
+}
+
+fn combo_tier_phrase(tier: u8) -> Phrase {
+    match tier {
+        1 => i18n::COMBO_HOTFIX,
+        2 => i18n::COMBO_ROLLBACK,
+        3 => i18n::COMBO_FORCE_PUSH,
+        _ => i18n::COMBO_P0,
+    }
+}
+
+fn daily_mutator_phrase(mutator: Option<crate::sim::DailyMutator>) -> Phrase {
+    match mutator {
+        Some(crate::sim::DailyMutator::HighLeverage) => i18n::MUTATOR_HIGH_LEVERAGE,
+        Some(crate::sim::DailyMutator::MiddlewareSurge) => i18n::MUTATOR_MIDDLEWARE_SURGE,
+        Some(crate::sim::DailyMutator::SprintCadence) => i18n::MUTATOR_SPRINT_CADENCE,
+        None => Phrase::new("", ""),
+    }
+}
+
+fn boss_plate_accent(game: &crate::model::GameHandle) -> ColorToken {
+    let hud = game.hud();
+    if hud.boss_is_collector {
+        ColorToken::Error
+    } else if hud.boss_role == crate::sim::BossRole::LegacyMonolith {
+        ColorToken::Success
+    } else {
+        theme::METER_BOSS
     }
 }
 
@@ -626,7 +676,24 @@ fn combat_hud(game: model!(Game)) -> Entity {
             clean_arch_banner (game.clone())
             shop_robbed_banner (game.clone())
             tainted_unlock_banner (game.clone())
-            wave_feedback (game.clone())
+            // Centered absolute `[Tab]` stats inspector overlay so opening stats on
+            // mid-width desktops (`960-1040px`) never pushes `GoldCapsule` off-screen.
+            Column (
+                visible: ${ game.stats_panel() && !game.cine().hides_hud() },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: Padding::px(12),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                container: true
+            ) [
+                IgnoreHitTest,
+            ] {
+                stats_panel (game.clone())
+            }
         }
     }
 }
@@ -676,7 +743,6 @@ fn hud_top(game: model!(Game)) -> Entity {
                 room_brief (game.clone())
                 field_brief (game.clone())
                 surface_buff_strip (game.clone())
-                stats_panel (game.clone())
             }
             Column (
                 visible: ${ plate_visible(&game) && boss_strip_width(&game) == 0 },
@@ -690,27 +756,21 @@ fn hud_top(game: model!(Game)) -> Entity {
             ] {
                 boss_plate (game.clone())
             }
-            Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
+            Column (row_gap: 6, column_gap: 4, align: AlignItems::FlexEnd) {
                 Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
                     tower_minimap (game.clone(), true)
-                    // Quick 1x / 2x combat speed toggle chip (`[T]` hotkey or click).
-                    View (
+                    // Quick 1x / 2x combat speed toggle chip (`[T]` hotkey or click),
+                    // matching Concept-B 1px cut-corner dark-steel hardware language.
+                    Surface (
+                        skin: Skin::Badge,
+                        accent: ${ if game.fast_speed() { theme::COIN } else { theme::EDGE } },
                         height: @width { Dimension::px(header_pick(width, 28, 32)) },
                         padding: @width { Padding::hv_px(header_pick(width, 6, 8), 0) },
-                        border_width: 1,
-                        border_color: ${
-                            if game.fast_speed() {
-                                Color::rgb(246, 186, 66)
-                            } else {
-                                Color::rgb(90, 98, 142)
-                            }
-                        },
                         gap: 4,
                         shrink: 0,
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                         InteractionFeedback,
                     ] on Tap { game.toggle_speed(); } {
                         Text (
@@ -720,14 +780,8 @@ fn hud_top(game: model!(Game)) -> Entity {
                             text_color: ${ if game.fast_speed() { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                             text: ${ if game.fast_speed() { i18n::SPEED_2X } else { i18n::SPEED_1X } }
                         )
-                        View (visible: @width { !compact_header(width) }) {
-                            Text (
-                                visible: ${ game.input_mode() == InputMode::Keyboard },
-                                style: CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: ColorToken::OnSurfaceVariant,
-                                text: "T"
-                            )
+                        View (visible: @width { !compact_header(width) && game.input_mode() == InputMode::Keyboard }) {
+                            key_cap ("T")
                         }
                     }
                     // Concept-B single-row floor/state-themed riveted metallic capsule:
@@ -777,7 +831,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                                 justify: JustifyContent::Center,
                                 shrink: 0
                             ) [
-                                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                                Surface { skin: Skin::Badge, accent: theme::EDGE },
                                 InteractionFeedback,
                             ] on Tap { game.toggle_pause(); } {
                                 View (
@@ -803,7 +857,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                                 justify: JustifyContent::Center,
                                 shrink: 0
                             ) [
-                                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                                Surface { skin: Skin::Badge, accent: theme::EDGE },
                                 InteractionFeedback,
                             ] on Tap { game.toggle_stats(); } {
                                 View (
@@ -824,64 +878,64 @@ fn hud_top(game: model!(Game)) -> Entity {
                         }
                     }
                 }
-                // Clear Classic/BossRush top-right wave progress bar (`top: 98`) before Combo Heat badge.
-                View (
-                    visible: ${ !game.hud().tower_active && game.hud().combo_tier > 0 },
-                    height: Dimension::px(22)
-                ) [
-                    IgnoreHitTest,
-                ]
-                // Combo Heat pixel kill-streak badge (appears cleanly at >= 5 rapid kills)
-                Row (
+                // Ordered vertical column strictly beneath `GoldCapsule` (`gap = 6px`):
+                // 1) Classic/BossRush wave progress + low-tier kill chain (`wave_feedback`),
+                // 2) Localized Concept-B `Combo Heat` badge + 2px decay bar,
+                // 3) Tower minimap — zero coordinate overlap!
+                wave_feedback (game.clone())
+                SurfaceTrim (
                     visible: ${ game.hud().combo_tier > 0 },
-                    height: Dimension::px(28),
-                    padding: Padding::hv_px(10, 0),
-                    border_width: 2,
-                    border_color: ${
-                        match game.hud().combo_tier {
-                            1 => Color::rgb(250, 204, 21),
-                            2 => Color::rgb(249, 115, 22),
-                            3 => Color::rgb(232, 121, 249),
-                            _ => Color::rgb(255, 68, 92),
-                        }
+                    direction: FlexDirection::Column,
+                    accent_edge: Some(true),
+                    accent_color: ${ Some(combo_tier_color(game.hud().combo_tier)) },
+                    padding: Padding {
+                        top: Dimension::px(3),
+                        right: Dimension::px(9),
+                        bottom: Dimension::px(3),
+                        left: Dimension::px(9),
                     },
-                    gap: 6,
-                    align: AlignItems::Center
+                    row_gap: 2,
+                    align: AlignItems::Stretch
                 ) [
                     Surface {
-                        skin: Skin::Quiet,
+                        skin: Skin::Badge,
                         accent: ColorToken::Primary,
                     },
                     IgnoreHitTest,
                 ] {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            match game.hud().combo_tier {
-                                1 => Color::rgb(254, 240, 138),
-                                2 => Color::rgb(253, 186, 116),
-                                3 => Color::rgb(245, 208, 254),
-                                _ => Color::rgb(255, 198, 92),
-                            }
-                        },
-                        text: ${
-                            match game.hud().combo_tier {
-                                1 => "HOTFIX",
-                                2 => "ROLLBACK",
-                                3 => "FORCE PUSH",
-                                _ => "P0!",
-                            }
-                        }
-                    )
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_BODY,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text_color: ColorToken::OnSurface,
-                        text: ${ format_args!("{}x", game.hud().combo_count) },
-                        capacity: 8
+                    Row (gap: 6, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) [
+                        IgnoreHitTest,
+                    ] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                match game.hud().combo_tier {
+                                    1 => Color::rgb(254, 240, 138),
+                                    2 => Color::rgb(253, 186, 116),
+                                    3 => Color::rgb(245, 208, 254),
+                                    _ => Color::rgb(255, 198, 92),
+                                }
+                            },
+                            text: ${ combo_tier_phrase(game.hud().combo_tier) }
+                        )
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_BODY,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ColorToken::OnSurface,
+                            text: ${ format_args!("{}x", game.hud().combo_count) },
+                            capacity: 8
+                        )
+                    }
+                    PixelBar (
+                        width: Dimension::FULL,
+                        height: Dimension::px(2),
+                        border_radius: Fixed::ZERO,
+                        track_color: theme::TRACK,
+                        fill_color: ${ combo_tier_color(game.hud().combo_tier) },
+                        value: ${ ratio(i32::from(game.hud().combo_timer_pct), 100) }
                     )
                 }
                 tower_minimap (game.clone(), false)
@@ -1103,62 +1157,68 @@ fn vitals(game: model!(Game)) -> Entity {
                                     IgnoreHitTest,
                                 ]
                             }
-                            View (
-                                visible: ${ game.hud().collector_eta.is_some() },
-                                width: Dimension::px(4),
-                                shrink: 0
-                            ) [
-                                IgnoreHitTest,
-                            ]
-                            View (
-                                visible: ${ game.hud().collector_eta.is_some() },
-                                padding: Padding::hv_px(3, 0),
-                                bg_color: Color::rgba(20, 8, 18, 215),
-                                align: AlignItems::Center,
-                                justify: JustifyContent::Center,
-                                shrink: 0
-                            ) [
-                                IgnoreHitTest,
-                            ] {
-                                Text (
-                                    style: CAPTION,
-                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                    text_color: ColorToken::Error,
-                                    text: ${
-                                        match game.hud().collector_eta {
-                                            Some(0) => Phrase::new("Incoming", "审计待命").get().to_string(),
-                                            Some(n) => format!("{} {n}s", Phrase::new("Audit", "审计").get()),
-                                            None => String::new(),
-                                        }
-                                    },
-                                    capacity: 20
-                                )
-                            }
                         }
                     }
                 }
             }
 
-            // Compact zero-waste status micro-badges row (visible ONLY when a special state is active!).
+            // Concept-B 1px cut-corner dark-steel status micro-badges row (wraps cleanly within
+            // the 233px / compact vitals footprint; houses audit ETA so compact 90px Debt rail never collides).
             Row (
                 visible: ${
-                    game.hud().tainted || game.hud().clean_arch_ready || game.hud().blueprint_pm
-                        || game.hud().resign_tenths > 0
-                        || game.hud().mobility != crate::sim::Mobility::Ground
-                        || game.hud().flight_charge.is_some() || game.hud().transformations != 0
+                    let hud = game.hud();
+                    hud.collector_eta.is_some() || hud.tainted || hud.clean_arch_ready
+                        || hud.blueprint_pm || hud.resign_tenths > 0
+                        || hud.mobility != crate::sim::Mobility::Ground || hud.flight_charge.is_some()
+                        || hud.transformations != 0 || hud.daily_mutator.is_some()
+                        || hud.hidden_floor_hint.floor_5f_ready || hud.hidden_floor_hint.floor_404_primed
+                        || hud.hidden_floor_hint.floor_b2_primed
                 },
-                gap: 4,
+                width: @width { Dimension::px(header_pick(width, 127, 233)) },
+                wrap: FlexWrap::Wrap,
+                row_gap: 3,
+                column_gap: 4,
                 align: AlignItems::Center
             ) [
                 IgnoreHitTest,
             ] {
+                // Audit Collector countdown micro-badge (moved outside compact Debt rail to prevent `%` collision!).
+                View (
+                    visible: ${ game.hud().collector_eta.is_some() },
+                    padding: Padding::hv_px(5, 1),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: ColorToken::Error,
+                    },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Error,
+                        text: ${
+                            match game.hud().collector_eta {
+                                Some(0) => i18n::AUDIT_STANDBY.get().to_string(),
+                                Some(n) => format!("{} {n}s", i18n::AUDIT_INCOMING.get()),
+                                None => String::new(),
+                            }
+                        },
+                        capacity: 20
+                    )
+                }
                 View (
                     visible: ${ game.hud().tainted },
-                    padding: Padding::hv_px(4, 1),
-                    bg_color: Color::rgba(28, 16, 48, 210),
-                    border_width: 1,
-                    border_color: ColorToken::Tertiary
+                    padding: Padding::hv_px(5, 1),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
                 ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: ColorToken::Tertiary,
+                    },
                     IgnoreHitTest,
                 ] {
                     Text (
@@ -1170,11 +1230,14 @@ fn vitals(game: model!(Game)) -> Entity {
                 }
                 View (
                     visible: ${ game.hud().clean_arch_ready },
-                    padding: Padding::hv_px(4, 1),
-                    bg_color: Color::rgba(14, 34, 28, 210),
-                    border_width: 1,
-                    border_color: ColorToken::Success
+                    padding: Padding::hv_px(5, 1),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
                 ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: ColorToken::Success,
+                    },
                     IgnoreHitTest,
                 ] {
                     Text (
@@ -1184,15 +1247,31 @@ fn vitals(game: model!(Game)) -> Entity {
                         text: ${ i18n::CLEAN_ARCH_PILL }
                     )
                 }
-                View (
+                // Blueprint fragment counter paired with a crisp 9x9 pixel blueprint scroll icon!
+                Row (
                     visible: ${ game.hud().blueprint_pm },
-                    padding: Padding::hv_px(4, 1),
-                    bg_color: Color::rgba(32, 26, 14, 210),
-                    border_width: 1,
-                    border_color: theme::COIN
+                    padding: Padding::hv_px(5, 1),
+                    gap: 3,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
                 ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: theme::COIN,
+                    },
                     IgnoreHitTest,
                 ] {
+                    View (
+                        width: Dimension::px(10),
+                        height: Dimension::px(10),
+                        shrink: 0
+                    ) [
+                        HudGlyph {
+                            game: game.clone(),
+                            resolve: hud_blueprint_glyph,
+                        },
+                        IgnoreHitTest,
+                    ]
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -1201,21 +1280,100 @@ fn vitals(game: model!(Game)) -> Entity {
                         capacity: 8
                     )
                 }
+                // Daily Tower deterministic flavor mutator micro-badge.
                 View (
+                    visible: ${ game.hud().daily_mutator.is_some() },
+                    padding: Padding::hv_px(5, 1),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: ColorToken::Tertiary,
+                    },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Tertiary,
+                        text: ${ daily_mutator_phrase(game.hud().daily_mutator) }
+                    )
+                }
+                // Subtle hidden-floor progress signals (`5F READY`, `404 SIGNAL`, `B2 SIGNAL`).
+                View (
+                    visible: ${ game.hud().hidden_floor_hint.floor_5f_ready },
+                    padding: Padding::hv_px(5, 1),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: theme::COIN,
+                    },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${ i18n::HINT_5F_READY }
+                    )
+                }
+                View (
+                    visible: ${ game.hud().hidden_floor_hint.floor_404_primed },
+                    padding: Padding::hv_px(5, 1),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: theme::TIER[2],
+                    },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::TIER[2],
+                        text: ${ i18n::HINT_404_PRIMED }
+                    )
+                }
+                View (
+                    visible: ${ game.hud().hidden_floor_hint.floor_b2_primed },
+                    padding: Padding::hv_px(5, 1),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: ColorToken::Secondary,
+                    },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Secondary,
+                        text: ${ i18n::HINT_B2_PRIMED }
+                    )
+                }
+                Surface (
                     visible: ${
                         game.hud().mobility != crate::sim::Mobility::Ground
                             || game.hud().flight_charge.is_some()
                     },
-                    padding: Padding::hv_px(4, 1),
-                    bg_color: Color::rgba(18, 22, 42, 210),
-                    border_width: 1,
-                    border_color: ${
+                    skin: Skin::Badge,
+                    accent: ${
                         if (1..=15).contains(&game.hud().flight_tenths) {
                             ColorToken::Error
                         } else {
                             ColorToken::Tertiary
                         }
-                    }
+                    },
+                    padding: Padding::hv_px(5, 1),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
                 ) [
                     IgnoreHitTest,
                 ] {
@@ -1246,11 +1404,14 @@ fn vitals(game: model!(Game)) -> Entity {
                 }
                 View (
                     visible: ${ game.hud().resign_tenths > 0 },
-                    padding: Padding::hv_px(4, 1),
-                    bg_color: Color::rgba(28, 16, 48, 210),
-                    border_width: 1,
-                    border_color: ColorToken::Tertiary
+                    padding: Padding::hv_px(5, 1),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
                 ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: ColorToken::Tertiary,
+                    },
                     IgnoreHitTest,
                 ] {
                     Row (gap: 3, align: AlignItems::Center) [
@@ -1271,30 +1432,25 @@ fn vitals(game: model!(Game)) -> Entity {
                         )
                     }
                 }
-                Row (
-                    visible: ${ game.hud().transformations != 0 },
-                    gap: 3,
-                    align: AlignItems::Center
-                ) [
-                    IgnoreHitTest,
-                ] {
-                    walk ${ 0..TransformTag::COUNT } with idx by idx {
-                        View (
-                            visible: ${ (game.hud().transformations & TransformTag::ALL[idx].bit()) != 0 },
-                            padding: Padding::hv_px(4, 1),
-                            bg_color: Color::rgba(32, 24, 14, 210),
-                            border_width: 1,
-                            border_color: theme::COIN
-                        ) [
-                            IgnoreHitTest,
-                        ] {
-                            Text (
-                                style: CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: theme::COIN,
-                                text: ${ i18n::phrase(TransformTag::ALL[idx].def().short) }
-                            )
-                        }
+                walk ${ 0..TransformTag::COUNT } with idx by idx {
+                    View (
+                        visible: ${ (game.hud().transformations & TransformTag::ALL[idx].bit()) != 0 },
+                        padding: Padding::hv_px(5, 1),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Badge,
+                            accent: theme::COIN,
+                        },
+                        IgnoreHitTest,
+                    ] {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ i18n::phrase(TransformTag::ALL[idx].def().short) }
+                        )
                     }
                 }
             }
@@ -1581,20 +1737,25 @@ fn boss_strip_width(game: &crate::model::GameHandle) -> i32 {
 #[compose]
 fn boss_strip(game: model!(Game)) -> Entity {
     ui! {
-        Column (
+        Surface (
             visible: ${ plate_visible(&game) && boss_strip_width(&game) > 0 },
+            skin: Skin::Alert,
+            accent: ${ boss_plate_accent(&game) },
+            direction: FlexDirection::Column,
             position: Position::Absolute,
             left: 136,
             top: ${ if boss_below_timer() { 60 } else { 6 } },
             width: ${ Dimension::px(boss_strip_width(&game)) },
-            height: Dimension::px(40),
+            height: Dimension::px(42),
             padding: Padding::px(4),
-            gap: 1,
+            gap: 2,
             align: AlignItems::Stretch
         ) [
-            Surface {
-                skin: Skin::Plate,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                left_pillar: Some(false),
+                accent_edge: Some(true),
+                accent_band: Some(false),
+                ..Default::default()
             },
             IgnoreHitTest,
         ] {
@@ -1602,6 +1763,7 @@ fn boss_strip(game: model!(Game)) -> Entity {
                 Text (
                     visible: ${ !game.hud().boss_staggered },
                     style: CARD_NAME,
+                    font_size: theme::TEXT_CAPTION,
                     grow: 1,
                     min_width: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -1627,6 +1789,7 @@ fn boss_strip(game: model!(Game)) -> Entity {
                 Text (
                     visible: ${ game.hud().boss_staggered || boss_strip_width(&game) >= 154 },
                     style: CARD_NAME,
+                    font_size: theme::TEXT_CAPTION,
                     grow: 1,
                     min_width: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -1682,16 +1845,20 @@ fn boss_strip(game: model!(Game)) -> Entity {
 #[compose]
 fn boss_plate(game: model!(Game)) -> Entity {
     ui! {
-        View (
+        Surface (
             visible: ${ plate_visible(&game) },
+            skin: Skin::Alert,
+            accent: ${ boss_plate_accent(&game) },
             shrink: 0,
             padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
             width: Dimension::FULL,
             max_width: 500
         ) [
-            Surface {
-                skin: Skin::Plate,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                left_pillar: Some(false),
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                ..Default::default()
             },
             Pulse {
                 game: game.clone(),
@@ -1730,10 +1897,11 @@ fn boss_plate(game: model!(Game)) -> Entity {
                         )
                         Text (
                             style: CARD_NAME,
+                            font_size: theme::TEXT_BODY,
                             grow: 1,
                             min_width: 0,
                             text_color: ColorToken::OnSurfaceVariant,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
                             text: ${ active_spell_name(&game) },
                             capacity: 32
                         )
@@ -2265,13 +2433,13 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     // Hotfix Macro icon chip (R / RB, auto-hidden when empty or in Touch mode).
                     View (
                         visible: ${ game.input_mode() != InputMode::Touch && game.hud().macro_slot.is_some() },
-                        height: @width { pick(width, 22, 24) },
+                        height: @width { pick(width, 22, 26) },
                         padding: @width { Padding::hv_px(pick(width, 6, 8), 0) },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
                         shrink: 0
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
+                        Surface { skin: Skin::Badge, accent: ColorToken::Tertiary },
                         InteractionFeedback,
                     ] on Tap { game.use_macro(); } {
                         Row (gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
@@ -2297,15 +2465,16 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                         visible: ${ game.input_mode() != InputMode::Touch },
                         shrink: 0
                     ) {
-                        View (
+                        Surface (
                             visible: @width { !is_compact(width) },
-                            height: Dimension::px(24),
+                            skin: Skin::Badge,
+                            accent: ${ if game.hud().aim_manual { ColorToken::Primary } else { theme::EDGE } },
+                            height: Dimension::px(26),
                             padding: Padding::hv_px(8, 0),
                             align: AlignItems::Center,
                             justify: JustifyContent::Center,
                             shrink: 0
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                             InteractionFeedback,
                         ] on Tap { game.toggle_aim(); } {
                             Row (gap: 5, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
@@ -2334,14 +2503,15 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     shrink: 0
                 ) {
                     // Panic Dash icon chip + micro cooldown bar (Shift / RT).
-                    View (
+                    Surface (
+                        skin: Skin::Badge,
+                        accent: ${ if game.hud().dash_ready_pct >= 100 { theme::COIN } else { theme::EDGE } },
                         height: @width { pick(width, 22, 26) },
                         padding: @width { Padding::hv_px(pick(width, 6, 8), 0) },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
                         shrink: 0
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                         InteractionFeedback,
                     ] on Tap { game.dash(); } {
                         Row (gap: 5, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
@@ -2372,15 +2542,22 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                         }
                     }
                     // Chargeable Active Artifact icon chip (Space / LB).
-                    View (
+                    Surface (
                         visible: ${ game.hud().active_artifact.is_some() },
+                        skin: Skin::Badge,
+                        accent: ${
+                            if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
+                                ColorToken::Secondary
+                            } else {
+                                theme::EDGE
+                            }
+                        },
                         height: @width { pick(width, 22, 26) },
                         padding: @width { Padding::hv_px(pick(width, 6, 8), 0) },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
                         shrink: 0
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                         InteractionFeedback,
                     ] on Tap { game.use_active(); } {
                         Row (gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
@@ -2450,7 +2627,12 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                     IgnoreHitTest,
                 ]
             }
-            View (
+            Surface (
+                skin: Skin::Badge,
+                accent: ${
+                    let _ = game.revision();
+                    if game.read(|g| g.fx.rig.third_person) { theme::METER_SHIELD } else { theme::EDGE }
+                },
                 height: ${
                     Dimension::px(
                         if game.input_mode() == InputMode::Touch {
@@ -2460,7 +2642,7 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                         ) {
                             22
                         } else {
-                            24
+                            26
                         },
                     )
                 },
@@ -2469,10 +2651,6 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center,
                 shrink: 0
             ) [
-                Surface {
-                    skin: Skin::Quiet,
-                    accent: ColorToken::Primary,
-                },
                 Glint {
                     game: game.clone(),
                     period_ms: 2600,
@@ -2776,7 +2954,19 @@ const SLOT_CAPTION: StylePreset<Text> = style! {
 #[compose]
 fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
     ui! {
-        Column (
+        Surface (
+            skin: Skin::Slot,
+            accent: ${
+                let s = game.ring_slots()[slot];
+                if s.locked {
+                    ColorToken::Error
+                } else if s.pulsed {
+                    theme::COIN
+                } else {
+                    ring_slot_accent(s)
+                }
+            },
+            direction: FlexDirection::Column,
             width: @width {
                 if width < Fixed::from_int(420) {
                     Dimension::px(42)
@@ -2790,45 +2980,10 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
             },
             shrink: 0,
             gap: theme::GAP_XS,
-            padding: Padding::px(theme::GAP_XS),
-            border_width: 1,
-            border_color: ${
-                let s = game.ring_slots()[slot];
-                if s.locked {
-                    ColorToken::Error
-                } else if s.pulsed {
-                    theme::COIN
-                } else {
-                    ring_slot_accent(s)
-                }
-            }
+            padding: Padding::px(theme::GAP_XS)
         ) [
-            Surface {
-                skin: Skin::Slot,
-                accent: ColorToken::Primary,
-            },
             IgnoreHitTest,
         ] {
-            // Top 2px cyber LED strip matching the Shop/Pause PCB module aesthetic.
-            View (
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::px(2),
-                bg_color: ${
-                    let s = game.ring_slots()[slot];
-                    if s.locked {
-                        ColorToken::Error
-                    } else if s.pulsed {
-                        theme::COIN
-                    } else {
-                        ring_slot_accent(s)
-                    }
-                }
-            ) [
-                IgnoreHitTest,
-            ]
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -2989,7 +3144,15 @@ fn stats_panel(game: model!(Game)) -> Entity {
         Column (
             visible: ${ game.stats_panel() },
             shrink: 0,
-            width: @width { Dimension::px(pick(width, 196, 668)) },
+            width: @width {
+                Dimension::px(
+                    pick(
+                        width,
+                        (width.to_int() - 24).clamp(184, 240),
+                        (width.to_int() - 32).clamp(480, 668),
+                    ),
+                )
+            },
             padding: @width { pad(width, 6, theme::GAP_MD) },
             row_gap: @width { pick(width, 4, theme::GAP_SM) },
             column_gap: @width { pick(width, 4, theme::GAP_SM) },
@@ -3404,13 +3567,9 @@ fn combo_tag_pill(game: model!(Game), tag: TransformTag) -> Entity {
     let bit = tag.bit();
     let short = i18n::phrase(tag.def().short);
     ui! {
-        Row (
-            grow: 1,
-            min_width: 0,
-            height: Dimension::px(22),
-            padding: Padding::hv_px(3, 0),
-            border_width: 1,
-            border_color: ${
+        Surface (
+            skin: Skin::Badge,
+            accent: ${
                 let hud = game.hud();
                 if (hud.transformations & bit) != 0 {
                     theme::COIN
@@ -3420,26 +3579,20 @@ fn combo_tag_pill(game: model!(Game), tag: TransformTag) -> Entity {
                     theme::EDGE_SOFT
                 }
             },
+            direction: FlexDirection::Row,
+            grow: 1,
+            min_width: 0,
+            height: Dimension::px(22),
+            padding: Padding::hv_px(3, 0),
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface {
-                skin: Skin::Quiet,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
             },
             IgnoreHitTest,
         ] {
-            View (
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::px(2),
-                visible: ${ (game.hud().transformations & bit) != 0 || game.hud().tag_counts[idx] > 0 },
-                bg_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::TIER[1] } }
-            ) [
-                IgnoreHitTest,
-            ]
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -3466,7 +3619,7 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
     let bit = tag.bit();
     let (name, desc) = transform_meta(tag);
     ui! {
-        Column (
+        Surface (
             // Show unlocked (3/3) and near-complete (2/3) rows first, plus 1/3 previews while compact.
             visible: ${
                 let hud = game.hud();
@@ -3486,35 +3639,27 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
                     false
                 }
             },
+            skin: Skin::Well,
+            accent: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::TIER[1] } },
+            direction: FlexDirection::Column,
             width: Dimension::FULL,
             padding: Padding {
-                top: Dimension::px(2),
+                top: Dimension::px(3),
                 right: Dimension::px(8),
-                bottom: Dimension::px(2),
-                left: Dimension::px(10),
+                bottom: Dimension::px(3),
+                left: Dimension::px(11),
             },
             row_gap: 0,
             column_gap: 0,
-            border_width: 1,
-            border_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::EDGE_SOFT } },
             align: AlignItems::Stretch
         ) [
-            Surface {
-                skin: Skin::Well,
-                accent: theme::COIN,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                left_pillar: Some(true),
+                ..Default::default()
             },
             IgnoreHitTest,
         ] {
-            View (
-                position: Position::Absolute,
-                top: 2,
-                left: 2,
-                width: Dimension::px(3),
-                height: Dimension::px(28),
-                bg_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::TIER[1] } }
-            ) [
-                IgnoreHitTest,
-            ]
             Text (
                 style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -3887,19 +4032,15 @@ fn hit_indicator(game: model!(Game)) -> Entity {
     }
 }
 
-/// The wave's progress and the kill chain, stacked under the top-right plate
-/// so the popup always sits below the bar whatever the plate's height.
+/// The wave's progress and the low-tier kill chain, anchored strictly inside
+/// the top-right HUD column directly beneath `GoldCapsule` (`gap = 6px`) so
+/// it never drifts away or collides with `Combo Heat`.
 #[compose]
 fn wave_feedback(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            position: Position::Absolute,
-            top: @width { pick(width, 56, 98) },
-            left: 0,
-            width: Dimension::FULL,
-            padding: (Dimension::px(HUD_EDGE), Dimension::px(0)),
             align: AlignItems::FlexEnd,
-            row_gap: 2,
+            row_gap: 3,
             column_gap: 2,
             visible: ${
                 game.hud().phase == Phase::Arena && !game.hud().tower_active
@@ -3908,7 +4049,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
         ) [
             IgnoreHitTest,
         ] {
-            View (width: @width { pick(width, 104, 268) }) {
+            View (width: @width { header_pick(width, 108, 224) }) {
                 PixelBar (
                     style: METER_BAR,
                     height: Dimension::px(theme::METER_H_THIN),
@@ -6021,19 +6162,13 @@ pub(super) fn toast_parts(
             (badge.to_string(), title, desc, col)
         }
         ToastKind::RoulettePenalty => {
-            let (badge, title, desc) = match lang {
-                Lang::Zh => (
-                    String::from("绩效警告"),
-                    String::from("绩效约谈: +10金 / +12%债"),
-                    String::from("轮盘翻车 · 加班罚单已入账"),
-                ),
-                Lang::En => (
-                    String::from("PIP WARN"),
-                    String::from("PIP Review: +10G / +12% Debt"),
-                    String::from("Roulette backfired · overtime penalty"),
-                ),
-            };
-            (badge, title, desc, ColorToken::Error)
+            let _ = lang;
+            (
+                i18n::ROULETTE_PENALTY_BADGE.get().to_string(),
+                i18n::ROULETTE_PENALTY_TITLE.get().to_string(),
+                i18n::ROULETTE_PENALTY_DESC.get().to_string(),
+                ColorToken::Error,
+            )
         }
     }
 }
@@ -6143,7 +6278,8 @@ fn toast_layout(game: &crate::model::GameHandle) -> ToastLayout {
             (144, w - if tower { 96 } else { 10 }, 60)
         }
     } else if w >= 1024 {
-        (326, w - 400, if boss { 90 } else { 14 })
+        // Concept-B top-left vitals + aligned briefs end at `HUD_EDGE (14) + 233 = 247px`.
+        (256, w - 400, if boss { 90 } else { 14 })
     } else {
         (16, w - 16, if tower { 192 } else { 158 })
     };
@@ -6243,23 +6379,28 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
 #[compose]
 fn toast_pill(game: model!(Game), slot: usize) -> Entity {
     ui! {
-        Column (
+        Surface (
             visible: ${ show_toast(&game, slot) },
+            skin: Skin::Toast,
+            accent: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 },
+            direction: FlexDirection::Column,
             width: Dimension::FULL,
             padding: Padding {
-                top: Dimension::px(4),
-                right: Dimension::px(7),
-                bottom: Dimension::px(3),
-                left: Dimension::px(10),
+                top: Dimension::px(5),
+                right: Dimension::px(8),
+                bottom: Dimension::px(4),
+                left: Dimension::px(11),
             },
             row_gap: 2,
             column_gap: 3,
             align: AlignItems::Stretch,
             shrink: 0
         ) [
-            Surface {
-                skin: Skin::Toast,
-                accent: ColorToken::Primary,
+            SurfaceTrim {
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                left_pillar: Some(true),
+                accent_color: None,
             },
             Glint {
                 game: game.clone(),
@@ -6267,28 +6408,6 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
             },
             IgnoreHitTest,
         ] {
-            // Dynamic rarity/semantic 2px top LED rail flush across the toast frame.
-            View (
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::px(2),
-                bg_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 }
-            ) [
-                IgnoreHitTest,
-            ]
-            // Dynamic 4px glowing vertical status pillar on the left edge.
-            View (
-                position: Position::Absolute,
-                top: 3,
-                left: 3,
-                width: Dimension::px(4),
-                height: Dimension::px(22),
-                bg_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 }
-            ) [
-                IgnoreHitTest,
-            ]
             Row (width: Dimension::FULL, gap: 5, align: AlignItems::Center, shrink: 0) [
                 IgnoreHitTest,
             ] {
@@ -6305,20 +6424,16 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                     },
                     IgnoreHitTest,
                 ]
-                // Recessed category chip (`道具 T4` / `武器 T2` / `反应` / `升星`).
-                View (
+                // Concept-B 1px cut-corner category chip (`道具 T4` / `武器 T2` / `反应` / `升星`).
+                Surface (
+                    skin: Skin::Badge,
+                    accent: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 },
                     height: Dimension::px(18),
                     padding: Padding::hv_px(6, 0),
-                    border_width: 1,
-                    border_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 },
                     align: AlignItems::Center,
                     justify: JustifyContent::Center,
                     shrink: 0
                 ) [
-                    Surface {
-                        skin: Skin::Well,
-                        accent: ColorToken::Primary,
-                    },
                     IgnoreHitTest,
                 ] {
                     Text (

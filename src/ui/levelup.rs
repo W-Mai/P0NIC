@@ -18,9 +18,9 @@ use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CARD_NAME, CARD_NOTE, DIM, FIGURE, TITLE, card_width, choice_grant, choice_is_stat,
-    choice_note, choice_phrase, digit_cap, digit_hint, gap, is_compact, line_box, pad, pick,
-    tier_pips, title_size, weapon_damage,
+    CAPTION, CARD_NAME, CARD_NOTE, DIM, FIGURE, PromptKind, TITLE, card_width, choice_grant,
+    choice_is_stat, choice_note, choice_phrase, digit_cap, digit_hint, gap, is_compact, line_box,
+    pad, pick, prompt_cap, tier_pips, title_size, weapon_damage,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_entry};
 use crate::view::models::EntryKind;
@@ -41,9 +41,9 @@ pub(crate) fn columns() -> i32 {
 fn card_height() -> i32 {
     let h = super::safe_area::current().content_height();
     match columns() {
-        1 => ((h - 94) / 4).clamp(94, 122),
-        2 => ((h - 76) / 2).clamp(56, 138),
-        _ => 138,
+        1 => ((h - 94) / 4).clamp(96, 132),
+        2 => ((h - 76) / 2).clamp(64, 156),
+        _ => 164,
     }
 }
 
@@ -56,9 +56,8 @@ fn small_icon() -> bool {
 
 fn pass_label(input: InputMode) -> Phrase {
     match input {
-        InputMode::Keyboard => Phrase::new("Pass  [L]", "放弃本次  [L]"),
-        InputMode::Gamepad => Phrase::new("Pass  [Y]", "放弃本次  [Y]"),
         InputMode::Touch => Phrase::new("Pass once", "放弃本次"),
+        _ => Phrase::new("Pass", "放弃本次"),
     }
 }
 
@@ -211,9 +210,10 @@ fn levelup_content(game: model!(Game)) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text: ${ i18n::CHOOSE_UPGRADE }
                     )
-                    View (
-                        width: 110,
+                    Row (
                         height: ${ if super::safe_area::current().content_height() < 300 { 32 } else { 40 } },
+                        padding: Padding::hv_px(10, 0),
+                        gap: theme::GAP_XS,
                         justify: JustifyContent::Center,
                         align: AlignItems::Center
                     ) [
@@ -229,6 +229,7 @@ fn levelup_content(game: model!(Game)) -> Entity {
                             text_color: ColorToken::OnSurface,
                             text: ${ pass_label(game.input_mode()) }
                         )
+                        prompt_cap (game.clone(), PromptKind::Lock)
                     } on Tap { game.skip_upgrade(); }
                 }
                 Row (
@@ -356,8 +357,8 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
             width: Dimension::FULL,
             height: Dimension::FULL,
             padding: @width { card_padding(width) },
-            row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
-            column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
+            row_gap: @width { gap(width, 2, 4) },
+            column_gap: @width { gap(width, 2, 4) },
             align: AlignItems::Stretch
         ) [
             IgnoreHitTest,
@@ -430,6 +431,51 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                     text: ${ format_args!("{}", weapon_damage_of(& game, index)) },
                     capacity: 8
+                )
+            }
+            Row (
+                width: Dimension::FULL,
+                height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                gap: theme::GAP_XS,
+                visible: ${ matches!(game.choices() [index].kind, crate ::sim::UpgradeKind::Middleware(..)) }
+            ) {
+                View (
+                    height: Dimension::px(20),
+                    padding: Padding::hv_px(6, 0),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center,
+                    shrink: 0
+                ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: theme::TIER[2],
+                    },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::TIER[2],
+                        text: ${ i18n::UPGRADE_MIDDLEWARE_TAG }
+                    )
+                }
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${
+                        match game.choices()[index].kind {
+                            crate::sim::UpgradeKind::Middleware(id, _) => {
+                                match id.def().scope {
+                                    crate::data::MiddlewareScope::Downstream => i18n::SCOPE_DOWNSTREAM,
+                                    crate::data::MiddlewareScope::BothNeighbors => i18n::SCOPE_BOTH,
+                                }
+                            }
+                            _ => i18n::MIDDLEWARE_TAG,
+                        }
+                    }
                 )
             }
             Text (

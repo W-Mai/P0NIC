@@ -13,16 +13,18 @@ use crate::ui::achievements::AchievementBanner;
 use crate::ui::arena::CombatFeedback;
 use crate::ui::circuit::RingDrag;
 use crate::ui::codex::MetaUi;
-use crate::ui::settings::SettingsUi;
+use crate::ui::settings::{SaveTransferStatus, SettingsUi};
 use crate::ui::shop::ShopHoverTracker;
 
 pub(crate) struct UiState {
     pub(crate) meta: Signal<MetaUi>,
     pub(crate) settings: Signal<SettingsUi>,
+    pub(crate) save_transfer_status: Signal<SaveTransferStatus>,
     pub(crate) shop_tab: Signal<u8>,
     pub(crate) shop_hover: Signal<Option<u8>>,
     pub(crate) shop_hover_tracker: RefCell<ShopHoverTracker>,
     pub(crate) pause_compact_tab: Signal<u8>,
+    pub(crate) pause_abandon_armed: Signal<bool>,
     pub(crate) title_hover_driven_quit: Cell<bool>,
     pub(crate) title_mode_hover: Signal<Option<RunMode>>,
     pub(crate) title_row_slide: Signal<[Fixed; 9]>,
@@ -36,10 +38,12 @@ impl Default for UiState {
         Self {
             meta: Signal::new(MetaUi::default()),
             settings: Signal::new(SettingsUi::default()),
+            save_transfer_status: Signal::new(SaveTransferStatus::Idle),
             shop_tab: Signal::new(0),
             shop_hover: Signal::new(None),
             shop_hover_tracker: RefCell::new(ShopHoverTracker::default()),
             pause_compact_tab: Signal::new(0),
+            pause_abandon_armed: Signal::new(false),
             title_hover_driven_quit: Cell::new(false),
             title_mode_hover: Signal::new(None),
             title_row_slide: Signal::new([Fixed::ZERO; 9]),

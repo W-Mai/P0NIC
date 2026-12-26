@@ -20,7 +20,7 @@ use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
-use crate::ui::surface::{Backdrop, Skin, Surface};
+use crate::ui::surface::{Backdrop, Skin, Surface, SurfaceTrim};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, PROMPT_BACK, PROMPT_CONFIRM,
     PROMPT_TAB_NEXT, PROMPT_TAB_PREV, PROMPT_TAINTED, TITLE, card_width, character_mod, gap,
@@ -38,6 +38,7 @@ const PER_ROW: i32 = crate::model::CHAR_SELECT_PER_ROW as i32;
 const CARD_H_COMPACT: i32 = 30;
 const CARD_H_PORTRAIT: i32 = 58;
 const CARD_H_WIDE: i32 = 104;
+const CARD_H_WIDE_SHORT: i32 = 86;
 /// Danger segment width.
 const SEGMENT_W: i32 = 34;
 /// Action button geometry.
@@ -76,9 +77,17 @@ const TEXT_LEFT_WIDE: i32 = SLOT_LEFT_WIDE + SLOT_WIDE + 6;
 const TEXT_TOP_COMPACT: i32 = SLOT_TOP_COMPACT + SLOT_COMPACT;
 const TEXT_TOP_PORTRAIT: i32 = SLOT_PORTRAIT + 6;
 
+fn short_wide(width: Fixed) -> bool {
+    !is_compact(width) && crate::ui::safe_area::current().content_height() < 680
+}
+
 fn char_card_h(width: Fixed) -> i32 {
     if !is_compact(width) {
-        CARD_H_WIDE
+        if short_wide(width) {
+            CARD_H_WIDE_SHORT
+        } else {
+            CARD_H_WIDE
+        }
     } else if is_portrait() {
         CARD_H_PORTRAIT
     } else {
@@ -90,7 +99,8 @@ fn char_model_frame() -> [i32; 3] {
     let area = crate::ui::safe_area::current();
     let width = Fixed::from_int(area.content_width());
     if !is_compact(width) {
-        [SLOT_WIDE, SLOT_LEFT_WIDE, (CARD_H_WIDE - SLOT_WIDE) / 2]
+        let ch = char_card_h(width);
+        [SLOT_WIDE, SLOT_LEFT_WIDE, (ch - SLOT_WIDE) / 2]
     } else if area.portrait() {
         let grid_w = Fixed::from_int((area.content_width() - 24).max(120));
         let cw = card_width(inner_width(grid_w), PER_ROW)
@@ -105,10 +115,11 @@ fn char_model_frame() -> [i32; 3] {
 /// A card's padding: beside the model on a desktop viewport, under it on mobile.
 fn card_padding(width: Fixed) -> Padding {
     if !is_compact(width) {
+        let v = if short_wide(width) { 6 } else { 10 };
         Padding {
-            top: Dimension::px(10),
+            top: Dimension::px(v),
             right: Dimension::px(10),
-            bottom: Dimension::px(10),
+            bottom: Dimension::px(v),
             left: Dimension::px(TEXT_LEFT_WIDE),
         }
     } else if is_portrait() {
@@ -266,9 +277,11 @@ pub fn char_select(game: model!(Game)) -> Entity {
                 height: ${ crate::ui::safe_area::current().height() },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                padding: @width { pad(width, 12, 24) },
+                padding: @width { if short_wide(width) { Padding::hv_px(20, 12) } else { pad(width, 12, 24) } },
                 row_gap: @width {
-                    if !is_compact(width) || is_portrait() {
+                    if short_wide(width) {
+                        Dimension::px(8)
+                    } else if !is_compact(width) || is_portrait() {
                         Dimension::px(12)
                     } else {
                         Dimension::px(4)
@@ -323,6 +336,10 @@ pub fn char_select(game: model!(Game)) -> Entity {
                         justify: JustifyContent::Center,
                         shrink: 0
                     ) [
+                        SurfaceTrim {
+                            accent_edge: Some(true),
+                            ..Default::default()
+                        },
                         InteractionFeedback,
                     ] {
                         Text (
@@ -344,7 +361,7 @@ pub fn char_select(game: model!(Game)) -> Entity {
                                 } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
                                     i18n::TAINTED_NORMAL
                                 } else {
-                                    i18n::TAINTED_HUD_PILL
+                                    i18n::TAINTED_LOCKED_SHORT
                                 }
                             }
                         ) [
@@ -352,6 +369,22 @@ pub fn char_select(game: model!(Game)) -> Entity {
                         ]
                     } on Tap { game.toggle_tainted(); }
                 }
+                Text (
+                    visible: @width {
+                        is_compact(width) && !is_portrait()
+                            && crate::ui::safe_area::current().content_height() >= 310
+                    },
+                    style: CAPTION,
+                    width: Dimension::FULL,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${
+                        if game.selected_tainted() {
+                            tainted_phrase(game.selected_character()).1
+                        } else {
+                            i18n::phrase(game.selected_character().def().desc)
+                        }
+                    }
+                )
                 Text (
                     style: CAPTION,
                     visible: @width { !is_compact(width) || is_portrait() },
@@ -603,8 +636,9 @@ fn locked_compact() -> Entity {
     }
 }
 
-/// Read-out for the current pick: palette, name, positioning, description and
-/// the stat modifiers the character starts with.
+/// Read-out for the current pick: responsive 2-row layout so mid-width desktop
+/// (`960x640`) never overflows horizontally while keeping palette, name, Tainted
+/// toggle, description, starting weapons, career stamps, and stat chips intact.
 #[compose]
 fn character_detail(game: model!(Game)) -> Entity {
     ui! {
@@ -612,16 +646,19 @@ fn character_detail(game: model!(Game)) -> Entity {
             visible: @width { !is_compact(width) },
             skin: ${ if game.selected_tainted() { Skin::Hero } else { Skin::Panel } },
             accent: ${ if game.selected_tainted() { ColorToken::Tertiary } else { ColorToken::Primary } },
-            direction: FlexDirection::Row,
+            direction: FlexDirection::Column,
             width: Dimension::FULL,
             translate_x: ${ parallax(&game, PARALLAX_DETAIL).0 },
             translate_y: ${ parallax(&game, PARALLAX_DETAIL).1 },
-            padding: @width { pad(width, 3, 12) },
-            align: AlignItems::Center,
-            justify: JustifyContent::SpaceBetween,
-            row_gap: @width { gap(width, 8, 16) },
-            column_gap: @width { gap(width, 8, 16) }
+            padding: Padding::hv_px(12, 8),
+            align: AlignItems::Stretch,
+            row_gap: 6,
+            column_gap: 8
         ) [
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
             Glint {
                 game: game.clone(),
                 period_ms: 2600,
@@ -635,125 +672,136 @@ fn character_detail(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Pulse { game: game.clone(), accent: ColorToken::Tertiary, period_ms: 2200 },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Tertiary,
+                    period_ms: 2200,
+                },
                 IgnoreHitTest,
             ]
-            Row (gap: theme::GAP_SM, align: AlignItems::Center) {
-                big_swatch (${ game.selected_character().def().look.palette() })
-                Column (align: AlignItems::FlexStart) {
-                    Text (
-                        style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                        height: @width {
-                            Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE)))
-                        },
-                        text_color: ${
-                            if game.selected_tainted() {
-                                ColorToken::Tertiary
-                            } else {
-                                ColorToken::OnSurface
-                            }
-                        },
-                        text: ${
-                            if game.selected_tainted() {
-                                tainted_phrase(game.selected_character()).0
-                            } else {
-                                i18n::phrase(game.selected_character().def().name)
-                            }
-                        }
-                    )
-                    Text (
-                        style: CAPTION_START,
-                        visible: @width { !is_compact(width) },
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ i18n::phrase(game.selected_character().def().trait_id.name()) }
-                    )
-                }
-            }
-            // Tainted (里世界) form toggle pill (unlocked by victory or 3F/4F Secret Closet!).
-            Surface (
-                skin: ${ if game.selected_tainted() { Skin::Secondary } else { Skin::Quiet } },
-                accent: ColorToken::Tertiary,
-                height: Dimension::px(26),
-                padding: (Dimension::px(8), Dimension::px(0)),
+            Row (
+                width: Dimension::FULL,
                 align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                InteractionFeedback,
-            ] on Tap { game.toggle_tainted(); } {
-                Row (gap: 4, align: AlignItems::Center) {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            if game.selected_tainted() {
-                                ColorToken::Tertiary
-                            } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
-                                ColorToken::OnSurface
-                            } else {
-                                ColorToken::OnSurfaceVariant
+                justify: JustifyContent::SpaceBetween,
+                gap: theme::GAP_MD
+            ) {
+                Row (gap: theme::GAP_SM, align: AlignItems::Center, shrink: 0) {
+                    big_swatch (${ game.selected_character().def().look.palette() })
+                    Column (align: AlignItems::FlexStart) {
+                        Text (
+                            style: LABEL,
+                            font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                            height: @width {
+                                Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE)))
+                            },
+                            text_color: ${
+                                if game.selected_tainted() {
+                                    ColorToken::Tertiary
+                                } else {
+                                    ColorToken::OnSurface
+                                }
+                            },
+                            text: ${
+                                if game.selected_tainted() {
+                                    tainted_phrase(game.selected_character()).0
+                                } else {
+                                    i18n::phrase(game.selected_character().def().name)
+                                }
                             }
-                        },
-                        text: ${
-                            if game.selected_tainted() {
-                                i18n::TAINTED_HUD_PILL
-                            } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
-                                i18n::TAINTED_NORMAL
-                            } else {
-                                i18n::TAINTED_HUD_PILL
-                            }
-                        }
-                    )
-                    prompt_cap (game.clone(), PROMPT_TAINTED)
-                }
-            }
-            Text (
-                style: NOTE,
-                grow: 1,
-                visible: @width { !is_compact(width) },
-                height: Dimension::px(2 * line_box(theme::TEXT_CAPTION)),
-                text: ${
-                    if game.selected_tainted() {
-                        tainted_phrase(game.selected_character()).1
-                    } else {
-                        i18n::phrase(game.selected_character().def().desc)
+                        )
+                        Text (
+                            style: CAPTION_START,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::phrase(game.selected_character().def().trait_id.name()) }
+                        )
                     }
                 }
-            )
-            Column (
-                align: AlignItems::FlexStart,
-                row_gap: 2,
-                column_gap: 2,
-                visible: @width { !is_compact(width) }
-            ) {
+                // Tainted (里世界) form toggle pill (unlocked by victory or 3F/4F Secret Closet!).
+                Surface (
+                    skin: ${ if game.selected_tainted() { Skin::Secondary } else { Skin::Quiet } },
+                    accent: ColorToken::Tertiary,
+                    height: Dimension::px(26),
+                    padding: (Dimension::px(8), Dimension::px(0)),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center,
+                    shrink: 0
+                ) [
+                    SurfaceTrim {
+                        accent_edge: Some(true),
+                        ..Default::default()
+                    },
+                    InteractionFeedback,
+                ] on Tap { game.toggle_tainted(); } {
+                    Row (gap: 4, align: AlignItems::Center) {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                if game.selected_tainted() {
+                                    ColorToken::Tertiary
+                                } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
+                                    ColorToken::OnSurface
+                                } else {
+                                    ColorToken::OnSurfaceVariant
+                                }
+                            },
+                            text: ${
+                                if game.selected_tainted() {
+                                    i18n::TAINTED_HUD_PILL
+                                } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
+                                    i18n::TAINTED_NORMAL
+                                } else {
+                                    i18n::TAINTED_LOCKED_SHORT
+                                }
+                            }
+                        )
+                        prompt_cap (game.clone(), PROMPT_TAINTED)
+                    }
+                }
                 Text (
-                    style: CAPTION_START,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ i18n::WEAPON }
+                    style: NOTE,
+                    grow: 1,
+                    min_width: 0,
+                    height: Dimension::px(2 * line_box(theme::TEXT_CAPTION)),
+                    text: ${
+                        if game.selected_tainted() {
+                            tainted_phrase(game.selected_character()).1
+                        } else {
+                            i18n::phrase(game.selected_character().def().desc)
+                        }
+                    }
                 )
+            }
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                gap: theme::GAP_MD,
+                wrap: FlexWrap::Wrap
+            ) {
                 Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    Text (
+                        style: CAPTION_START,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::WEAPON }
+                    )
                     walk ${ 0..4usize } with slot by slot {
                         weapon_chip (game.clone(), slot)
                     }
                 }
-            }
-            Column (
-                align: AlignItems::FlexStart,
-                row_gap: 2,
-                column_gap: 2,
-                visible: @width { !is_compact(width) }
-            ) {
-                Text (
-                    style: CAPTION_START,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ i18n::CAREER_STAMPS }
-                )
-                career_stamps_row (game.clone())
-            }
-            Row (gap: theme::GAP_SM, align: AlignItems::Center, visible: @width { !is_compact(width) }) {
-                walk ${ 0..4usize } with slot by slot {
-                    stat_chip (game.clone(), slot)
+                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    Text (
+                        style: CAPTION_START,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::CAREER_STAMPS }
+                    )
+                    career_stamps_row (game.clone())
+                }
+                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    walk ${ 0..4usize } with slot by slot {
+                        stat_chip (game.clone(), slot)
+                    }
                 }
             }
         }
@@ -800,23 +848,26 @@ fn career_stamps_row(game: model!(Game)) -> Entity {
 #[compose]
 fn stamp_badge(game: model!(Game), bit: u8, label: Phrase, ink: Color) -> Entity {
     ui! {
-        View (
-            height: Dimension::px(20),
-            padding: Padding::hv_px(5, 0),
-            border_width: 1,
-            border_color: ${
+        SurfaceTrim (
+            accent_edge: ${
+                let _ = game.revision();
+                Some((game.read(|g| g.char_stamps(g.selected_character)) & bit) != 0)
+            },
+            accent_color: ${
                 let _ = game.revision();
                 if (game.read(|g| g.char_stamps(g.selected_character)) & bit) != 0 {
-                    ink
+                    Some(ink)
                 } else {
-                    Color::rgba(66, 78, 112, 140)
+                    None
                 }
             },
+            height: Dimension::px(20),
+            padding: Padding::hv_px(5, 0),
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
             Surface {
-                skin: Skin::Quiet,
+                skin: Skin::Badge,
                 accent: ColorToken::Primary,
             },
             IgnoreHitTest,
@@ -925,6 +976,10 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
+                    SurfaceTrim {
+                        accent_edge: Some(true),
+                        ..Default::default()
+                    },
                     InteractionFeedback,
                 ] {
                     Text (
@@ -946,7 +1001,7 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                             } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
                                 i18n::TAINTED_NORMAL
                             } else {
-                                i18n::TAINTED_HUD_PILL
+                                i18n::TAINTED_LOCKED_SHORT
                             }
                         }
                     ) [
@@ -1208,34 +1263,53 @@ fn danger_switch(game: model!(Game)) -> Entity {
                     prompt_cap (game.clone(), PROMPT_TAB_NEXT)
                 }
             }
-            // Inline 40-bit seed entry (wide desktop & tall portrait; compact landscape shows pinned badge only).
+            // Inline 40-bit seed entry (wide desktop, tall portrait, and compact landscape >= 520px).
             Row (
-                visible: @width { !is_compact(width) || is_portrait() || game.pinned_seed().is_some() },
+                visible: @width {
+                    !is_compact(width) || is_portrait()
+                        || crate::ui::safe_area::current().content_width() >= 520
+                        || game.pinned_seed().is_some() || game.seed_error()
+                },
                 gap: theme::GAP_XS,
                 align: AlignItems::Center
             ) {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${ if game.pinned_seed().is_some() { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                    text_color: ${
+                        if game.seed_error() {
+                            ColorToken::Error
+                        } else if game.pinned_seed().is_some() {
+                            theme::COIN
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
                     text: ${ if game.pinned_seed().is_some() { i18n::SEED_PINNED } else { i18n::SEED_LABEL } }
                 )
                 TextInput (
-                    visible: @width { !is_compact(width) || is_portrait() },
+                    visible: @width {
+                        !is_compact(width) || is_portrait()
+                            || crate::ui::safe_area::current().content_width() >= 520
+                    },
                     capacity: 96,
                     preedit_capacity: 64,
-                    width: Dimension::px(148),
+                    width: @width { pick(width, Dimension::px(116), Dimension::px(148)) },
                     height: Dimension::px(26),
                     font_size: theme::TEXT_CAPTION,
                     bg_color: ColorToken::SurfaceVariant,
-                    border: (ColorToken::Outline, 1),
-                    border_radius: 2
+                    border_width: 1,
+                    border_color: ${ if game.seed_error() { ColorToken::Error } else { ColorToken::Outline } },
+                    border_radius: 0
                 ) [
                     SeedInputField,
                     Placeholder::new("XXXX-XXXX / ?seed="),
                 ] on TextEditing::Submitted(on_seed_submit::callback(game.clone()))
                 View (
-                    visible: @width { !is_compact(width) || is_portrait() },
+                    visible: @width {
+                        !is_compact(width) || is_portrait()
+                            || crate::ui::safe_area::current().content_width() >= 520
+                    },
                     height: Dimension::px(26),
                     padding: Padding::hv_px(8, 0),
                     align: AlignItems::Center,
@@ -1256,6 +1330,31 @@ fn danger_switch(game: model!(Game)) -> Entity {
                         IgnoreHitTest,
                     ]
                 } on Tap(on_seed_apply_tap::callback(game.clone()))
+                View (
+                    visible: ${ game.seed_error() },
+                    height: Dimension::px(24),
+                    padding: Padding::hv_px(6, 0),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: ColorToken::Error,
+                    },
+                    SurfaceTrim {
+                        accent_edge: Some(true),
+                        ..Default::default()
+                    },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Error,
+                        text: ${ i18n::SEED_INVALID }
+                    )
+                }
                 Row (
                     visible: ${ game.pinned_seed().is_some() },
                     gap: 4,

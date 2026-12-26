@@ -20,10 +20,11 @@ use crate::sim::{EndingId, Phase, UNLOCKS_SHOWN, Unlock};
 use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::safe_area;
-use crate::ui::surface::{Skin, Surface};
+use crate::ui::surface::{Skin, Surface, SurfaceTrim};
 use crate::ui::widgets::{
     CAPTION, DIM, FIGURE, LABEL, PROMPT_BACK, PROMPT_CONFIRM, PROMPT_REROLL, TITLE, TechIcon,
-    control_height, gap, is_compact, line_box, pad, pick, prompt_cap, prompt_cap_on_primary,
+    control_height, gap, is_compact, key_cap, line_box, pad, pick, prompt_cap,
+    prompt_cap_on_primary,
 };
 use crate::view::arena::stage::{PortraitPlate, portrait_camera, portrait_stage};
 use crate::view::menu::{
@@ -153,8 +154,6 @@ fn copy_receipt_button_text(game: &GameHandle, short_btn: bool) -> String {
     }
     if short_btn {
         i18n::COPY_RECEIPT_SHORT.get().to_string()
-    } else if game.input_mode() == InputMode::Keyboard {
-        format!("{} [C]", i18n::COPY_RECEIPT.get())
     } else {
         i18n::COPY_RECEIPT.get().to_string()
     }
@@ -450,6 +449,11 @@ fn results_content(game: model!(Game)) -> Entity {
                             skin: Skin::Well,
                             accent: theme::COIN,
                         },
+                        SurfaceTrim {
+                            left_pillar: Some(true),
+                            accent_edge: Some(true),
+                            ..Default::default()
+                        },
                         IgnoreHitTest,
                     ] {
                         Text (
@@ -516,6 +520,10 @@ fn panel(game: model!(Game)) -> Entity {
                     column_gap: 3
                 ) [
                     Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                    SurfaceTrim {
+                        left_pillar: Some(true),
+                        ..Default::default()
+                    },
                 ] {
                     Row (gap: theme::GAP_SM, align: AlignItems::Center, justify: JustifyContent::Center) {
                         Text (
@@ -623,6 +631,10 @@ fn panel(game: model!(Game)) -> Entity {
                     justify: JustifyContent::Center
                 ) [
                     Surface { skin: Skin::Quiet, accent: ColorToken::Error },
+                    SurfaceTrim {
+                        accent_edge: Some(true),
+                        ..Default::default()
+                    },
                     InteractionFeedback,
                 ] on Tap { game.hotfix_revive(); } {
                     View (
@@ -696,18 +708,33 @@ fn panel(game: model!(Game)) -> Entity {
                         justify: JustifyContent::Center
                     ) [
                         Surface { skin: Skin::Secondary, accent: theme::COIN },
+                        SurfaceTrim {
+                            accent_edge: Some(true),
+                            ..Default::default()
+                        },
                         InteractionFeedback,
                     ] on Tap { game.request_copy_receipt(); } {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_BODY)),
-                            text_color: ${ copy_receipt_button_color(&game) },
-                            text: ${ copy_receipt_button_text(&game, false) },
-                            capacity: 32
-                        ) [
-                            IgnoreHitTest,
-                        ]
+                        Row (gap: theme::GAP_XS, align: AlignItems::Center, justify: JustifyContent::Center) {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                                text_color: ${ copy_receipt_button_color(&game) },
+                                text: ${ copy_receipt_button_text(&game, false) },
+                                capacity: 32
+                            ) [
+                                IgnoreHitTest,
+                            ]
+                            View (
+                                visible: ${
+                                    game.input_mode() == InputMode::Keyboard
+                                        && !game.read(Game::copy_feedback_active)
+                                },
+                                shrink: 0
+                            ) {
+                                key_cap ("C")
+                            }
+                        }
                     }
                     View (
                         width: @width { pick(width, 100, 186) },

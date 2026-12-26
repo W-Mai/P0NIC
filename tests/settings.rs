@@ -255,8 +255,16 @@ fn three_tab_settings_syncs_extended_clarity_and_touch_fields() {
     // Left/Right on Row 5 must NOT accidentally reset touch defaults.
     game.update(|g| p0nic::ui::settings::step_row_in_tab(g, 2, 5, 1));
     assert!(save.touch_left_handed());
-    // Confirm on Row 5 resets touch defaults cleanly.
+    // Confirm on Row 5 uses two-step confirm: first arms confirm_reset without wiping,
+    // second executes reset and clears confirm_reset.
     game.update(|g| p0nic::ui::settings::confirm_row(g, 5));
+    assert!(game.settings_ui().get().confirm_reset);
+    assert!(
+        save.touch_left_handed(),
+        "first confirm must arm reset without wiping"
+    );
+    game.update(|g| p0nic::ui::settings::confirm_row(g, 5));
+    assert!(!game.settings_ui().get().confirm_reset);
     assert!(!save.touch_left_handed());
 }
 
@@ -392,13 +400,21 @@ fn keybind_capture_swap_cancel_and_live_combat_routing() {
         assert!(g.sim.dash.timer > Fixed::ZERO);
     });
 
-    // Reset Keybinds on Row 5 restores defaults.
+    // Reset Keybinds on Row 5 uses two-step confirm before restoring defaults.
     game.open_settings();
     game.settings_ui().update(|s| {
         s.tab = 2;
         s.controls_sub = p0nic::ui::settings::CONTROLS_SUB_KEYS;
     });
     game.update(|g| p0nic::ui::settings::confirm_row(g, 5));
+    assert!(game.settings_ui().get().confirm_reset);
+    assert_eq!(
+        settings::action_key_label(&save.keybinds(), CombatAction::Dash),
+        "Space",
+        "first confirm arms keybind reset without wiping"
+    );
+    game.update(|g| p0nic::ui::settings::confirm_row(g, 5));
+    assert!(!game.settings_ui().get().confirm_reset);
     let kb3 = save.keybinds();
     assert_eq!(
         settings::action_key_label(&kb3, CombatAction::Dash),
@@ -408,4 +424,85 @@ fn keybind_capture_swap_cancel_and_live_combat_routing() {
         settings::action_key_label(&kb3, CombatAction::Active),
         "Space"
     );
+}
+
+#[test]
+fn v17_settings_fullscreen_save_transfer_vu_targets_and_zero_overflow() {
+    use mirui::core::time::mock;
+    use mirui::ui::{ComputedRect, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::i18n::Lang;
+    use p0nic::ui::settings::{SaveTransferStatus, TAB_COUNT, save_transfer_status};
+
+    let _clock = mock::install();
+    assert_eq!(TAB_COUNT, 4, "Settings exposes 4 tabs including Save");
+
+    // 1. Verify Fullscreen row (Tab 0 Row 5) & Save Transfer status feedback.
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.open_settings();
+    assert_eq!(game.settings_ui().get().row_count(), 6);
+
+    let initial_fs = game.is_fullscreen();
+    game.update(|g| p0nic::ui::settings::step_row_in_tab(g, 0, 5, 1));
+    assert_ne!(game.is_fullscreen(), initial_fs, "Row 5 toggles fullscreen");
+    game.update(|g| p0nic::ui::settings::step_row_in_tab(g, 0, 5, 1));
+    assert_eq!(game.is_fullscreen(), initial_fs, "Row 5 toggles back");
+
+    game.settings_ui().update(|s| s.tab = 3);
+    assert_eq!(save_transfer_status(&game), SaveTransferStatus::Idle);
+    game.update(|g| p0nic::ui::settings::confirm_row(g, 0));
+    assert_eq!(save_transfer_status(&game), SaveTransferStatus::Exported);
+    assert!(game.import_save_code("INVALID_PAYLOAD").is_err());
+
+    // 2. Verify zero overflow across all 4 tabs on extreme & standard viewports,
+    //    plus >= 28px touch/click height on desktop volume controls.
+    for (w, h) in [(400, 225), (640, 294), (390, 844), (960, 640), (1280, 720)] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        game.set_lang(Lang::En);
+        game.open_settings();
+        for tab in 0..TAB_COUNT {
+            game.settings_ui().update(|s| s.tab = tab);
+            for _ in 0..4 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            let world = &app.world;
+            for (entity, text) in world.query::<Text>().iter() {
+                if is_hidden_in_tree(world, entity) {
+                    continue;
+                }
+                let Some(rect) = world.get::<ComputedRect>(entity).map(|r| r.0) else {
+                    continue;
+                };
+                if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+                    continue;
+                }
+                assert!(
+                    rect.x >= Fixed::ZERO
+                        && rect.y >= Fixed::ZERO
+                        && rect.x + rect.w <= Fixed::from(w)
+                        && rect.y + rect.h <= Fixed::from(h),
+                    "{w}x{h} tab {tab}: text '{}' overflowed viewport: {rect:?}",
+                    text.resolve(None)
+                );
+            }
+            if tab == 0 && w >= 960 {
+                let plus_rect = world
+                    .query::<Text>()
+                    .iter()
+                    .find(|(e, t)| !is_hidden_in_tree(world, *e) && t.resolve(None) == "+")
+                    .and_then(|(e, _)| world.get::<mirui::ui::Parent>(e).map(|p| p.0))
+                    .and_then(|p| world.get::<ComputedRect>(p).map(|r| r.0))
+                    .expect("desktop volume + button");
+                assert!(
+                    plus_rect.h >= Fixed::from_int(28),
+                    "{w}x{h}: volume control button height must be >= 28px (got {:?})",
+                    plus_rect.h
+                );
+            }
+        }
+    }
 }

@@ -1210,3 +1210,68 @@ pub const RING_FIRST_MW_GUIDE: Phrase = Phrase::new(
 );
 pub const RING_GUIDE_NEW: Phrase = Phrase::new("NEW", "NEW");
 pub const KEYBIND_PRESS_KEY: Phrase = Phrase::new("Press...", "请按键...");
+
+// v1.7 Polish: Combo Heat, Roulette Penalty, Daily Mutators, Hidden Floor hints,
+// Shop Debt lock / weapon tags, Tainted lock hints, Pause/Settings confirm, Fullscreen & Save I/O.
+pub const COMBO_HOTFIX: Phrase = Phrase::new("HOTFIX", "热修");
+pub const COMBO_ROLLBACK: Phrase = Phrase::new("ROLLBACK", "回滚");
+pub const COMBO_FORCE_PUSH: Phrase = Phrase::new("FORCE PUSH", "强推");
+pub const COMBO_P0: Phrase = Phrase::new("P0!", "P0!");
+
+pub const ROULETTE_PENALTY_BADGE: Phrase = Phrase::new("PIP WARN", "绩效警告");
+pub const ROULETTE_PENALTY_TITLE: Phrase =
+    Phrase::new("PIP Review: +10G / +12% Debt", "绩效约谈: +10金 / +12%债");
+pub const ROULETTE_PENALTY_DESC: Phrase = Phrase::new(
+    "Roulette backfired · overtime penalty",
+    "轮盘翻车 · 加班罚单已入账",
+);
+
+pub const MUTATOR_HIGH_LEVERAGE: Phrase = Phrase::new("High Leverage", "高杠杆");
+pub const MUTATOR_MIDDLEWARE_SURGE: Phrase = Phrase::new("Plugin Surge", "插件热潮");
+pub const MUTATOR_SPRINT_CADENCE: Phrase = Phrase::new("Sprint Pace", "冲刺节奏");
+
+pub const HINT_5F_READY: Phrase = Phrase::new("5F READY", "5F就绪");
+pub const HINT_404_PRIMED: Phrase = Phrase::new("404 SIGNAL", "404信号");
+pub const HINT_B2_PRIMED: Phrase = Phrase::new("B2 SIGNAL", "B2信号");
+
+pub const WB_DEBT_FRESH_LOCK: Phrase = Phrase::new("Clear 1 wave first", "新借债需过一关");
+pub const WB_DEBT_FRESH_SHORT: Phrase = Phrase::new("Fresh lock", "新债锁定");
+pub const WB_DEBT_LIMIT: Phrase = Phrase::new("Shop limit (2/2)", "本店已达上限");
+pub const WB_DEBT_LIMIT_SHORT: Phrase = Phrase::new("Max 2/2", "本轮上限");
+pub const WEAPON_MELEE_TAG: Phrase = Phrase::new("Melee", "近战");
+pub const WEAPON_RANGED_TAG: Phrase = Phrase::new("Ranged", "远程");
+
+pub const TAINTED_LOCKED_SHORT: Phrase = Phrase::new("Win/Secret", "通关/密室解锁");
+
+pub const CONFIRM_ABANDON: Phrase = Phrase::new("Confirm?", "确认放弃?");
+pub const CONFIRM_RESET: Phrase = Phrase::new("Confirm Reset?", "再次点击确认重置");
+pub const FULLSCREEN: Phrase = Phrase::new("Display Mode", "全屏显示");
+pub const FULLSCREEN_ON: Phrase = Phrase::new("Fullscreen", "全屏");
+pub const FULLSCREEN_OFF: Phrase = Phrase::new("Windowed", "窗口");
+
+pub const SETTINGS_TAB_SAVE: Phrase = Phrase::new("Save", "存档");
+pub const SAVE_EXPORT: Phrase = Phrase::new("Export Backup", "导出存档码");
+pub const SAVE_EXPORT_BTN: Phrase = Phrase::new("Export", "导出");
+pub const SAVE_IMPORT_BTN: Phrase = Phrase::new("Import", "导入");
+pub const SAVE_CODE_LABEL: Phrase = Phrase::new("Transfer Code", "存档代码");
+pub const SAVE_IDLE_HINT: Phrase = Phrase::new(
+    "Export to copy backup code, or paste code to restore.",
+    "点击导出生成备份码，或粘贴存档码一键恢复进度。",
+);
+pub const SAVE_EXPORTED_OK: Phrase =
+    Phrase::new("Save code exported & copied!", "存档码已导出并复制!");
+pub const SAVE_IMPORTED_OK: Phrase = Phrase::new("Save imported!", "存档导入成功!");
+pub const SAVE_ERR_FORMAT: Phrase = Phrase::new("Invalid save code format.", "存档码格式无效。");
+pub const SAVE_ERR_CHECKSUM: Phrase = Phrase::new(
+    "Checksum mismatch - save kept intact.",
+    "校验失败，原存档未受影响。",
+);
+pub const SAVE_ERR_VERSION: Phrase = Phrase::new("Unsupported save version.", "不支持的存档版本。");
+pub const SAVE_ERR_DECODE: Phrase = Phrase::new(
+    "Corrupted save data - restore aborted.",
+    "存档解析失败，已保留原存档。",
+);
+
+pub const UPGRADE_MIDDLEWARE_TAG: Phrase = Phrase::new("Ring Plugin", "6环插件");
+pub const AUDIT_INCOMING: Phrase = Phrase::new("Audit", "审计");
+pub const AUDIT_STANDBY: Phrase = Phrase::new("Audit!", "审计待命");

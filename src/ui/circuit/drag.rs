@@ -197,40 +197,91 @@ pub fn dropped(
     });
 }
 
-fn tint(game: &GameHandle, slot: usize) -> Option<ColorToken> {
-    let (from, over) = if let Some(drag) = game.ring_drag() {
-        (drag.from.slot, drag.over)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DragRole {
+    None,
+    Source,
+    HoverTarget,
+    ValidTarget,
+}
+
+fn drag_role(game: &GameHandle, slot: usize) -> DragRole {
+    let (from, over, mouse_drag) = if let Some(drag) = game.ring_drag() {
+        (drag.from.slot, drag.over, true)
     } else if game.ring_swap_armed() {
+        let Some(src) = game.selected_ring_slot() else {
+            return DragRole::None;
+        };
         (
-            game.selected_ring_slot()?,
+            src,
             game.focus_index().checked_sub(super::RING_FOCUS_BASE),
+            false,
         )
     } else {
-        return None;
+        return DragRole::None;
     };
     if usize::from(from) == slot {
-        Some(theme::COIN)
+        DragRole::Source
     } else if over == Some(slot as u8) {
-        Some(theme::METER_SHIELD)
+        DragRole::HoverTarget
+    } else if mouse_drag {
+        DragRole::ValidTarget
     } else {
-        None
+        DragRole::None
     }
 }
 
+/// Visual drag-and-drop overlay for a 6-Ring slot:
+/// - Source slot: dimmed dark recessed placeholder (`Color::rgba(8, 10, 22, 148)`) + gold outline;
+/// - Hovered legal target: bright cyan-gold highlight (`Color::rgba(78, 226, 255, 42)`) + vivid border;
+/// - Other legal drop targets while dragging: subtle cyan readiness wash.
 #[compose]
 pub fn drag_outline(game: model!(Game), slot: usize, studio: bool) -> Entity {
     ui! {
-        View (
+        Column (
             position: Position::Absolute,
             left: 0,
             top: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            visible: ${ studio != game.paused() && tint(&game, slot).is_some() },
-            border_width: 3,
-            border_color: ${ tint(&game, slot).unwrap_or(theme::EDGE) }
+            padding: Padding::hv_px(4, 2),
+            justify: JustifyContent::SpaceBetween,
+            align: AlignItems::Stretch,
+            visible: ${ studio != game.paused() && drag_role(&game, slot) != DragRole::None },
+            bg_color: ${
+                match drag_role(&game, slot) {
+                    DragRole::Source => Color::rgba(8, 10, 22, 148),
+                    DragRole::HoverTarget => Color::rgba(78, 226, 255, 46),
+                    DragRole::ValidTarget => Color::rgba(78, 226, 255, 16),
+                    DragRole::None => Color::rgba(0, 0, 0, 0),
+                }
+            }
         ) [
             IgnoreHitTest,
-        ]
+        ] {
+            // Crisp cyan-gold top & bottom drop-target beacons (zero raw border_width double-border!).
+            View (
+                visible: ${ matches!(drag_role(& game, slot), DragRole::HoverTarget | DragRole::ValidTarget) },
+                width: Dimension::FULL,
+                height: ${ Dimension::px(if drag_role(&game, slot) == DragRole::HoverTarget { 3 } else { 2 }) },
+                bg_color: ${
+                    if drag_role(&game, slot) == DragRole::HoverTarget {
+                        theme::COIN
+                    } else {
+                        theme::METER_SHIELD
+                    }
+                }
+            ) [
+                IgnoreHitTest,
+            ]
+            View (
+                visible: ${ drag_role(&game, slot) == DragRole::HoverTarget },
+                width: Dimension::FULL,
+                height: Dimension::px(3),
+                bg_color: theme::METER_SHIELD
+            ) [
+                IgnoreHitTest,
+            ]
+        }
     }
 }

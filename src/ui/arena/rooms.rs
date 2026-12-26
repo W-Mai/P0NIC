@@ -134,13 +134,17 @@ pub(super) fn field(game: model!(Game)) -> Entity {
                 game.hud().field_cue.is_some() && !game.stats_panel()
                     && game.cine() == crate::model::Cine::None
             },
-            width: @width { pick(width, 124, 304) },
-            padding: Padding::hv_px(4, 3),
+            width: @width { header_pick(width, 127, 233) },
+            padding: Padding::hv_px(5, 4),
             align: AlignItems::Stretch
         ) [
             Surface {
                 skin: Skin::Plate,
                 accent: theme::METER_SHIELD,
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
             },
             IgnoreHitTest,
         ] {
@@ -164,14 +168,18 @@ pub(super) fn brief(game: model!(Game)) -> Entity {
                 game.hud().room_cue.is_some() && !game.stats_panel()
                     && game.hud().boss_name.is_none()
             },
-            width: @width { pick(width, 124, 304) },
-            padding: Padding::hv_px(4, 3),
+            width: @width { header_pick(width, 127, 233) },
+            padding: Padding::hv_px(5, 4),
             gap: 2,
             align: AlignItems::Stretch
         ) [
             Surface {
                 skin: Skin::Plate,
                 accent: theme::METER_SHIELD,
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
             },
             IgnoreHitTest,
         ] {

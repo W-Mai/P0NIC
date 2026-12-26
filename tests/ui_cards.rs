@@ -226,3 +226,132 @@ fn the_codex_page_label_follows_the_data_it_pages() {
         "an empty tab is still one page"
     );
 }
+
+#[test]
+fn v17_shop_locked_rarity_dps_debt_and_circuit_hover_stability() {
+    use mirui::ui::{ComputedRect, Parent, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::i18n::Lang;
+    use p0nic::sim::{Offer, OfferKind, Phase, RunMode};
+    use p0nic::ui::surface::{Skin, Surface as UiSurface};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::new(
+        FramebufSurface::builder(1280, 720, flush as fn(&[u8], PhysicalRect))
+            .scale(Fixed::ONE)
+            .build(),
+    );
+    let game = install(&mut app);
+    game.set_lang(Lang::En);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.phase = Phase::Shop;
+        g.sim.player.materials = 0; // force overdraft reroll prompt
+        g.sim.add_tech_debt(30, true); // fresh debt locked until next wave clears
+        g.sim.shop_fresh_debt = 30;
+        g.sim.shop_overdraft_rerolls = 1; // dynamic overdraft cost > 10%
+        g.sim.offers = vec![Offer {
+            kind: OfferKind::Weapon(WeaponId::Missile, 2),
+            price: 40,
+            locked: true,
+            sold: false,
+        }];
+    });
+    settle(&mut app);
+    game.set_shop_hover(Some(0));
+    settle(&mut app);
+
+    let hud = game.hud();
+    assert!(
+        hud.overdraft_debt_cost > 10,
+        "escalating overdraft cost should exceed 10% after 1 overdraft reroll"
+    );
+    assert!(hud.refactor_locked_fresh);
+
+    let expected_overdraft = format!("+{}%", hud.overdraft_debt_cost);
+    let mut saw_dynamic_overdraft = false;
+    let mut saw_fresh_lock = false;
+    let mut saw_dps_inspect = false;
+    let mut locked_offer_skin = None;
+
+    for (e, t) in app.world.query::<Text>().iter() {
+        if is_hidden_in_tree(&app.world, e) {
+            continue;
+        }
+        let s = t.resolve(None);
+        if s.contains(&expected_overdraft) {
+            saw_dynamic_overdraft = true;
+        }
+        if s.contains("Clear 1 wave first") || s.contains("Fresh lock") {
+            saw_fresh_lock = true;
+        }
+        if s.contains("DPS") && (s.contains("Ranged") || s.contains("Melee")) {
+            saw_dps_inspect = true;
+        }
+        if s.contains(WeaponId::Missile.def().name.0) && locked_offer_skin.is_none() {
+            // The offer card's background Surface is a sibling of `offer_body` under the card root.
+            let mut cur = e;
+            for _ in 0..4 {
+                let Some(p) = app.world.get::<Parent>(cur) else {
+                    break;
+                };
+                cur = p.0;
+                for (se, surf) in app.world.query::<UiSurface>().iter() {
+                    if !is_hidden_in_tree(&app.world, se)
+                        && app.world.get::<Parent>(se).map(|sp| sp.0) == Some(cur)
+                        && matches!(surf.skin, Skin::Rarity | Skin::Card)
+                    {
+                        locked_offer_skin = Some(surf.skin);
+                        break;
+                    }
+                }
+                if locked_offer_skin.is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        saw_dynamic_overdraft,
+        "Shop overdraft button must show dynamic {expected_overdraft} debt cost"
+    );
+    assert!(
+        saw_fresh_lock,
+        "Refactor Debt button must reflect hud.refactor_locked_fresh"
+    );
+    assert!(
+        saw_dps_inspect,
+        "Weapon inspect detail must show Melee/Ranged + estimated DPS"
+    );
+    assert_eq!(
+        locked_offer_skin,
+        Some(Skin::Rarity),
+        "Locked shop offer must preserve Skin::Rarity border instead of downgrading to Skin::Card"
+    );
+
+    // 2. 6-Ring Circuit hover stability: hovering slot 0 (RING_FOCUS_BASE + 0 = 10)
+    //    must NOT shift the slot's name text horizontally!
+    game.clear_shop_hover();
+    game.set_shop_tab(1);
+    settle(&mut app);
+    let weapon_name = game.read(|g| g.sim.weapons.first().map(|w| w.def.def().name.0).unwrap());
+    let find_slot_name = |app: &App<_, _>| {
+        app.world
+            .query::<Text>()
+            .iter()
+            .filter(|(e, t)| !is_hidden_in_tree(&app.world, *e) && t.resolve(None) == weapon_name)
+            .filter_map(|(e, _)| app.world.get::<ComputedRect>(e).map(|r| r.0))
+            .find(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+    };
+    let rect_idle = find_slot_name(&app).expect("6-ring slot 0 name text while idle");
+    game.set_shop_hover(Some(p0nic::ui::circuit::RING_FOCUS_BASE));
+    settle(&mut app);
+    let rect_hover = find_slot_name(&app).expect("6-ring slot 0 name text while hovered");
+    assert_eq!(
+        (rect_idle.x, rect_idle.w),
+        (rect_hover.x, rect_hover.w),
+        "6-Ring slot hover must not cause horizontal text jump"
+    );
+}

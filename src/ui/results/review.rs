@@ -1,7 +1,8 @@
 //! A separate page, so accepting a practice fight never steals the
 //! ordinary restart, hotfix or return-to-title gestures.
 use super::*;
-use mirui::ui::HitTarget;
+use crate::ui::surface::SurfaceTrim;
+use crate::ui::widgets::{PROMPT_BACK, PROMPT_CONFIRM, PROMPT_TAINTED, prompt_cap};
 
 fn zh(g: &GameHandle) -> bool {
     g.lang() == crate::i18n::Lang::Zh
@@ -19,8 +20,8 @@ fn w() -> i32 {
 fn available(g: &GameHandle) -> bool {
     g.screen() == Screen::Results && g.read(Game::has_review)
 }
-fn hint(g: &GameHandle) -> String {
-    let base = if loss(g) {
+fn hint_phrase(g: &GameHandle) -> Phrase {
+    if loss(g) {
         if compact() {
             Phrase::new("Review", "战败复盘")
         } else {
@@ -36,11 +37,6 @@ fn hint(g: &GameHandle) -> String {
         Phrase::new("OT rank", "加班榜")
     } else {
         Phrase::new("Overtime", "自愿加班")
-    };
-    match g.input_mode() {
-        InputMode::Touch => format!("{} >", base.get()),
-        InputMode::Gamepad => format!("{} [Y]", base.get()),
-        _ => format!("{} [T]", base.get()),
     }
 }
 
@@ -60,27 +56,23 @@ pub(super) fn receipt(game: model!(Game), small: bool) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) {
+            // Landscape compact keeps outcome title visible when review is absent; portrait
+            // shows a dedicated full-width Victory/Defeat headline above the tabs row!
             Text (
-                visible: ${ !small || !available(&game) },
+                visible: ${ !small || (!available(&game) && !crate::ui::widgets::is_portrait()) },
                 style: TITLE,
-                font_size: ${
-                    FontSize::pixels(
-                        if small {
-                            if safe_area::current().content_width() < 420 { 16 } else { 20 }
-                        } else {
-                            theme::TEXT_HEADLINE
-                        },
-                    )
-                },
+                font_size: ${ FontSize::pixels(if small { theme::TEXT_BODY } else { theme::TEXT_HEADLINE }) },
+                height: ${ Dimension::px(line_box(if small { theme::TEXT_BODY } else { theme::TEXT_HEADLINE })) },
                 text_color: ${ outcome(&game).1 },
                 text: ${ outcome(&game).0 }
             )
-            View (
+            Row (
                 visible: ${ available(&game) },
-                width: ${ if small { Dimension::FULL } else { Dimension::px(148) } },
+                width: ${ if small { Dimension::FULL } else { Dimension::px(164) } },
                 min_width: 0,
-                padding: Padding::hv_px(4, 0),
+                padding: Padding::hv_px(6, 0),
                 height: Dimension::FULL,
+                gap: 4,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
@@ -88,14 +80,21 @@ pub(super) fn receipt(game: model!(Game), small: bool) -> Entity {
                     skin: Skin::Card,
                     accent: theme::COIN,
                 },
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
+                },
                 InteractionFeedback,
             ] {
                 Text (
                     style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: theme::COIN,
-                    text: ${ hint(&game) },
-                    capacity: 72
+                    text: ${ hint_phrase(&game) }
                 )
+                View (visible: ${ !small && game.input_mode() != InputMode::Touch }) {
+                    prompt_cap (game.clone(), PROMPT_TAINTED)
+                }
             } on Tap { game.update(Game::open_review); }
         }
     }
@@ -156,17 +155,11 @@ fn status(g: &GameHandle) -> String {
         format!("Tyrant down   ·   Clocked out {left}s early")
     }
 }
-fn start_hint(g: &GameHandle) -> String {
-    let base = if loss(g) {
+fn start_phrase(g: &GameHandle) -> Phrase {
+    if loss(g) {
         Phrase::new("Try dodge", "重练一次")
     } else {
         Phrase::new("Start 30s", "加班 30 秒")
-    };
-    match g.input_mode() {
-        InputMode::Touch => base.get().to_owned(),
-        _ if w() < 460 => base.get().to_owned(),
-        InputMode::Gamepad => format!("{} [A]", base.get()),
-        _ => format!("{} [Enter]", base.get()),
     }
 }
 fn can_start(g: &GameHandle) -> bool {
@@ -251,9 +244,10 @@ pub(super) fn review(game: model!(Game)) -> Entity {
                     gap: 6,
                     align: AlignItems::Stretch
                 ) {
-                    View (
+                    Row (
                         grow: 1,
                         min_width: 0,
+                        gap: 6,
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
@@ -265,21 +259,18 @@ pub(super) fn review(game: model!(Game)) -> Entity {
                     ] {
                         Text (
                             style: LABEL,
-                            text: ${
-                                if w() < 460 || game.input_mode() == InputMode::Touch {
-                                    Phrase::new("Results", "返回结算")
-                                } else if game.input_mode() == InputMode::Gamepad {
-                                    Phrase::new("Results [B]", "返回结算 [B]")
-                                } else {
-                                    Phrase::new("Results [Esc]", "返回结算 [Esc]")
-                                }
-                            }
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text: ${ Phrase::new("Results", "返回结算") }
                         )
+                        View (visible: ${ w() >= 460 && game.input_mode() != InputMode::Touch }) {
+                            prompt_cap (game.clone(), PROMPT_BACK)
+                        }
                     } on Tap { game.update(Game::close_review); }
-                    View (
+                    Row (
                         grow: 1,
                         min_width: 0,
                         visible: ${ can_start(&game) },
+                        gap: 6,
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
@@ -287,14 +278,21 @@ pub(super) fn review(game: model!(Game)) -> Entity {
                             skin: Skin::Card,
                             accent: theme::COIN,
                         },
+                        SurfaceTrim {
+                            accent_edge: Some(true),
+                            ..Default::default()
+                        },
                         InteractionFeedback,
                     ] {
                         Text (
                             style: LABEL,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
                             text_color: theme::COIN,
-                            text: ${ start_hint(&game) },
-                            capacity: 98
+                            text: ${ start_phrase(&game) }
                         )
+                        View (visible: ${ w() >= 460 && game.input_mode() != InputMode::Touch }) {
+                            prompt_cap (game.clone(), PROMPT_CONFIRM)
+                        }
                     } on Tap { game.update(Game::start_exercise); }
                 }
             }

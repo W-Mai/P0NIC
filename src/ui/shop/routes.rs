@@ -325,8 +325,14 @@ fn route_card(game: model!(Game), i: usize) -> Entity {
                     }
                     Text (
                         style: LABEL,
-                        height: ${ if safe_height() < 300 { 15 } else if safe_height() < 410 { 21 } else { 26 } },
-                        font_size: ${ if safe_height() < 300 { 12 } else if safe_height() < 410 { 16 } else { 18 } },
+                        height: ${
+                            Dimension::px(
+                                line_box(
+                                    if safe_height() < 300 { theme::TEXT_CAPTION } else { theme::TEXT_BODY },
+                                ),
+                            )
+                        },
+                        font_size: ${ if safe_height() < 300 { theme::TEXT_CAPTION } else { theme::TEXT_BODY } },
                         text_color: ${ fork_meta(game.route_forks()[i]).2 },
                         text: ${ fork_meta(game.route_forks()[i]).0 }
                     )

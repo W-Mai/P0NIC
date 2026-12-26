@@ -9,7 +9,7 @@ use crate::model::{Game, RunChange};
 use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::safe_area;
-use crate::ui::surface::{Skin, Surface};
+use crate::ui::surface::{Skin, Surface, SurfaceTrim};
 use crate::ui::widgets::{CAPTION, DIM, LABEL, TITLE, line_box};
 
 const NEW: Phrase = Phrase::new("Start a new run?", "开始新的一局？");
@@ -108,6 +108,10 @@ fn choice(game: model!(Game), discard: bool) -> Entity {
             Surface {
                 skin: Skin::Secondary,
                 accent,
+            },
+            SurfaceTrim {
+                accent_edge: Some(discard),
+                ..Default::default()
             },
             InteractionFeedback,
         ] {

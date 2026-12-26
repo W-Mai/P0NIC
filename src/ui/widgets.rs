@@ -160,7 +160,6 @@ pub const fn line_box(size: u16) -> i32 {
     match size {
         theme::TEXT_CAPTION => 16,
         theme::TEXT_BODY => 22,
-        theme::TEXT_TITLE => 24,
         theme::TEXT_HEADLINE => 32,
         theme::TEXT_DISPLAY => 56,
         _ => size as i32 + 6,
@@ -944,6 +943,48 @@ pub fn weapon_range(id: WeaponId) -> i32 {
     crate::model::fixed(id.def().range).to_int()
 }
 
+/// Format live effective weapon inspect stats (`dmg × pellets | rate/s | est DPS | Melee/Ranged`).
+pub fn format_weapon_inspect(
+    stats: crate::sim::WeaponInspectStats,
+    lang: crate::i18n::Lang,
+) -> String {
+    let kind_tag = if stats.is_melee {
+        i18n::WEAPON_MELEE_TAG.pick(lang.locale())
+    } else {
+        i18n::WEAPON_RANGED_TAG.pick(lang.locale())
+    };
+    let rate_whole = stats.shots_per_sec_tenths / 10;
+    let rate_frac = stats.shots_per_sec_tenths % 10;
+    match lang {
+        crate::i18n::Lang::Zh => {
+            if stats.pellets > 1 {
+                format!(
+                    "[{kind_tag}] 伤害 {}x{} | {rate_whole}.{rate_frac}/s | 约 {} DPS",
+                    stats.dmg_per_hit, stats.pellets, stats.est_dps
+                )
+            } else {
+                format!(
+                    "[{kind_tag}] 伤害 {} | {rate_whole}.{rate_frac}/s | 约 {} DPS",
+                    stats.dmg_per_hit, stats.est_dps
+                )
+            }
+        }
+        crate::i18n::Lang::En => {
+            if stats.pellets > 1 {
+                format!(
+                    "[{kind_tag}] DMG {}x{} | {rate_whole}.{rate_frac}/s | ~{} DPS",
+                    stats.dmg_per_hit, stats.pellets, stats.est_dps
+                )
+            } else {
+                format!(
+                    "[{kind_tag}] DMG {} | {rate_whole}.{rate_frac}/s | ~{} DPS",
+                    stats.dmg_per_hit, stats.est_dps
+                )
+            }
+        }
+    }
+}
+
 /// What an upgrade choice grants, as a figure: the stat delta with a sign and
 /// a `%` for percentage stats, or the new weapon's damage at its tier.
 #[derive(Clone, Copy)]
@@ -1114,6 +1155,8 @@ pub enum HudGlyphKind {
     Skull,
     /// Menacing pixel invader for active Foe count.
     Foes,
+    /// Pixel architectural blueprint scroll for Blueprint fragments.
+    Blueprint,
 }
 
 /// Resolved visual style for a [`HudGlyph`]: pixel bitmap kind + 3-tone palette.
@@ -1371,6 +1414,18 @@ fn hud_glyph_bitmap(kind: HudGlyphKind) -> &'static [&'static [u8]] {
             b"#.#...#.#",
             b"...#.#...",
             b".........",
+        ],
+        // 9x9 architectural blueprint scroll with white schematic grid lines.
+        HudGlyphKind::Blueprint => &[
+            b".#######.",
+            b"#+++++++#",
+            b"#+#####:#",
+            b"#+#+++#:#",
+            b"#+#+#+#+#",
+            b"#+#+++#:#",
+            b"#+#####:#",
+            b"#:::::::#",
+            b".#######.",
         ],
     }
 }

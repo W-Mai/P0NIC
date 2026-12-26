@@ -90,7 +90,7 @@ pub const RADIUS_HERO: i32 = 0;
 /// Type scale. No screen uses a size outside this set.
 pub const TEXT_CAPTION: u16 = 12;
 pub const TEXT_BODY: u16 = 16;
-pub const TEXT_TITLE: u16 = 18;
+pub const TEXT_TITLE: u16 = 16;
 pub const TEXT_HEADLINE: u16 = 24;
 /// The title logo, the only size above the screen-title scale.
 pub const TEXT_DISPLAY: u16 = 48;

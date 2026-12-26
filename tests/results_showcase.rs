@@ -438,3 +438,45 @@ fn result_awards_share_space_with_the_report_and_end_when_leaving_it() {
         }
     }
 }
+
+#[test]
+fn v17_mobile_portrait_results_keeps_outcome_headline_when_review_is_present() {
+    use mirui::ui::{ComputedRect, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::i18n::Lang;
+    use p0nic::input::InputMode;
+    use p0nic::model::Screen;
+    use p0nic::sim::{Phase, RunMode};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(390, 844);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.set_lang(Lang::En);
+        g.set_input_mode(InputMode::Touch);
+        g.sim.clocked_out = true;
+        g.sim.phase = Phase::Victory;
+    });
+    settle(&mut app);
+    assert_eq!(game.screen(), Screen::Results);
+    assert!(game.read(p0nic::model::Game::has_review));
+
+    let find_visible = |needle: &str| {
+        app.world
+            .query::<Text>()
+            .iter()
+            .filter(|(e, t)| !is_hidden_in_tree(&app.world, *e) && t.resolve(None) == needle)
+            .filter_map(|(e, _)| app.world.get::<ComputedRect>(e).map(|r| r.0))
+            .find(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+    };
+    let headline = find_visible("Clocked out").expect("bold portrait outcome headline");
+    let review_btn = find_visible("Win · OT").expect("overtime review card button");
+    assert!(
+        headline.y + headline.h <= review_btn.y,
+        "portrait outcome headline ({headline:?}) must stay clear above tabs/review ({review_btn:?})"
+    );
+    assert!(headline.h >= Fixed::from_int(28));
+}
