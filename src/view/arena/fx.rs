@@ -841,6 +841,9 @@ impl Fx {
         }
         self.boom = (self.boom - dt * 4).max(Fixed::ZERO);
         self.boom_hostile = (self.boom_hostile - dt * 4).max(Fixed::ZERO);
+        let atmo_biome = self.atmosphere.biome();
+        self.atmosphere
+            .tick(dt_ms, atmo_biome, self.cam[0], self.cam[2]);
     }
 
     /// Reset all transient combat effects, flashes, shake and cinematic camera
@@ -2062,9 +2065,11 @@ impl Fx {
                     Fixed::from_ratio(2, 10),
                 );
             }
-            SimEvent::FloorEntered { .. } => {
+            SimEvent::FloorEntered { floor, .. } => {
                 self.impacts.clear();
                 self.numbers = [NUMBER; NUMBERS];
+                self.atmosphere
+                    .set_biome(super::atmosphere::Atmosphere::biome_for_tower_floor(floor));
                 // Initial entry has no previous floor to pan from.
                 self.floor_pan = self.cam_ready.then_some(FloorPan {
                     from: self.cam,
@@ -3614,5 +3619,26 @@ mod tests {
                 .iter()
                 .all(|s| !s.3 && s.2.r > 200 && s.2.g < 100)
         );
+    }
+
+    #[test]
+    fn atmosphere_tracks_floor_entered_ticks_and_resets_with_fx() {
+        use super::super::atmosphere::{BIOME_CLASSIC, BIOME_PENTHOUSE_4F, BIOME_VOID_404};
+
+        let mut fx = Fx::new();
+        assert_eq!(fx.atmosphere.biome(), BIOME_CLASSIC);
+
+        fx.ingest(&SimEvent::FloorEntered { floor: 4, lap: 0 });
+        assert_eq!(fx.atmosphere.biome(), BIOME_PENTHOUSE_4F);
+        let before = *fx.atmosphere.motes();
+        fx.tick(64);
+        let after = *fx.atmosphere.motes();
+        assert_ne!(before, after, "Fx::tick must advance atmosphere motes");
+
+        fx.ingest(&SimEvent::FloorEntered { floor: 6, lap: 0 });
+        assert_eq!(fx.atmosphere.biome(), BIOME_VOID_404);
+
+        fx.reset_run();
+        assert_eq!(fx.atmosphere.biome(), BIOME_CLASSIC);
     }
 }

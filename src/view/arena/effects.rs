@@ -26,8 +26,13 @@ mod sky;
 /// crates), death stains, spawn rings, melee sweeps, and explosion blasts never
 /// overlap on top of the voxel hero or enemies.
 pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
+    let atmo_biome = super::atmosphere::Atmosphere::biome_for_sim(&game.sim);
+    game.fx
+        .atmosphere
+        .paint(p, cam, view, atmo_biome, game.clock_ms);
     hazards_ground(p, cam, view, &game.sim, game.clock_ms);
     world_props_ground_fx(p, cam, view, &game.sim, game.clock_ms);
+    work_order_ground_beacon(p, cam, view, &game.sim, game.clock_ms);
     intern_ground_fx(p, cam, view, &game.sim, game.clock_ms);
     rooms::wiring(p, cam, view, game);
     boss_arena_ground_fx(p, cam, view, &game.sim, game.clock_ms);
@@ -872,6 +877,139 @@ fn world_props_ground_fx(
                 4,
             );
         }
+    }
+}
+
+/// Pulsing amber-gold & alert-red double-ring pixel terminal beacon for an active
+/// Tower Work Order incident (Spec 03 §3.1). Visible in both 2D top-down & 3D OTS.
+fn work_order_ground_beacon(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    if sim.mode != crate::sim::RunMode::Tower
+        || !sim.tower.active
+        || !sim.work_order.active
+        || sim.work_order.resolved
+    {
+        return;
+    }
+    let wo = sim.work_order;
+    if !sim.tower.live_at(wo.x, wo.y) {
+        return;
+    }
+    let base = [fixed(wo.x), Fixed::from_int(2), fixed(wo.y)];
+    if p.occluded(base) {
+        return;
+    }
+    let Some(c) = project(cam, view, base) else {
+        return;
+    };
+    if !on_screen(view, c) {
+        return;
+    }
+
+    let pad_squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
+    let r = radius_px(cam, view, base, Fixed::from_int(26))
+        .clamp(Fixed::from_int(14), Fixed::from_int(44));
+    let pulse = ((clock_ms / 22) % 40) as i32;
+    let wave = 20 - (pulse - 20).abs();
+    let bob = Fixed::from_int(wave) * Fixed::from_ratio(1, 3);
+
+    // Soft warm amber + alert-red floor halo.
+    let halo_r = r * Fixed::from_ratio(148, 100) + bob * Fixed::HALF;
+    p.ellipse(
+        c,
+        halo_r,
+        halo_r * pad_squash,
+        Color::rgba(255, 182, 54, 34),
+    );
+    let core_r = r * Fixed::from_ratio(88, 100);
+    p.ellipse(c, core_r, core_r * pad_squash, Color::rgba(248, 76, 84, 46));
+
+    // Outer pulsing amber-gold & inner alert-red double-ring floor pads.
+    let outer_r = r * Fixed::from_ratio(140, 100) + bob;
+    let outer_a = (182 + wave * 3).min(248) as u8;
+    pixel_floor_pad(
+        p,
+        c,
+        outer_r,
+        outer_r * pad_squash,
+        Color::rgba(255, 204, 68, outer_a),
+        4,
+    );
+    let inner_r = r * Fixed::from_ratio(92, 100);
+    let inner_a = (168 + (20 - wave) * 3).min(242) as u8;
+    pixel_floor_pad(
+        p,
+        c,
+        inner_r,
+        inner_r * pad_squash,
+        Color::rgba(248, 72, 82, inner_a),
+        2,
+    );
+
+    // Subtle vertical holo-column so the beacon reads crisply in 3D OTS.
+    if let Some(beam_top) = project(cam, view, [fixed(wo.x), Fixed::from_int(38), fixed(wo.y)]) {
+        let cx = c.x.to_int() & !1;
+        let top_y = beam_top.y.to_int() & !1;
+        let bot_y = c.y.to_int() & !1;
+        if bot_y > top_y {
+            let h = bot_y - top_y;
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(cx - 5),
+                    Fixed::from_int(top_y),
+                    Fixed::from_int(10),
+                    Fixed::from_int(h),
+                ),
+                Color::rgba(255, 198, 72, 42),
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(cx - 2),
+                    Fixed::from_int(top_y),
+                    Fixed::from_int(4),
+                    Fixed::from_int(h),
+                ),
+                Color::rgba(255, 92, 92, 54),
+                Fixed::ZERO,
+            );
+        }
+    }
+
+    // Crisp floating 7x7 pixel terminal work-order badge (`!` frame) bobbing above the pad.
+    const WORK_ORDER_ICON: [u8; 7] = [
+        0b0111110, 0b1001001, 0b1001001, 0b1001001, 0b1000001, 0b1001001, 0b0111110,
+    ];
+    let hover_y = Fixed::from_int(18) + Fixed::from_int(wave) * Fixed::from_ratio(1, 5);
+    if let Some(badge) = project(cam, view, [fixed(wo.x), hover_y, fixed(wo.y)]) {
+        let bx = (badge.x.to_int() & !1) - 10;
+        let by = (badge.y.to_int() & !1) - 10;
+        p.fill(
+            Rect::new(
+                Fixed::from_int(bx),
+                Fixed::from_int(by),
+                Fixed::from_int(20),
+                Fixed::from_int(20),
+            ),
+            Color::rgba(255, 204, 68, outer_a),
+            Fixed::ZERO,
+        );
+        let icon_col = if wave > 10 {
+            Color::rgb(255, 212, 74)
+        } else {
+            Color::rgb(255, 114, 96)
+        };
+        rooms::symbol(
+            p,
+            Point::new(Fixed::from_int(bx + 10), Fixed::from_int(by + 10)),
+            WORK_ORDER_ICON,
+            icon_col,
+        );
     }
 }
 
