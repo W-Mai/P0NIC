@@ -139,8 +139,8 @@ impl Atmosphere {
         match biome {
             BIOME_OFFICE_1F => BiomeStyle {
                 active_count: AMBIENT_MOTES,
-                primary: Color::rgba(255, 246, 214, 74),
-                secondary: Color::rgba(244, 214, 138, 86),
+                primary: Color::rgba(232, 222, 194, 40),
+                secondary: Color::rgba(218, 194, 140, 44),
                 width: 2,
                 height: 2,
             },
@@ -290,14 +290,16 @@ impl Atmosphere {
         let b = biome.min(BIOME_MONOLITH_B2);
         let style = Self::style_for(b);
         let w_bits = i64::from(view.w.to_bits());
-        let h_bits = i64::from(view.h.to_bits());
-        // In 3D OTS, keep motes slightly below the top sky/horizon strip so they read on the floor plane.
-        let (y_origin, y_scale_bits) = if cam.focal_distance.is_some() {
-            let top_pad = view.h * Fixed::from_ratio(18, 100);
-            (view.y + top_pad, i64::from((view.h - top_pad).to_bits()))
-        } else {
-            (view.y, h_bits)
+        // In 3D OTS, smoothly lower motes below the top sky/horizon strip based on
+        // perspective strength (`260 / focal_distance` in `0..=1`) so transitioning
+        // 3D <-> 2D never suffers a single-frame snap when `focal_distance` clears.
+        let persp_weight = match cam.focal_distance {
+            Some(d) if d > Fixed::ZERO => (Fixed::from_int(260) / d).clamp(Fixed::ZERO, Fixed::ONE),
+            _ => Fixed::ZERO,
         };
+        let top_pad = view.h * Fixed::from_ratio(18, 100) * persp_weight;
+        let y_origin = view.y + top_pad;
+        let y_scale_bits = i64::from((view.h - top_pad).to_bits());
         let desynced = self.biome != b;
         let t_sec = ((clock_ms % 60_000) as i32) * 256 / 1000;
 
@@ -349,8 +351,7 @@ impl Atmosphere {
                     let sz = if (m.variant & 2) == 0 { 1 } else { 2 };
                     let pulse = ((clock_ms / 140 + i as u64 * 5) % 16) as i32;
                     let delta = (8 - (pulse - 8).abs()) * 2;
-                    let alpha =
-                        (i32::from(base_col.a) - 12 + delta).clamp(24, i32::from(MAX_ALPHA)) as u8;
+                    let alpha = (i32::from(base_col.a) - 10 + delta).clamp(20, 48) as u8;
                     p.fill(
                         Rect::new(sx, sy, Fixed::from_int(sz), Fixed::from_int(sz)),
                         Color {
