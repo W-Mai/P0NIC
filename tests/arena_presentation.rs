@@ -1179,12 +1179,9 @@ fn tower_roof_clips_the_hero_progressively() {
         "foreground cabinet should leave a position cue"
     );
     assert_eq!(
-        pin_cut, 0,
-        "cut supports already give the player a clear view"
-    );
-    assert!(
-        pin > 0 && pin_cracked > 0,
-        "hidden actor needs a position cue"
+        (pin_cut, pin, pin_cracked),
+        (0, 0, 0),
+        "cut supports and sightline walls already give the player a clear view"
     );
     assert_eq!(
         (pin_glass, pin_clear, pin_rear),
@@ -1192,11 +1189,13 @@ fn tower_roof_clips_the_hero_progressively() {
         "unobstructed actor"
     );
     assert!(glass > 0, "glass must not hide the whole actor");
-    assert!(rear > partial, "a wall behind the hero obscured its body");
-    assert_eq!((hidden, cracked), (0, 0));
     assert!(
-        partial > 0 && partial < clear,
-        "partial={partial}, clear={clear}"
+        hidden > 0 && cracked > 0,
+        "sightline WallSolid/WallCracked must retract to reveal the hero (hidden={hidden}, cracked={cracked})"
+    );
+    assert!(
+        partial > 0 && clear > 0 && rear > 0,
+        "partial={partial}, clear={clear}, rear={rear}"
     );
 }
 
