@@ -174,7 +174,7 @@ fn copy_modal(game: model!(Game)) -> Entity {
                                 let _ = game.revision();
                                 game.read(|g| g.pending_copy_text.clone())
                             },
-                            capacity: 512
+                            capacity: 8192
                         )
                     }
                     Row (width: Dimension::FULL, justify: JustifyContent::Center) {

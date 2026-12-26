@@ -44,6 +44,7 @@ fn hint_phrase(g: &GameHandle) -> Phrase {
 pub(super) fn receipt(game: model!(Game), small: bool) -> Entity {
     ui! {
         Row (
+            visible: ${ !small || available(&game) || !crate::ui::widgets::is_portrait() },
             width: ${
                 if small {
                     Dimension::px(if safe_area::current().content_width() < 420 { 104 } else { 114 })

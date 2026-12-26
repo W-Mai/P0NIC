@@ -2634,6 +2634,7 @@ impl Game {
                                 self.focus_index = prev.saturating_sub(1);
                             }
                             if self.focus_index != prev {
+                                self.ui.pause_abandon_armed.set(false);
                                 self.cues.push(crate::audio::UI_MOVE);
                             }
                             true
@@ -2650,6 +2651,7 @@ impl Game {
                                 self.ring_swap_armed = false;
                             }
                             if self.focus_index != prev {
+                                self.ui.pause_abandon_armed.set(false);
                                 self.cues.push(crate::audio::UI_MOVE);
                             }
                             true
@@ -2750,7 +2752,15 @@ impl Game {
                                     self.cues.push(crate::audio::UI_MOVE);
                                 }
                                 2 if self.can_resume => self.save_to_title(),
-                                2 | 5 => self.request_run_change(RunChange::Abandon),
+                                2 | 5 => {
+                                    if !self.can_resume && !self.ui.pause_abandon_armed.get() {
+                                        self.ui.pause_abandon_armed.set(true);
+                                        self.cues.push(crate::audio::UI_MOVE);
+                                    } else {
+                                        self.ui.pause_abandon_armed.set(false);
+                                        self.request_run_change(RunChange::Abandon);
+                                    }
+                                }
                                 3 => {
                                     self.set_lang(self.lang.toggle());
                                     self.cues.push(crate::audio::UI_MOVE);
@@ -4695,6 +4705,7 @@ impl Game {
         if self.screen == Screen::Arena {
             self.ring_drag = None;
             self.ring_swap_armed = false;
+            self.ui.pause_abandon_armed.set(false);
             self.paused = !self.paused;
             if self.paused {
                 self.sync_ring_telemetry();

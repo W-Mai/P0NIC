@@ -506,3 +506,196 @@ fn v17_settings_fullscreen_save_transfer_vu_targets_and_zero_overflow() {
         }
     }
 }
+
+#[test]
+fn v17_settings_save_code_input_handles_veteran_codes_over_512_chars() {
+    use mirui::core::time::mock;
+    use mirui::input::event::input::{InputEvent, PointerButton, PointerKind};
+    use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+    use mirui::ui::{
+        ComputedRect,
+        branch::is_hidden_in_tree,
+        widgets::{Text, TextEditing},
+    };
+    use p0nic::data::{CharacterId, EnemyId, ItemId, WeaponId};
+    use p0nic::sim::{MetaState, RunHistoryEntry};
+    use p0nic::ui::settings::{SaveCodeInputField, SaveTransferStatus, save_transfer_status};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    app.add_system(sim_input_system::system());
+    let game = install(&mut app);
+
+    // Build a realistic high-entropy veteran MetaState whose exported P0N1- transfer code exceeds 512 chars.
+    let mut prng = 0x5EED_CAFEu32;
+    let mut next_u32 = || {
+        prng = prng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        prng
+    };
+    let mut veteran = MetaState {
+        runs: 120,
+        wins: 47,
+        playtime_ms: 98_765_432,
+        best_wave: 20,
+        boss_kills: 63,
+        graze: 4_321,
+        ..MetaState::default()
+    };
+    for (i, id) in ItemId::ALL.iter().enumerate() {
+        veteran.record_item(*id, (next_u32() % 4 + 1) as u8);
+        veteran.item_count[i] = (next_u32() % 500 + 1) as u16;
+    }
+    for (i, id) in WeaponId::ALL.iter().enumerate() {
+        veteran.record_weapon(*id, (next_u32() % 4 + 1) as u8);
+        veteran.weapon_count[i] = (next_u32() % 400 + 1) as u16;
+    }
+    for (i, id) in EnemyId::ALL.iter().enumerate() {
+        veteran.record_enemy_seen(*id);
+        veteran.enemy_kills[i] = next_u32() % 9_000 + 17;
+    }
+    for i in 0..CharacterId::ALL.len() {
+        veteran.char_runs[i] = (next_u32() % 300 + 1) as u16;
+        veteran.char_wins[i] = (next_u32() % 90 + 1) as u16;
+        veteran.char_best[i] = (next_u32() % 20 + 1) as u16;
+        veteran.char_stamps[i] = (next_u32() & 0x7F) as u8;
+    }
+    for i in 0..10u32 {
+        veteran.push_history(RunHistoryEntry {
+            character: (next_u32() % 18) as u8,
+            mode_flags: (next_u32() & 0xFF) as u8,
+            reached: (next_u32() % 40 + 1) as u16,
+            kills: next_u32() % 50_000 + i,
+            ending: (next_u32() % 6) as u8,
+            score: next_u32() % 999_999,
+        });
+    }
+    let veteran_bytes = veteran.encode();
+    game.update(|g| {
+        g.save.update(|s| {
+            s.runs = 120;
+            s.victories = 47;
+            s.total_kills = 9_999;
+            s.meta_bytes = veteran_bytes.clone();
+        });
+        g.sim.set_meta(veteran);
+    });
+    let expected_code = game.read(|g| g.save.read(|s| s.export_code()));
+    assert!(
+        expected_code.starts_with("P0N1-"),
+        "expected P0N1- prefix, got {}",
+        &expected_code[..expected_code.len().min(12)]
+    );
+    assert!(
+        expected_code.len() > 512,
+        "veteran save code must exceed old 512-byte TextInput cap (got {} chars)",
+        expected_code.len()
+    );
+
+    // Open Settings Tab 3 and verify Export populates the full untruncated code into SaveCodeInputField.
+    game.settings_ui().update(|s| {
+        s.open = true;
+        s.tab = 3;
+    });
+    for _ in 0..4 {
+        mock::advance_ms(16);
+        app.tick();
+        app.render().unwrap();
+    }
+
+    let tap_entity = |app: &mut App<_, _>, entity: mirui::ecs::Entity| {
+        let rect = app
+            .world
+            .get::<ComputedRect>(entity)
+            .expect("button rect")
+            .0;
+        let x = rect.x + rect.w / 2;
+        let y = rect.y + rect.h / 2;
+        for event in [
+            InputEvent::PointerDown {
+                id: 1,
+                x,
+                y,
+                kind: PointerKind::Mouse,
+                button: PointerButton::Primary,
+            },
+            InputEvent::PointerUp {
+                id: 1,
+                x,
+                y,
+                kind: PointerKind::Mouse,
+                button: PointerButton::Primary,
+            },
+        ] {
+            app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+            mock::advance_ms(16);
+            app.tick();
+            app.render().unwrap();
+        }
+    };
+
+    let (export_btn, import_btn) = {
+        let world = &app.world;
+        let find_btn = |label: &str| {
+            world
+                .query::<Text>()
+                .iter()
+                .find(|(e, t)| !is_hidden_in_tree(world, *e) && t.resolve(None) == label)
+                .and_then(|(e, _)| world.get::<mirui::ui::Parent>(e).map(|p| p.0))
+                .expect("Tab 3 button")
+        };
+        (find_btn("导出"), find_btn("导入"))
+    };
+
+    tap_entity(&mut app, export_btn);
+    // Headless has no OS clipboard so export opens the fallback copy modal; close it before tapping Import.
+    if game.copy_modal_open() {
+        game.close_copy_modal();
+        mock::advance_ms(16);
+        app.tick();
+    }
+
+    let field_text = {
+        let world = &app.world;
+        let field = world
+            .query::<SaveCodeInputField>()
+            .iter()
+            .next()
+            .map(|(e, _)| e)
+            .expect("SaveCodeInputField");
+        world
+            .get::<TextEditing>(field)
+            .expect("TextEditing")
+            .read(|s| s.to_string())
+    };
+    assert_eq!(
+        field_text.len(),
+        expected_code.len(),
+        "SaveCodeInputField must not truncate veteran save codes > 512 chars"
+    );
+    assert_eq!(field_text, expected_code);
+
+    // Wipe live save to fresh defaults, then tap Import using the full field text!
+    game.update(|g| {
+        g.save.update(|s| {
+            s.runs = 0;
+            s.victories = 0;
+            s.total_kills = 0;
+            s.meta_bytes.clear();
+        });
+        g.sim.set_meta(MetaState::default());
+    });
+    tap_entity(&mut app, import_btn);
+
+    assert_eq!(
+        save_transfer_status(&game),
+        SaveTransferStatus::Imported,
+        "importing full >512-char veteran save code must succeed"
+    );
+    game.read(|g| {
+        assert_eq!(g.save.runs(), 120);
+        assert_eq!(g.save.victories(), 47);
+        assert_eq!(g.save.total_kills(), 9_999);
+        assert_eq!(g.save.meta_bytes(), veteran_bytes);
+    });
+}

@@ -712,7 +712,7 @@ fn settings_content(game: model!(Game)) -> Entity {
                     )
                     View (
                         height: ${ Dimension::px(settings_row_h()) },
-                        padding: (Dimension::px(10), Dimension::px(0)),
+                        padding: @width { if tiny_height() { Padding::hv_px(4, 0) } else { Padding::hv_px(10, 0) } },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
                         gap: theme::GAP_XS
@@ -1149,7 +1149,7 @@ fn reset_row(game: model!(Game), row: u8, label: prop!(Phrase), action: Action) 
 
 /// Marker identifying the Settings `Save` transfer code `TextInput`.
 #[component]
-struct SaveCodeInputField;
+pub struct SaveCodeInputField;
 
 #[event]
 fn on_save_export_tap(
@@ -1247,7 +1247,7 @@ fn save_transfer_tab(game: model!(Game)) -> Entity {
         ) {
             Row (
                 width: Dimension::FULL,
-                height: ${ Dimension::px(settings_row_h()) },
+                height: ${ Dimension::px(settings_row_h().max(24)) },
                 padding: (Dimension::px(6), Dimension::px(0)),
                 border_radius: Fixed::from_int(theme::RADIUS_CHIP),
                 bg_color: ${ row_focus_bg(&game, 0) },
@@ -1256,7 +1256,7 @@ fn save_transfer_tab(game: model!(Game)) -> Entity {
             ) {
                 row_label (${ i18n::SAVE_EXPORT })
                 View (
-                    height: ${ Dimension::px(settings_ctrl_h()) },
+                    height: ${ Dimension::px(settings_ctrl_h().max(22)) },
                     padding: Padding::hv_px(12, 0),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
@@ -1280,7 +1280,7 @@ fn save_transfer_tab(game: model!(Game)) -> Entity {
             }
             Row (
                 width: Dimension::FULL,
-                height: ${ Dimension::px(settings_row_h()) },
+                height: ${ Dimension::px(settings_row_h().max(24)) },
                 padding: (Dimension::px(6), Dimension::px(0)),
                 border_radius: Fixed::from_int(theme::RADIUS_CHIP),
                 bg_color: ${ row_focus_bg(&game, 1) },
@@ -1293,11 +1293,11 @@ fn save_transfer_tab(game: model!(Game)) -> Entity {
                     text: ${ i18n::SAVE_CODE_LABEL }
                 )
                 TextInput (
-                    capacity: 512,
+                    capacity: 8192,
                     preedit_capacity: 64,
                     grow: 1,
                     min_width: 0,
-                    height: ${ Dimension::px(settings_ctrl_h()) },
+                    height: ${ Dimension::px(settings_ctrl_h().max(22)) },
                     font_size: theme::TEXT_CAPTION,
                     bg_color: ColorToken::SurfaceVariant,
                     border_width: 1,
@@ -1311,10 +1311,10 @@ fn save_transfer_tab(game: model!(Game)) -> Entity {
                     border_radius: 0
                 ) [
                     SaveCodeInputField,
-                    Placeholder::new("P0NIC1:..."),
+                    Placeholder::new("P0N1-..."),
                 ] on TextEditing::Submitted(on_save_code_submit::callback(game.clone()))
                 View (
-                    height: ${ Dimension::px(settings_ctrl_h()) },
+                    height: ${ Dimension::px(settings_ctrl_h().max(22)) },
                     padding: Padding::hv_px(10, 0),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
