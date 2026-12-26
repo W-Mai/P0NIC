@@ -195,6 +195,7 @@ struct Swing {
     y: Fixed,
     aim: Fixed,
     arc: Fixed,
+    reach: Fixed,
     thrust: bool,
     wide: bool,
     color: Color,
@@ -289,7 +290,8 @@ struct Ring {
     total: Fixed,
     color: Color,
     /// 0 crisp shockwave ring, 1 screen fault, 2 shout ring, 3 cauldron crash,
-    /// 4 match fail, 5 pure neon shockwave, 6 volumetric 8-frame pixel explosion!
+    /// 4 match fail, 5 pure neon shockwave, 6 volumetric 8-frame pixel explosion,
+    /// 7 cyan diamond shield-shatter shock ring, 8 violet-black implosion vortex ring.
     kind: u8,
     friendly: bool,
 }
@@ -304,6 +306,8 @@ pub struct Number {
     pub total: Fixed,
     pub crit: bool,
     pub heal: bool,
+    pub player_hit: bool,
+    pub shield_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -345,6 +349,8 @@ const NUMBER: Number = Number {
     total: Fixed::ONE,
     crit: false,
     heal: false,
+    player_hit: false,
+    shield_only: false,
 };
 const CHAIN: Chain = Chain {
     x0: Fixed::ZERO,
@@ -371,6 +377,7 @@ const SWING: Swing = Swing {
     y: Fixed::ZERO,
     aim: Fixed::ZERO,
     arc: Fixed::ZERO,
+    reach: Fixed::from_int(36),
     thrust: false,
     wide: false,
     color: Color::rgb(0, 0, 0),
@@ -507,6 +514,10 @@ pub struct Fx {
     /// 3-piece transformation assembly cinematics.
     pub cine_orbit_deg: Fixed,
     pub cine_pitch_blend: Fixed,
+    /// Per-frame graze VFX throttle guard (max 4 bursts/frame in dense bullet curtains).
+    graze_frame_count: u8,
+    /// Short decaying directional camera micro-punch `[dx, dz]` (weakpoint hits).
+    punch: [Fixed; 2],
 }
 
 impl Default for Fx {
@@ -589,6 +600,8 @@ impl Default for Fx {
             cine_zoom: Fixed::ONE,
             cine_orbit_deg: Fixed::ZERO,
             cine_pitch_blend: Fixed::ZERO,
+            graze_frame_count: 0,
+            punch: [Fixed::ZERO; 2],
         }
     }
 }
@@ -630,12 +643,20 @@ impl Fx {
     }
 
     pub(crate) fn tick_scaled(&mut self, dt_ms: u32, real_ms: u32) {
+        self.graze_frame_count = 0;
         self.impacts.tick(real_ms);
         self.rig.step(dt_ms);
         let dt = Fixed::from_ratio(dt_ms.min(1000) as i32, 1000);
         // Shake decays in about a fifth of a second; the phase keeps running so
         // the wobble stays smooth however often this is called.
         self.shake = (self.shake - dt_ms as f32 / 60.0).max(0.0);
+        let punch_decay = (Fixed::ONE - dt * 10).max(Fixed::ZERO);
+        for axis in &mut self.punch {
+            *axis = *axis * punch_decay;
+            if axis.abs() < Fixed::from_ratio(1, 16) {
+                *axis = Fixed::ZERO;
+            }
+        }
         self.bsod_window = (self.bsod_window - dt).max(Fixed::ZERO);
         for s in self.spells.iter_mut() {
             s.life = (s.life - dt).max(Fixed::ZERO);
@@ -1003,7 +1024,11 @@ impl Fx {
         let tau = Fixed::PI * 2;
         let ox = mag * Fixed::sin_rad(tau * t) * Fixed::from_ratio(3, 2);
         let oz = mag * Fixed::sin_rad(tau * t * 2 + Fixed::ONE);
-        let base_center = [self.cam[0] + ox, self.cam[1], self.cam[2] + oz];
+        let base_center = [
+            self.cam[0] + ox + self.punch[0],
+            self.cam[1],
+            self.cam[2] + oz + self.punch[1],
+        ];
         let mut cam = super::camera::rig_camera(base_center, &self.rig);
         let tb = self.cine_pitch_blend.clamp(Fixed::ZERO, Fixed::ONE);
         if tb > Fixed::ZERO {
@@ -1047,8 +1072,7 @@ impl Fx {
             .map(|e| (Point::new(e.x, e.y), e.life / e.total))
     }
 
-    /// Graze spark burst. Interface for the sim agent's future `Graze` event
-    /// (assumed fields `x`, `y`); call from ingest once the variant lands.
+    /// Graze spark burst emitted when an enemy projectile skims past the hero.
     pub fn graze(&mut self, x: Fixed, y: Fixed) {
         for _ in 0..4 {
             self.spark(x, y, Color::rgb(255, 255, 220), fixed(90.0));
@@ -1062,9 +1086,25 @@ impl Fx {
         );
     }
 
-    /// Player-damage floating number (crimson for HP loss, cyan for shield-only
-    /// absorption). Wave 0 stub — full negative-sign/color rendering lands in A1.
-    pub fn player_hit_number(&mut self, _amount: i32, _x: Fixed, _y: Fixed, _shield_only: bool) {}
+    /// Player-damage floating number (`-N` prefix): high-contrast crimson for
+    /// real HP loss, bright cyan for shield-only absorption.
+    pub fn player_hit_number(&mut self, amount: i32, x: Fixed, y: Fixed, shield_only: bool) {
+        let shown = -amount.abs().max(1);
+        let total = Fixed::from_ratio(85, 100);
+        self.numbers[self.number_head] = Number {
+            target: None,
+            x,
+            y,
+            value: shown,
+            life: total,
+            total,
+            crit: false,
+            heal: false,
+            player_hit: true,
+            shield_only,
+        };
+        self.number_head = (self.number_head + 1) % NUMBERS;
+    }
 
     /// (boss kind, phase, life fraction) for active spell-card circles.
     pub fn spells(&self) -> impl Iterator<Item = (crate::data::EnemyId, u8, Fixed)> + '_ {
@@ -1090,13 +1130,17 @@ impl Fx {
         let angle = Fixed::from_int((self.spark_head as i32 * 137) % 360);
         let vx = Fixed::cos_deg(angle) * speed;
         let vy = Fixed::sin_deg(angle) * speed;
+        self.spark_dir(x, y, vx, vy, color, Fixed::from_ratio(3, 10));
+    }
+
+    fn spark_dir(&mut self, x: Fixed, y: Fixed, vx: Fixed, vy: Fixed, color: Color, life: Fixed) {
         self.sparks[self.spark_head] = Spark {
             x,
             y,
             vx,
             vy,
-            life: Fixed::from_ratio(3, 10),
-            total: Fixed::from_ratio(3, 10),
+            life,
+            total: life,
             color,
             friendly: self.emit_friendly,
         };
@@ -1322,6 +1366,8 @@ impl Fx {
             total: Fixed::from_ratio(7, 10),
             crit,
             heal,
+            player_hit: false,
+            shield_only: false,
         };
         self.number_head = (self.number_head + 1) % NUMBERS;
     }
@@ -1566,7 +1612,8 @@ impl Fx {
                 });
             }
             SimEvent::PlayerHit { amount, x, y } => {
-                self.number(None, fixed(x), fixed(y), amount.to_int(), false, false);
+                // Floating negative damage number is emitted via `player_hit_number`
+                // with shield-only vs real-HP awareness in `model.rs` (avoid double-draw).
                 self.hurt = Fixed::ONE;
                 self.add_shake(1.8);
                 if amount <= Fixed::ONE {
@@ -1579,6 +1626,56 @@ impl Fx {
                         Fixed::from_ratio(3, 10),
                     );
                 }
+            }
+            SimEvent::Graze { x, y } => {
+                if self.graze_frame_count < 4 {
+                    self.graze_frame_count += 1;
+                    self.graze(fixed(x), fixed(y));
+                }
+            }
+            SimEvent::ShieldBroken { x, y } => {
+                let (x, y) = (fixed(x), fixed(y));
+                let cyan = Color::rgb(82, 236, 255);
+                let ice = Color::rgb(196, 248, 255);
+                self.with_emit_friendly(false, |fx| {
+                    fx.ring_kind(x, y, fixed(64.0), cyan, Fixed::from_ratio(45, 100), 7);
+                    fx.ring_kind(x, y, fixed(34.0), ice, Fixed::from_ratio(30, 100), 7);
+                    for i in 0..8 {
+                        let col = if (i & 1) == 0 { cyan } else { ice };
+                        fx.bit(x, y, col, 1, fixed(115.0 + (i as f32) * 11.0));
+                    }
+                    fx.burst(x, y, ice, 6, fixed(130.0));
+                });
+                self.add_shake(0.9);
+            }
+            SimEvent::BlackHoleBurst { x, y, count } => {
+                let (x, y) = (fixed(x), fixed(y));
+                let void_core = Color::rgb(42, 18, 72);
+                let violet = Color::rgb(178, 86, 255);
+                let edge = Color::rgb(228, 178, 255);
+                self.ring_kind(x, y, fixed(108.0), violet, Fixed::from_ratio(52, 100), 8);
+                self.ring_kind(x, y, fixed(62.0), void_core, Fixed::from_ratio(38, 100), 5);
+                let shard_n = usize::from(count).clamp(6, 12);
+                for i in 0..shard_n {
+                    let col = if (i & 1) == 0 { violet } else { edge };
+                    self.bit(x, y, col, 1, fixed(125.0 + (i as f32) * 10.0));
+                }
+                self.emit_debris(x, y, void_core, violet, 8, 5);
+                self.burst(x, y, edge, 8, fixed(160.0));
+                self.add_shake(1.2);
+            }
+            SimEvent::VaultBreached { x, y } => {
+                let (x, y) = (fixed(x), fixed(y));
+                let crimson = Color::rgb(255, 58, 74);
+                let amber = Color::rgb(255, 196, 62);
+                self.with_emit_friendly(false, |fx| {
+                    fx.ring_glitch(x, y, fixed(120.0), crimson, Fixed::from_ratio(6, 10));
+                    fx.ring(x, y, fixed(68.0), amber, Fixed::from_ratio(45, 100));
+                    fx.burst(x, y, crimson, 10, fixed(165.0));
+                    fx.burst(x, y, amber, 8, fixed(135.0));
+                    fx.emit_debris(x, y, Color::rgb(122, 34, 46), amber, 6, 4);
+                });
+                self.add_shake(1.6);
             }
             SimEvent::PlayerHealed { amount } => {
                 self.number(
@@ -1768,11 +1865,17 @@ impl Fx {
                 let (x, y) = (fixed(x), fixed(y));
                 let def = weapon.def();
                 let wide = def.tags.contains(&crate::data::WeaponTag::Blunt);
+                let reach = if thrust {
+                    (fixed(def.range) * Fixed::from_ratio(78, 100)).clamp(fixed(42.0), fixed(140.0))
+                } else {
+                    (fixed(def.range) * Fixed::from_ratio(72, 100)).clamp(fixed(32.0), fixed(125.0))
+                };
                 self.swings[self.swing_head] = Swing {
                     x,
                     y,
                     aim: fixed(aim),
                     arc: fixed(arc),
+                    reach,
                     thrust,
                     wide,
                     color: swing_color(weapon),
@@ -1790,17 +1893,41 @@ impl Fx {
             SimEvent::ShotFired {
                 x, y, weapon, aim, ..
             } => {
-                self.spark(fixed(x), fixed(y), Color::rgb(255, 240, 180), fixed(60.0));
+                let (sx, sy) = (fixed(x), fixed(y));
+                let cyan_muzzle = matches!(element_of(Some(weapon)), 2 | 3 | 7 | 8)
+                    || weapon == crate::data::WeaponId::LaserBeam;
+                let (core_col, tip_col) = if cyan_muzzle {
+                    (Color::rgb(112, 238, 255), Color::rgb(228, 252, 255))
+                } else {
+                    (Color::rgb(255, 214, 108), Color::rgb(255, 248, 206))
+                };
+                let muzzle_life = Fixed::from_ratio(16, 100);
+                let spread = Fixed::from_ratio(18, 100);
+                let (cs0, sn0) = (Fixed::cos_rad(aim), Fixed::sin_rad(aim));
+                let mx = sx + cs0 * Fixed::from_int(5);
+                let my = sy + sn0 * Fixed::from_int(5);
+                for (sign, speed, col) in [(-1, fixed(92.0), core_col), (1, fixed(112.0), tip_col)]
+                {
+                    let ang = aim + spread * Fixed::from_int(sign);
+                    self.spark_dir(
+                        mx,
+                        my,
+                        Fixed::cos_rad(ang) * speed,
+                        Fixed::sin_rad(ang) * speed,
+                        col,
+                        muzzle_life,
+                    );
+                }
                 if let Some(casing_kind) = casing_kind_of(weapon) {
-                    self.eject_casing(fixed(x), fixed(y), aim, casing_kind);
+                    self.eject_casing(sx, sy, aim, casing_kind);
                 }
                 if weapon == crate::data::WeaponId::KeyboardWarrior {
                     self.volleys = self.volleys.wrapping_add(1);
                     if self.volleys.is_multiple_of(4) {
                         let (sn, cs) = (Fixed::sin_rad(aim), Fixed::cos_rad(aim));
                         self.enters[self.enter_head] = Enter {
-                            x: fixed(x) + cs * fixed(70.0),
-                            y: fixed(y) + sn * fixed(70.0),
+                            x: sx + cs * fixed(70.0),
+                            y: sy + sn * fixed(70.0),
                             life: Fixed::from_ratio(6, 10),
                             total: Fixed::from_ratio(6, 10),
                         };
@@ -1812,8 +1939,32 @@ impl Fx {
                 }
             }
             SimEvent::EnemyShot { x, y } => {
+                let (ex, ey) = (fixed(x), fixed(y));
+                let dx = self.player[0] - ex;
+                let dy = self.player[2] - ey;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let aim = if dist > Fixed::ONE {
+                    Fixed::atan2(dy, dx)
+                } else {
+                    Fixed::ZERO
+                };
                 self.with_emit_friendly(false, |fx| {
-                    fx.spark(fixed(x), fixed(y), Color::rgb(255, 240, 180), fixed(60.0));
+                    let spread = Fixed::from_ratio(24, 100);
+                    let life = Fixed::from_ratio(22, 100);
+                    for (sign, speed, col) in [
+                        (-1, fixed(84.0), Color::rgb(255, 62, 92)),
+                        (1, fixed(96.0), Color::rgb(242, 72, 224)),
+                    ] {
+                        let ang = aim + spread * Fixed::from_int(sign);
+                        fx.spark_dir(
+                            ex,
+                            ey,
+                            Fixed::cos_rad(ang) * speed,
+                            Fixed::sin_rad(ang) * speed,
+                            col,
+                            life,
+                        );
+                    }
                 });
             }
             SimEvent::BossSpawned { .. } => {
@@ -1890,6 +2041,8 @@ impl Fx {
                 self.debris_head = 0;
                 self.combo_count = 0;
                 self.combo_ms = 0;
+                self.graze_frame_count = 0;
+                self.punch = [Fixed::ZERO; 2];
                 self.prev_vel = [Fixed::ZERO; 2];
                 self.rings = [RING; RINGS];
                 self.chains = [CHAIN; CHAINS];
@@ -2349,14 +2502,39 @@ impl Fx {
             }
             SimEvent::WeakpointHit { x, y } => {
                 let (x, y) = (fixed(x), fixed(y));
-                self.ring(
+                let dx = x - self.player[0];
+                let dz = y - self.player[2];
+                let dist = (dx * dx + dz * dz).sqrt();
+                let (ux, uz) = if dist > Fixed::ONE {
+                    (dx / dist, dz / dist)
+                } else {
+                    (Fixed::ZERO, Fixed::ONE)
+                };
+                let kick = fixed(6.0);
+                self.punch[0] = (self.punch[0] + ux * kick).clamp(fixed(-8.0), fixed(8.0));
+                self.punch[1] = (self.punch[1] + uz * kick).clamp(fixed(-8.0), fixed(8.0));
+                self.ring_kind(
                     x,
                     y,
-                    fixed(76.0),
+                    fixed(88.0),
                     Color::rgb(82, 244, 255),
-                    Fixed::from_ratio(4, 10),
+                    Fixed::from_ratio(42, 100),
+                    5,
                 );
-                self.burst(x, y, Color::rgb(122, 248, 255), 6, fixed(140.0));
+                self.ring_kind(
+                    x,
+                    y,
+                    fixed(44.0),
+                    Color::rgb(255, 252, 214),
+                    Fixed::from_ratio(28, 100),
+                    5,
+                );
+                self.burst(x, y, Color::rgb(122, 248, 255), 8, fixed(155.0));
+                for _ in 0..4 {
+                    self.bit(x, y, Color::rgb(255, 248, 196), 3, fixed(165.0));
+                }
+                self.boom = self.boom.max(Fixed::from_ratio(22, 100));
+                self.add_shake(0.65);
             }
             SimEvent::PropDestroyed { kind, x, y } => {
                 use crate::sim::PropKind;
@@ -2397,18 +2575,35 @@ impl Fx {
                 self.burst(x, y, top, 5, fixed(115.0));
                 self.add_shake(0.45);
             }
-            SimEvent::FacilityUsed { kind, x, y, .. } => {
+            SimEvent::FacilityUsed {
+                kind,
+                outcome,
+                x,
+                y,
+            } => {
                 use crate::sim::PropKind;
                 let (x, y) = (fixed(x), fixed(y));
-                let col = match kind {
-                    PropKind::PerformanceRoulette => Color::rgb(255, 206, 72),
-                    PropKind::RefactorTerminal => Color::rgb(78, 242, 216),
-                    PropKind::InternDesk => Color::rgb(112, 248, 174),
-                    _ => Color::rgb(224, 168, 255),
-                };
-                self.ring(x, y, fixed(62.0), col, Fixed::from_ratio(45, 100));
-                self.burst(x, y, col, 10, fixed(155.0));
-                self.add_shake(0.5);
+                if kind == PropKind::PerformanceRoulette && outcome == 4 {
+                    let crimson = Color::rgb(255, 64, 78);
+                    let warn_amber = Color::rgb(255, 168, 66);
+                    self.with_emit_friendly(false, |fx| {
+                        fx.ring_kind(x, y, fixed(74.0), crimson, Fixed::from_ratio(5, 10), 4);
+                        fx.ring(x, y, fixed(52.0), crimson, Fixed::from_ratio(45, 100));
+                        fx.burst(x, y, crimson, 10, fixed(165.0));
+                        fx.burst(x, y, warn_amber, 6, fixed(125.0));
+                    });
+                    self.add_shake(0.95);
+                } else {
+                    let col = match kind {
+                        PropKind::PerformanceRoulette => Color::rgb(255, 206, 72),
+                        PropKind::RefactorTerminal => Color::rgb(78, 242, 216),
+                        PropKind::InternDesk => Color::rgb(112, 248, 174),
+                        _ => Color::rgb(224, 168, 255),
+                    };
+                    self.ring(x, y, fixed(62.0), col, Fixed::from_ratio(45, 100));
+                    self.burst(x, y, col, 10, fixed(155.0));
+                    self.add_shake(0.5);
+                }
             }
             SimEvent::InternEvent { kind, x, y, .. } => {
                 use crate::sim::InternEventKind;
@@ -2871,11 +3066,11 @@ impl Fx {
         })
     }
 
-    /// (centre, aim, arc, thrust, wide, colour, life fraction) for melee arcs.
+    /// (centre, aim, arc, reach, thrust, wide, colour, life fraction) for melee arcs.
     #[allow(clippy::type_complexity)]
     pub fn swings(
         &self,
-    ) -> impl Iterator<Item = (Point, Fixed, Fixed, bool, bool, Color, Fixed)> + '_ {
+    ) -> impl Iterator<Item = (Point, Fixed, Fixed, Fixed, bool, bool, Color, Fixed)> + '_ {
         self.swings
             .iter()
             .filter(|s| s.life > Fixed::ZERO)
@@ -2884,6 +3079,7 @@ impl Fx {
                     Point::new(s.x, s.y),
                     s.aim,
                     s.arc,
+                    s.reach,
                     s.thrust,
                     s.wide,
                     s.color,
@@ -3210,5 +3406,172 @@ mod tests {
                 assert!(pfx.shake > 0.0);
             }
         }
+    }
+
+    #[test]
+    fn graze_is_wired_and_throttled_to_four_per_frame() {
+        let mut fx = Fx::new();
+        for i in 0..10 {
+            fx.ingest(&SimEvent::Graze {
+                x: Fixed::from_int(100 + i),
+                y: Fixed::from_int(100),
+            });
+        }
+        assert_eq!(
+            fx.rings().count(),
+            4,
+            "graze must throttle to <= 4 rings/frame"
+        );
+        assert_eq!(
+            fx.sparks().count(),
+            16,
+            "4 sparks per throttled graze burst"
+        );
+
+        // Next frame resets the throttle cleanly.
+        fx.tick(16);
+        fx.ingest(&SimEvent::Graze {
+            x: Fixed::from_int(120),
+            y: Fixed::from_int(120),
+        });
+        assert_eq!(fx.rings().count(), 5);
+    }
+
+    #[test]
+    fn v17_combat_events_player_hit_numbers_melee_reach_and_muzzle_sparks() {
+        // PlayerHit in ingest_contact does not emit a duplicate off-white positive number;
+        // player_hit_number emits negative crimson (HP) / bright cyan (shield-only) entries.
+        let mut fx = Fx::new();
+        fx.ingest(&SimEvent::PlayerHit {
+            amount: Fixed::from_int(12),
+            x: Fixed::from_int(200),
+            y: Fixed::from_int(200),
+        });
+        assert_eq!(fx.numbers().count(), 0);
+        fx.player_hit_number(12, Fixed::from_int(200), Fixed::from_int(200), false);
+        fx.player_hit_number(8, Fixed::from_int(205), Fixed::from_int(200), true);
+        let nums: Vec<Number> = fx.numbers().copied().collect();
+        assert_eq!(nums.len(), 2);
+        assert_eq!(
+            (nums[0].value, nums[0].player_hit, nums[0].shield_only),
+            (-12, true, false)
+        );
+        assert_eq!(
+            (nums[1].value, nums[1].player_hit, nums[1].shield_only),
+            (-8, true, true)
+        );
+
+        // ShieldBroken: cyan diamond ring (kind 7) + 8 crystal shards + light shake.
+        let mut sfx = Fx::new();
+        sfx.ingest(&SimEvent::ShieldBroken {
+            x: Fixed::from_int(150),
+            y: Fixed::from_int(150),
+        });
+        assert!(sfx.rings().any(|r| r.4 == 7 && !r.5));
+        assert_eq!(sfx.bits().count(), 8);
+        assert!(sfx.shake > 0.0);
+
+        // BlackHoleBurst: implosion ring (kind 8) + debris.
+        let mut bh = Fx::new();
+        bh.ingest(&SimEvent::BlackHoleBurst {
+            x: Fixed::from_int(180),
+            y: Fixed::from_int(180),
+            count: 8,
+        });
+        assert!(bh.rings().any(|r| r.4 == 8));
+        assert!(bh.debris().count() >= 6);
+        assert!(bh.shake > 0.0);
+
+        // VaultBreached: alarm sparks + rings + shake.
+        let mut vb = Fx::new();
+        vb.ingest(&SimEvent::VaultBreached {
+            x: Fixed::from_int(220),
+            y: Fixed::from_int(220),
+        });
+        assert!(vb.rings().count() >= 2);
+        assert!(vb.sparks().count() >= 16);
+        assert!(vb.shake > 1.0);
+
+        // PerformanceRoulette outcome 4: crimson warning spark ring (kind 4) + shake.
+        let mut pr = Fx::new();
+        pr.ingest(&SimEvent::FacilityUsed {
+            kind: crate::sim::PropKind::PerformanceRoulette,
+            outcome: 4,
+            x: Fixed::from_int(240),
+            y: Fixed::from_int(240),
+        });
+        assert!(pr.rings().any(|r| r.4 == 4 && r.3.r > 200 && r.3.g < 100));
+        assert!(pr.sparks().count() >= 14);
+        assert!(pr.shake > 0.5);
+
+        // WeakpointHit: directional micro-punch + bright flash ring.
+        let mut wp = Fx::new();
+        wp.player = [Fixed::from_int(100), Fixed::ZERO, Fixed::from_int(100)];
+        wp.ingest(&SimEvent::WeakpointHit {
+            x: Fixed::from_int(200),
+            y: Fixed::from_int(100),
+        });
+        assert!(wp.punch[0] > Fixed::from_int(3));
+        assert!(wp.rings().count() >= 2);
+        wp.tick(400);
+        assert_eq!(wp.punch, [Fixed::ZERO; 2]);
+
+        // MeleeSwing scales reach from weapon.def().range rather than hardcoded 36/52.
+        let mut ms = Fx::new();
+        for (weapon, thrust) in [
+            (crate::data::WeaponId::FastClub, false),
+            (crate::data::WeaponId::WarCleaver, false),
+            (crate::data::WeaponId::Thrust, true),
+        ] {
+            ms.ingest(&SimEvent::MeleeSwing {
+                slot: 0,
+                weapon,
+                x: Fixed::from_int(100),
+                y: Fixed::from_int(100),
+                aim: Fixed::ZERO,
+                arc: Fixed::ONE,
+                thrust,
+            });
+        }
+        let reaches: Vec<Fixed> = ms.swings().map(|s| s.3).collect();
+        assert_eq!(reaches.len(), 3);
+        assert!(
+            reaches[1] > reaches[0] + Fixed::from_int(30),
+            "WarCleaver (range 160) must reach much further than FastClub (range 60): {reaches:?}"
+        );
+        assert!(
+            reaches[2] > reaches[0] + Fixed::from_int(15),
+            "Thrust (range 95) must exceed FastClub (range 60): {reaches:?}"
+        );
+
+        // Player vs Enemy muzzle sparks have distinct colors and friendly flags.
+        let mut mz = Fx::new();
+        mz.ingest(&SimEvent::ShotFired {
+            slot: 0,
+            weapon: crate::data::WeaponId::Missile,
+            x: Fixed::from_int(100),
+            y: Fixed::from_int(100),
+            aim: Fixed::ZERO,
+        });
+        let player_sparks: Vec<_> = mz.sparks().collect();
+        assert!(player_sparks.len() >= 2);
+        assert!(
+            player_sparks
+                .iter()
+                .all(|s| s.3 && s.2.r > 200 && s.2.g > 180)
+        );
+
+        let mut emz = Fx::new();
+        emz.ingest(&SimEvent::EnemyShot {
+            x: Fixed::from_int(200),
+            y: Fixed::from_int(100),
+        });
+        let enemy_sparks: Vec<_> = emz.sparks().collect();
+        assert!(enemy_sparks.len() >= 2);
+        assert!(
+            enemy_sparks
+                .iter()
+                .all(|s| !s.3 && s.2.r > 200 && s.2.g < 100)
+        );
     }
 }

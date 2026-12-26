@@ -58,6 +58,18 @@ pub const MENU_PAD: CueId = CueId::new(20);
 pub const MENU_BASS: CueId = CueId::new(21);
 pub const MENU_LEAD: CueId = CueId::new(22);
 pub const MENU_SHAKER: CueId = CueId::new(23);
+/// Ground elemental fusion reaction sizzle-chime (`24..=29` reserved SFX slots).
+pub const SURFACE_REACT: CueId = CueId::new(24);
+/// 6-Ring full / closed-loop feedback chime.
+pub const RING_FULL: CueId = CueId::new(25);
+/// Hotfix Macro chip acquired cue.
+pub const MACRO_GAIN: CueId = CueId::new(26);
+/// Void Projector artifact absorption / stat conversion hum.
+pub const VOID_ABSORB: CueId = CueId::new(27);
+/// Urgent klaxon for Tech Debt Overflow, OOM Fusion, Shop Robbery, and Vault Breach.
+pub const DEBT_ALARM: CueId = CueId::new(28);
+/// Brittle office glass / screen / tank shatter.
+pub const GLASS_BREAK: CueId = CueId::new(29);
 pub const BATTLE_BASS: CueId = CueId::new(30);
 pub const BATTLE_DRUMS: CueId = CueId::new(33);
 // Keep ids 34..=49 together for the gain variants.
@@ -369,11 +381,15 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         // goes through the gate.
         SimEvent::Graze { .. } => return graze_cue(now_ms),
         SimEvent::JustDodge { .. } => JUST_DODGE,
-        SimEvent::OomFusion { .. } => BOSS_SPAWN,
+        SimEvent::OomFusion { .. } => DEBT_ALARM,
         SimEvent::TransformationUnlocked { .. } => LEVEL_UP,
-        SimEvent::TechDebtOverflow => BOSS_SPAWN,
+        SimEvent::TechDebtOverflow => DEBT_ALARM,
         SimEvent::HotfixRevive { .. } => LEVEL_UP,
         SimEvent::ActiveUsed { .. } | SimEvent::MacroUsed { .. } => ABILITY,
+        SimEvent::SurfaceReaction { .. } => SURFACE_REACT,
+        SimEvent::RingFull => RING_FULL,
+        SimEvent::MacroGained { .. } => MACRO_GAIN,
+        SimEvent::VoidArtifactAbsorbed { .. } | SimEvent::VoidStatsBoosted { .. } => VOID_ABSORB,
         SimEvent::MiddlewareInstalled { .. } => SHOP_BUY,
         SimEvent::RingSwapped { .. } => UI_MOVE,
         SimEvent::ShieldBroken { .. } => SHIELD_BREAK,
@@ -399,7 +415,18 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::Countered => WEAKPOINT,
         SimEvent::CollectorSpawned { .. } => BOSS_SPAWN,
         SimEvent::CollectorDefeated { .. } => VICTORY,
-        SimEvent::PropDestroyed { .. } => MELEE_HIT,
+        SimEvent::PropDestroyed { kind, .. } => match kind {
+            crate::sim::PropKind::CubiclePartition
+            | crate::sim::PropKind::Whiteboard
+            | crate::sim::PropKind::WaterDispenser
+            | crate::sim::PropKind::CryoTank
+            | crate::sim::PropKind::CoffeeMachine
+            | crate::sim::PropKind::TeaCart => GLASS_BREAK,
+            crate::sim::PropKind::Planter
+            | crate::sim::PropKind::Archive
+            | crate::sim::PropKind::Couch => CONTACT_SOFT,
+            _ => CONTACT_METAL,
+        },
         SimEvent::PropSurprise { kind, .. } => match kind {
             crate::sim::PropSurpriseKind::Coins => PICKUP,
             crate::sim::PropSurpriseKind::Jackpot => CRATE,
@@ -424,7 +451,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
             ACHIEVEMENT_STOP_AT.set(now_ms + ACHIEVEMENT_STOP_MS);
             ACHIEVEMENT
         }
-        SimEvent::VaultBreached { .. } | SimEvent::ShopRobbed { .. } => BOSS_SPAWN,
+        SimEvent::VaultBreached { .. } | SimEvent::ShopRobbed { .. } => DEBT_ALARM,
         SimEvent::CleanArchitectureReward { .. } => LEVEL_UP,
         SimEvent::WeakpointHit { .. } => WEAKPOINT,
         SimEvent::TransformPulse { tag, .. } => match tag {

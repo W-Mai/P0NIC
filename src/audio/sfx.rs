@@ -15,15 +15,16 @@ use super::{
     ABILITY, ACHIEVEMENT, BEAM, BIG_BLAST, BLAST, BOSS_ALARM, BOSS_BASKET, BOSS_BOING, BOSS_DEATH,
     BOSS_DEATH_CINE, BOSS_DOME_CHIME, BOSS_INTRO, BOSS_LASER_CLICK, BOSS_MONOLITH_HUM, BOSS_PHASE,
     BOSS_PIE_CHARGE, BOSS_QUENCH_SIZZLE, BOSS_SPAWN, BOSS_TICK, BOSS_WARN, BOW, CLEAR,
-    CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRATE, CRIT, DASH, ENEMY_DEATH, FLAME, FROST,
-    GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E, GRAZE_G, HEAL, HEAVY_HIT, HURT_ALLROUNDER, HURT_ASSASSIN,
-    HURT_BURNOUT, HURT_ENGINEER, HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER,
-    HURT_INTERN, HURT_MAGE, HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER,
-    HURT_RUBBER_DUCK, HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, KEYCAP, LEVEL_UP,
-    LOW_HP, MEDAL, MELEE_HIT, ORB, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH,
-    PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK, SHIELD_HIT,
-    SHOP_BUY, SHOP_ENTER, SHOP_REROLL, SHOP_SELL, SLASH, SPARK, STAGGER, STAMP, SWING, UI_CONFIRM,
-    UI_MOVE, VAULT_ENTER, VICTORY, VOLLEY, WAVE_START, WEAKPOINT,
+    CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRATE, CRIT, DASH, DEBT_ALARM, ENEMY_DEATH,
+    FLAME, FROST, GLASS_BREAK, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E, GRAZE_G, HEAL, HEAVY_HIT,
+    HURT_ALLROUNDER, HURT_ASSASSIN, HURT_BURNOUT, HURT_ENGINEER, HURT_GARBAGE_COLLECTOR,
+    HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER, HURT_INTERN, HURT_MAGE, HURT_NIGHT_OWL,
+    HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER, HURT_RUBBER_DUCK, HURT_STACK_FRAME,
+    HURT_TANK, HURT_WARRIOR, JUST_DODGE, KEYCAP, LEVEL_UP, LOW_HP, MACRO_GAIN, MEDAL, MELEE_HIT,
+    ORB, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH, PLAYER_HURT, RANGED_SHOT,
+    RESULTS_LOSE, RESULTS_WIN, RESUME, RING_FULL, SHIELD_BREAK, SHIELD_HIT, SHOP_BUY, SHOP_ENTER,
+    SHOP_REROLL, SHOP_SELL, SLASH, SPARK, STAGGER, STAMP, SURFACE_REACT, SWING, UI_CONFIRM,
+    UI_MOVE, VAULT_ENTER, VICTORY, VOID_ABSORB, VOLLEY, WAVE_START, WEAKPOINT,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -691,6 +692,60 @@ static BOSS_PIE_CHARGE_NOTES: [NoteEvent; 4] = [
     note(162, 73, 84, 52, Waveform::Sine),
 ];
 
+/// Elemental ground fusion reaction: sizzle burst into a bright rising harmonic bloom.
+static SURFACE_REACT_NOTES: [NoteEvent; 5] = [
+    note(0, 26, 86, 48, Waveform::Noise),
+    note(26, 42, 74, 54, Waveform::Triangle),
+    note(68, 48, 81, 56, Waveform::Triangle),
+    note(116, 62, 88, 52, Waveform::Sine),
+    note(178, 62, 93, 30, Waveform::Sine),
+];
+
+/// 6-Ring full / closed-loop feedback: tactile click + firm dual-pulse low-mid alert.
+static RING_FULL_NOTES: [NoteEvent; 4] = [
+    note(0, 14, 76, 42, Waveform::Noise),
+    note(14, 58, 64, 54, Waveform::Square),
+    note(86, 66, 58, 56, Waveform::Square),
+    note(152, 68, 52, 42, Waveform::Triangle),
+];
+
+/// Hotfix Macro acquired: crisp chip latch click + bright rising triad chime.
+static MACRO_GAIN_NOTES: [NoteEvent; 5] = [
+    note(0, 12, 88, 42, Waveform::Noise),
+    note(12, 44, 76, 48, Waveform::Square),
+    note(56, 48, 80, 50, Waveform::Triangle),
+    note(104, 66, 83, 52, Waveform::Triangle),
+    note(170, 110, 95, 34, Waveform::Sine),
+];
+
+/// Void Projector absorption / stat conversion: inward vacuum hiss + eerie dark resonance.
+static VOID_ABSORB_NOTES: [NoteEvent; 5] = [
+    note(0, 38, 68, 52, Waveform::Noise),
+    note(38, 54, 52, 62, Waveform::Triangle),
+    note(92, 58, 47, 64, Waveform::Sine),
+    note(150, 68, 59, 54, Waveform::Triangle),
+    note(218, 77, 71, 34, Waveform::Sine),
+];
+
+/// Urgent corporate klaxon for Tech Debt Overflow, OOM Fusion, Shop Robbery & Vault Breach.
+static DEBT_ALARM_NOTES: [NoteEvent; 5] = [
+    note(0, 22, 62, 56, Waveform::Noise),
+    note(22, 72, 74, 62, Waveform::Square),
+    note(94, 58, 68, 58, Waveform::Square),
+    note(166, 82, 74, 64, Waveform::Square),
+    note(248, 92, 61, 52, Waveform::Triangle),
+];
+
+/// Brittle glass / screen / liquid tank office prop shatter: sharp burst + cascading shards.
+static GLASS_BREAK_NOTES: [NoteEvent; 6] = [
+    note(0, 26, 94, 66, Waveform::Noise),
+    note(26, 22, 102, 52, Waveform::Square),
+    note(48, 28, 97, 50, Waveform::Triangle),
+    note(76, 32, 105, 44, Waveform::Sine),
+    note(108, 42, 92, 36, Waveform::Triangle),
+    note(150, 75, 99, 22, Waveform::Sine),
+];
+
 // Monophonic scores for hosts which consume the public AudioBank directly.
 static BOW_NOTES: [NoteEvent; 3] = [
     note(0, 14, 66, 48, Waveform::Noise),
@@ -959,6 +1014,15 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
         BOSS_PIE_CHARGE,
         Score::new(MS, 235, false, &BOSS_PIE_CHARGE_NOTES),
     ),
+    AudioCue::new(
+        SURFACE_REACT,
+        Score::new(MS, 240, false, &SURFACE_REACT_NOTES),
+    ),
+    AudioCue::new(RING_FULL, Score::new(MS, 220, false, &RING_FULL_NOTES)),
+    AudioCue::new(MACRO_GAIN, Score::new(MS, 280, false, &MACRO_GAIN_NOTES)),
+    AudioCue::new(VOID_ABSORB, Score::new(MS, 295, false, &VOID_ABSORB_NOTES)),
+    AudioCue::new(DEBT_ALARM, Score::new(MS, 340, false, &DEBT_ALARM_NOTES)),
+    AudioCue::new(GLASS_BREAK, Score::new(MS, 225, false, &GLASS_BREAK_NOTES)),
 ];
 
 #[cfg(any(target_arch = "wasm32", test))]

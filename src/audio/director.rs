@@ -360,7 +360,12 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
         if director.set.kind == SetKind::Battle {
             let level_up = hud.phase == Phase::LevelUp;
             let low = low_hp(&hud);
-            let goals = layer_goals(intensity_target(&hud), low, level_up);
+            let intensity = if director.set == Set::TOWER_CALM {
+                0
+            } else {
+                intensity_target(&hud)
+            };
+            let goals = layer_goals(intensity, low, level_up);
             let mut tones = [AudioTone::new(60, Waveform::Sine, 1, 0); MAX_TONES];
             for slot in 0..BATTLE_TONE_LAYERS.len() {
                 let gain = approach(director.gain[slot], goals[slot], step * 255 / GAIN_RAMP_MS);
@@ -446,6 +451,12 @@ pub(super) fn target_set(screen: Screen, hud: &HudView, paused: bool) -> Set {
                         };
                         Set::boss(boss_variant_for(hud.boss_role, kind), phase)
                     }
+                    None if hud.tower_active
+                        && hud.phase == Phase::Arena
+                        && hud.enemy_count == 0 =>
+                    {
+                        Set::TOWER_CALM
+                    }
                     None => Set::BATTLE,
                 },
             }
@@ -480,9 +491,29 @@ pub(super) fn at_bar_line(now_ms: u64, set_start: u64, set: Set) -> bool {
     position + BAR_SLACK_MS > bar || (position < BAR_SLACK_MS && in_loop >= bar)
 }
 
-/// How heated a fight is, 0 to 255: how far the wave has run, how many
-/// enemies are up, and how hurt the player is.
+/// How heated a fight is, 0 to 255:
+/// - Classic mode: wave progress, crowd size, and player hurt.
+/// - Tower mode: 0 in calm/cleared rooms, scaling across `0..=255` from live
+///   crowd, floor/lap/debt pressure, and combo heat / player hurt so fierce
+///   fights reliably bring in both `lead` and `high` layers.
 pub(super) fn intensity_target(hud: &HudView) -> u16 {
+    let hurt = if hud.max_hp > 0 {
+        255 - hud.hp.clamp(0, hud.max_hp) as u32 * 255 / hud.max_hp as u32
+    } else {
+        0
+    };
+    if hud.tower_active {
+        if hud.enemy_count == 0 {
+            return 0;
+        }
+        let crowd = hud.enemy_count.min(14) * 255 / 14;
+        let floor_pressure = (24
+            + (u32::from(hud.tower_floor.saturating_sub(1)) + u32::from(hud.tower_lap) * 3) * 44
+            + u32::from(hud.debt_pct) * 2)
+            .min(255);
+        let heat_and_hurt = (u32::from(hud.combo_tier) * 85).min(255).max(hurt);
+        return ((crowd * 115 + floor_pressure * 70 + heat_and_hurt * 70) / 255) as u16;
+    }
     let wave = hud.wave.clamp(1, WAVE_COUNT) as usize - 1;
     let total = (fixed(WAVES[wave].duration) * fixed(10.0_f32))
         .to_int()
@@ -490,11 +521,6 @@ pub(super) fn intensity_target(hud: &HudView) -> u16 {
     let left = hud.time_left_tenths.clamp(0, total);
     let progress = (total - left) as u32 * 255 / total as u32;
     let crowd = hud.enemy_count.min(CROWD_FULL) * 255 / CROWD_FULL;
-    let hurt = if hud.max_hp > 0 {
-        255 - hud.hp.clamp(0, hud.max_hp) as u32 * 255 / hud.max_hp as u32
-    } else {
-        0
-    };
     ((progress * 115 + crowd * 90 + hurt * 50) / 255) as u16
 }
 

@@ -2422,6 +2422,8 @@ pub(super) static MENU_LAYERS: [Layer; 5] = [
     layer(MENU_SHAKER, 56),
 ];
 pub(super) static BATTLE_LAYERS: [Layer; 2] = [layer(BATTLE_BASS, 76), layer(BATTLE_DRUMS, 84)];
+/// Drumless breathing layer for calm/cleared Tower rooms (shares `BATTLE_TIMING`).
+pub(super) static TOWER_CALM_LAYERS: [Layer; 1] = [layer(BATTLE_BASS, 76)];
 pub(super) static SHOP_LAYERS: [Layer; 4] = [
     layer(SHOP_BASS, 76),
     layer(SHOP_ARP, 60),
@@ -2470,6 +2472,11 @@ impl Set {
         variant: 0,
         phase: 0,
     };
+    pub(super) const TOWER_CALM: Self = Self {
+        kind: SetKind::Battle,
+        variant: 1,
+        phase: 0,
+    };
     pub(super) const SHOP: Self = Self {
         kind: SetKind::Shop,
         variant: 0,
@@ -2493,8 +2500,13 @@ pub(super) fn set_layers(set: Set, out: &mut [Layer; MAX_LAYERS]) -> usize {
             MENU_LAYERS.len()
         }
         SetKind::Battle => {
-            out[..2].copy_from_slice(&BATTLE_LAYERS);
-            2
+            if set.variant == 1 {
+                out[0] = TOWER_CALM_LAYERS[0];
+                1
+            } else {
+                out[..2].copy_from_slice(&BATTLE_LAYERS);
+                2
+            }
         }
         SetKind::Shop => {
             out[..4].copy_from_slice(&SHOP_LAYERS);

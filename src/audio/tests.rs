@@ -225,7 +225,7 @@ fn level(cue: CueId) -> f64 {
     dba(&first_pass(cue))
 }
 
-const ONE_SHOTS: usize = 90;
+const ONE_SHOTS: usize = 96;
 
 fn effects() -> impl Iterator<Item = &'static AudioCue> {
     synth_bank().cues().iter().filter(|cue| {
@@ -261,7 +261,7 @@ fn the_legacy_bank_is_the_original_eighteen() {
 #[test]
 fn the_full_bank_holds_playable_monophonic_scores() {
     let bank = synth_bank();
-    // 141 music layers (101 base/roster + 40 endgame BossRole) + 90 one-shot effects + 1 looping achievement phrase.
+    // 141 music layers (101 base/roster + 40 endgame BossRole) + 96 one-shot effects + 1 looping achievement phrase.
     // Gain scaling is applied live via `MixBus` instead of duplicating cues.
     assert_eq!(bank.cues().len(), 141 + ONE_SHOTS + 1);
     let mut ids: Vec<u16> = bank.cues().iter().map(|cue| cue.id.get()).collect();
@@ -2643,4 +2643,220 @@ fn opening_a_floor_plays_one_entrance_without_delaying_the_next_input() {
         assert_eq!(g.take_cues()[0], Some(UI_CONFIRM));
     });
     set_volumes(100, 100);
+}
+
+#[test]
+fn tower_calm_is_drumless_and_selected_for_empty_tower_rooms() {
+    let mut layers = [Layer::NONE; MAX_LAYERS];
+    let count = set_layers(Set::TOWER_CALM, &mut layers);
+    assert_eq!(
+        count, 1,
+        "TOWER_CALM must use a single drumless bass groove"
+    );
+    assert_eq!(layers[0].cue, BATTLE_BASS);
+    assert_eq!(layers[0].gain, 76);
+    assert!(
+        layers[..count].iter().all(|l| l.cue != BATTLE_DRUMS),
+        "TOWER_CALM must never include BATTLE_DRUMS"
+    );
+    // Shares BATTLE_TIMING for click-free bar-line transitions with Set::BATTLE.
+    assert_eq!(
+        set_timing(Set::TOWER_CALM).bar_ms,
+        set_timing(Set::BATTLE).bar_ms
+    );
+    assert_eq!(
+        set_timing(Set::TOWER_CALM).loop_ms,
+        set_timing(Set::BATTLE).loop_ms
+    );
+
+    let empty_tower = HudView {
+        tower_active: true,
+        tower_floor: 2,
+        enemy_count: 0,
+        boss_name: None,
+        phase: Phase::Arena,
+        ..arena()
+    };
+    assert_eq!(
+        target_set(Screen::Arena, &empty_tower, false),
+        Set::TOWER_CALM
+    );
+    assert_eq!(intensity_target(&empty_tower), 0);
+
+    // Engaging enemies immediately requests full Set::BATTLE with drums.
+    let active_tower = HudView {
+        enemy_count: 4,
+        ..empty_tower
+    };
+    assert_eq!(target_set(Screen::Arena, &active_tower, false), Set::BATTLE);
+
+    // Boss room overrides TOWER_CALM even if enemy_count momentarily reads 0.
+    let boss_tower = HudView {
+        boss_name: Some(EnemyId::TheDeadline),
+        boss_hp_pct: 90,
+        ..empty_tower
+    };
+    assert_eq!(
+        target_set(Screen::Arena, &boss_tower, false),
+        Set::boss(4, 1)
+    );
+
+    // Director swaps between TOWER_CALM and BATTLE cleanly on BATTLE_TIMING bar lines.
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::TOWER_CALM, 0);
+    set_fight(&game, empty_tower, false);
+    mock::set_ms(16);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::TOWER_CALM));
+
+    let bar = u64::from(set_timing(Set::TOWER_CALM).bar_ms);
+    trace.0.borrow_mut().clear();
+    set_fight(&game, active_tower, false);
+    mock::set_ms(bar + 8);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), false), cues_of(Set::TOWER_CALM));
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::BATTLE));
+
+    // Clearing the room swaps back to drumless TOWER_CALM on the next bar line.
+    trace.0.borrow_mut().clear();
+    set_fight(&game, empty_tower, false);
+    mock::set_ms(bar * 2 + 16);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), false), cues_of(Set::BATTLE));
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::TOWER_CALM));
+}
+
+#[test]
+fn tower_combat_intensity_reaches_lead_and_high_layers() {
+    let hot_tower = HudView {
+        tower_active: true,
+        tower_floor: 3,
+        tower_lap: 0,
+        enemy_count: 12,
+        combo_tier: 2,
+        debt_pct: 50,
+        hp: 100,
+        max_hp: 100,
+        phase: Phase::Arena,
+        ..HudView::default()
+    };
+    let intensity = intensity_target(&hot_tower);
+    assert!(
+        intensity >= 190,
+        "Tower 3F heated combat must reach >= 190 intensity, got {intensity}"
+    );
+    let goals = layer_goals(intensity, false, false);
+    assert!(
+        goals[0] > 0 && goals[1] > 0 && goals[2] > 0,
+        "Tower combat must activate arp, lead, and high layers: {goals:?}"
+    );
+
+    // Scales cleanly across floors & pressure up to full 255 ceiling.
+    let early = HudView {
+        tower_floor: 1,
+        enemy_count: 3,
+        combo_tier: 0,
+        debt_pct: 0,
+        ..hot_tower
+    };
+    let peak = HudView {
+        tower_floor: 4,
+        tower_lap: 1,
+        enemy_count: 16,
+        combo_tier: 4,
+        debt_pct: 80,
+        ..hot_tower
+    };
+    assert!(intensity_target(&early) < intensity);
+    assert_eq!(intensity_target(&peak), 255);
+}
+
+#[test]
+fn new_v17_sfx_slots_and_prop_material_cues_map_cleanly() {
+    use crate::data::{ActiveArtifactId, HotfixMacroId};
+    use crate::sim::{ElementReactionKind, PropKind};
+
+    let z = Fixed::ZERO;
+    for (cue, id) in [
+        (SURFACE_REACT, 24),
+        (RING_FULL, 25),
+        (MACRO_GAIN, 26),
+        (VOID_ABSORB, 27),
+        (DEBT_ALARM, 28),
+        (GLASS_BREAK, 29),
+    ] {
+        assert_eq!(cue.get(), id);
+        assert!(synth_bank().cue(cue).is_some(), "missing {cue:?}");
+        assert!(!sfx::find_cue(cue).score.notes.is_empty());
+    }
+
+    assert_eq!(
+        cue_at(
+            &SimEvent::SurfaceReaction {
+                kind: ElementReactionKind::BurningOil,
+                x: z,
+                y: z
+            },
+            0
+        ),
+        Some(SURFACE_REACT)
+    );
+    assert_eq!(cue_at(&SimEvent::RingFull, 0), Some(RING_FULL));
+    assert_eq!(
+        cue_at(
+            &SimEvent::MacroGained {
+                macro_id: HotfixMacroId::ALL[0]
+            },
+            0
+        ),
+        Some(MACRO_GAIN)
+    );
+    assert_eq!(
+        cue_at(
+            &SimEvent::VoidArtifactAbsorbed {
+                artifact: ActiveArtifactId::ALL[0]
+            },
+            0
+        ),
+        Some(VOID_ABSORB)
+    );
+    assert_eq!(
+        cue_at(&SimEvent::VoidStatsBoosted { stacks: 2 }, 0),
+        Some(VOID_ABSORB)
+    );
+    for alarm in [
+        SimEvent::TechDebtOverflow,
+        SimEvent::OomFusion {
+            x: z,
+            y: z,
+            absorbed: 240,
+        },
+        SimEvent::ShopRobbed { x: z, y: z },
+        SimEvent::VaultBreached { x: z, y: z },
+    ] {
+        assert_eq!(cue_at(&alarm, 0), Some(DEBT_ALARM), "{alarm:?}");
+    }
+
+    // Material-aware prop shatter cues.
+    for (kind, expected) in [
+        (PropKind::CubiclePartition, GLASS_BREAK),
+        (PropKind::Whiteboard, GLASS_BREAK),
+        (PropKind::WaterDispenser, GLASS_BREAK),
+        (PropKind::CryoTank, GLASS_BREAK),
+        (PropKind::CoffeeMachine, GLASS_BREAK),
+        (PropKind::TeaCart, GLASS_BREAK),
+        (PropKind::LootServerBlue, CONTACT_METAL),
+        (PropKind::CubicleDesk, CONTACT_METAL),
+        (PropKind::ConferenceTable, CONTACT_METAL),
+        (PropKind::TaskChair, CONTACT_METAL),
+        (PropKind::Planter, CONTACT_SOFT),
+        (PropKind::Archive, CONTACT_SOFT),
+        (PropKind::Couch, CONTACT_SOFT),
+    ] {
+        assert_eq!(
+            cue_at(&SimEvent::PropDestroyed { kind, x: z, y: z }, 0),
+            Some(expected),
+            "PropDestroyed({kind:?})"
+        );
+    }
 }

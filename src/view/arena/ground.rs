@@ -28,7 +28,10 @@ pub(super) const FLECK_DARK: Color = Color::rgba(44, 38, 72, 128);
 pub(super) const FLECK_LIGHT: Color = Color::rgba(104, 96, 150, 128);
 pub(super) const CRACK: Color = Color::rgb(34, 29, 54);
 const EDGE: Color = Color::rgb(136, 122, 196);
-const SUN: [Fixed; 2] = [Fixed::from_int(5), Fixed::from_int(4)];
+/// Fixed world-space shadow cast direction `(dx, dz)` on the ground plane:
+/// projects to `(+5, +4)` logical pixels in 2D desktop top-down (`yaw = 0`,
+/// `pitch = 55°`) and stays anchored in world space when the 3D camera yaws.
+const SUN_WORLD: [Fixed; 2] = [Fixed::from_ratio(5, 2), Fixed::from_ratio(-5, 2)];
 
 #[component]
 pub struct ArenaGround {
@@ -670,14 +673,7 @@ fn tower_floor_overlay(
         (24.0 + (f64::from(super::visibility::WALL_HEIGHT) - 24.0) * persp_t) as f32,
     );
     let stripe_h = wall_h * Fixed::from_ratio(45, 100);
-    let floor_wall_accent = match tower.floor {
-        1 => Color::rgba(86, 152, 232, 175),
-        2 => Color::rgba(72, 224, 178, 185),
-        3 => Color::rgba(176, 112, 248, 185),
-        4 => Color::rgba(238, 188, 86, 195),
-        5 => Color::rgba(255, 114, 72, 205),
-        _ => Color::rgba(232, 76, 255, 210),
-    };
+    let floor_wall_accent = floor_wall_accent(tower.floor);
     let is_solid_wall = |col: usize, row: usize| -> bool {
         matches!(
             tower.tile(col, row),
@@ -2615,11 +2611,12 @@ fn shadow_alpha(
     let ry = project(cam, view, [base[0] + s * r, Fixed::ZERO, base[2] + c * r])
         .map(|q| (q.y - center.y).abs())
         .unwrap_or(r);
-    // Crisp 2-tier pixel-stepped ground contact shadow: directional sun-cast
-    // penumbra (`center + SUN`) plus a tight, deep contact-AO umbra anchored
-    // directly beneath the actor's feet (`center`) so pale models never float.
-    let cx = (center.x + SUN[0]).to_int() & !1;
-    let cy = (center.y + SUN[1]).to_int() & !1;
+    // Crisp 2-tier pixel-stepped ground contact shadow: directional world-space
+    // sun-cast penumbra plus a tight, deep contact-AO umbra anchored directly
+    // beneath the actor's feet (`center`) so pale models never float.
+    let pen = shadow_penumbra_center(cam, view, base, center);
+    let cx = pen.x.to_int() & !1;
+    let cy = pen.y.to_int() & !1;
     let ax = center.x.to_int() & !1;
     let ay = center.y.to_int() & !1;
     let hw = ((rx.to_int() + 1) & !1).max(4);
@@ -3973,6 +3970,30 @@ fn decor(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect) {
     }
 }
 
+/// Floor-harmonized accent trim color for 2D/3D Tower wall caps and dado strips.
+fn floor_wall_accent(floor: u8) -> Color {
+    match floor {
+        1 => Color::rgba(86, 152, 232, 175),
+        2 => Color::rgba(72, 224, 178, 185),
+        3 => Color::rgba(176, 112, 248, 185),
+        4 => Color::rgba(238, 188, 86, 195),
+        5 => Color::rgba(255, 114, 72, 205),
+        7 => Color::rgba(67, 249, 154, 195),
+        _ => Color::rgba(232, 76, 255, 210),
+    }
+}
+
+/// Project the fixed world-space sun cast offset `SUN_WORLD` from `base` into
+/// viewport coordinates so shadows stay locked to world geometry across 3D yaw.
+fn shadow_penumbra_center(cam: Camera, view: Rect, base: [Fixed; 3], center: Point) -> Point {
+    project(
+        cam,
+        view,
+        [base[0] + SUN_WORLD[0], Fixed::ZERO, base[2] + SUN_WORLD[1]],
+    )
+    .unwrap_or(center)
+}
+
 /// Widget-pixel radius of a world radius at a ground point.
 fn radius_px(cam: Camera, view: Rect, base: [Fixed; 3], r: Fixed) -> Fixed {
     let (s, c) = (Fixed::sin_deg(cam.yaw_deg), Fixed::cos_deg(cam.yaw_deg));
@@ -3981,5 +4002,69 @@ fn radius_px(cam: Camera, view: Rect, base: [Fixed; 3], r: Fixed) -> Fixed {
     match (edge, center) {
         (Some(e), Some(c0)) => (e.x - c0.x).abs().max(Fixed::ONE),
         _ => r.max(Fixed::ONE),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn world_space_shadow_matches_2d_sun_and_rotates_with_3d_camera_yaw() {
+        let view = Rect::new(
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(1280),
+            Fixed::from_int(720),
+        );
+        let base = [Fixed::from_int(400), Fixed::ZERO, Fixed::from_int(400)];
+
+        // 2D top-down desktop (1280x720, yaw=0, pitch=55) matches legacy (+5, +4) px.
+        let cam_2d = crate::view::arena::camera::camera(base);
+        let c2 = project(cam_2d, view, base).expect("2d center");
+        let p2 = shadow_penumbra_center(cam_2d, view, base, c2);
+        let dx2 = (p2.x - c2.x).to_f32();
+        let dy2 = (p2.y - c2.y).to_f32();
+        assert!(
+            (dx2 - 5.0).abs() < 0.35 && (dy2 - 4.0).abs() < 0.35,
+            "2D desktop shadow offset must stay equivalent to (+5, +4), got ({dx2}, {dy2})"
+        );
+
+        // 3D over-the-shoulder yaw=0 vs yaw=180 flips the screen-space shadow vector,
+        // proving the light stays anchored in world space instead of rotating with the screen.
+        let cam_3d_0 = Camera {
+            center: [base[0], Fixed::from_int(22), base[2]],
+            yaw_deg: Fixed::ZERO,
+            pitch_deg: Fixed::from_int(22),
+            roll_deg: Fixed::ZERO,
+            scale: Fixed::from_ratio(3, 2),
+            focal_distance: Some(Fixed::from_int(260)),
+            range: Fixed::from_int(460),
+        };
+        let cam_3d_180 = Camera {
+            yaw_deg: Fixed::from_int(180),
+            ..cam_3d_0
+        };
+        let c0 = project(cam_3d_0, view, base).expect("3d 0 center");
+        let p0 = shadow_penumbra_center(cam_3d_0, view, base, c0);
+        let c180 = project(cam_3d_180, view, base).expect("3d 180 center");
+        let p180 = shadow_penumbra_center(cam_3d_180, view, base, c180);
+        let (dx0, dy0) = ((p0.x - c0.x).to_f32(), (p0.y - c0.y).to_f32());
+        let (dx180, dy180) = ((p180.x - c180.x).to_f32(), (p180.y - c180.y).to_f32());
+        assert!(
+            dx0 > 1.0 && dx180 < -1.0 && dy0 > 0.5 && dy180 < -0.5,
+            "180-deg yaw must flip projected world shadow: yaw0=({dx0},{dy0}) yaw180=({dx180},{dy180})"
+        );
+    }
+
+    #[test]
+    fn b2_floor_wall_accent_uses_emerald_not_404_magenta() {
+        let b2 = floor_wall_accent(7);
+        let f404 = floor_wall_accent(6);
+        assert_ne!(b2, f404, "B2 floor 7 must not fall back into 404 magenta");
+        assert!(
+            b2.g > b2.r && b2.g > b2.b,
+            "B2 floor 7 wall accent must be industrial emerald green, got {b2:?}"
+        );
     }
 }

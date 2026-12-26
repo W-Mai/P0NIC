@@ -112,15 +112,9 @@ pub(super) fn paint_airborne(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
     );
     let friendly_alpha = crate::settings::friendly_vfx_alpha_u8();
     p.with_alpha_scale(friendly_alpha, |p| {
-        synergy_airborne_fx(
-            p,
-            cam,
-            view,
-            &game.sim,
-            game.fx.rig.third_person,
-            game.clock_ms,
-        );
+        synergy_airborne_fx(p, cam, view, &game.sim, game.clock_ms);
     });
+    third_person_aim_bracket(p, view, &game.sim, game.fx.rig.third_person);
     if cam.focal_distance.is_some() {
         p.with_alpha_scale(friendly_alpha, |p| {
             swings(p, cam, view, &game.fx);
@@ -8265,7 +8259,6 @@ fn synergy_airborne_fx(
     cam: Camera,
     view: Rect,
     sim: &crate::sim::Sim,
-    third_person: bool,
     clock_ms: u64,
 ) {
     // 1. 70%–100% Tech Debt overheating rising crimson-magenta glitch sparks around player.
@@ -8512,7 +8505,17 @@ fn synergy_airborne_fx(
             });
         }
     }
+}
 
+/// 3D over-the-shoulder center aim bracket — painted outside
+/// `p.with_alpha_scale(friendly_alpha)` so lowering Friendly VFX Opacity never
+/// dims the aiming reticle.
+fn third_person_aim_bracket(
+    p: &mut ArenaPainter<'_, '_>,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    third_person: bool,
+) {
     if third_person
         && sim.active.aim_mode == crate::sim::AimMode::Auto
         && sim.phase == crate::sim::Phase::Arena
@@ -8524,9 +8527,9 @@ fn synergy_airborne_fx(
         let d = Fixed::from_int(12);
         let arm = Fixed::from_int(5);
         let col = if sim.boss_uid.is_some() {
-            Color::rgba(92, 242, 255, 138)
+            Color::rgba(92, 242, 255, 168)
         } else {
-            Color::rgba(180, 224, 245, 76)
+            Color::rgba(196, 232, 250, 112)
         };
         // Top-left & bottom-right L-brackets for zero visual clutter
         p.line(
@@ -8635,6 +8638,73 @@ fn intercept_bearing(
     p.disc(point(0, 5), f(2), hot);
 }
 
+const MAX_HAZARD_SLOTS: usize = 24;
+
+/// True when world coordinate `(x, y)` lies in the hero's current room (or
+/// unconditionally outside Tower mode). Used to bypass raw-wall `p.occluded()`
+/// hard culling for same-room hostile projectiles and lethal hazards without
+/// spoiling adjacent rooms.
+#[inline]
+fn in_hero_room(sim: &crate::sim::Sim, x: Fixed, y: Fixed) -> bool {
+    !sim.tower.active || sim.tower.room_at(x, y) == Some(usize::from(sim.tower.current_room))
+}
+
+/// Lethality priority tier for the 24-slot hazard telegraph budget:
+/// - Tier 0: `Intercept` (guaranteed top priority)
+/// - Tier 1: `Explosion`, `Slam`, `BossRing`, `Field`, `sky.is_some()`, `palm`
+/// - Tier 2: `Spore`, `Laugh`
+/// - Tier 3: `Spawn` (remaining slots only)
+#[inline]
+fn hazard_priority_tier(h: &Hazard) -> u8 {
+    if matches!(h.kind, HazardKind::Intercept(_)) {
+        0
+    } else if h.sky.is_some()
+        || h.palm
+        || matches!(
+            h.kind,
+            HazardKind::Explosion | HazardKind::Slam | HazardKind::BossRing | HazardKind::Field(_)
+        )
+    {
+        1
+    } else if matches!(h.kind, HazardKind::Spore | HazardKind::Laugh) {
+        2
+    } else {
+        3
+    }
+}
+
+/// Zero-allocation stack-bucketed selection of up to `MAX_HAZARD_SLOTS`
+/// hazard indices ordered by `hazard_priority_tier`.
+fn collect_prioritized_hazards(
+    hazards: &[Hazard],
+    mut eligible: impl FnMut(&Hazard) -> bool,
+) -> ([usize; MAX_HAZARD_SLOTS], usize) {
+    let mut buckets = [[0usize; MAX_HAZARD_SLOTS]; 4];
+    let mut lens = [0usize; 4];
+    for (idx, h) in hazards.iter().enumerate() {
+        if !eligible(h) {
+            continue;
+        }
+        let tier = usize::from(hazard_priority_tier(h));
+        let n = lens[tier];
+        if n < MAX_HAZARD_SLOTS {
+            buckets[tier][n] = idx;
+            lens[tier] = n + 1;
+        }
+    }
+    let mut out = [0usize; MAX_HAZARD_SLOTS];
+    let mut count = 0usize;
+    for tier in 0..4 {
+        let take = lens[tier].min(MAX_HAZARD_SLOTS - count);
+        out[count..count + take].copy_from_slice(&buckets[tier][..take]);
+        count += take;
+        if count == MAX_HAZARD_SLOTS {
+            break;
+        }
+    }
+    (out, count)
+}
+
 /// Ground-plane hazard telegraphs (painted strictly below 3D actors using exact
 /// `0.6` texel/world floor unprojection with dark-outlined segmented danger rims,
 /// Bayer-dithered inner fill waves, and per-kind pixel sigils).
@@ -8645,7 +8715,6 @@ fn hazards_ground(
     sim: &crate::sim::Sim,
     clock_ms: u64,
 ) {
-    let mut drawn = 0;
     let spin = (clock_ms as f64) * 0.0028;
     let pad_squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
     let golem_active = sim.enemies.iter().any(|e| {
@@ -8653,24 +8722,22 @@ fn hazards_ground(
             && e.boss_role == crate::sim::BossRole::Standard
             && e.kind == crate::data::EnemyId::Golem
     });
-    for hazard in &sim.hazards {
-        if !sim.tower.live_at(hazard.x, hazard.y) {
-            continue;
+    let (slots, count) = collect_prioritized_hazards(&sim.hazards, |hazard| {
+        if !sim.tower.live_at(hazard.x, hazard.y)
+            || hazard.palm
+            || matches!(hazard.kind, HazardKind::Intercept(_) | HazardKind::Field(_))
+        {
+            return false;
         }
-        if drawn >= 24 {
-            break;
-        }
-        if hazard.palm || matches!(hazard.kind, HazardKind::Intercept(_) | HazardKind::Field(_)) {
-            continue;
-        }
+        let base = [fixed(hazard.x), Fixed::ZERO, fixed(hazard.y)];
+        project(cam, view, base).is_some_and(|center| on_screen(view, center))
+    });
+    for &idx in &slots[..count] {
+        let hazard = &sim.hazards[idx];
         let base = [fixed(hazard.x), Fixed::ZERO, fixed(hazard.y)];
         let Some(center) = project(cam, view, base) else {
             continue;
         };
-        if !on_screen(view, center) {
-            continue;
-        }
-        drawn += 1;
         let left = if hazard.total > Fixed::ZERO {
             (hazard.delay / hazard.total).clamp(Fixed::ZERO, Fixed::ONE)
         } else {
@@ -9086,26 +9153,24 @@ fn hazards_airborne(
     clock_ms: u64,
 ) {
     let squash = Fixed::sin_deg(cam.pitch_deg).max(Fixed::from_ratio(34, 100));
-    let mut drawn = 0;
-    for hazard in &sim.hazards {
+    let (slots, count) = collect_prioritized_hazards(&sim.hazards, |hazard| {
         if !sim.tower.live_at(hazard.x, hazard.y) {
-            continue;
-        }
-        let intercept = matches!(hazard.kind, HazardKind::Intercept(_));
-        if drawn >= 24 && !intercept {
-            continue;
+            return false;
         }
         if hazard.sky.is_none() && !hazard.palm && !matches!(hazard.kind, HazardKind::Spore) {
-            continue;
+            return false;
         }
+        let base = [fixed(hazard.x), Fixed::ZERO, fixed(hazard.y)];
+        project(cam, view, base).is_some_and(|center| on_screen(view, center))
+    });
+    for &idx in &slots[..count] {
+        let hazard = &sim.hazards[idx];
+        let intercept = matches!(hazard.kind, HazardKind::Intercept(_));
+        let same_room = in_hero_room(sim, hazard.x, hazard.y);
         let base = [fixed(hazard.x), Fixed::ZERO, fixed(hazard.y)];
         let Some(center) = project(cam, view, base) else {
             continue;
         };
-        if !on_screen(view, center) {
-            continue;
-        }
-        drawn += 1;
         if matches!(hazard.kind, HazardKind::Spore) && hazard.sky.is_none() && !hazard.palm {
             // Subterranean burrowing larva mound: heaving dark earth/chitin clods kicking upward
             // during telegraph + rising toxic purple/acid-chartreuse bubbles!
@@ -9131,7 +9196,7 @@ fn hazards_airborne(
                     fixed(hazard.y) + Fixed::sin_deg(c_ang) * c_dist,
                 ];
                 if let Some(cp) = project(cam, view, cpt)
-                    && !p.occluded(cpt)
+                    && (same_room || !p.occluded(cpt))
                 {
                     let cx_p = cp.x.to_int() & !1;
                     let cy_p = cp.y.to_int() & !1;
@@ -9174,7 +9239,7 @@ fn hazards_airborne(
                     fixed(hazard.y) + Fixed::sin_deg(ang) * dist_f,
                 ];
                 if let Some(bp) = project(cam, view, wpt)
-                    && !p.occluded(wpt)
+                    && (same_room || !p.occluded(wpt))
                 {
                     let bx = bp.x.to_int() & !1;
                     let by = bp.y.to_int() & !1;
@@ -9257,7 +9322,7 @@ fn hazards_airborne(
                     fixed(220.0)
                 };
             let pos = [hazard.x, height, hazard.y];
-            if !p.occluded(pos)
+            if (same_room || !p.occluded(pos))
                 && let Some(obj) = project(cam, view, pos)
             {
                 // A nearby payload should never obscure the entire landing zone.
@@ -9271,7 +9336,7 @@ fn hazards_airborne(
                     sky::sky_shape(p, obj, size, kind, left, spin, clock_ms);
                 });
             }
-        } else if hazard.palm && !p.occluded(base) {
+        } else if hazard.palm && (same_room || !p.occluded(base)) {
             let palm_w = [fixed(hazard.x), left * fixed(120.0), fixed(hazard.y)];
             p.with_world_depth(cam, palm_w, -hazard.radius * Fixed::HALF, |p| {
                 sky::palm(
@@ -9529,6 +9594,7 @@ fn pixel_proj_sprite(style: ProjStyle, from_player: bool) -> Option<usize> {
             | ProjStyle::Ofuda
             | ProjStyle::Magatama
             | ProjStyle::Needle
+            | ProjStyle::Arrow
     );
     if bespoke {
         return None;
@@ -9647,7 +9713,7 @@ fn projectiles(
                 break;
             }
             let base = [fixed(proj.x), fixed(6.0), fixed(proj.y)];
-            if p.occluded(base) {
+            if (proj.from_player || !in_hero_room(sim, proj.x, proj.y)) && p.occluded(base) {
                 continue;
             }
             let Some(center) = project(cam, view, base) else {
@@ -9913,17 +9979,26 @@ fn projectiles(
                     }
                     return;
                 }
-                if !proj.from_player && high_contrast {
-                    p.disc(
-                        center,
-                        r + Fixed::from_int(2 * step),
-                        Color::rgba(255, 255, 255, 236),
-                    );
-                    p.disc(
-                        center,
-                        r + Fixed::from_int(step),
-                        Color::rgba(10, 6, 18, 240),
-                    );
+                if !proj.from_player {
+                    if high_contrast {
+                        p.disc(
+                            center,
+                            r + Fixed::from_int(2 * step),
+                            Color::rgba(255, 255, 255, 236),
+                        );
+                        p.disc(
+                            center,
+                            r + Fixed::from_int(step),
+                            Color::rgba(10, 6, 18, 240),
+                        );
+                    } else if !matches!(
+                        proj.style,
+                        ProjStyle::Laser | ProjStyle::CurveLaser | ProjStyle::Ring
+                    ) {
+                        // Default 1px dark ink outline keeps warm enemy bullets crisp
+                        // against 4F/5F warm floors even with high-contrast mode off.
+                        p.disc(center, r + Fixed::ONE, Color::rgba(12, 8, 20, 224));
+                    }
                 }
                 p.disc(
                     center,
@@ -10748,9 +10823,34 @@ fn projectiles(
                         );
                     }
                     ProjStyle::Rice => {
-                        // Rice grain: stretched along travel, white core.
+                        // Rice grain: stretched along travel, dark ink outline on enemy shots, white core.
                         let l = r * Fixed::from_ratio(26, 10);
                         let w = r * Fixed::from_ratio(8, 10);
+                        if !proj.from_player {
+                            let lo = l + Fixed::ONE;
+                            let wo = w + Fixed::ONE;
+                            p.quad(
+                                [
+                                    Point::new(
+                                        center.x + dir[0] * lo + perp[0] * wo,
+                                        center.y + dir[1] * lo + perp[1] * wo,
+                                    ),
+                                    Point::new(
+                                        center.x + dir[0] * lo - perp[0] * wo,
+                                        center.y + dir[1] * lo - perp[1] * wo,
+                                    ),
+                                    Point::new(
+                                        center.x - dir[0] * lo - perp[0] * wo,
+                                        center.y - dir[1] * lo - perp[1] * wo,
+                                    ),
+                                    Point::new(
+                                        center.x - dir[0] * lo + perp[0] * wo,
+                                        center.y - dir[1] * lo + perp[1] * wo,
+                                    ),
+                                ],
+                                Color::rgba(12, 8, 20, 224),
+                            );
+                        }
                         p.quad(
                             [
                                 Point::new(
@@ -11028,6 +11128,18 @@ fn projectiles(
                         let w = r * Fixed::from_ratio(9, 10);
                         let h = r * Fixed::from_ratio(16, 10);
                         let area = Rect::new(center.x - w, center.y - h, w * 2, h * 2);
+                        if !proj.from_player {
+                            p.fill(
+                                Rect::new(
+                                    area.x - Fixed::ONE,
+                                    area.y - Fixed::ONE,
+                                    area.w + Fixed::from_int(2),
+                                    area.h + Fixed::from_int(2),
+                                ),
+                                Color::rgba(12, 8, 20, 224),
+                                Fixed::ZERO,
+                            );
+                        }
                         p.fill(area, Color { a: 230, ..color }, Fixed::ONE);
                         p.border(area, Color::rgb(200, 60, 50), Fixed::ONE, Fixed::ONE);
                         p.line(
@@ -11389,6 +11501,9 @@ fn projectiles(
                             base[2] + world_dir[1] * world_l,
                         ];
                         p.with_segment_depth(cam, view, la_w, lb_w, Fixed::from_int(-6), |p| {
+                            if !proj.from_player {
+                                p.line(a, b, Color::rgba(12, 8, 20, 210), w + Fixed::from_int(2));
+                            }
                             p.line(a, b, Color { a: 68, ..color }, w * 2);
                             p.line(a, b, Color { a: 185, ..color }, w);
                             p.line(
@@ -11468,13 +11583,91 @@ fn projectiles(
                         }
                     }
                     ProjStyle::Arrow => {
-                        // Shaft plus head, aligned with travel.
-                        let len = r * 3;
+                        // Dedicated directional pixel arrow: dark ink outline, wooden shaft,
+                        // faceted broadhead tip, and crisp tail fletching along travel.
                         let n = norm(dir);
-                        let tip = Point::new(center.x + n[0] * len, center.y + n[1] * len);
-                        let back = Point::new(center.x - n[0] * len, center.y - n[1] * len);
-                        p.line(back, tip, color, Fixed::from_int(2));
-                        p.disc(tip, r * Fixed::from_ratio(6, 10), color);
+                        let p_vec = [-n[1], n[0]];
+                        let half_len = (r * Fixed::from_ratio(28, 10))
+                            .clamp(Fixed::from_int(8), Fixed::from_int(22));
+                        let head_l = (r * Fixed::from_ratio(11, 10))
+                            .clamp(Fixed::from_int(4), Fixed::from_int(9));
+                        let head_w = (r * Fixed::from_ratio(85, 100))
+                            .clamp(Fixed::from_int(3), Fixed::from_int(7));
+                        let fletch_l = (r * Fixed::from_ratio(9, 10))
+                            .clamp(Fixed::from_int(3), Fixed::from_int(7));
+                        let fletch_w = (r * Fixed::from_ratio(75, 100))
+                            .clamp(Fixed::from_int(3), Fixed::from_int(6));
+                        let tip =
+                            Point::new(center.x + n[0] * half_len, center.y + n[1] * half_len);
+                        let tail =
+                            Point::new(center.x - n[0] * half_len, center.y - n[1] * half_len);
+                        let ink = Color::rgba(14, 10, 22, 232);
+                        let shaft_col = Color::rgb(186, 134, 82);
+                        let fletch_col = Color::rgb(248, 246, 236);
+
+                        // Fletching feathers at tail (`V` swept backward).
+                        let f_root = Point::new(
+                            tail.x + n[0] * (fletch_l * Fixed::HALF),
+                            tail.y + n[1] * (fletch_l * Fixed::HALF),
+                        );
+                        let f_back_x = tail.x - n[0] * (fletch_l * Fixed::HALF);
+                        let f_back_y = tail.y - n[1] * (fletch_l * Fixed::HALF);
+                        let fl = Point::new(
+                            f_back_x + p_vec[0] * fletch_w,
+                            f_back_y + p_vec[1] * fletch_w,
+                        );
+                        let fr = Point::new(
+                            f_back_x - p_vec[0] * fletch_w,
+                            f_back_y - p_vec[1] * fletch_w,
+                        );
+                        p.line(f_root, fl, ink, Fixed::from_int(3));
+                        p.line(f_root, fr, ink, Fixed::from_int(3));
+                        // Shaft dark backing + warm wood core.
+                        p.line(tail, tip, ink, Fixed::from_int(4));
+                        p.line(f_root, fl, fletch_col, Fixed::from_int(2));
+                        p.line(f_root, fr, fletch_col, Fixed::from_int(2));
+                        p.line(tail, tip, shaft_col, Fixed::from_int(2));
+
+                        // Broadhead arrowhead with dark outline + bright specular spine.
+                        let head_tip = Point::new(
+                            tip.x + n[0] * (head_l * Fixed::HALF),
+                            tip.y + n[1] * (head_l * Fixed::HALF),
+                        );
+                        let head_base_x = tip.x - n[0] * (head_l * Fixed::HALF);
+                        let head_base_y = tip.y - n[1] * (head_l * Fixed::HALF);
+                        let head_back = Point::new(
+                            tip.x - n[0] * (head_l * Fixed::from_ratio(2, 10)),
+                            tip.y - n[1] * (head_l * Fixed::from_ratio(2, 10)),
+                        );
+                        let hl = Point::new(
+                            head_base_x + p_vec[0] * head_w,
+                            head_base_y + p_vec[1] * head_w,
+                        );
+                        let hr = Point::new(
+                            head_base_x - p_vec[0] * head_w,
+                            head_base_y - p_vec[1] * head_w,
+                        );
+                        let pad = Fixed::from_ratio(15, 10);
+                        p.quad(
+                            [
+                                Point::new(head_tip.x + n[0] * pad, head_tip.y + n[1] * pad),
+                                Point::new(
+                                    hl.x + p_vec[0] * pad - n[0] * Fixed::ONE,
+                                    hl.y + p_vec[1] * pad - n[1] * Fixed::ONE,
+                                ),
+                                Point::new(
+                                    head_back.x - n[0] * Fixed::ONE,
+                                    head_back.y - n[1] * Fixed::ONE,
+                                ),
+                                Point::new(
+                                    hr.x - p_vec[0] * pad - n[0] * Fixed::ONE,
+                                    hr.y - p_vec[1] * pad - n[1] * Fixed::ONE,
+                                ),
+                            ],
+                            ink,
+                        );
+                        p.quad([head_tip, hl, head_back, hr], color);
+                        p.line(head_back, head_tip, Color::rgb(255, 254, 240), Fixed::ONE);
                     }
                     ProjStyle::Pellet => {
                         p.disc(center, r * Fixed::from_ratio(7, 10), color);
@@ -11578,7 +11771,7 @@ fn norm(v: [Fixed; 2]) -> [Fixed; 2] {
 /// with blazing white-hot leading blade edges and trailing pixel sparks.
 fn swings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
     let mut drawn = 0;
-    for (pos, aim, arc, thrust, wide, color, t) in fx.swings() {
+    for (pos, aim, arc, reach, thrust, wide, color, t) in fx.swings() {
         if drawn >= 16 {
             break;
         }
@@ -11590,7 +11783,6 @@ fn swings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
             continue;
         }
         drawn += 1;
-        let reach = if thrust { fixed(52.0) } else { fixed(36.0) };
         let alpha = (t * 242).to_int().clamp(0, 255) as u8;
         let core_col = Color::rgba(255, 252, 232, alpha);
         if thrust {
@@ -11652,8 +11844,8 @@ fn swings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
             // to blazing leading blade edge + razor white-hot outer arc + trailing pixel sparks).
             const SEGS: usize = 8;
             let half = arc / 2;
-            let max_thick = reach
-                * Fixed::from_ratio(if wide { 44 } else { 32 }, 100)
+            let max_thick = (reach * Fixed::from_ratio(if wide { 44 } else { 32 }, 100))
+                .min(fixed(if wide { 34.0 } else { 26.0 }))
                 * (Fixed::from_ratio(55, 100) + t * Fixed::from_ratio(45, 100));
             let mut out_pts = [Point::ZERO; SEGS + 1];
             let mut mid_pts = [Point::ZERO; SEGS + 1];
@@ -14684,6 +14876,86 @@ fn rings_ground(
                 arena_sigils::paint_shock_band(p, cam, view, sim, pos.x, pos.y, blast_r, color, t);
                 return;
             }
+            if kind == 7 {
+                // ShieldBroken: expanding cyan diamond shock ring with dark ink backing & corner glint pips.
+                let w = rp * grow;
+                let wy = w * squash;
+                let pts = [
+                    Point::new(center.x, center.y - wy),
+                    Point::new(center.x + w, center.y),
+                    Point::new(center.x, center.y + wy),
+                    Point::new(center.x - w, center.y),
+                ];
+                let ink = Color::rgba(12, 18, 34, (u16::from(alpha) * 86 / 100) as u8);
+                let rim = Color { a: alpha, ..color };
+                let hi = Color::rgba(220, 252, 255, alpha);
+                for i in 0..4 {
+                    let a = pts[i];
+                    let b = pts[(i + 1) % 4];
+                    p.line(a, b, ink, Fixed::from_int(5));
+                    p.line(a, b, rim, Fixed::from_int(2));
+                }
+                let iw = w * Fixed::from_ratio(66, 100);
+                let iwy = wy * Fixed::from_ratio(66, 100);
+                let inner = [
+                    Point::new(center.x, center.y - iwy),
+                    Point::new(center.x + iw, center.y),
+                    Point::new(center.x, center.y + iwy),
+                    Point::new(center.x - iw, center.y),
+                ];
+                for i in 0..4 {
+                    p.line(inner[i], inner[(i + 1) % 4], hi, Fixed::ONE);
+                }
+                for pt in pts {
+                    let px = (pt.x.to_int() & !1) - 2;
+                    let py = (pt.y.to_int() & !1) - 2;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px),
+                            Fixed::from_int(py),
+                            Fixed::from_int(4),
+                            Fixed::from_int(4),
+                        ),
+                        hi,
+                        Fixed::ZERO,
+                    );
+                }
+                return;
+            }
+            if kind == 8 {
+                // BlackHoleBurst: violet-black implosion vortex ring collapsing inward with bright core flash.
+                let implode = Fixed::from_ratio(35, 100) + t * Fixed::from_ratio(90, 100);
+                let w = rp * implode;
+                let wy = w * squash;
+                let dark = Color::rgba(20, 8, 36, (u16::from(alpha) * 92 / 100) as u8);
+                let rim = Color { a: alpha, ..color };
+                let core_hi = Color::rgba(232, 186, 255, alpha);
+                p.ellipse(
+                    center,
+                    w * Fixed::from_ratio(55, 100),
+                    wy * Fixed::from_ratio(55, 100),
+                    dark,
+                );
+                p.pixel_ring_ellipse(
+                    center,
+                    w + Fixed::from_int(2),
+                    wy + Fixed::from_int(2),
+                    dark,
+                    Fixed::from_int(4),
+                );
+                p.pixel_ring_ellipse(center, w, wy, rim, Fixed::from_int(2));
+                for i in 0..4i32 {
+                    let ang = Fixed::from_int(i * 90 + ((Fixed::ONE - t) * 180).to_int());
+                    let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+                    let outer_pt = Point::new(center.x + cs * w, center.y + sn * wy);
+                    let mid_pt = Point::new(
+                        center.x + cs * w * Fixed::from_ratio(42, 100),
+                        center.y + sn * wy * Fixed::from_ratio(42, 100),
+                    );
+                    p.line(outer_pt, mid_pt, core_hi, Fixed::from_int(2));
+                }
+                return;
+            }
             // Kind 0: World-locked pixel shockwave band for large waves (`>= 40u`), crisp impact burst for small hits.
             if radius >= fixed(40.0) {
                 arena_sigils::paint_shock_band(
@@ -14963,7 +15235,7 @@ fn numbers(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game, f
         let (x, z, radius) =
             enemy.map_or((number.x, number.y, fixed(14.0)), |e| (e.x, e.y, e.radius));
         let base = [x, fixed(26.0), z];
-        if p.occluded(base) {
+        if !number.player_hit && p.occluded(base) {
             continue;
         }
         let Some(center) = project(cam, view, base) else {
@@ -14973,7 +15245,13 @@ fn numbers(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game, f
             continue;
         }
         let alpha = (t * 255).to_int().clamp(0, 255) as u8;
-        let color = if number.heal {
+        let color = if number.player_hit {
+            if number.shield_only {
+                Color::rgb(88, 236, 255)
+            } else {
+                Color::rgb(255, 68, 82)
+            }
+        } else if number.heal {
             Color::rgb(150, 235, 160)
         } else if number.crit {
             Color::rgb(255, 210, 90)
@@ -14981,7 +15259,12 @@ fn numbers(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game, f
             Color::rgb(245, 240, 235)
         };
         let mut buf = [0u8; 12];
-        let len = fmt_int(number.value, &mut buf);
+        let shown_val = if number.player_hit && number.value > 0 {
+            -number.value
+        } else {
+            number.value
+        };
+        let len = fmt_int(shown_val, &mut buf);
         let text = core::str::from_utf8(&buf[..len]).unwrap_or("0");
         let mut glyphs = [PositionedGlyph::new(GlyphId::new(0), FlowPoint { x: 0, y: 0 }); 8];
         let mut count = 0;
@@ -15005,41 +15288,77 @@ fn numbers(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game, f
             width += advance;
         }
         if count > 0 {
-            let pop_y = if number.crit && t > Fixed::from_ratio(72, 100) {
-                Fixed::from_int(-3)
+            let age = Fixed::ONE - t;
+            let (px, py) = if number.player_hit {
+                // Crisp upward pop centered above the hero so incoming damage
+                // never blends with outgoing enemy hit numbers.
+                let pop = if age < Fixed::from_ratio(22, 100) {
+                    let frac = age / Fixed::from_ratio(22, 100);
+                    -fixed(6.0) * (Fixed::ONE - (Fixed::ONE - frac) * (Fixed::ONE - frac))
+                } else {
+                    -fixed(6.0)
+                };
+                let cx = (center.x - width * Fixed::HALF)
+                    .clamp(
+                        view.x + fixed(4.0),
+                        (view.x + view.w - width - fixed(4.0)).max(view.x),
+                    )
+                    .round();
+                let cy = (center.y - fixed(14.0) + pop - age * fixed(18.0)).round();
+                (cx, cy)
             } else {
-                Fixed::ZERO
+                let pop_y = if number.crit && t > Fixed::from_ratio(72, 100) {
+                    Fixed::from_int(-3)
+                } else {
+                    Fixed::ZERO
+                };
+                // Rise in screen pixels: world height alone collapses at steep
+                // pitches. Leave the face and the overhead health bar unobstructed.
+                let gap = radius_px(cam, view, base, radius).max(fixed(12.0)) + fixed(8.0);
+                let left = center.x - gap - width;
+                let right = center.x + gap;
+                let x_raw = if right + width + fixed(6.0) <= view.x + view.w {
+                    right
+                } else {
+                    left
+                };
+                (
+                    x_raw.round(),
+                    (center.y + pop_y - fixed(10.0) - age * fixed(18.0)).round(),
+                )
             };
-            // Rise in screen pixels: world height alone collapses at steep
-            // pitches. Leave the face and the overhead health bar unobstructed.
-            let gap = radius_px(cam, view, base, radius).max(fixed(12.0)) + fixed(8.0);
-            let left = center.x - gap - width;
-            let right = center.x + gap;
-            let px = if right + width + fixed(6.0) <= view.x + view.w {
-                right
+            if number.player_hit {
+                let outline_col = Color::rgba(10, 6, 16, (u16::from(alpha) * 94 / 100) as u8);
+                for (ox, oy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (1, 1)] {
+                    p.draw(&DrawCommand::GlyphRun {
+                        pos: Point::new(px + Fixed::from_int(ox), py + Fixed::from_int(oy)),
+                        transform: p.transform(),
+                        glyphs: &glyphs[..count],
+                        font,
+                        color: outline_col,
+                        opa: 255,
+                    });
+                }
             } else {
-                left
-            };
-            let px = px.round();
-            let py = (center.y + pop_y - fixed(10.0) - (Fixed::ONE - t) * fixed(18.0)).round();
-            let shadow_col = Color::rgba(10, 8, 18, (u16::from(alpha) * 88 / 100) as u8);
-            // Crisp 2px pixel drop shadow for instant contrast over bright explosions & lasers!
-            p.draw(&DrawCommand::GlyphRun {
-                pos: Point::new(px + Fixed::from_int(2), py + Fixed::from_int(2)),
-                transform: p.transform(),
-                glyphs: &glyphs[..count],
-                font,
-                color: shadow_col,
-                opa: 255,
-            });
-            p.draw(&DrawCommand::GlyphRun {
-                pos: Point::new(px + Fixed::ONE, py + Fixed::ONE),
-                transform: p.transform(),
-                glyphs: &glyphs[..count],
-                font,
-                color: shadow_col,
-                opa: 255,
-            });
+                let shadow_col = Color::rgba(10, 8, 18, (u16::from(alpha) * 88 / 100) as u8);
+                // Crisp 2px pixel drop shadow for instant contrast over bright explosions & lasers!
+                p.draw(&DrawCommand::GlyphRun {
+                    pos: Point::new(px + Fixed::from_int(2), py + Fixed::from_int(2)),
+                    transform: p.transform(),
+                    glyphs: &glyphs[..count],
+                    font,
+                    color: shadow_col,
+                    opa: 255,
+                });
+                p.draw(&DrawCommand::GlyphRun {
+                    pos: Point::new(px + Fixed::ONE, py + Fixed::ONE),
+                    transform: p.transform(),
+                    glyphs: &glyphs[..count],
+                    font,
+                    color: shadow_col,
+                    opa: 255,
+                });
+            }
             p.draw(&DrawCommand::GlyphRun {
                 pos: Point::new(px, py),
                 transform: p.transform(),
@@ -15450,5 +15769,137 @@ mod tests {
         let sectors = collect_rear_sectors(cam, view(), &sim);
         let max_level = sectors.iter().map(|s| s.level).max().unwrap();
         assert_eq!(max_level, ThreatLevel::Imminent);
+    }
+
+    #[test]
+    fn in_hero_room_matches_current_tower_room_and_always_true_in_classic() {
+        let mut sim = crate::sim::Sim::new(crate::sim::RunConfig {
+            character: crate::data::CharacterId::Intern,
+            weapon: crate::data::WeaponId::ALL[0],
+            danger: 0,
+            seed: 42,
+        });
+        assert!(!sim.tower.active);
+        assert!(in_hero_room(
+            &sim,
+            Fixed::from_int(100),
+            Fixed::from_int(100)
+        ));
+
+        sim.tower.active = true;
+        sim.tower.room_count = 2;
+        sim.tower.current_room = 0;
+        sim.tower.rooms[0] = crate::sim::RoomDef {
+            id: 0,
+            kind: crate::sim::RoomKind::Atrium,
+            x0: 1,
+            y0: 1,
+            w: 4,
+            h: 4,
+            discovered: true,
+            cleared: true,
+            active: true,
+            ..Default::default()
+        };
+        sim.tower.rooms[1] = crate::sim::RoomDef {
+            id: 1,
+            kind: crate::sim::RoomKind::CombatMeeting,
+            x0: 6,
+            y0: 1,
+            w: 4,
+            h: 4,
+            discovered: false,
+            cleared: false,
+            active: true,
+            ..Default::default()
+        };
+        let tile = crate::sim::TOWER_TILE;
+        // Room 0 interior -> true.
+        assert!(in_hero_room(
+            &sim,
+            Fixed::from_int(2 * tile + 10),
+            Fixed::from_int(2 * tile + 10)
+        ));
+        // Room 1 interior -> false (stays occluded!).
+        assert!(!in_hero_room(
+            &sim,
+            Fixed::from_int(7 * tile + 10),
+            Fixed::from_int(2 * tile + 10)
+        ));
+    }
+
+    #[test]
+    fn hazard_budget_prioritizes_lethal_tiers_over_spores_and_spawns() {
+        let mk = |kind: HazardKind, sky: Option<crate::data::SkyKind>, palm: bool| Hazard {
+            x: Fixed::from_int(200),
+            y: Fixed::from_int(200),
+            radius: Fixed::from_int(30),
+            delay: Fixed::HALF,
+            total: Fixed::ONE,
+            damage: Fixed::from_int(10),
+            kind,
+            sky,
+            palm,
+            prop_ambush: false,
+        };
+        // Fill 30 low-priority Spawns first, then 6 Spores/Laughs, then 5 Tier-1 lethal hazards.
+        let mut hazards = Vec::new();
+        for _ in 0..30 {
+            hazards.push(mk(
+                HazardKind::Spawn(crate::data::EnemyId::Chaser, false),
+                None,
+                false,
+            ));
+        }
+        for _ in 0..4 {
+            hazards.push(mk(HazardKind::Spore, None, false));
+        }
+        for _ in 0..2 {
+            hazards.push(mk(HazardKind::Laugh, None, false));
+        }
+        let lethal_start = hazards.len();
+        hazards.push(mk(HazardKind::Explosion, None, false));
+        hazards.push(mk(HazardKind::Slam, None, false));
+        hazards.push(mk(HazardKind::BossRing, None, false));
+        hazards.push(mk(
+            HazardKind::Spawn(crate::data::EnemyId::Chaser, false),
+            Some(crate::data::SkyKind::AuditStamp),
+            false,
+        ));
+        hazards.push(mk(HazardKind::Intercept(7), None, false));
+
+        let (slots, count) = collect_prioritized_hazards(&hazards, |_| true);
+        assert_eq!(count, MAX_HAZARD_SLOTS);
+        // Intercept is first, followed by all 4 Tier-1 lethal hazards, then 6 Tier-2, then 13 Spawns.
+        assert_eq!(slots[0], lethal_start + 4);
+        for i in 0..5 {
+            assert!(
+                slots[..5].contains(&(lethal_start + i)),
+                "Tier 1 hazard {} must never be crowded out: {:?}",
+                lethal_start + i,
+                &slots[..count]
+            );
+        }
+        assert!(
+            slots[5..11]
+                .iter()
+                .all(|&idx| matches!(hazards[idx].kind, HazardKind::Spore | HazardKind::Laugh))
+        );
+        assert!(
+            slots[11..24]
+                .iter()
+                .all(|&idx| matches!(hazards[idx].kind, HazardKind::Spawn(..))
+                    && hazards[idx].sky.is_none())
+        );
+    }
+
+    #[test]
+    fn arrow_routes_to_bespoke_renderer_not_round_bullet_sprite() {
+        assert_eq!(pixel_proj_sprite(ProjStyle::Arrow, true), None);
+        assert_eq!(pixel_proj_sprite(ProjStyle::Arrow, false), None);
+        // Verify fmt_int renders negative player damage cleanly with '-' prefix.
+        let mut buf = [0u8; 12];
+        let n = fmt_int(-12, &mut buf);
+        assert_eq!(core::str::from_utf8(&buf[..n]).unwrap(), "-12");
     }
 }
