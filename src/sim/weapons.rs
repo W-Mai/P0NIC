@@ -12,6 +12,23 @@ use super::{
 };
 use crate::data::{ItemEffect, Stat, TransformTag, WeaponId, WeaponKind};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WeaponInspectStats {
+    pub dmg_per_hit: i32,
+    pub pellets: u8,
+    pub shots_per_sec_tenths: u16,
+    pub est_dps: i32,
+    pub is_melee: bool,
+    pub range: i32,
+}
+
+impl Sim {
+    /// Integer-only effective weapon readout for Shop inspect UI (Wave 0 stub; B1 implements).
+    pub fn effective_weapon_stats(&self, _id: WeaponId, _tier: u8) -> WeaponInspectStats {
+        WeaponInspectStats::default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WeaponInst {
     pub def: WeaponId,

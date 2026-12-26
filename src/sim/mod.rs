@@ -110,11 +110,11 @@ pub use synergy::{
 };
 pub use tainted::{TAINTED_ARCHITECT_ITEM_CAP, TaintedKind, tainted_kind};
 pub use tower::{
-    MAX_ROOMS, RoomDef, RoomKind, RunMode, TOWER_CELLS, TOWER_COLS, TOWER_H, TOWER_ROWS,
-    TOWER_TILE, TOWER_W, TileKind, TowerState,
+    DailyMutator, HiddenFloorHint, MAX_ROOMS, RoomDef, RoomKind, RunMode, TOWER_CELLS, TOWER_COLS,
+    TOWER_H, TOWER_ROWS, TOWER_TILE, TOWER_W, TileKind, TowerState,
 };
 pub use upgrades::{UpgradeChoice, UpgradeKind};
-pub use weapons::WeaponInst;
+pub use weapons::{WeaponInspectStats, WeaponInst};
 
 use crate::data::RunStat;
 use crate::data::{CharacterId, EffectSpec, ItemEffect, ItemId, STAT_COUNT, Stat, WAVES, WeaponId};

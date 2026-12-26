@@ -24,6 +24,34 @@ pub const TOWER_LAYOUT_COUNT: usize = 6;
 /// Number of curated boss rounds in Boss Rush ("终极述职答辩").
 pub const BOSS_RUSH_WAVES: u32 = 6;
 
+/// Deterministic Daily Tower flavor mutator derived from the daily seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DailyMutator {
+    HighLeverage,
+    MiddlewareSurge,
+    SprintCadence,
+}
+
+/// Subtle read-only readiness signals for hidden Tower floors (`5F / 404 / B2`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HiddenFloorHint {
+    pub floor_5f_ready: bool,
+    pub floor_404_primed: bool,
+    pub floor_b2_primed: bool,
+}
+
+impl Sim {
+    /// Active deterministic Daily Tower mutator, if `daily_run` (Wave 0 stub; B1 implements).
+    pub fn daily_mutator(&self) -> Option<DailyMutator> {
+        None
+    }
+
+    /// Subtle progress signals for hidden floors (Wave 0 stub; B1 implements).
+    pub fn hidden_floor_hint(&self) -> HiddenFloorHint {
+        HiddenFloorHint::default()
+    }
+}
+
 /// Game mode selector: classic 20-wave arena, Tower of Crunch dungeon, or 6-round Boss Rush.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RunMode {

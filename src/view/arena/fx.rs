@@ -1062,6 +1062,10 @@ impl Fx {
         );
     }
 
+    /// Player-damage floating number (crimson for HP loss, cyan for shield-only
+    /// absorption). Wave 0 stub — full negative-sign/color rendering lands in A1.
+    pub fn player_hit_number(&mut self, _amount: i32, _x: Fixed, _y: Fixed, _shield_only: bool) {}
+
     /// (boss kind, phase, life fraction) for active spell-card circles.
     pub fn spells(&self) -> impl Iterator<Item = (crate::data::EnemyId, u8, Fixed)> + '_ {
         self.spells

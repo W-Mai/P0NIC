@@ -291,6 +291,21 @@ impl Sim {
         if self.debt.pct >= 70 { 36 } else { 30 }
     }
 
+    /// Tech Debt percentage added by the next overdraft reroll (Wave 0 stub; B1 implements).
+    pub fn overdraft_reroll_debt_cost(&self) -> u8 {
+        10
+    }
+
+    /// Portion of Tech Debt accrued prior to this shop visit (Wave 0 stub; B1 implements).
+    pub fn refactorable_debt(&self) -> u8 {
+        self.debt.pct
+    }
+
+    /// Whether a standard Code Refactor is currently permitted (Wave 0 stub; B1 implements).
+    pub fn can_refactor_debt(&self) -> bool {
+        self.phase == Phase::Shop && self.refactorable_debt() > 0
+    }
+
     /// Spend materials in the shop to refactor away `-20%` Tech Debt.
     pub fn refactor_debt(&mut self) -> bool {
         if self.phase != Phase::Shop || self.debt.pct == 0 {
