@@ -18,6 +18,7 @@ use crate::data::{CharacterId, Palette, Stat, UnlockRule, char_unlock};
 use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
+use crate::sim::KpiProtocol;
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Backdrop, Skin, Surface, SurfaceTrim};
@@ -37,7 +38,7 @@ const PER_ROW: i32 = crate::model::CHAR_SELECT_PER_ROW as i32;
 /// the headless height.
 const CARD_H_COMPACT: i32 = 30;
 const CARD_H_PORTRAIT: i32 = 58;
-const CARD_H_WIDE: i32 = 104;
+const CARD_H_WIDE: i32 = 100;
 const CARD_H_WIDE_SHORT: i32 = 86;
 /// Danger segment width.
 const SEGMENT_W: i32 = 34;
@@ -79,6 +80,13 @@ const TEXT_TOP_PORTRAIT: i32 = SLOT_PORTRAIT + 6;
 
 fn short_wide(width: Fixed) -> bool {
     !is_compact(width) && crate::ui::safe_area::current().content_height() < 680
+}
+
+fn tiny_landscape() -> bool {
+    let safe = crate::ui::safe_area::current();
+    is_compact(Fixed::from_int(safe.content_width()))
+        && !safe.portrait()
+        && safe.content_height() < 260
 }
 
 fn char_card_h(width: Fixed) -> i32 {
@@ -277,12 +285,24 @@ pub fn char_select(game: model!(Game)) -> Entity {
                 height: ${ crate::ui::safe_area::current().height() },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                padding: @width { if short_wide(width) { Padding::hv_px(20, 12) } else { pad(width, 12, 24) } },
+                padding: @width {
+                    if short_wide(width) {
+                        Padding::hv_px(20, 8)
+                    } else if is_compact(width) && !is_portrait()
+                        && crate::ui::safe_area::current().content_height() < 260
+                    {
+                        Padding::hv_px(8, 4)
+                    } else {
+                        pad(width, 12, 20)
+                    }
+                },
                 row_gap: @width {
                     if short_wide(width) {
-                        Dimension::px(8)
+                        Dimension::px(6)
                     } else if !is_compact(width) || is_portrait() {
-                        Dimension::px(12)
+                        Dimension::px(8)
+                    } else if crate::ui::safe_area::current().content_height() < 260 {
+                        Dimension::px(3)
                     } else {
                         Dimension::px(4)
                     }
@@ -409,6 +429,7 @@ pub fn char_select(game: model!(Game)) -> Entity {
                 }
                 character_detail (game.clone())
                 character_detail_portrait (game.clone())
+                kpi_protocol_bar (game.clone())
                 danger_switch (game.clone())
                 actions (game.clone())
             }
@@ -1228,6 +1249,353 @@ fn on_seed_clear_tap(
     commands.blur();
 }
 
+const fn kpi_bit_bonus(bit: u8) -> u16 {
+    KpiProtocol(bit).score_mult_pct().saturating_sub(100)
+}
+
+fn kpi_short_name(bit: u8) -> Phrase {
+    match bit {
+        KpiProtocol::OTS_LOCK => Phrase::new("OTS", "3D"),
+        KpiProtocol::LOAN_SHARK => Phrase::new("Debt", "高利债"),
+        KpiProtocol::REFACTOR_FREEZE => Phrase::new("NoRef", "禁重构"),
+        KpiProtocol::ELITE_QUOTA => Phrase::new("Elite", "全精英"),
+        KpiProtocol::TEMPO_996 => Phrase::new("996", "996"),
+        KpiProtocol::GLASS_KPI => Phrase::new("Glass", "脆皮"),
+        _ => Phrase::new("", ""),
+    }
+}
+
+fn kpi_chip_label(bit: u8, portrait: bool) -> String {
+    let w = crate::ui::safe_area::current().content_width();
+    if portrait {
+        return format!(
+            "{} +{}%",
+            i18n::phrase(KpiProtocol::bit_name(bit)).get(),
+            kpi_bit_bonus(bit)
+        );
+    }
+    if w >= 800 {
+        format!(
+            "{} +{}%",
+            i18n::phrase(KpiProtocol::bit_name(bit)).get(),
+            kpi_bit_bonus(bit)
+        )
+    } else if w >= 520 {
+        i18n::phrase(KpiProtocol::bit_name(bit)).get().to_string()
+    } else {
+        kpi_short_name(bit).get().to_string()
+    }
+}
+
+fn kpi_summary_text(game: &GameHandle) -> String {
+    let proto = game.kpi_protocol();
+    let pct = proto.score_mult_pct();
+    let heat = proto.heat_points();
+    if proto.0 == 0 {
+        format!("{pct}%")
+    } else {
+        format!("{pct}% · {} {heat}", i18n::KPI_HEAT.get())
+    }
+}
+
+thread_local! {
+    /// `(hovered_bit, last_tapped_bit)` for the CharSelect KPI Protocol effect preview line.
+    static KPI_HINT: Signal<(Option<u8>, Option<u8>)> = Signal::new((None, None));
+}
+
+fn kpi_hint_signal() -> Signal<(Option<u8>, Option<u8>)> {
+    KPI_HINT.with(Clone::clone)
+}
+
+fn kpi_desc_text(game: &GameHandle) -> String {
+    let (hover, last_tap) = kpi_hint_signal().get();
+    let focus_bit = hover
+        .or_else(|| last_tap.filter(|&b| game.kpi_protocol().has(b)))
+        .or_else(|| {
+            KpiProtocol::BITS
+                .into_iter()
+                .find(|&b| game.kpi_protocol().has(b))
+        });
+    match focus_bit {
+        Some(bit) => format!(
+            "{}: {}",
+            i18n::phrase(KpiProtocol::bit_name(bit)).get(),
+            i18n::phrase(KpiProtocol::bit_desc(bit)).get()
+        ),
+        None => i18n::KPI_IDLE_HINT.get().to_string(),
+    }
+}
+
+fn kpi_desc_active(game: &GameHandle) -> bool {
+    kpi_hint_signal().get().0.is_some() || game.kpi_protocol().0 != 0
+}
+
+#[event]
+fn on_kpi_chip_hover(event: event!(HoverChanged), bit: u8) {
+    let sig = kpi_hint_signal();
+    let (cur, tap) = sig.get_untracked();
+    if event.hovered {
+        if cur != Some(bit) {
+            sig.set((Some(bit), tap));
+        }
+    } else if cur == Some(bit) {
+        sig.set((None, tap));
+    }
+}
+
+const KPI_DESC_STYLE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::End)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+const KPI_DESC_START: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Start)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+/// Hades-style 6-chip KPI Heat Protocol selector bar (`100%..240%`, `Heat 0..14`).
+#[compose]
+fn kpi_protocol_bar(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            padding: @width {
+                if !is_compact(width) {
+                    Padding::hv_px(10, 5)
+                } else if is_portrait() {
+                    Padding::hv_px(8, 5)
+                } else {
+                    Padding::hv_px(6, 2)
+                }
+            },
+            row_gap: @width { if is_compact(width) && !is_portrait() { 2 } else { 4 } },
+            column_gap: 4,
+            align: AlignItems::Stretch
+        ) [
+            Surface {
+                skin: Skin::Well,
+                accent: theme::METER_DEBT,
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
+        ] {
+            // Header row: KPI Protocol title + live multiplier/heat + Clear pill + inline effect hint.
+            Row (
+                visible: ${ !tiny_landscape() },
+                width: Dimension::FULL,
+                gap: theme::GAP_XS,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                Row (gap: 6, align: AlignItems::Center, shrink: 0) {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${ i18n::KPI_PROTOCOL }
+                    )
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            if game.kpi_protocol().0 != 0 {
+                                theme::METER_DEBT
+                            } else {
+                                ColorToken::OnSurfaceVariant
+                            }
+                        },
+                        text: ${ kpi_summary_text(&game) },
+                        capacity: 24
+                    )
+                    View (
+                        visible: ${ game.kpi_protocol().0 != 0 },
+                        height: Dimension::px(18),
+                        padding: Padding::hv_px(6, 0),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: theme::COIN,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ i18n::KPI_CLEAR }
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap {
+                        let sig = kpi_hint_signal();
+                        let (cur, _) = sig.get_untracked();
+                        sig.set((cur, None));
+                        game.clear_kpi_protocol();
+                    }
+                }
+                Text (
+                    visible: ${ !is_portrait() && crate::ui::safe_area::current().content_width() >= 600 },
+                    grow: 1,
+                    min_width: 0,
+                    style: KPI_DESC_STYLE,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${
+                        if kpi_desc_active(&game) {
+                            ColorToken::OnSurface
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
+                    text: ${ kpi_desc_text(&game) },
+                    capacity: 96
+                )
+            }
+            kpi_chips_wide (game.clone())
+            kpi_chips_portrait (game.clone())
+        }
+    }
+}
+
+/// Single-row 6-chip KPI selector for desktop & landscape phones.
+#[compose]
+fn kpi_chips_wide(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${ !is_portrait() },
+            width: Dimension::FULL,
+            gap: 4,
+            align: AlignItems::Center
+        ) {
+            Text (
+                visible: ${ tiny_landscape() },
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                shrink: 0,
+                text_color: ${ if game.kpi_protocol().0 != 0 { theme::METER_DEBT } else { theme::COIN } },
+                text: ${
+                    let proto = game.kpi_protocol();
+                    if proto.0 == 0 {
+                        String::from("KPI")
+                    } else {
+                        format!("+{}%", proto.score_mult_pct().saturating_sub(100))
+                    }
+                },
+                capacity: 12
+            )
+            walk ${ KpiProtocol::BITS } with bit by bit {
+                kpi_protocol_chip (game.clone(), bit, false)
+            }
+        }
+    }
+}
+
+/// 2x3 KPI chip grid + effect subline for portrait phones (`390x844`).
+#[compose]
+fn kpi_chips_portrait(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            visible: ${ is_portrait() },
+            width: Dimension::FULL,
+            row_gap: 4,
+            column_gap: 4,
+            align: AlignItems::Stretch
+        ) {
+            Row (width: Dimension::FULL, gap: 4, align: AlignItems::Center) {
+                walk ${ 0..3usize } with idx by idx {
+                    kpi_protocol_chip (game.clone(), KpiProtocol::BITS[idx], true)
+                }
+            }
+            Row (width: Dimension::FULL, gap: 4, align: AlignItems::Center) {
+                walk ${ 3..6usize } with idx by idx {
+                    kpi_protocol_chip (game.clone(), KpiProtocol::BITS[idx], true)
+                }
+            }
+            Text (
+                width: Dimension::FULL,
+                style: KPI_DESC_START,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if kpi_desc_active(&game) {
+                        ColorToken::OnSurface
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
+                text: ${ kpi_desc_text(&game) },
+                capacity: 96
+            )
+        }
+    }
+}
+
+const KPI_CHIP_TEXT: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+/// One toggleable crimson/gold Plan-B KPI Protocol modifier chip.
+#[compose]
+fn kpi_protocol_chip(game: model!(Game), bit: u8, portrait: bool) -> Entity {
+    ui! {
+        Surface (
+            skin: ${ if game.kpi_protocol().has(bit) { Skin::CardSelected } else { Skin::Quiet } },
+            accent: ${ if game.kpi_protocol().has(bit) { theme::METER_DEBT } else { theme::EDGE_SOFT } },
+            grow: 1,
+            min_width: 0,
+            height: ${ Dimension::px(if portrait { 24 } else if tiny_landscape() { 18 } else { 22 }) },
+            padding: Padding::hv_px(4, 0),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
+            InteractionFeedback,
+        ] {
+            Text (
+                style: KPI_CHIP_TEXT,
+                width: Dimension::FULL,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${ if game.kpi_protocol().has(bit) { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                text: ${ kpi_chip_label(bit, portrait) },
+                capacity: 32
+            ) [
+                IgnoreHitTest,
+            ]
+        }
+            on HoverChanged(on_kpi_chip_hover::callback(bit))
+            on Tap {
+                let sig = kpi_hint_signal();
+                let (cur, _) = sig.get_untracked();
+                sig.set((cur, Some(bit)));
+                game.toggle_kpi_protocol(bit);
+            }
+    }
+}
+
 /// Danger switch + optional inline Seed input/badge row.
 #[compose]
 fn danger_switch(game: model!(Game)) -> Entity {
@@ -1407,6 +1775,8 @@ fn danger_segment(game: model!(Game), level: u8) -> Entity {
                     Dimension::px(28)
                 } else if is_portrait() {
                     Dimension::px(34)
+                } else if crate::ui::safe_area::current().content_height() < 260 {
+                    Dimension::px(22)
                 } else {
                     Dimension::px(26)
                 }
@@ -1456,6 +1826,8 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                         Dimension::px(ACTION_H_WIDE)
                     } else if is_portrait() {
                         Dimension::px(ACTION_H_PORTRAIT)
+                    } else if crate::ui::safe_area::current().content_height() < 260 {
+                        Dimension::px(24)
                     } else {
                         Dimension::px(ACTION_H_COMPACT)
                     }
@@ -1512,6 +1884,8 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                         Dimension::px(ACTION_H_WIDE)
                     } else if is_portrait() {
                         Dimension::px(ACTION_H_PORTRAIT)
+                    } else if crate::ui::safe_area::current().content_height() < 260 {
+                        Dimension::px(24)
                     } else {
                         Dimension::px(ACTION_H_COMPACT)
                     }

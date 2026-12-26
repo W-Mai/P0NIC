@@ -906,6 +906,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                         View (grow: 1, height: Dimension::px(1)) [
                             IgnoreHitTest,
                         ]
+                        sandbox_entry_pill (game.clone(), 30, 10)
                         language_switch (game.clone())
                     }
                     View (
@@ -1255,7 +1256,30 @@ fn title_controls(game: model!(Game)) -> Entity {
                     audio::queue_ui(&game, audio::UI_MOVE);
                     game.meta_ui().update(|s| s.show_records());
                 }
+                sandbox_entry_pill (game.clone(), 34, 12)
                 language_switch (game.clone())
+            }
+
+            // Compact landscape top-right Staging Sandbox pill (zero touch to TITLE_FOCUS 0..=8).
+            Row (
+                visible: @width { is_compact(width) && !is_portrait() },
+                position: Position::Absolute,
+                top: 6,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::px(24),
+                padding: Padding {
+                    top: Dimension::px(0),
+                    right: Dimension::px(8),
+                    bottom: Dimension::px(0),
+                    left: Dimension::px(0),
+                },
+                justify: JustifyContent::FlexEnd,
+                align: AlignItems::Center
+            ) [
+                IgnoreHitTest,
+            ] {
+                sandbox_entry_pill (game.clone(), 24, 8)
             }
 
             // Compact & Portrait shared-seed challenge pill (only visible when ?seed= URL was provided).
@@ -2573,6 +2597,44 @@ fn logo_letter(game: model!(Game), index: usize) -> Entity {
                 },
                 IgnoreHitTest,
             ]
+        }
+    }
+}
+
+/// Compact gold-accent Staging Sandbox entry pill mounted in the Title utility strip
+/// (leaves `TITLE_FOCUS 0..=8` and `title_row_slide: [Fixed; 9]` completely untouched).
+#[compose]
+fn sandbox_entry_pill(game: model!(Game), height: i32, pad_x: i32) -> Entity {
+    ui! {
+        View (
+            height: Dimension::px(height),
+            padding: Padding::hv_px(pad_x, 0),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            shrink: 0
+        ) [
+            Surface {
+                skin: Skin::Secondary,
+                accent: theme::COIN,
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
+            InteractionFeedback,
+        ] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: theme::COIN,
+                text: ${ i18n::SANDBOX_ENTRY }
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_CONFIRM);
+            game.enter_sandbox();
         }
     }
 }

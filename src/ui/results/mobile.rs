@@ -44,12 +44,16 @@ fn panel_width() -> i32 {
     (safe_area::current().content_width() - 8).clamp(1, 796)
 }
 
+fn has_middle_action(game: &GameHandle) -> bool {
+    can_revive(game) || can_continue_endless(game)
+}
+
 // A fixed-width child doesn't participate in MirUI's grow distribution.
 // Account for both six-pixel insets and the four-pixel gaps, giving the
-// actual cost label a little more space than either navigation action.
+// actual cost or endless-lap label a little more space than either navigation action.
 fn action_width(game: &GameHandle, slot: u8) -> i32 {
     let inner = panel_width() - 12;
-    if !can_revive(game) {
+    if !has_middle_action(game) {
         return ((inner - 4) / 2).max(1);
     }
     let side = ((inner - 8 - 36) / 3).max(1);
@@ -147,7 +151,7 @@ pub(super) fn small_results(game: model!(Game)) -> Entity {
             height: ${
                 Dimension::px(
                     (safe_area::current().content_height() - 8)
-                        .clamp(1, if tall() { 584 } else { 378 }),
+                        .clamp(1, if tall() { 608 } else { 378 }),
                 )
             },
             padding: Padding::px(6),
@@ -205,6 +209,7 @@ pub(super) fn small_results(game: model!(Game)) -> Entity {
             ) {
                 action (game.clone(), 0)
                 action (game.clone(), 2)
+                endless_action (game.clone())
                 action (game.clone(), 1)
             }
         }
@@ -325,6 +330,53 @@ fn action(game: model!(Game), slot: u8) -> Entity {
     }
 }
 
+/// Violet-gold Endless Overtime action button occupying the middle footer slot on
+/// Tower Victory (mutually exclusive with Defeat's Hotfix Revive).
+#[compose]
+fn endless_action(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            visible: ${ can_continue_endless(&game) },
+            shrink: 0,
+            width: ${ action_width(&game, 2) },
+            justify: JustifyContent::Center,
+            align: AlignItems::Center
+        ) [
+            Surface {
+                skin: Skin::Secondary,
+                accent: theme::TIER[2],
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                ..Default::default()
+            },
+            InteractionFeedback,
+        ] {
+            Text (
+                style: LABEL,
+                width: Dimension::FULL,
+                height: 20,
+                font_size: ${
+                    if safe_area::current().content_width() < 530 {
+                        theme::TEXT_CAPTION
+                    } else {
+                        theme::TEXT_BODY
+                    }
+                },
+                text_color: theme::COIN,
+                text: ${ endless_continue_label(&game, safe_area::current().content_width() < 530) },
+                capacity: 48
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_CONFIRM);
+            game.continue_endless_lap();
+        }
+    }
+}
+
 #[compose]
 fn stats(game: model!(Game), profile: bool) -> Entity {
     ui! {
@@ -412,31 +464,7 @@ fn report(game: model!(Game)) -> Entity {
                 View (visible: ${ !mini_hero() }, width: 132, height: 132, shrink: 0) {
                     portrait (game.clone(), 132, false)
                 }
-                // Landscape/short mobile Copy Receipt button lives directly beneath the left
-                // portrait (spare vertical space, zero crowding on right column or 3-button footer!).
-                View (
-                    visible: ${ !tall() },
-                    width: ${ Dimension::px(if mini_hero() { 68 } else { 132 }) },
-                    height: ${ Dimension::px(if short() { 18 } else { 24 }) },
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface {
-                        skin: Skin::Quiet,
-                        accent: theme::COIN,
-                    },
-                    InteractionFeedback,
-                ] on Tap { game.request_copy_receipt(); } {
-                    Text (
-                        style: CAPTION,
-                        height: Dimension::px(if short() { 16 } else { 18 }),
-                        text_color: ${ copy_receipt_button_color(&game) },
-                        text: ${ copy_receipt_button_text(&game, true) },
-                        capacity: 24
-                    ) [
-                        IgnoreHitTest,
-                    ]
-                }
+                mobile_receipt_actions_landscape (game.clone())
             }
             Column (
                 grow: 1,
@@ -446,7 +474,7 @@ fn report(game: model!(Game)) -> Entity {
                 width: ${ if tall() { Dimension::FULL } else { Dimension::Auto } },
                 height: ${ if tall() { Dimension::Auto } else { Dimension::FULL } },
                 justify: JustifyContent::Center,
-                row_gap: @width { if short() { 2 } else { 6 } }
+                row_gap: @width { if short() { 2 } else { 5 } }
             ) {
                 Text (
                     visible: ${ detailed() && finished(&game) },
@@ -458,6 +486,9 @@ fn report(game: model!(Game)) -> Entity {
                     capacity: 160
                 )
                 stats (game.clone(), false)
+                View (visible: ${ tall() || detailed() }, shrink: 0) {
+                    results_build_badges (game.clone())
+                }
                 Text (
                     visible: ${ detailed() },
                     style: CAPTION,
@@ -481,68 +512,18 @@ fn report(game: model!(Game)) -> Entity {
                     height: ${
                         if short() {
                             46
-                        } else if !tall() && game.results_rumor().is_some() {
-                            42
+                        } else if tall() {
+                            48
+                        } else if game.results_rumor().is_some() {
+                            40
                         } else {
-                            60
+                            54
                         }
                     },
                     text: ${ if finished(&game) { ending_copy(&game).1 } else { RETIRED } },
                     capacity: 256
                 )
-                // Portrait mobile (`tall()`) Copy Receipt + Unpin row directly below ending copy.
-                Row (
-                    visible: ${ tall() },
-                    gap: 6,
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) {
-                    View (
-                        height: Dimension::px(26),
-                        padding: Padding::hv_px(12, 0),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface {
-                            skin: Skin::Secondary,
-                            accent: theme::COIN,
-                        },
-                        InteractionFeedback,
-                    ] {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(18),
-                            text_color: ${ copy_receipt_button_color(&game) },
-                            text: ${ copy_receipt_button_text(&game, true) },
-                            capacity: 24
-                        ) [
-                            IgnoreHitTest,
-                        ]
-                    } on Tap { game.request_copy_receipt(); }
-                    View (
-                        visible: ${ game.pinned_seed().is_some() },
-                        height: Dimension::px(26),
-                        padding: Padding::hv_px(10, 0),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface {
-                            skin: Skin::Quiet,
-                            accent: theme::COIN,
-                        },
-                        InteractionFeedback,
-                    ] {
-                        Text (
-                            style: CAPTION,
-                            height: Dimension::px(18),
-                            text_color: theme::COIN,
-                            text: ${ i18n::SEED_CLEAR }
-                        ) [
-                            IgnoreHitTest,
-                        ]
-                    } on Tap { game.clear_pinned_seed(); }
-                }
+                mobile_portrait_receipt_row (game.clone())
                 // Contextual Office Rumor: 2-line wrap on tall portrait (34px), 1 line on
                 // roomy landscape (!short() && !tall()), hidden on short() (320x240 / 400x225).
                 Text (
@@ -555,6 +536,229 @@ fn report(game: model!(Game)) -> Entity {
                     capacity: 192
                 )
             }
+        }
+    }
+}
+
+/// Landscape/short mobile Copy Receipt + Receipt PNG controls directly beneath the left portrait.
+#[compose]
+fn mobile_receipt_actions_landscape(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            visible: ${ !tall() },
+            gap: 2,
+            align: AlignItems::Center,
+            shrink: 0
+        ) {
+            // Roomy landscape (`!mini_hero()`, e.g. 640x294, 844x390, 960x640): side-by-side row
+            // keeps left column height locked at 132 + 2 + 24 = 158px (fits 640x294 cleanly!).
+            Row (
+                visible: ${ !mini_hero() },
+                gap: 4,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) {
+                View (
+                    height: Dimension::px(24),
+                    padding: Padding::hv_px(8, 0),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: theme::COIN,
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(18),
+                        text_color: ${ copy_receipt_button_color(&game) },
+                        text: ${ copy_receipt_button_text(&game, true) },
+                        capacity: 24
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                } on Tap { game.request_copy_receipt(); }
+                View (
+                    height: Dimension::px(24),
+                    padding: Padding::hv_px(8, 0),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Secondary,
+                        accent: theme::COIN,
+                    },
+                    SurfaceTrim {
+                        accent_edge: Some(true),
+                        ..Default::default()
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(18),
+                        text_color: ${ receipt_png_button_color(&game) },
+                        text: ${ receipt_png_button_text(&game) },
+                        capacity: 24
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                } on Tap {
+                    audio::queue_ui(&game, audio::UI_CONFIRM);
+                    game.export_receipt_png();
+                }
+            }
+            // Ultra-compact landscape (`mini_hero()`, e.g. 400x225 / 320x240): slim stacked pair
+            // under the 68x68 portrait (68 + 2 + 18 + 2 + 18 = 108px).
+            Column (
+                visible: ${ mini_hero() },
+                gap: 2,
+                align: AlignItems::Center
+            ) {
+                View (
+                    width: Dimension::px(84),
+                    height: Dimension::px(18),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: theme::COIN,
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(16),
+                        text_color: ${ copy_receipt_button_color(&game) },
+                        text: ${ copy_receipt_button_text(&game, true) },
+                        capacity: 24
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                } on Tap { game.request_copy_receipt(); }
+                View (
+                    width: Dimension::px(84),
+                    height: Dimension::px(18),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Secondary,
+                        accent: theme::COIN,
+                    },
+                    SurfaceTrim {
+                        accent_edge: Some(true),
+                        ..Default::default()
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(16),
+                        text_color: ${ receipt_png_button_color(&game) },
+                        text: ${ receipt_png_button_text(&game) },
+                        capacity: 24
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                } on Tap {
+                    audio::queue_ui(&game, audio::UI_CONFIRM);
+                    game.export_receipt_png();
+                }
+            }
+        }
+    }
+}
+
+/// Portrait mobile (`tall()`) Copy Receipt + Receipt PNG + Unpin action row.
+#[compose]
+fn mobile_portrait_receipt_row(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${ tall() },
+            gap: 6,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            shrink: 0
+        ) {
+            View (
+                height: Dimension::px(26),
+                padding: Padding::hv_px(10, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: theme::COIN,
+                },
+                InteractionFeedback,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(18),
+                    text_color: ${ copy_receipt_button_color(&game) },
+                    text: ${ copy_receipt_button_text(&game, true) },
+                    capacity: 24
+                ) [
+                    IgnoreHitTest,
+                ]
+            } on Tap { game.request_copy_receipt(); }
+            View (
+                height: Dimension::px(26),
+                padding: Padding::hv_px(10, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: theme::COIN,
+                },
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
+                },
+                InteractionFeedback,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(18),
+                    text_color: ${ receipt_png_button_color(&game) },
+                    text: ${ receipt_png_button_text(&game) },
+                    capacity: 24
+                ) [
+                    IgnoreHitTest,
+                ]
+            } on Tap {
+                audio::queue_ui(&game, audio::UI_CONFIRM);
+                game.export_receipt_png();
+            }
+            View (
+                visible: ${ game.pinned_seed().is_some() },
+                height: Dimension::px(26),
+                padding: Padding::hv_px(10, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: theme::COIN,
+                },
+                InteractionFeedback,
+            ] {
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(18),
+                    text_color: theme::COIN,
+                    text: ${ i18n::SEED_CLEAR }
+                ) [
+                    IgnoreHitTest,
+                ]
+            } on Tap { game.clear_pinned_seed(); }
         }
     }
 }

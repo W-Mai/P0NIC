@@ -202,6 +202,7 @@ pub(super) fn review(game: model!(Game)) -> Entity {
                     text: ${ status(&game) },
                     capacity: 160
                 )
+                results_build_badges (game.clone())
                 Scroll (width: Dimension::FULL, grow: 1, min_height: 0, clip_children: true) {
                     last_hits (game.clone())
                     Column (

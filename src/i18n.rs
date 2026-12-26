@@ -1275,3 +1275,30 @@ pub const SAVE_ERR_DECODE: Phrase = Phrase::new(
 pub const UPGRADE_MIDDLEWARE_TAG: Phrase = Phrase::new("Ring Plugin", "6环插件");
 pub const AUDIT_INCOMING: Phrase = Phrase::new("Audit", "审计");
 pub const AUDIT_STANDBY: Phrase = Phrase::new("Audit!", "审计待命");
+
+// v1.8 Soul & Virality: Receipt PNG, Staging Sandbox, KPI Heat Protocols,
+// True Endless Overtime, 6-Ring Archetypes & Records v16.
+pub const RECEIPT_PNG: Phrase = Phrase::new("Receipt PNG", "保存小票");
+pub const RECEIPT_PNG_SAVED: Phrase = Phrase::new("PNG Saved", "已保存小票");
+pub const RECEIPT_PNG_SHARED: Phrase = Phrase::new("PNG Shared", "已分享小票");
+pub const RECEIPT_PNG_FAILED: Phrase = Phrase::new("Export Failed", "保存失败");
+
+pub const SANDBOX_ENTRY: Phrase = Phrase::new("Sandbox", "靶场试配");
+
+pub const KPI_PROTOCOL: Phrase = Phrase::new("KPI Protocol", "KPI协议");
+pub const KPI_HEAT: Phrase = Phrase::new("Heat", "热");
+pub const KPI_CLEAR: Phrase = Phrase::new("Clear", "清空");
+pub const KPI_IDLE_HINT: Phrase = Phrase::new(
+    "Toggle modifiers for higher score multiplier (up to 240%)",
+    "勾选词条叠加更高积分倍率（最高240%）",
+);
+
+pub const ENDLESS_CONTINUE: Phrase = Phrase::new("Endless", "继续无尽加班");
+pub const ENDLESS_CONTINUE_SHORT: Phrase = Phrase::new("Endless", "无尽加班");
+pub const RING_ARCHETYPE_LABEL: Phrase = Phrase::new("Build", "流派");
+
+pub const RECORDS_ENDLESS_SECTION: Phrase = Phrase::new("Endless & Heat Records", "无尽与热度记录");
+pub const RECORDS_BEST_LAP: Phrase = Phrase::new("Best Endless Lap", "无尽最高周目");
+pub const RECORDS_ENDLESS_FLOORS: Phrase = Phrase::new("Endless Floors", "无尽通关层数");
+pub const RECORDS_PEAK_HEAT: Phrase = Phrase::new("Peak KPI Heat", "最高协议热度");
+pub const RECORDS_PEAK_DPS: Phrase = Phrase::new("Peak DPS", "巅峰秒伤");

@@ -480,3 +480,246 @@ fn v17_mobile_portrait_results_keeps_outcome_headline_when_review_is_present() {
     );
     assert!(headline.h >= Fixed::from_int(28));
 }
+
+#[test]
+fn v18_results_receipt_png_endless_overtime_and_badges_across_viewports() {
+    use mirui::input::event::input::{PointerButton, PointerKind};
+    use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+    use mirui::surface::InputEvent;
+    use mirui::ui::{ComputedRect, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::i18n::Lang;
+    use p0nic::input::InputMode;
+    use p0nic::model::Screen;
+    use p0nic::receipt_png::ReceiptPngStatus;
+    use p0nic::sim::{KpiProtocol, Phase, RunMode};
+
+    let _clock = mock::install();
+
+    let find_visible_text = |app: &App<_, _>, needle: &str| {
+        app.world
+            .query::<Text>()
+            .iter()
+            .filter(|(e, t)| !is_hidden_in_tree(&app.world, *e) && t.resolve(None) == needle)
+            .filter_map(|(e, _)| app.world.get::<ComputedRect>(e).map(|r| r.0))
+            .find(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+    };
+
+    let tap_rect = |app: &mut App<_, _>, r: mirui::types::Rect| {
+        let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+        for event in [
+            InputEvent::PointerDown {
+                kind: PointerKind::Touch,
+                id: 0,
+                x,
+                y,
+                button: PointerButton::Primary,
+            },
+            InputEvent::PointerUp {
+                kind: PointerKind::Touch,
+                id: 0,
+                x,
+                y,
+                button: PointerButton::Primary,
+            },
+        ] {
+            app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+            mock::advance_ms(16);
+            app.tick();
+        }
+        settle(app);
+    };
+
+    // 1. Desktop (1280x720) & Portrait Phone (390x844): Receipt PNG export status,
+    //    Archetype + KPI Heat badges, Endless Lap 1 CTA -> Arena Lap 1, and hiding after death.
+    for (w, h, input_mode) in [
+        (1280, 720, InputMode::Keyboard),
+        (390, 844, InputMode::Touch),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        game.set_lang(Lang::En);
+        game.set_mode(RunMode::Tower);
+        game.toggle_kpi_protocol(KpiProtocol::ELITE_QUOTA);
+        game.toggle_kpi_protocol(KpiProtocol::GLASS_KPI);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_input_mode(input_mode);
+            g.sim.items.push(ItemInst {
+                def: ItemId::DropDb,
+                tier: 4,
+            });
+            g.sim.phase = Phase::Victory;
+        });
+        settle(&mut app);
+        assert_eq!(game.screen(), Screen::Results, "{w}x{h}: should be Results");
+        assert!(
+            game.hud().can_continue_endless,
+            "{w}x{h}: Tower victory while alive must allow Endless Lap"
+        );
+
+        // Verify 6-Ring Archetype & KPI Heat badges are visible and on-screen.
+        let arch = find_visible_text(&app, "Build: Drop-DB Nuke")
+            .unwrap_or_else(|| panic!("{w}x{h}: missing Archetype badge"));
+        let kpi = find_visible_text(&app, "KPI +55% · Heat 6")
+            .unwrap_or_else(|| panic!("{w}x{h}: missing KPI Heat badge"));
+        for (name, r) in [("Archetype", arch), ("KPI", kpi)] {
+            assert!(
+                r.x >= Fixed::ZERO
+                    && r.y >= Fixed::ZERO
+                    && r.x + r.w <= Fixed::from_int(i32::from(w))
+                    && r.y + r.h <= Fixed::from_int(i32::from(h)),
+                "{w}x{h}: {name} badge overflowed: {r:?}"
+            );
+        }
+
+        // Verify Receipt PNG button and dynamic status feedback on tap + Shared/Failed states.
+        let png_btn = find_visible_text(&app, "Receipt PNG")
+            .unwrap_or_else(|| panic!("{w}x{h}: missing Receipt PNG button"));
+        assert!(
+            png_btn.x >= Fixed::ZERO
+                && png_btn.y >= Fixed::ZERO
+                && png_btn.x + png_btn.w <= Fixed::from_int(i32::from(w))
+                && png_btn.y + png_btn.h <= Fixed::from_int(i32::from(h)),
+            "{w}x{h}: Receipt PNG button overflowed: {png_btn:?}"
+        );
+        assert_eq!(game.receipt_png_status(), ReceiptPngStatus::Idle);
+        tap_rect(&mut app, png_btn);
+        assert_ne!(
+            game.receipt_png_status(),
+            ReceiptPngStatus::Idle,
+            "{w}x{h}: tapping Receipt PNG must invoke export_receipt_png"
+        );
+        let expected_after = match game.receipt_png_status() {
+            ReceiptPngStatus::Saved => "PNG Saved",
+            ReceiptPngStatus::Shared => "PNG Shared",
+            ReceiptPngStatus::Failed => "Export Failed",
+            ReceiptPngStatus::Idle => unreachable!(),
+        };
+        assert!(
+            find_visible_text(&app, expected_after).is_some(),
+            "{w}x{h}: button should reflect status '{expected_after}'"
+        );
+        for (status, label) in [
+            (ReceiptPngStatus::Shared, "PNG Shared"),
+            (ReceiptPngStatus::Failed, "Export Failed"),
+            (ReceiptPngStatus::Idle, "Receipt PNG"),
+        ] {
+            game.update(|g| g.receipt_png_status = status);
+            settle(&mut app);
+            assert!(
+                find_visible_text(&app, label).is_some(),
+                "{w}x{h}: status {status:?} should display '{label}'"
+            );
+        }
+
+        // Verify Chinese localization of Endless + Receipt PNG + Archetype + KPI badges.
+        game.set_lang(Lang::Zh);
+        settle(&mut app);
+        assert!(find_visible_text(&app, "保存小票").is_some());
+        assert!(find_visible_text(&app, "流派: 删库跑路核爆流").is_some());
+        assert!(find_visible_text(&app, "KPI +55% · 热 6").is_some());
+        let expected_zh_endless = if w >= 960 {
+            "继续无尽加班 Lap 1"
+        } else {
+            "无尽加班 Lap 1"
+        };
+        assert!(
+            find_visible_text(&app, expected_zh_endless).is_some(),
+            "{w}x{h}: missing zh endless button '{expected_zh_endless}'"
+        );
+
+        // Switch back to EN and tap Endless Lap 1 -> returns to Arena Lap 1!
+        game.set_lang(Lang::En);
+        settle(&mut app);
+        let endless_btn = find_visible_text(&app, "Endless Lap 1")
+            .unwrap_or_else(|| panic!("{w}x{h}: missing Endless Lap 1 button"));
+        assert!(
+            endless_btn.x >= Fixed::ZERO
+                && endless_btn.y >= Fixed::ZERO
+                && endless_btn.x + endless_btn.w <= Fixed::from_int(i32::from(w))
+                && endless_btn.y + endless_btn.h <= Fixed::from_int(i32::from(h)),
+            "{w}x{h}: Endless button overflowed: {endless_btn:?}"
+        );
+        tap_rect(&mut app, endless_btn);
+        assert_eq!(
+            game.screen(),
+            Screen::Arena,
+            "{w}x{h}: tapping Endless Lap 1 must return to Arena"
+        );
+        assert_eq!(game.read(|g| g.sim.tower.lap), 1);
+        assert!(game.hud().endless_continued);
+
+        // Dying during Endless Overtime hides the Endless Lap CTA on Results!
+        game.update(|g| {
+            g.skip_cine();
+            g.sim.player.hp = Fixed::ZERO;
+            g.sim.player.alive = false;
+            g.sim.phase = Phase::Defeat;
+        });
+        settle(&mut app);
+        assert_eq!(game.screen(), Screen::Results);
+        assert!(
+            !game.hud().can_continue_endless,
+            "{w}x{h}: dead endless run must disable Endless continuation"
+        );
+        assert!(
+            find_visible_text(&app, "Endless Lap 2").is_none()
+                && find_visible_text(&app, "Endless Lap 1").is_none(),
+            "{w}x{h}: Endless Lap CTA must be hidden after death"
+        );
+    }
+
+    // 2. Verify zero text overflow across all 6 target viewports on Victory Results.
+    for (w, h) in [
+        (1280, 720),
+        (960, 640),
+        (390, 844),
+        (844, 390),
+        (640, 294),
+        (400, 225),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        game.set_lang(Lang::En);
+        game.set_mode(RunMode::Tower);
+        game.toggle_kpi_protocol(KpiProtocol::TEMPO_996);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.sim.phase = Phase::Victory;
+        });
+        settle(&mut app);
+        assert_eq!(game.screen(), Screen::Results);
+        assert!(
+            find_visible_text(&app, "Receipt PNG").is_some(),
+            "{w}x{h}: Receipt PNG button must be visible"
+        );
+        assert!(
+            find_visible_text(&app, "Endless Lap 1").is_some(),
+            "{w}x{h}: Endless Lap 1 button must be visible"
+        );
+        for (e, t) in app.world.query::<Text>().iter() {
+            if is_hidden_in_tree(&app.world, e) {
+                continue;
+            }
+            let Some(r) = app.world.get::<ComputedRect>(e).map(|c| c.0) else {
+                continue;
+            };
+            if r.w <= Fixed::ZERO || r.h <= Fixed::ZERO {
+                continue;
+            }
+            assert!(
+                r.x >= Fixed::ZERO
+                    && r.y >= Fixed::ZERO
+                    && r.x + r.w <= Fixed::from_int(i32::from(w))
+                    && r.y + r.h <= Fixed::from_int(i32::from(h)),
+                "Results {w}x{h}: text '{}' overflowed viewport: {r:?}",
+                t.resolve(None)
+            );
+        }
+    }
+}

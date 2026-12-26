@@ -1260,25 +1260,28 @@ fn codex_head(game: model!(Game)) -> Entity {
                         capacity: 36
                     )
                 }
-                View (
-                    visible: @width { !is_compact(width) },
-                    width: Dimension::px(200),
-                    height: Dimension::px(8),
-                    align: AlignItems::Stretch
-                ) [
-                    IgnoreHitTest,
-                ] {
-                    PixelBar (
-                        style: METER_BAR,
+                Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                    View (
+                        visible: @width { !is_compact(width) },
+                        width: Dimension::px(180),
                         height: Dimension::px(8),
-                        track_color: theme::TRACK,
-                        fill_color: theme::COIN,
-                        value: ${
-                            let tab = usize::from(game.meta_ui().get().tab.min(TABS as u8 - 1));
-                            let (got, total) = tab_progress(&game, tab);
-                            ratio(got as i32, total.max(1) as i32)
-                        }
-                    )
+                        align: AlignItems::Stretch
+                    ) [
+                        IgnoreHitTest,
+                    ] {
+                        PixelBar (
+                            style: METER_BAR,
+                            height: Dimension::px(8),
+                            track_color: theme::TRACK,
+                            fill_color: theme::COIN,
+                            value: ${
+                                let tab = usize::from(game.meta_ui().get().tab.min(TABS as u8 - 1));
+                                let (got, total) = tab_progress(&game, tab);
+                                ratio(got as i32, total.max(1) as i32)
+                            }
+                        )
+                    }
+                    codex_sandbox_pill (game.clone())
                 }
             }
             Row (
@@ -1290,6 +1293,44 @@ fn codex_head(game: model!(Game)) -> Entity {
                     codex_tab (game.clone(), index)
                 }
             }
+        }
+    }
+}
+
+/// Compact gold-accent Staging Sandbox entry pill in the Codex header toolbar
+/// (keeps `TABS == 5` and card grid Y-offset untouched).
+#[compose]
+fn codex_sandbox_pill(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            height: @width { Dimension::px(if is_compact(width) { 18 } else { 20 }) },
+            padding: Padding::hv_px(8, 0),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            shrink: 0
+        ) [
+            Surface {
+                skin: Skin::Secondary,
+                accent: theme::COIN,
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
+            InteractionFeedback,
+        ] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: theme::COIN,
+                text: ${ i18n::SANDBOX_ENTRY }
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_CONFIRM);
+            game.enter_sandbox();
         }
     }
 }

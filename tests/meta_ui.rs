@@ -839,3 +839,226 @@ fn v17_char_select_records_and_pause_mid_width_layout_and_guards() {
         );
     }
 }
+
+#[test]
+fn v18_sandbox_entries_kpi_protocol_chips_and_records_v16_layout() {
+    use mirui::ui::{ComputedRect, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::i18n::Lang;
+    use p0nic::model::Screen;
+    use p0nic::sim::KpiProtocol;
+    use p0nic::ui::codex::TABS;
+
+    let _clock = mock::install();
+    assert_eq!(TABS, 5, "Codex tab count invariant must stay 5");
+
+    let assert_all_text_in_bounds = |app: &App<_, _>, w: u16, h: u16, ctx: &str| {
+        for (e, t) in app.world.query::<Text>().iter() {
+            if is_hidden_in_tree(&app.world, e) {
+                continue;
+            }
+            let Some(r) = app.world.get::<ComputedRect>(e).map(|c| c.0) else {
+                continue;
+            };
+            if r.w <= Fixed::ZERO || r.h <= Fixed::ZERO {
+                continue;
+            }
+            assert!(
+                r.x >= Fixed::ZERO
+                    && r.y >= Fixed::ZERO
+                    && r.x + r.w <= Fixed::from_int(i32::from(w))
+                    && r.y + r.h <= Fixed::from_int(i32::from(h)),
+                "{ctx} ({w}x{h}): text '{}' overflowed viewport: {r:?}",
+                t.resolve(None)
+            );
+        }
+    };
+
+    // 1. Title & Codex [Sandbox / 靶场试配] pills launch Sandbox and return cleanly to origin.
+    for (w, h) in [(1280, 720), (390, 844), (640, 294)] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        game.set_lang(Lang::En);
+        for _ in 0..6 {
+            tick(&mut app);
+        }
+
+        // Title pill tap -> enters Sandbox -> exit restores Title.
+        let pill = open_meta_label(&app, "Sandbox")
+            .unwrap_or_else(|| panic!("Title {w}x{h}: missing Sandbox pill"));
+        assert!(
+            pill.x >= Fixed::ZERO
+                && pill.y >= Fixed::ZERO
+                && pill.x + pill.w <= Fixed::from_int(i32::from(w))
+                && pill.y + pill.h <= Fixed::from_int(i32::from(h)),
+            "Title {w}x{h}: Sandbox pill overflowed {pill:?}"
+        );
+        touch_label(&mut app, "Sandbox");
+        assert!(
+            game.sandbox_active(),
+            "Title {w}x{h}: tapping Sandbox pill must launch Staging Sandbox"
+        );
+        assert_eq!(game.screen(), Screen::Arena);
+        game.exit_sandbox();
+        for _ in 0..4 {
+            tick(&mut app);
+        }
+        assert!(!game.sandbox_active());
+        assert_eq!(game.screen(), Screen::Title);
+
+        // Codex header pill tap -> enters Sandbox -> exit restores Codex overlay open!
+        game.meta_ui().update(|s| s.show(false));
+        for _ in 0..6 {
+            tick(&mut app);
+        }
+        let codex_pill = open_meta_label(&app, "Sandbox")
+            .unwrap_or_else(|| panic!("Codex {w}x{h}: missing Sandbox pill"));
+        assert!(
+            codex_pill.x >= Fixed::ZERO
+                && codex_pill.y >= Fixed::ZERO
+                && codex_pill.x + codex_pill.w <= Fixed::from_int(i32::from(w))
+                && codex_pill.y + codex_pill.h <= Fixed::from_int(i32::from(h)),
+            "Codex {w}x{h}: Sandbox pill overflowed {codex_pill:?}"
+        );
+        touch_label(&mut app, "Sandbox");
+        assert!(
+            game.sandbox_active(),
+            "Codex {w}x{h}: tapping Sandbox pill must launch Staging Sandbox"
+        );
+        assert!(!game.meta_ui().get().open);
+        game.exit_sandbox();
+        for _ in 0..4 {
+            tick(&mut app);
+        }
+        assert!(!game.sandbox_active());
+        assert_eq!(game.screen(), Screen::Title);
+        assert!(
+            game.meta_ui().get().open
+                && !game.meta_ui().get().achievements
+                && !game.meta_ui().get().records,
+            "Codex {w}x{h}: exiting Sandbox must restore Codex overlay"
+        );
+    }
+
+    // 2. CharSelect 6 KPI Heat Protocol chips toggle game.kpi_protocol() & stay in bounds across all 6 viewports.
+    for (w, h) in [
+        (1280, 720),
+        (960, 640),
+        (390, 844),
+        (844, 390),
+        (640, 294),
+        (400, 225),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        game.set_lang(Lang::En);
+        game.confirm(); // Title -> CharSelect
+        for _ in 0..6 {
+            tick(&mut app);
+        }
+        assert_eq!(game.screen(), Screen::CharSelect);
+        assert_eq!(game.kpi_protocol(), KpiProtocol::NONE);
+        assert!(
+            open_meta_label(&app, "Confirm").is_some(),
+            "CharSelect {w}x{h}: Confirm CTA must remain visible"
+        );
+        assert_all_text_in_bounds(&app, w, h, "CharSelect idle");
+
+        // Tap 2 protocol chips on desktop & portrait & landscape.
+        let (chip_a, chip_b) = if w >= 800 || h > w {
+            ("OTS Lock +25%", "Glass KPI +25%")
+        } else if w >= 520 {
+            ("OTS Lock", "Glass KPI")
+        } else {
+            ("OTS", "Glass")
+        };
+        touch_label(&mut app, chip_a);
+        assert!(
+            game.kpi_protocol().has(KpiProtocol::OTS_LOCK),
+            "CharSelect {w}x{h}: tapping '{chip_a}' must toggle OTS_LOCK"
+        );
+        touch_label(&mut app, chip_b);
+        assert!(
+            game.kpi_protocol().has(KpiProtocol::GLASS_KPI),
+            "CharSelect {w}x{h}: tapping '{chip_b}' must toggle GLASS_KPI"
+        );
+        assert_eq!(game.kpi_protocol().score_mult_pct(), 150);
+        assert_eq!(game.kpi_protocol().heat_points(), 5);
+        assert_all_text_in_bounds(&app, w, h, "CharSelect active KPI");
+
+        if h >= 260 {
+            assert!(
+                open_meta_label(&app, "150% · Heat 5").is_some(),
+                "CharSelect {w}x{h}: live multiplier & heat readout must appear"
+            );
+            touch_label(&mut app, "Clear");
+            assert_eq!(
+                game.kpi_protocol(),
+                KpiProtocol::NONE,
+                "CharSelect {w}x{h}: Clear pill must reset kpi_protocol"
+            );
+        }
+    }
+
+    // 3. Records v16 Endgame stats (Best Endless Lap, Endless Floors, Peak KPI Heat, Peak DPS)
+    //    render accurately with zero overflow across all 6 viewports + ZH localization.
+    let mut meta = progress_meta();
+    meta.best_endless_lap = 3;
+    meta.best_endless_floor = 12;
+    meta.best_protocol_heat = 11;
+    meta.best_peak_dps = 4250;
+
+    for (w, h) in [
+        (1280, 720),
+        (960, 640),
+        (390, 844),
+        (844, 390),
+        (640, 294),
+        (400, 225),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        game.set_lang(Lang::En);
+        game.update(|g| g.set_meta(meta));
+        game.meta_ui().update(|s| s.show_records());
+        for _ in 0..6 {
+            tick(&mut app);
+        }
+        assert_all_text_in_bounds(&app, w, h, "Records v16 EN");
+        if h >= 250 {
+            for expected in [
+                "Best Endless Lap",
+                "Lap 3",
+                "Endless Floors",
+                "12",
+                "Peak KPI Heat",
+                "11/14",
+                "Peak DPS",
+                "4.2k",
+            ] {
+                assert!(
+                    open_meta_label(&app, expected).is_some(),
+                    "Records {w}x{h}: missing v16 stat '{expected}'"
+                );
+            }
+        }
+        game.set_lang(Lang::Zh);
+        for _ in 0..4 {
+            tick(&mut app);
+        }
+        assert_all_text_in_bounds(&app, w, h, "Records v16 ZH");
+        if h >= 250 {
+            for expected in ["无尽最高周目", "无尽通关层数", "最高协议热度", "巅峰秒伤"]
+            {
+                assert!(
+                    open_meta_label(&app, expected).is_some(),
+                    "Records ZH {w}x{h}: missing v16 label '{expected}'"
+                );
+            }
+        }
+    }
+}

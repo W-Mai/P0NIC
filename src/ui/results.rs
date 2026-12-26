@@ -16,6 +16,7 @@ use crate::audio;
 use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, ResultsTab, RingSlotKind, Screen};
+use crate::receipt_png::ReceiptPngStatus;
 use crate::sim::{EndingId, Phase, UNLOCKS_SHOWN, Unlock};
 use crate::theme;
 use crate::ui::live::Pulse;
@@ -59,6 +60,53 @@ fn can_revive(game: &GameHandle) -> bool {
     game.screen() == Screen::Results
         && game.hud().phase == Phase::Defeat
         && game.read(|g| g.sim.can_hotfix_revive())
+}
+
+pub(super) fn can_continue_endless(game: &GameHandle) -> bool {
+    game.screen() == Screen::Results && game.hud().can_continue_endless
+}
+
+pub(super) fn endless_continue_label(game: &GameHandle, short_btn: bool) -> String {
+    let _ = game.revision();
+    let next_lap = game.read(|g| g.sim.tower.lap).saturating_add(1);
+    let prefix = if short_btn {
+        i18n::ENDLESS_CONTINUE_SHORT.get()
+    } else {
+        i18n::ENDLESS_CONTINUE.get()
+    };
+    format!("{prefix} Lap {next_lap}")
+}
+
+pub(super) fn receipt_png_button_text(game: &GameHandle) -> Phrase {
+    match game.receipt_png_status() {
+        ReceiptPngStatus::Idle => i18n::RECEIPT_PNG,
+        ReceiptPngStatus::Saved => i18n::RECEIPT_PNG_SAVED,
+        ReceiptPngStatus::Shared => i18n::RECEIPT_PNG_SHARED,
+        ReceiptPngStatus::Failed => i18n::RECEIPT_PNG_FAILED,
+    }
+}
+
+pub(super) fn receipt_png_button_color(game: &GameHandle) -> ColorToken {
+    match game.receipt_png_status() {
+        ReceiptPngStatus::Idle => theme::COIN,
+        ReceiptPngStatus::Saved | ReceiptPngStatus::Shared => ColorToken::Success,
+        ReceiptPngStatus::Failed => ColorToken::Error,
+    }
+}
+
+pub(super) fn archetype_badge_text(game: &GameHandle) -> String {
+    let name = i18n::phrase(game.hud().ring_archetype.name());
+    format!("{}: {}", i18n::RING_ARCHETYPE_LABEL.get(), name.get())
+}
+
+pub(super) fn kpi_protocol_badge_text(game: &GameHandle) -> String {
+    let proto = game.hud().kpi_protocol;
+    if proto.0 == 0 {
+        return String::new();
+    }
+    let bonus = proto.score_mult_pct().saturating_sub(100);
+    let heat = proto.heat_points();
+    format!("KPI +{bonus}% · {} {heat}", i18n::KPI_HEAT.get())
 }
 
 fn revive_label(game: &GameHandle, small: bool) -> String {
@@ -511,6 +559,7 @@ fn panel(game: model!(Game)) -> Entity {
             },
         ] {
                 receipt(game.clone(),false)
+                results_build_badges (game.clone())
                 Column (
                     visible: ${ finished(&game) },
                     width: Dimension::FULL,
@@ -620,6 +669,7 @@ fn panel(game: model!(Game)) -> Entity {
                     )
                 }
                 collected (game.clone())
+                endless_continue_banner (game.clone())
                 // Dedicated full-width crimson Hotfix Revive row on Defeat while debt < 100%,
                 // so the primary Restart / Back-to-Title row below never crowds or wraps.
                 View (
@@ -661,121 +711,308 @@ fn panel(game: model!(Game)) -> Entity {
                         }
                     }
                 }
+                desktop_footer_actions (game.clone())
+            }
+    }
+}
+
+/// Compact 6-Ring Archetype & KPI Heat Protocol summary badges shared across
+/// desktop Results, mobile Results, and the Review / Overtime overlay.
+#[compose]
+pub(super) fn results_build_badges(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            gap: 6,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            shrink: 0
+        ) [
+            IgnoreHitTest,
+        ] {
+            View (
+                height: Dimension::px(20),
+                padding: Padding::hv_px(8, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Badge,
+                    accent: ColorToken::Tertiary,
+                },
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
+                },
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Tertiary,
+                    text: ${ archetype_badge_text(&game) },
+                    capacity: 48
+                )
+            }
+            View (
+                visible: ${ game.hud().kpi_protocol.0 != 0 },
+                height: Dimension::px(20),
+                padding: Padding::hv_px(8, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Badge,
+                    accent: theme::METER_DEBT,
+                },
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
+                },
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ kpi_protocol_badge_text(&game) },
+                    capacity: 36
+                )
+            }
+        }
+    }
+}
+
+/// Prominent violet-gold True Endless Overtime (`Victory Lap++`) action row on desktop Results.
+#[compose]
+fn endless_continue_banner(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            visible: ${ can_continue_endless(&game) },
+            width: @width { pick(width, Dimension::FULL, Dimension::px(448)) },
+            height: @width { Dimension::px(pick(width, 24, 34)) },
+            padding: Padding::hv_px(theme::GAP_MD, 0),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface {
+                skin: Skin::Secondary,
+                accent: theme::TIER[2],
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                accent_band: Some(true),
+                ..Default::default()
+            },
+            Pulse {
+                game: game.clone(),
+                accent: theme::TIER[2],
+                period_ms: 1800,
+            },
+            InteractionFeedback,
+        ] {
+            Text (
+                style: LABEL,
+                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                text_color: theme::COIN,
+                text: ${ endless_continue_label(&game, false) },
+                capacity: 48
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_CONFIRM);
+            game.continue_endless_lap();
+        }
+    }
+}
+
+/// Desktop gold-trimmed chamfered Thermal Exit Receipt PNG export button.
+#[compose]
+fn receipt_png_desktop_btn(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            visible: @width { !is_compact(width) },
+            width: Dimension::px(116),
+            height: @width { control_height(width) },
+            padding: Padding::hv_px(6, 0),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface {
+                skin: Skin::Secondary,
+                accent: theme::COIN,
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
+            InteractionFeedback,
+        ] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                text_color: ${ receipt_png_button_color(&game) },
+                text: ${ receipt_png_button_text(&game) },
+                capacity: 32
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_CONFIRM);
+            game.export_receipt_png();
+        }
+    }
+}
+
+/// Desktop footer actions: Restart, Copy Receipt, Receipt PNG, and Back to Title.
+#[compose]
+fn desktop_footer_actions(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            width: Dimension::FULL,
+            gap: 5,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) {
+            View (
+                width: @width { pick(width, 112, 142) },
+                height: @width { control_height(width) },
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Primary,
+                    accent: ColorToken::Primary,
+                },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Primary,
+                    period_ms: 2400,
+                },
+                InteractionFeedback,
+            ] {
                 Row (
                     width: Dimension::FULL,
-                    gap: theme::GAP_SM,
+                    height: Dimension::FULL,
+                    align: AlignItems::Center
+                ) {
+                    View (width: @width { pick(width, 0, 14) }, height: Dimension::px(1))
+                    Text (
+                        grow: 1,
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text_color: ColorToken::OnPrimary,
+                        text: ${ i18n::RESTART }
+                    )
+                    View (
+                        width: @width { pick(width, 36, 36) },
+                        height: Dimension::px(20),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        shrink: 0,
+                        visible: ${ game.input_mode() != InputMode::Gamepad || game.focus_index() == 0 }
+                    ) {
+                        prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
+                    }
+                }
+            } on Tap {
+                audio::queue_ui(&game, audio::UI_CONFIRM);
+                game.confirm();
+            }
+            View (
+                visible: @width { !is_compact(width) },
+                width: Dimension::px(120),
+                height: @width { control_height(width) },
+                padding: Padding::hv_px(4, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: theme::COIN,
+                },
+                SurfaceTrim {
+                    accent_edge: Some(true),
+                    ..Default::default()
+                },
+                InteractionFeedback,
+            ] {
+                Row (
+                    gap: theme::GAP_XS,
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) {
-                    View (
-                        width: @width { pick(width, 112, 186) },
-                        height: @width { control_height(width) },
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text_color: ${ copy_receipt_button_color(&game) },
+                        text: ${ copy_receipt_button_text(&game, false) },
+                        capacity: 32
                     ) [
-                        Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
-                        InteractionFeedback,
-                    ] on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); } {
-                        Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
-                            View (width: @width { pick(width, 0, 42) }, height: Dimension::px(1))
-                            Text (
-                                grow: 1,
-                                style: LABEL,
-                                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                                height: Dimension::px(line_box(theme::TEXT_BODY)),
-                                text_color: ColorToken::OnPrimary,
-                                text: ${ i18n::RESTART }
-                            )
-                            View (
-                                width: @width { pick(width, 40, 42) },
-                                height: Dimension::px(20),
-                                align: AlignItems::Center,
-                                justify: JustifyContent::Center,
-                                shrink: 0,
-                                visible: ${ game.input_mode() != InputMode::Gamepad || game.focus_index() == 0 }
-                            ) {
-                                prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
-                            }
-                        }
-                    }
+                        IgnoreHitTest,
+                    ]
                     View (
-                        visible: @width { !is_compact(width) },
-                        width: Dimension::px(136),
-                        height: @width { control_height(width) },
-                        padding: (Dimension::px(theme::GAP_XS), Dimension::px(0)),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Secondary, accent: theme::COIN },
-                        SurfaceTrim {
-                            accent_edge: Some(true),
-                            ..Default::default()
-                        },
-                        InteractionFeedback,
-                    ] on Tap { game.request_copy_receipt(); } {
-                        Row (gap: theme::GAP_XS, align: AlignItems::Center, justify: JustifyContent::Center) {
-                            Text (
-                                style: LABEL,
-                                font_size: theme::TEXT_CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_BODY)),
-                                text_color: ${ copy_receipt_button_color(&game) },
-                                text: ${ copy_receipt_button_text(&game, false) },
-                                capacity: 32
-                            ) [
-                                IgnoreHitTest,
-                            ]
-                            View (
-                                visible: ${
-                                    game.input_mode() == InputMode::Keyboard
-                                        && !game.read(Game::copy_feedback_active)
-                                },
-                                shrink: 0
-                            ) {
-                                key_cap ("C")
-                            }
-                        }
-                    }
-                    View (
-                        width: @width { pick(width, 100, 186) },
-                        height: @width { control_height(width) },
-                        padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
-                        InteractionFeedback,
-                    ] on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.back_to_title(); } {
-                        View (
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL,
-                            visible: ${ game.focus_index() == 1 && game.input_mode() != InputMode::Touch }
-                        ) [
-                            Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
-                            IgnoreHitTest,
-                        ]
-                        Row (
-                            gap: theme::GAP_SM,
-                            align: AlignItems::Center,
-                            justify: JustifyContent::Center
-                        ) {
-                            Text (
-                                style: LABEL,
-                                shrink: 0,
-                                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                                height: Dimension::px(line_box(theme::TEXT_BODY)),
-                                text: ${ i18n::TO_TITLE }
-                            )
-                            View (shrink: 0) {
-                                prompt_cap (game.clone(), PROMPT_BACK)
-                            }
-                        }
+                        visible: ${ game.input_mode() == InputMode::Keyboard && !game.read(Game::copy_feedback_active) },
+                        shrink: 0
+                    ) {
+                        key_cap ("C")
                     }
                 }
+            } on Tap { game.request_copy_receipt(); }
+            receipt_png_desktop_btn (game.clone())
+            View (
+                width: @width { pick(width, 100, 155) },
+                height: @width { control_height(width) },
+                padding: Padding::hv_px(6, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Primary,
+                },
+                InteractionFeedback,
+            ] {
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    visible: ${ game.focus_index() == 1 && game.input_mode() != InputMode::Touch }
+                ) [
+                    Pulse {
+                        game: game.clone(),
+                        accent: ColorToken::Primary,
+                        period_ms: 1800,
+                    },
+                    IgnoreHitTest,
+                ]
+                Row (
+                    gap: 4,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) {
+                    Text (
+                        style: LABEL,
+                        shrink: 0,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text: ${ i18n::TO_TITLE }
+                    )
+                    View (shrink: 0) {
+                        prompt_cap (game.clone(), PROMPT_BACK)
+                    }
+                }
+            } on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                game.back_to_title();
             }
+        }
     }
 }
 

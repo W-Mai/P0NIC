@@ -108,14 +108,32 @@ pub fn records(game: model!(Game)) -> Entity {
                 height: ${ crate::ui::safe_area::current().height() },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                padding: @width { pad(width, 6, 20) },
+                padding: @width {
+                    if is_compact(width) && crate::ui::safe_area::current().content_height() < 250 {
+                        Padding::px(2)
+                    } else {
+                        pad(width, 6, 20)
+                    }
+                },
                 container: true
             ) {
                 Column (
                     width: Dimension::FULL,
                     max_width: Dimension::px(940),
-                    padding: @width { pad(width, 8, 18) },
-                    row_gap: @width { gap(width, 6, 12) },
+                    padding: @width {
+                        if is_compact(width) && crate::ui::safe_area::current().content_height() < 250 {
+                            Padding::px(4)
+                        } else {
+                            pad(width, 8, 18)
+                        }
+                    },
+                    row_gap: @width {
+                        if is_compact(width) && crate::ui::safe_area::current().content_height() < 250 {
+                            Dimension::px(3)
+                        } else {
+                            gap(width, 6, 12)
+                        }
+                    },
                     column_gap: @width { gap(width, 6, 12) },
                     align: AlignItems::Stretch,
                     container: true
@@ -138,7 +156,7 @@ pub fn records(game: model!(Game)) -> Entity {
                             text: ${ i18n::CAREER_RECORDS }
                         )
                         View (
-                            height: Dimension::px(28),
+                            height: ${ Dimension::px(if is_tiny_landscape_records() { 20 } else { 28 }) },
                             padding: (Dimension::px(10), Dimension::px(0)),
                             align: AlignItems::Center,
                             justify: JustifyContent::Center,
@@ -250,6 +268,9 @@ pub fn records(game: model!(Game)) -> Entity {
                             tertiary
                         )
                     }
+
+                    // Section 1b: v16 Endless Overtime, KPI Heat & Peak DPS high-water marks.
+                    endless_records_strip (game.clone())
 
                     // Section 2: 3 Signature Ending Seals + Today's Daily Tower Status (wide desktop & portrait mobile!).
                     Column (
@@ -412,7 +433,7 @@ pub fn records(game: model!(Game)) -> Entity {
                                     height: ${
                                         let h = crate::ui::safe_area::current().content_height();
                                         Dimension::px(
-                                            (h - if crate::ui::widgets::is_portrait() { 248 } else { 154 }).clamp(80, 420),
+                                            (h - if crate::ui::widgets::is_portrait() { 340 } else { 196 }).clamp(72, 420),
                                         )
                                     },
                                     clip_children: true
@@ -435,6 +456,199 @@ pub fn records(game: model!(Game)) -> Entity {
                     }
                 }
             }
+        }
+    }
+}
+
+fn format_endless_lap(game: &GameHandle) -> String {
+    let _ = game.revision();
+    let lap = game.read(|g| g.sim.meta.best_endless_lap);
+    if lap == 0 {
+        String::from("--")
+    } else {
+        format!("Lap {lap}")
+    }
+}
+
+fn format_endless_floors(game: &GameHandle) -> String {
+    let _ = game.revision();
+    format!("{}", game.read(|g| g.sim.meta.best_endless_floor))
+}
+
+fn format_peak_heat(game: &GameHandle) -> String {
+    let _ = game.revision();
+    format!("{}/14", game.read(|g| g.sim.meta.best_protocol_heat))
+}
+
+fn format_peak_dps(game: &GameHandle) -> String {
+    let _ = game.revision();
+    let dps = game.read(|g| g.sim.meta.best_peak_dps);
+    if dps == 0 {
+        String::from("--")
+    } else {
+        crate::ui::circuit::format_compact_damage(u64::from(dps))
+    }
+}
+
+fn endless_compact_summary(game: &GameHandle) -> String {
+    format!(
+        "{} {} · {} {} · {} {} · {} {}",
+        i18n::RECORDS_BEST_LAP.get(),
+        format_endless_lap(game),
+        i18n::RECORDS_ENDLESS_FLOORS.get(),
+        format_endless_floors(game),
+        i18n::RECORDS_PEAK_HEAT.get(),
+        format_peak_heat(game),
+        i18n::RECORDS_PEAK_DPS.get(),
+        format_peak_dps(game),
+    )
+}
+
+fn is_tiny_landscape_records() -> bool {
+    let safe = crate::ui::safe_area::current();
+    !safe.portrait() && safe.content_height() < 250
+}
+
+/// MetaState v16 Endgame Records strip (Best Endless Lap, Endless Floors, Peak KPI Heat, Peak DPS).
+#[compose]
+fn endless_records_strip(game: model!(Game)) -> Entity {
+    let violet = theme::TIER[2];
+    let cyan = ColorToken::Tertiary;
+    let crimson = theme::METER_DEBT;
+    let gold = theme::COIN;
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            row_gap: 4,
+            column_gap: 4,
+            align: AlignItems::Stretch
+        ) {
+            Text (
+                visible: @width { !is_compact(width) || crate::ui::widgets::is_portrait() },
+                style: CAPTION_START,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: theme::COIN,
+                text: ${ i18n::RECORDS_ENDLESS_SECTION }
+            )
+            // Desktop & roomy landscape (`!portrait && h >= 250`): 4-column single row.
+            Row (
+                visible: ${ !crate::ui::widgets::is_portrait() && !is_tiny_landscape_records() },
+                width: Dimension::FULL,
+                row_gap: @width { gap(width, 4, 8) },
+                column_gap: @width { gap(width, 4, 8) },
+                align: AlignItems::Stretch
+            ) {
+                endless_stat_tile (
+                    ${ format_endless_lap(&game) },
+                    ${ i18n::RECORDS_BEST_LAP },
+                    violet
+                )
+                endless_stat_tile (
+                    ${ format_endless_floors(&game) },
+                    ${ i18n::RECORDS_ENDLESS_FLOORS },
+                    cyan
+                )
+                endless_stat_tile (
+                    ${ format_peak_heat(&game) },
+                    ${ i18n::RECORDS_PEAK_HEAT },
+                    crimson
+                )
+                endless_stat_tile (${ format_peak_dps(&game) }, ${ i18n::RECORDS_PEAK_DPS }, gold)
+            }
+            // Portrait phone (`390x844`): clean 2x2 grid so captions never clip horizontally.
+            Column (
+                visible: ${ crate::ui::widgets::is_portrait() },
+                width: Dimension::FULL,
+                row_gap: 4,
+                column_gap: 4,
+                align: AlignItems::Stretch
+            ) {
+                Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Stretch) {
+                    endless_stat_tile (
+                        ${ format_endless_lap(&game) },
+                        ${ i18n::RECORDS_BEST_LAP },
+                        violet
+                    )
+                    endless_stat_tile (
+                        ${ format_endless_floors(&game) },
+                        ${ i18n::RECORDS_ENDLESS_FLOORS },
+                        cyan
+                    )
+                }
+                Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Stretch) {
+                    endless_stat_tile (
+                        ${ format_peak_heat(&game) },
+                        ${ i18n::RECORDS_PEAK_HEAT },
+                        crimson
+                    )
+                    endless_stat_tile (
+                        ${ format_peak_dps(&game) },
+                        ${ i18n::RECORDS_PEAK_DPS },
+                        gold
+                    )
+                }
+            }
+            // Ultra-short landscape (`400x225` / `320x240`): slim single-line summary well.
+            View (
+                visible: ${ is_tiny_landscape_records() },
+                width: Dimension::FULL,
+                height: Dimension::px(18),
+                padding: Padding::hv_px(6, 0),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Well,
+                    accent: theme::TIER[2],
+                },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: TILE_SUB,
+                    width: Dimension::FULL,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ endless_compact_summary(&game) },
+                    capacity: 128
+                )
+            }
+        }
+    }
+}
+
+#[compose]
+fn endless_stat_tile(value: prop!(String), label: prop!(Phrase), accent: ColorToken) -> Entity {
+    ui! {
+        Column (
+            grow: 1,
+            min_width: 0,
+            padding: @width { if is_compact(width) { Padding::hv_px(4, 3) } else { Padding::hv_px(8, 5) } },
+            align: AlignItems::Center,
+            row_gap: 1,
+            column_gap: 1
+        ) [
+            Surface {
+                skin: Skin::Stat,
+                accent,
+            },
+            SurfaceTrim {
+                accent_edge: Some(true),
+                ..Default::default()
+            },
+        ] {
+            Text (
+                style: FIGURE,
+                font_size: theme::TEXT_BODY,
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                text_color: accent,
+                text: ${ value.get() },
+                capacity: 16
+            )
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ label }
+            )
         }
     }
 }
