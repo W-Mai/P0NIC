@@ -634,6 +634,7 @@ fn walkable_turn(sim: &Sim, vx: Fixed, vy: Fixed) -> bool {
 fn upgrade_score(kind: UpgradeKind, tier: u8) -> i32 {
     match kind {
         UpgradeKind::Weapon(_, _) => 100 + tier as i32 * 10,
+        UpgradeKind::Middleware(_, _) => 95 + tier as i32 * 10,
         UpgradeKind::Stat(s) => match s {
             Stat::Damage | Stat::MeleeDamage | Stat::RangedDamage => 80,
             Stat::AttackSpeed | Stat::CritChance => 70,

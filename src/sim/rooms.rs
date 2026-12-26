@@ -56,9 +56,6 @@ impl Sim {
             first_uid,
             ..Default::default()
         };
-        if self.daily_run {
-            return;
-        }
         let (cx, cy) = room.center_world();
         self.room_task.beat =
             match room.kind {
@@ -284,7 +281,6 @@ impl Sim {
 
     pub fn is_ledger(&self, p: &Prop) -> bool {
         self.tower.active
-            && !self.daily_run
             && p.kind == PropKind::VendingShredder
             && self
                 .tower
@@ -294,7 +290,7 @@ impl Sim {
     }
 
     pub fn is_switch(&self, p: &Prop) -> bool {
-        if !self.tower.active || self.daily_run {
+        if !self.tower.active {
             return false;
         }
         let Some(room) = self.tower.rooms.get(usize::from(p.room_id)) else {
@@ -331,7 +327,7 @@ impl Sim {
 
     pub(super) fn lost_switch(&mut self, kind: PropKind, x: Fixed, y: Fixed, room: u8) -> bool {
         use RoomBeat::*;
-        if !self.tower.active || self.daily_run {
+        if !self.tower.active {
             return false;
         }
         let Some(r) = self.tower.rooms.get(usize::from(room)).copied() else {
@@ -438,7 +434,6 @@ impl Sim {
             return true;
         }
         if !self.tower.active
-            || self.daily_run
             || t.room >= self.tower.room_count
             || t.passes > 3
             || t.clock < Fixed::ZERO
@@ -507,11 +502,7 @@ impl Sim {
     }
 
     pub fn room_cue(&self) -> Option<RoomCue> {
-        if !self.tower.active
-            || self.daily_run
-            || self.phase != Phase::Arena
-            || self.boss_uid.is_some()
-        {
+        if !self.tower.active || self.phase != Phase::Arena || self.boss_uid.is_some() {
             return None;
         }
         if self.room_task.beat != RoomBeat::Idle {

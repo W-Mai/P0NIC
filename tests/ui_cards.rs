@@ -34,6 +34,8 @@ fn stage_boss(game: &p0nic::model::GameHandle) {
             y: Fixed::from_int(360),
             vx: Fixed::ZERO,
             vy: Fixed::ZERO,
+            kb_vx: Fixed::ZERO,
+            kb_vy: Fixed::ZERO,
             hp: Fixed::from_int(198),
             max_hp: Fixed::from_int(440),
             radius: Fixed::from_int(52),

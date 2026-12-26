@@ -884,6 +884,8 @@ fn make_test_enemy(uid: u32, kind: p0nic::data::EnemyId, x: i32, y: i32) -> p0ni
         y: Fixed::from_int(y),
         vx: Fixed::ZERO,
         vy: Fixed::ZERO,
+        kb_vx: Fixed::ZERO,
+        kb_vy: Fixed::ZERO,
         hp: Fixed::from_int(5000),
         max_hp: Fixed::from_int(5000),
         radius: def.radius,

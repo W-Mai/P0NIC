@@ -53,6 +53,9 @@ pub struct Enemy {
     pub y: Fixed,
     pub vx: Fixed,
     pub vy: Fixed,
+    /// Decaying velocity impulse applied by weapon knockback (transient, zeroed on checkpoint load).
+    pub kb_vx: Fixed,
+    pub kb_vy: Fixed,
     pub hp: Fixed,
     pub max_hp: Fixed,
     pub radius: Fixed,
@@ -223,6 +226,8 @@ impl Sim {
             y,
             vx: Fixed::ZERO,
             vy: Fixed::ZERO,
+            kb_vx: Fixed::ZERO,
+            kb_vy: Fixed::ZERO,
             hp,
             max_hp: hp,
             radius,
@@ -375,6 +380,8 @@ impl Sim {
             {
                 self.enemies[i].vx = Fixed::ZERO;
                 self.enemies[i].vy = Fixed::ZERO;
+                self.enemies[i].kb_vx = Fixed::ZERO;
+                self.enemies[i].kb_vy = Fixed::ZERO;
                 self.enemies[i].hit_flash = (self.enemies[i].hit_flash - dt).max(Fixed::ZERO);
                 continue;
             }
@@ -487,9 +494,15 @@ impl Sim {
             } else {
                 Fixed::ONE
             };
+            let daily_speed = if self.daily_mutator() == Some(super::DailyMutator::SprintCadence) {
+                Fixed::from_ratio(11, 10)
+            } else {
+                Fixed::ONE
+            };
             let speed = def.speed
                 * gamble_speed
                 * debt_speed
+                * daily_speed
                 * if self.enemies[i].chill > Fixed::ZERO {
                     Fixed::HALF
                 } else {
@@ -1868,11 +1881,25 @@ impl Sim {
             let (bw, bh) = self.world_bounds();
             let old_ex = self.enemies[i].x;
             let old_ey = self.enemies[i].y;
+            let (kbx, kby) = (self.enemies[i].kb_vx, self.enemies[i].kb_vy);
             self.enemies[i].vx = vx;
             self.enemies[i].vy = vy;
-            let nx = (old_ex + vx * dt).clamp(er, bw - er);
-            let ny = (old_ey + vy * dt).clamp(er, bh - er);
+            let nx = (old_ex + (vx + kbx) * dt).clamp(er, bw - er);
+            let ny = (old_ey + (vy + kby) * dt).clamp(er, bh - er);
             self.move_enemy_to(i, nx, ny);
+            if kbx != Fixed::ZERO || kby != Fixed::ZERO {
+                const KB_DAMP: Fixed = Fixed::from_ratio(82, 100);
+                const KB_EPS: Fixed = Fixed::from_int(4);
+                let nkx = kbx * KB_DAMP;
+                let nky = kby * KB_DAMP;
+                if nkx.abs() < KB_EPS && nky.abs() < KB_EPS {
+                    self.enemies[i].kb_vx = Fixed::ZERO;
+                    self.enemies[i].kb_vy = Fixed::ZERO;
+                } else {
+                    self.enemies[i].kb_vx = nkx;
+                    self.enemies[i].kb_vy = nky;
+                }
+            }
             // Heavy charging bosses bulldoze destructible office desks, chairs,
             // and cubicle partitions straight into splinters (sparing StonePillar & Shopkeeper)!
             // (MilkFrogKing soars high overhead and crushes furniture on crater landing instead.)
@@ -2982,6 +3009,8 @@ impl Sim {
             y,
             vx: Fixed::ZERO,
             vy: Fixed::ZERO,
+            kb_vx: Fixed::ZERO,
+            kb_vy: Fixed::ZERO,
             hp,
             max_hp: hp,
             radius: Fixed::from_int(8),
@@ -3053,6 +3082,11 @@ impl Sim {
             ((raw_total * pct + 50) / 100).max(1)
         } else {
             raw_total
+        };
+        let total = if self.daily_mutator() == Some(super::DailyMutator::SprintCadence) {
+            ((total * 120 + 50) / 100).max(total + 1)
+        } else {
+            total
         };
         let count = total.clamp(1, 8);
         let each = (total / count).max(1);

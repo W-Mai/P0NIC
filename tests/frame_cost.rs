@@ -76,6 +76,8 @@ fn foe(uid: u32, kind: EnemyId, x: Fixed, y: Fixed) -> Enemy {
         y,
         vx: Fixed::ZERO,
         vy: Fixed::ZERO,
+        kb_vx: Fixed::ZERO,
+        kb_vy: Fixed::ZERO,
         hp: Fixed::from_int(500),
         max_hp: Fixed::from_int(500),
         radius: Fixed::from_int(10),

@@ -342,6 +342,8 @@ fn a_full_arena_with_the_hero_parts_stays_inside_the_stage() {
                 y: py + Fixed::from_int((i as i32 / 14) * 30 - 210),
                 vx: Fixed::ZERO,
                 vy: Fixed::ZERO,
+                kb_vx: Fixed::ZERO,
+                kb_vy: Fixed::ZERO,
                 hp: Fixed::from_int(10),
                 max_hp: Fixed::from_int(10),
                 radius: Fixed::from_int(10),

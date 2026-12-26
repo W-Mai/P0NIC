@@ -1620,6 +1620,8 @@ mod tests {
             y: fi(400),
             vx: Fixed::ZERO,
             vy: Fixed::ZERO,
+            kb_vx: Fixed::ZERO,
+            kb_vy: Fixed::ZERO,
             hp: fi(500),
             max_hp: fi(500),
             radius: kind.def().radius,

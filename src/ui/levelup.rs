@@ -132,6 +132,7 @@ fn choice_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
     let choice = game.choices.get(usize::from(slot))?;
     let kind = match choice.kind {
         crate::sim::UpgradeKind::Weapon(weapon, _) => EntryKind::Weapon(weapon),
+        crate::sim::UpgradeKind::Middleware(mw, _) => EntryKind::Middleware(mw),
         crate::sim::UpgradeKind::Stat(stat) => EntryKind::Item(stat_preview_item(stat)),
     };
     Some(SlotEntryData {
@@ -417,7 +418,7 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
                 gap: theme::GAP_XS,
-                visible: ${ !choice_is_stat(game.choices()[index]) }
+                visible: ${ matches!(game.choices() [index].kind, crate ::sim::UpgradeKind::Weapon(..)) }
             ) {
                 Text (
                     style: CAPTION,
@@ -446,7 +447,7 @@ fn weapon_damage_of(game: &GameHandle, index: usize) -> i32 {
     let choice = game.choices()[index];
     match choice.kind {
         crate::sim::UpgradeKind::Weapon(id, tier) => weapon_damage(id, tier),
-        crate::sim::UpgradeKind::Stat(_) => 0,
+        crate::sim::UpgradeKind::Stat(_) | crate::sim::UpgradeKind::Middleware(_, _) => 0,
     }
 }
 

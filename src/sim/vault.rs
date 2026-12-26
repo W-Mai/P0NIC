@@ -1,6 +1,8 @@
 //! One sealed, optional branch, with a choice of price and a choice of loot.
 use super::OfferKind;
-use super::{Phase, RoomKind, Sim, TOWER_COLS, TOWER_ROWS, TowerState, rng::Rng};
+use super::{
+    Phase, RoomKind, Sim, SimEvent, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TowerState, rng::Rng,
+};
 use crate::data::{ActiveArtifactId, EnemyId, ItemPool, MiddlewareId};
 use mirui::types::Fixed;
 
@@ -218,56 +220,116 @@ impl Sim {
     pub(super) fn start_vault_lockdown(&mut self) {
         let ri = self.tower.current_room;
         let room = self.tower.rooms[usize::from(ri)];
-        self.tower.vault_lockdown_timer = Fixed::from_int(10);
+        self.tower.vault_lockdown_timer = Fixed::from_int(12);
         self.tower.active_combat_room = Some(ri);
         self.tower.set_room_doors_locked(usize::from(ri), true);
         let (cx, cy) = room.center_world();
-        let offset = Fixed::from_int(170);
-        for (i, kind) in [
+        let count = 5
+            + usize::from(self.tower.floor >= 2)
+            + usize::from(self.tower.floor >= 4 || self.tower.lap > 0);
+        const SQUAD: [EnemyId; 7] = [
             EnemyId::Shooter,
             EnemyId::Charger,
             EnemyId::Runner,
-            EnemyId::Shooter,
             EnemyId::HeavyChaser,
+            EnemyId::Shooter,
             EnemyId::CrossClock,
-        ]
-        .into_iter()
-        .take(
-            4 + usize::from(self.tower.floor >= 3)
-                + usize::from(self.tower.floor >= 5 || self.tower.lap > 0),
-        )
-        .enumerate()
-        {
-            let seed = (
-                if i % 2 == 0 { cx - offset } else { cx + offset },
-                if i % 4 < 2 { cy - offset } else { cy + offset },
-            );
+            EnemyId::Wraith,
+        ];
+        const OFFSETS: [(i32, i32); 7] = [
+            (-170, -170),
+            (170, -170),
+            (-170, 170),
+            (170, 170),
+            (0, -170),
+            (0, 170),
+            (170, 0),
+        ];
+        for (i, kind) in SQUAD.into_iter().take(count).enumerate() {
+            let (ox, oy) = OFFSETS[i];
+            let seed = (cx + Fixed::from_int(ox), cy + Fixed::from_int(oy));
+            let elite = i == 0
+                || (i == 2 && (self.tower.floor >= 2 || self.tower.lap > 0))
+                || (i == 4 && (self.tower.floor >= 4 || self.tower.lap > 0));
             if let Some((x, y)) = self.deployment_spot(room, kind, seed) {
-                self.spawn_enemy(kind, x, y, i == 0 || (i == 2 && self.tower.floor >= 4));
+                self.spawn_enemy(kind, x, y, elite);
             }
         }
     }
 
-    /// The already-cleared host never pays out a second clear bonus.
-    /// Old saves can also contain a timer with no host and an open gate.
-    pub(super) fn tick_vault_lockdown(&mut self, dt: Fixed) -> bool {
-        if self.tower.vault_lockdown_timer <= Fixed::ZERO {
-            return false;
+    fn spawn_vault_reinforcements(&mut self, ri: usize) {
+        let room = self.tower.rooms[ri];
+        let (cx, cy) = room.center_world();
+        let count = 3 + usize::from(self.tower.floor >= 3 || self.tower.lap > 0);
+        const REINFORCE: [EnemyId; 4] = [
+            EnemyId::HeavyChaser,
+            EnemyId::Wraith,
+            EnemyId::Charger,
+            EnemyId::Shooter,
+        ];
+        const OFFSETS: [(i32, i32); 4] = [(-170, -170), (170, -170), (-170, 170), (170, 170)];
+        for (i, kind) in REINFORCE.into_iter().take(count).enumerate() {
+            let (ox, oy) = OFFSETS[i];
+            let seed = (cx + Fixed::from_int(ox), cy + Fixed::from_int(oy));
+            let (x, y) = self
+                .deployment_spot(room, kind, seed)
+                .unwrap_or_else(|| self.spawn_position(seed.0, seed.1, kind.def().radius));
+            self.spawn_enemy(kind, x, y, true);
         }
-        self.tower.vault_lockdown_timer = (self.tower.vault_lockdown_timer - dt).max(Fixed::ZERO);
-        let Some(ri) = self
+        self.emit(SimEvent::VaultBreached { x: cx, y: cy });
+    }
+
+    /// True combat lockdown for Vault Path C: stays engaged whenever the active
+    /// combat room is an already-cleared host while `!vault_unlocked` (even after
+    /// the 12s timer hits 0 and drops elite reinforcements), preventing both
+    /// softlocks and duplicate room-clear payouts. Preserves legacy timer-without-room fallback.
+    pub(super) fn tick_vault_lockdown(&mut self, dt: Fixed) -> bool {
+        let host = self
             .tower
             .active_combat_room
             .map(usize::from)
-            .filter(|&i| self.tower.rooms[i].cleared)
-        else {
+            .filter(|&i| self.tower.rooms[i].cleared && !self.tower.vault_unlocked);
+        let Some(ri) = host else {
+            if self.tower.vault_lockdown_timer > Fixed::ZERO {
+                self.tower.vault_lockdown_timer =
+                    (self.tower.vault_lockdown_timer - dt).max(Fixed::ZERO);
+            }
             return false;
         };
-        if self.enemies.is_empty() || self.tower.vault_lockdown_timer <= Fixed::ZERO {
+
+        // Anti-softlock invariant: keep every lockdown guard inside the host room's interior.
+        let room = self.tower.rooms[ri];
+        let min_x = Fixed::from_int((i32::from(room.x0) + 1) * TOWER_TILE + 16);
+        let max_x = Fixed::from_int((i32::from(room.x0 + room.w) - 1) * TOWER_TILE - 16);
+        let min_y = Fixed::from_int((i32::from(room.y0) + 1) * TOWER_TILE + 16);
+        let max_y = Fixed::from_int((i32::from(room.y0 + room.h) - 1) * TOWER_TILE - 16);
+        for i in 0..self.enemies.len() {
+            let e = &self.enemies[i];
+            if !e.alive {
+                continue;
+            }
+            let out_of_room = e.x < min_x || e.x > max_x || e.y < min_y || e.y > max_y;
+            if out_of_room || !self.tower.fits(e.x, e.y, e.radius, e.mobility()) {
+                let (sx, sy) = self.spawn_position(e.x, e.y, e.radius);
+                self.enemies[i].x = sx;
+                self.enemies[i].y = sy;
+            }
+        }
+
+        if self.enemies.is_empty() {
             self.tower.vault_lockdown_timer = Fixed::ZERO;
             self.tower.active_combat_room = None;
             self.tower.set_room_doors_locked(ri, false);
             self.unlock_vault_doors();
+            return true;
+        }
+
+        if self.tower.vault_lockdown_timer > Fixed::ZERO {
+            self.tower.vault_lockdown_timer =
+                (self.tower.vault_lockdown_timer - dt).max(Fixed::ZERO);
+            if self.tower.vault_lockdown_timer <= Fixed::ZERO {
+                self.spawn_vault_reinforcements(ri);
+            }
         }
         true
     }

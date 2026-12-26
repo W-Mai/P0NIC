@@ -554,6 +554,13 @@ pub struct Sim {
     /// Transient per-tick flag: true while player actively steers aim
     /// (`AimInput::Steer` / `AimInput::Direction`), enabling touch Shopkeeper robbery.
     pub(crate) explicit_aim_shot: bool,
+    /// Transient per-shop anti-arbitrage counters (reset on entering a new shop; zeroed on load).
+    pub shop_refactors_used: u8,
+    pub shop_fresh_debt: u8,
+    pub shop_overdraft_rerolls: u8,
+    /// Armed when clearing every 2nd room at Red-Hot debt (`>= 70%`), deferred until
+    /// entering the next uncleared combat room so Code Auditor never ambushes on room clear.
+    pub(crate) pending_code_auditor: bool,
     feats: feats::RunFeats,
 }
 
@@ -722,6 +729,10 @@ impl Sim {
             damage_ledger: SlotDamageLedger::default(),
             intern: InternAlly::default(),
             explicit_aim_shot: false,
+            shop_refactors_used: 0,
+            shop_fresh_debt: 0,
+            shop_overdraft_rerolls: 0,
+            pending_code_auditor: false,
             feats: feats::RunFeats::default(),
         };
         sim.recompute_stats();
@@ -1780,6 +1791,9 @@ impl Sim {
             // KunIdol neon Stage Spotlight: subtle +14% tempo boost!
             speed = speed * Fixed::from_ratio(114, 100);
         }
+        if self.daily_mutator() == Some(DailyMutator::SprintCadence) {
+            speed = speed * Fixed::from_ratio(112, 100);
+        }
         let (old_x, old_y) = (self.player.x, self.player.y);
         let dashing = self.dash.timer > Fixed::ZERO;
         if dashing {
@@ -2190,6 +2204,9 @@ impl Sim {
         self.feats.visit_shop();
         self.phase = Phase::Shop;
         self.reroll_count = 0;
+        self.shop_refactors_used = 0;
+        self.shop_fresh_debt = 0;
+        self.shop_overdraft_rerolls = 0;
         self.gen_offers();
         if !self.tower.active && self.mode != RunMode::BossRush {
             self.roll_route_forks();

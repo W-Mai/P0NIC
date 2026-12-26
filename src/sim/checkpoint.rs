@@ -485,6 +485,7 @@ tags!(SurfaceKind {
 tags!(UpgradeKind {
     Stat(id) = 0,
     Weapon(id, tier) = 1,
+    Middleware(id, tier) = 2,
 });
 
 record!(ActiveState {
@@ -737,6 +738,8 @@ record!(Enemy {
     dps_window,
     phase_invuln,
 } reset {
+    kb_vx: Fixed::ZERO,
+    kb_vy: Fixed::ZERO,
     charge_combo: 0,
     charge_total: 0,
     prop_ambush: false,
@@ -1180,6 +1183,10 @@ record!(Sim {
     damage_ledger: SlotDamageLedger::default(),
     intern: InternAlly::default(),
     explicit_aim_shot: false,
+    shop_refactors_used: 0,
+    shop_fresh_debt: 0,
+    shop_overdraft_rerolls: 0,
+    pending_code_auditor: false,
 });
 
 // An integrity check for truncated/torn storage, not an authentication token.

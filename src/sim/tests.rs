@@ -41,6 +41,8 @@ fn push_enemy(sim: &mut Sim, kind: EnemyId, x: Fixed, y: Fixed, hp: Fixed) {
         y,
         vx: Fixed::ZERO,
         vy: Fixed::ZERO,
+        kb_vx: Fixed::ZERO,
+        kb_vy: Fixed::ZERO,
         hp,
         max_hp: hp,
         radius: kind.def().radius,
@@ -356,12 +358,41 @@ fn upgrades_no_weapon_when_full() {
     for id in ids {
         sim.grant_weapon(id, 1);
     }
+    // Full 6-slot T1 ring allows owned mergeable (< T4) weapons, but NEVER unowned weapons!
+    let mut saw_owned_merge = false;
+    for _ in 0..50 {
+        sim.gen_choices();
+        for c in &sim.choices {
+            match c.kind {
+                UpgradeKind::Stat(_) => {}
+                UpgradeKind::Weapon(id, tier) => {
+                    assert!(
+                        ids.contains(&id) && tier == 1,
+                        "only owned T1 mergeable weapons allowed at full cap, got ({id:?}, T{tier})"
+                    );
+                    saw_owned_merge = true;
+                }
+                UpgradeKind::Middleware(_, _) => panic!("wave 1 classic must not offer middleware"),
+            }
+        }
+    }
+    assert!(
+        saw_owned_merge,
+        "full 6-slot T1 ring should offer merge upgrades for owned < T4 weapons"
+    );
+
+    // Once all 6 ring weapons reach T4, NO weapon choice may ever appear.
+    sim.weapons.clear();
+    for id in ids {
+        sim.grant_weapon(id, 4);
+    }
     for _ in 0..50 {
         sim.gen_choices();
         for c in &sim.choices {
             assert!(
                 matches!(c.kind, UpgradeKind::Stat(_)),
-                "weapon offered at full cap"
+                "weapon offered on all-T4 full ring: {:?}",
+                c.kind
             );
         }
     }
@@ -844,11 +875,21 @@ fn tech_debt_force_ship_refactor_and_hotfix_revive() {
     assert!(sim.debt.pct > 0);
     assert_eq!(sim.debt.borrowed_count, 1);
 
-    // Refactor with coins pays down debt.
-    let before = sim.debt.pct;
+    // Fresh debt borrowed during THIS shop visit is locked from immediate coin refactor.
     sim.player.materials = 100;
+    assert_eq!(sim.refactorable_debt(), 0);
+    assert!(!sim.can_refactor_debt());
+    assert!(!sim.refactor_debt());
+
+    // Pre-existing debt carried into the next shop visit CAN be refactored at inflated price.
+    let before = sim.debt.pct;
+    sim.enter_shop();
+    assert_eq!(sim.refactorable_debt(), before);
+    assert!(sim.can_refactor_debt());
+    let cost = sim.refactor_debt_cost();
     assert!(sim.refactor_debt());
     assert!(sim.debt.pct < before);
+    assert_eq!(sim.player.materials, 100 - cost);
 
     // Hotfix Revive resurrects from Defeat at +35% Tech Debt.
     sim.phase = Phase::Defeat;
@@ -1523,9 +1564,17 @@ fn tower_natural_wall_breach_vault_three_paths_and_pedestal_pickup() {
     }
     assert!(sim_c.damage_tower_wall(vx, vy, Fixed::from_int(60), Fixed::from_int(60), true));
     assert!(!sim_c.tower.vault_unlocked);
-    assert!(sim_c.tower.vault_lockdown_timer >= Fixed::from_int(9));
+    assert!(sim_c.tower.vault_lockdown_timer >= Fixed::from_int(11));
     let wallet = (sim_c.player.materials, sim_c.player.shield);
-    sim_c.update_tower(Fixed::from_int(10));
+    let wave1_enemies = sim_c.enemies.len();
+    assert!(wave1_enemies >= 5);
+    // Timeout with enemies alive spawns elite reinforcements and keeps doors locked!
+    sim_c.update_tower(Fixed::from_int(12));
+    assert!(!sim_c.tower.vault_unlocked);
+    assert!(sim_c.enemies.len() > wave1_enemies);
+    // Clearing all lockdown guards unlocks the vault with zero duplicate room-clear payout.
+    sim_c.enemies.clear();
+    sim_c.update_tower(FIXED_DT);
     assert!(sim_c.tower.vault_unlocked);
     assert_eq!(wallet, (sim_c.player.materials, sim_c.player.shield));
 
@@ -2445,7 +2494,8 @@ fn tech_debt_tiers_world_mutations_black_market_rift_and_high_debt_flawless() {
         "Opening Black-Market Rift must drop 2 guaranteed T3/T4 Middleware pedestals"
     );
 
-    // Enter & clear room #2 -> spawns Code Auditor hunter ambush!
+    // Enter & clear room #2 -> arms Code Auditor WITHOUT ambushing on room-clear / LevelUp!
+    assert!(combat_rooms.len() >= 3);
     let (r2x, r2y) = tower.tower.rooms[combat_rooms[1]].center_world();
     tower.player.x = r2x;
     tower.player.y = r2y;
@@ -2454,12 +2504,31 @@ fn tech_debt_tiers_world_mutations_black_market_rift_and_high_debt_flawless() {
     tower.enemies.clear();
     tower.step(FIXED_DT, idle);
     assert!(
+        tower.enemies.is_empty(),
+        "Code Auditor must NOT spawn on room-clear / Phase::LevelUp"
+    );
+    assert!(
+        tower.pending_code_auditor,
+        "Clearing every 2nd room at Debt >= 70% must arm deferred Code Auditor"
+    );
+
+    // Entering the next uncleared combat room (#3) deploys the Code Auditor cleanly with the room wave!
+    let (r3x, r3y) = tower.tower.rooms[combat_rooms[2]].center_world();
+    tower.player.x = r3x;
+    tower.player.y = r3y;
+    tower.step(FIXED_DT, idle);
+    assert!(!tower.pending_code_auditor);
+    assert!(
         tower
             .enemies
             .iter()
             .any(|e| e.alive && e.elite && e.kind == EnemyId::Wraith),
-        "Clearing every 2nd room at Debt >= 70% must summon a Code Auditor hunter"
+        "Deferred Code Auditor must deploy on entering the next uncleared combat room"
     );
+    // Clear room #3 cleanly before BossHall step below.
+    tower.tower.rooms[combat_rooms[2]].combat_waves_left = 0;
+    tower.enemies.clear();
+    tower.step(FIXED_DT, idle);
 
     // 3. Flawless Boss clear at Debt >= 30%: free -25% Tech Debt refactor + T3 Middleware pedestal!
     tower.enemies.clear();
@@ -5617,4 +5686,607 @@ fn intern_ally_lifecycle_aggro_no_bullet_eat_revive_invuln_rehearse_and_graduati
 
     sim.enter_tower_floor(3, 0);
     assert!(!sim.intern.active, "graduated intern departs on next floor");
+}
+
+#[test]
+fn knockback_impulse_decays_smoothly_over_multiple_frames_without_wall_clipping() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    sim.enemies.clear();
+    sim.player.x = f(400);
+    sim.player.y = f(500);
+    push_enemy(&mut sim, EnemyId::Chaser, f(500), f(500), f(500));
+    sim.enemies[0].state = AiState::Idle;
+    let x0 = sim.enemies[0].x;
+
+    // Knockback injects velocity impulse instead of teleporting in 1 frame.
+    sim.damage_enemy(
+        0,
+        f(10),
+        false,
+        Some(WeaponId::ShortClub),
+        f(200),
+        Fixed::ZERO,
+        Fixed::ZERO,
+        0,
+        Fixed::ZERO,
+        [f(400), f(500)],
+        false,
+    );
+    assert_eq!(sim.enemies[0].x, x0, "knockback must not teleport on hit");
+    assert!(sim.enemies[0].kb_vx > f(50));
+
+    // Step across multiple frames: enemy moves smoothly away while kb_vx decays to 0.
+    let mut prev_kb = sim.enemies[0].kb_vx;
+    let mut frames_moving = 0u32;
+    for _ in 0..30 {
+        let before_x = sim.enemies[0].x;
+        // Neutralize AI chase so we measure pure knockback motion.
+        sim.enemies[0].state = AiState::Spawning;
+        sim.enemies[0].state_time = Fixed::ZERO;
+        sim.update_enemies(FIXED_DT);
+        if sim.enemies[0].x > before_x {
+            frames_moving += 1;
+        }
+        assert!(sim.enemies[0].kb_vx <= prev_kb);
+        prev_kb = sim.enemies[0].kb_vx;
+    }
+    assert!(
+        frames_moving >= 5,
+        "knockback should glide across multiple frames, moved on {frames_moving} frames"
+    );
+    assert_eq!(sim.enemies[0].kb_vx, Fixed::ZERO);
+    assert_eq!(sim.enemies[0].kb_vy, Fixed::ZERO);
+    let disp = sim.enemies[0].x - x0;
+    assert!(
+        disp >= f(8) && disp <= f(16),
+        "integrated knockback displacement should match ~12u feel, got {disp:?}"
+    );
+
+    // Wall-safety in Tower: high knockback directly into a locked room wall must never clip out.
+    let mut t = Sim::new_with_mode(cfg(WeaponId::ShortClub), RunMode::Tower);
+    let room = t.tower.rooms[2];
+    let (_, ry) = room.center_world();
+    let near_wall_x = f((i32::from(room.x0 + room.w) - 1) * TOWER_TILE - 16);
+    t.enemies.clear();
+    push_enemy(&mut t, EnemyId::Chaser, near_wall_x, ry, f(500));
+    t.damage_enemy(
+        0,
+        f(10),
+        false,
+        Some(WeaponId::HeavyClub),
+        f(300),
+        Fixed::ZERO,
+        Fixed::ZERO,
+        0,
+        Fixed::ZERO,
+        [near_wall_x - f(40), ry],
+        false,
+    );
+    for _ in 0..25 {
+        t.enemies[0].state = AiState::Spawning;
+        t.enemies[0].state_time = Fixed::ZERO;
+        t.update_enemies(FIXED_DT);
+        let e = t.enemies[0];
+        assert!(
+            t.tower.fits(e.x, e.y, e.radius, e.mobility()),
+            "knockback must never push enemy into a wall"
+        );
+        assert_eq!(t.tower.room_at(e.x, e.y), Some(usize::from(room.id)));
+    }
+}
+
+#[test]
+fn tower_1f_2f_shop_pool_unlocks_and_1f_spawns_early_facility() {
+    use crate::data::{ItemPool, item_pool};
+
+    // 1. Classic Wave 1 pool remains untouched (0 middlewares, 0 active artifacts, CoreUtility only).
+    let mut classic = Sim::new(cfg(WeaponId::ShortClub));
+    classic.enter_shop();
+    for _ in 0..80 {
+        classic.gen_offers();
+        for o in &classic.offers {
+            match o.kind {
+                OfferKind::Middleware(_, _) | OfferKind::ActiveArtifact(_) => {
+                    panic!("Classic Wave 1 must not roll {:?}", o.kind);
+                }
+                OfferKind::Item(id, _) => assert_eq!(item_pool(id), ItemPool::CoreUtility),
+                OfferKind::Weapon(id, _) => {
+                    assert!(WeaponId::ALL[..24].contains(&id));
+                }
+            }
+        }
+    }
+
+    // 2. Tower 1F unlocks Middlewares, ActiveArtifacts, meme/unlocked weapons & RuleBreakers.
+    let mut t1 = Sim::new_with_mode(cfg(WeaponId::ShortClub), RunMode::Tower);
+    t1.enter_shop();
+    let (mut mw, mut art, mut rb, mut extra_w) = (0usize, 0usize, 0usize, 0usize);
+    for _ in 0..160 {
+        t1.gen_offers();
+        for o in &t1.offers {
+            match o.kind {
+                OfferKind::Middleware(_, _) => mw += 1,
+                OfferKind::ActiveArtifact(_) => art += 1,
+                OfferKind::Item(id, _) if item_pool(id) == ItemPool::RuleBreaker => rb += 1,
+                OfferKind::Weapon(id, _) if !WeaponId::ALL[..24].contains(&id) => extra_w += 1,
+                _ => {}
+            }
+        }
+    }
+    assert!(mw > 20, "Tower 1F must roll Middlewares (got {mw})");
+    assert!(art > 5, "Tower 1F must roll ActiveArtifacts (got {art})");
+    assert!(rb > 15, "Tower 1F must roll RuleBreakers (got {rb})");
+    assert!(
+        extra_w > 5,
+        "Tower 1F must roll unlocked/meme weapons (got {extra_w})"
+    );
+
+    // 3. Tower 1F spawns 1 early-friendly facility (InternDesk or PerformanceRoulette, never RefactorTerminal).
+    let (mut saw_intern, mut saw_roulette) = (false, false);
+    for seed in 0..32u64 {
+        let s = Sim::new_with_mode(
+            RunConfig {
+                seed,
+                ..cfg(WeaponId::ShortArrow)
+            },
+            RunMode::Tower,
+        );
+        let facilities: Vec<_> = s
+            .world_props
+            .props
+            .iter()
+            .filter(|p| p.active && p.is_facility())
+            .collect();
+        assert_eq!(
+            facilities.len(),
+            1,
+            "1F seed {seed} should place exactly 1 early facility, got {}",
+            facilities.len()
+        );
+        match facilities[0].kind {
+            PropKind::InternDesk => saw_intern = true,
+            PropKind::PerformanceRoulette => saw_roulette = true,
+            other => panic!("1F must not spawn {other:?}"),
+        }
+    }
+    assert!(
+        saw_intern && saw_roulette,
+        "1F should vary between InternDesk and PerformanceRoulette"
+    );
+}
+
+#[test]
+fn shop_debt_fresh_lock_inflation_cap_and_overdraft_escalation() {
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::ShortClub), RunMode::Tower);
+    sim.debt.pct = 30;
+    assert!(sim.open_tower_workbench());
+    assert_eq!(sim.refactorable_debt(), 30);
+    assert!(sim.can_refactor_debt());
+
+    // 1F base refactor cost is 30.
+    assert_eq!(sim.refactor_debt_cost(), 30);
+
+    // Borrow fresh debt in this shop via overdraft reroll -> escalates 12/18/24/30 and locks fresh debt!
+    assert_eq!(sim.overdraft_reroll_debt_cost(), 12);
+    assert!(sim.overdraft_reroll());
+    assert_eq!(sim.debt.pct, 42);
+    assert_eq!(sim.shop_fresh_debt, 12);
+    assert_eq!(sim.refactorable_debt(), 30);
+    assert_eq!(sim.overdraft_reroll_debt_cost(), 18);
+
+    // 1st refactor pays 30 coins and cuts 20% old debt (leaving 10% old + 12% fresh = 22%).
+    sim.player.materials = 500;
+    assert!(sim.refactor_debt());
+    assert_eq!(sim.debt.pct, 22);
+    assert_eq!(sim.refactorable_debt(), 10);
+    assert_eq!(sim.shop_refactors_used, 1);
+
+    // 2nd refactor in the same shop costs +50% (45 coins) and is capped to remaining 10% old debt!
+    assert_eq!(sim.refactor_debt_cost(), 45);
+    let coins_before = sim.player.materials;
+    assert!(sim.refactor_debt());
+    assert_eq!(sim.player.materials, coins_before - 45);
+    assert_eq!(
+        sim.debt.pct, 12,
+        "fresh debt must NEVER be refactored in the same shop"
+    );
+    assert_eq!(sim.refactorable_debt(), 0);
+    assert!(!sim.can_refactor_debt());
+    assert!(!sim.refactor_debt());
+
+    // Closing & reopening the SAME floor's workbench preserves fresh-debt lock & overdraft count!
+    assert!(sim.next_wave());
+    assert!(sim.open_tower_workbench());
+    assert_eq!(sim.shop_fresh_debt, 12);
+    assert_eq!(sim.overdraft_reroll_debt_cost(), 18);
+    assert!(sim.overdraft_reroll()); // +18 -> 30%
+    assert_eq!(sim.overdraft_reroll_debt_cost(), 24);
+    assert!(sim.overdraft_reroll()); // +24 -> 54%
+    assert_eq!(sim.overdraft_reroll_debt_cost(), 30);
+    assert!(sim.overdraft_reroll()); // +30 -> 84%
+    assert_eq!(sim.overdraft_reroll_debt_cost(), 30);
+
+    // 4F inflation + Red-Hot (>= 70%) + 2nd-use +50% + max 2 refactors per shop.
+    assert!(sim.next_wave());
+    sim.enter_tower_floor(4, 0);
+    sim.debt.pct = 75;
+    assert!(sim.open_tower_workbench());
+    assert_eq!(sim.overdraft_reroll_debt_cost(), 12);
+    let cost_4f_hot = sim.refactor_debt_cost();
+    assert_eq!(cost_4f_hot, 70, "4F inflate(30)=56, +25% red-hot = 70");
+    sim.player.materials = 500;
+    assert!(sim.refactor_debt());
+    assert_eq!(sim.debt.pct, 55);
+    let cost_4f_second = sim.refactor_debt_cost();
+    assert_eq!(cost_4f_second, 84, "4F inflate(30)=56, 2nd use +50% = 84");
+    assert!(sim.refactor_debt());
+    assert_eq!(sim.debt.pct, 35);
+    assert!(
+        !sim.can_refactor_debt() && !sim.refactor_debt(),
+        "3rd refactor in same shop must be blocked even with old debt left"
+    );
+}
+
+#[test]
+fn performance_roulette_enforces_hp_above_cost_and_pip_setback_outcome_4() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+    sim.enter_tower_floor(2, 0);
+    let (px, py) = (sim.player.x, sim.player.y);
+    assert!(sim.spawn_prop(PropKind::PerformanceRoulette, px + f(40), py, 0));
+    let fidx = sim.near_facility().expect("near roulette");
+    let cost = (sim.player.max_hp * Fixed::from_ratio(20, 100)).max(Fixed::ONE);
+
+    // HP <= cost is refused (no 2 HP freeloading!).
+    sim.player.hp = cost;
+    assert!(!sim.performance_roulette_terms(fidx).2);
+    assert!(!sim.use_performance_roulette(false));
+
+    // HP > cost succeeds and deducts real cost.
+    sim.player.hp = cost + Fixed::ONE;
+    assert!(sim.performance_roulette_terms(fidx).2);
+    assert!(sim.use_performance_roulette(false));
+    assert_eq!(sim.player.hp, Fixed::ONE);
+
+    // Sweep seeds to verify PIP setback (outcome = 4) pays +10 coins & +12% debt and emits event.
+    let mut saw_pip = false;
+    for seed in 0..80u64 {
+        let mut s = Sim::new_with_mode(
+            RunConfig {
+                seed,
+                ..cfg(WeaponId::ShortArrow)
+            },
+            RunMode::Tower,
+        );
+        s.enter_tower_floor(2, 0);
+        let (sx, sy) = (s.player.x, s.player.y);
+        assert!(s.spawn_prop(PropKind::PerformanceRoulette, sx + f(40), sy, 0));
+        s.player.hp = s.player.max_hp;
+        s.player.materials = 0;
+        s.debt.pct = 0;
+        s.drain_events().for_each(drop);
+        assert!(s.use_performance_roulette(false));
+        let ev = s.drain_events().find(|e| {
+            matches!(
+                e,
+                SimEvent::FacilityUsed {
+                    kind: PropKind::PerformanceRoulette,
+                    ..
+                }
+            )
+        });
+        if let Some(SimEvent::FacilityUsed { outcome: 4, .. }) = ev {
+            assert_eq!(s.player.materials, 10);
+            assert_eq!(s.debt.pct, 12);
+            saw_pip = true;
+            break;
+        }
+    }
+    assert!(
+        saw_pip,
+        "PerformanceRoulette must produce PIP setback outcome = 4"
+    );
+}
+
+#[test]
+fn effective_weapon_stats_integer_melee_ranged_multipellet_and_scaling() {
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    let melee = sim.effective_weapon_stats(WeaponId::ShortClub, 1);
+    let ranged = sim.effective_weapon_stats(WeaponId::ShortArrow, 1);
+    let multi = sim.effective_weapon_stats(WeaponId::MultiArrow, 1);
+    let regex = sim.effective_weapon_stats(WeaponId::Regex, 1);
+
+    assert!(melee.is_melee);
+    assert_eq!(melee.pellets, 1);
+    assert!(melee.dmg_per_hit > 0 && melee.shots_per_sec_tenths > 0 && melee.est_dps > 0);
+    assert!(!ranged.is_melee && ranged.range > melee.range);
+    assert!(multi.pellets > 1 && multi.est_dps >= multi.dmg_per_hit);
+    assert!(regex.est_dps > 0);
+
+    // Boosting Damage%, AttackSpeed%, Range, and ExtraProjectile scales readout accurately.
+    sim.upgrade_bonus[Stat::Damage as usize] += 50;
+    sim.upgrade_bonus[Stat::AttackSpeed as usize] += 50;
+    sim.upgrade_bonus[Stat::Range as usize] += 40;
+    sim.grant_item(ItemId::ExtraShot, 1);
+    sim.recompute_stats();
+    let scaled_ranged = sim.effective_weapon_stats(WeaponId::ShortArrow, 1);
+    assert!(scaled_ranged.dmg_per_hit > ranged.dmg_per_hit);
+    assert!(scaled_ranged.shots_per_sec_tenths > ranged.shots_per_sec_tenths);
+    assert_eq!(scaled_ranged.pellets, ranged.pellets + 1);
+    assert!(scaled_ranged.est_dps > ranged.est_dps * 2);
+    assert_eq!(scaled_ranged.range, ranged.range + 40);
+}
+
+#[test]
+fn levelup_dedup_full_ring_merge_and_middleware_checkpoint_roundtrip() {
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::ShortClub), RunMode::Tower);
+    let mut saw_mw = false;
+    for _ in 0..80 {
+        sim.gen_choices();
+        assert_eq!(sim.choices.len(), 4);
+        for i in 0..4 {
+            if matches!(sim.choices[i].kind, UpgradeKind::Middleware(_, _)) {
+                saw_mw = true;
+            }
+            for j in (i + 1)..4 {
+                let dup = match (sim.choices[i].kind, sim.choices[j].kind) {
+                    (UpgradeKind::Stat(a), UpgradeKind::Stat(b)) => a == b,
+                    (UpgradeKind::Weapon(a, _), UpgradeKind::Weapon(b, _)) => a == b,
+                    (UpgradeKind::Middleware(a, _), UpgradeKind::Middleware(b, _)) => a == b,
+                    _ => false,
+                };
+                assert!(!dup, "duplicate level-up choices found: {:?}", sim.choices);
+            }
+        }
+    }
+    assert!(
+        saw_mw,
+        "Tower 1F level-up should offer UpgradeKind::Middleware"
+    );
+
+    // Checkpoint v23 roundtrip with UpgradeKind::Middleware (tag = 2) + choose_upgrade installs it.
+    sim.phase = Phase::LevelUp;
+    sim.pending_levelups = 1;
+    sim.choices.clear();
+    sim.choices.push(UpgradeChoice {
+        kind: UpgradeKind::Middleware(crate::data::MiddlewareId::ALL[0], 2),
+        tier: 2,
+        delta: 0,
+    });
+    let mut bytes = Vec::new();
+    assert!(sim.save_checkpoint(&mut bytes));
+    let mut loaded = Sim::load_checkpoint(&bytes).expect("v23 checkpoint with Middleware choice");
+    assert_eq!(
+        loaded.choices[0].kind,
+        UpgradeKind::Middleware(crate::data::MiddlewareId::ALL[0], 2)
+    );
+    assert!(loaded.choose_upgrade(0));
+    assert!(
+        loaded
+            .middlewares
+            .iter()
+            .flatten()
+            .any(|m| m.id == crate::data::MiddlewareId::ALL[0] && m.tier == 2)
+    );
+
+    // Full 6-slot ring: picking an offered owned T1 weapon auto-merges it to T2!
+    let mut full = Sim::new_with_mode(cfg(WeaponId::ShortClub), RunMode::Tower);
+    full.weapons.clear();
+    for id in [
+        WeaponId::Sweep,
+        WeaponId::Thrust,
+        WeaponId::Combo,
+        WeaponId::Swing,
+        WeaponId::ShortArrow,
+    ] {
+        assert!(full.grant_weapon(id, 1));
+    }
+    assert!(full.grant_middleware(crate::data::MiddlewareId::ALL[0], 1));
+    assert_eq!(full.ring_used(), MAX_WEAPONS);
+    full.phase = Phase::LevelUp;
+    full.pending_levelups = 1;
+    full.choices.clear();
+    full.choices.push(UpgradeChoice {
+        kind: UpgradeKind::Weapon(WeaponId::Sweep, 1),
+        tier: 1,
+        delta: 0,
+    });
+    assert!(full.choose_upgrade(0));
+    assert!(
+        full.weapons
+            .iter()
+            .any(|w| w.def == WeaponId::Sweep && w.tier == 2)
+    );
+}
+
+#[test]
+fn vending_shredder_refuses_zero_pedestals_and_secret_room_excludes_equipped_artifact() {
+    let f = Fixed::from_int;
+    let mut sh = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    sh.world_props.clear();
+    sh.player.materials = 50;
+    sh.spawn_prop(
+        PropKind::VendingShredder,
+        sh.player.x + f(30),
+        sh.player.y,
+        0,
+    );
+    // 0 pedestals in room -> hidden prompt & refused with 0 coins charged!
+    assert_eq!(sh.near_vending_shredder(), None);
+    assert!(!sh.use_vending_shredder());
+    assert_eq!(sh.player.materials, 50);
+
+    // Spawn 1 pedestal -> works and charges 20 coins; removing pedestal hides prompt again.
+    assert!(sh.spawn_pedestal(
+        OfferKind::Item(ItemId::Overclock, 2),
+        sh.player.x + f(90),
+        sh.player.y,
+        0,
+        0,
+        false,
+        false,
+    ));
+    assert!(sh.near_vending_shredder().is_some());
+    assert!(sh.use_vending_shredder());
+    assert_eq!(sh.player.materials, 30);
+    for p in &mut sh.world_props.pedestals {
+        p.active = false;
+    }
+    assert_eq!(sh.near_vending_shredder(), None);
+    assert!(!sh.use_vending_shredder());
+    assert_eq!(sh.player.materials, 30);
+
+    // Secret room must NEVER spawn the currently equipped ActiveArtifact.
+    for art in crate::data::ActiveArtifactId::ALL {
+        for seed in 0..16u64 {
+            let mut s = Sim::new_with_mode(
+                RunConfig {
+                    seed,
+                    ..cfg(WeaponId::ShortArrow)
+                },
+                RunMode::Tower,
+            );
+            s.equip_active_artifact(art);
+            s.enter_tower_floor(2, 0);
+            let secret_id = s
+                .tower
+                .rooms
+                .iter()
+                .find(|r| r.active && r.kind == RoomKind::Secret)
+                .unwrap()
+                .id;
+            let secret_art = s
+                .world_props
+                .pedestals
+                .iter()
+                .find_map(|p| {
+                    if p.active && p.room_id == secret_id {
+                        if let OfferKind::ActiveArtifact(id) = p.kind {
+                            Some(id)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                })
+                .expect("secret room active artifact pedestal");
+            assert_ne!(
+                secret_art, art,
+                "secret room rolled duplicate equipped {art:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn daily_tower_room_mechanics_mutators_4f_boss_pool_and_hidden_floor_hints() {
+    // 1. Daily Tower restores all room mechanics + room_cue + checkpoint validation.
+    let mut daily = Sim::new_daily(20_500);
+    assert!(daily.daily_run);
+    assert!(daily.daily_mutator().is_some());
+    let meeting = *daily
+        .tower
+        .rooms
+        .iter()
+        .find(|r| r.active && r.kind == RoomKind::CombatMeeting)
+        .unwrap();
+    (daily.player.x, daily.player.y) = meeting.center_world();
+    daily.update_tower(Fixed::ZERO);
+    assert_eq!(daily.room_task.beat, RoomBeat::Speech);
+    assert_eq!(daily.room_cue(), Some(RoomCue::Active(RoomBeat::Speech)));
+    let mut bytes = Vec::new();
+    assert!(daily.save_checkpoint(&mut bytes));
+    let loaded = Sim::load_checkpoint(&bytes).expect("daily checkpoint with active room_task");
+    assert_eq!(loaded.room_task.beat, RoomBeat::Speech);
+
+    // 2. Deterministic daily_mutator hits all 3 variants across UTC days & is None off-daily.
+    let normal = Sim::new_with_mode(cfg(WeaponId::ShortClub), RunMode::Tower);
+    assert_eq!(normal.daily_mutator(), None);
+    let (mut hl, mut ms, mut sc) = (false, false, false);
+    for day in 20_500..20_540u32 {
+        let d = Sim::new_daily(day);
+        assert_eq!(d.daily_mutator(), Sim::new_daily(day).daily_mutator());
+        match d.daily_mutator().unwrap() {
+            DailyMutator::HighLeverage => hl = true,
+            DailyMutator::MiddlewareSurge => ms = true,
+            DailyMutator::SprintCadence => sc = true,
+        }
+    }
+    assert!(
+        hl && ms && sc,
+        "all 3 DailyMutator variants must occur across days"
+    );
+    // Verify gameplay effects of each DailyMutator cleanly.
+    let day_hl = (20_500..20_540u32)
+        .find(|&d| Sim::new_daily(d).daily_mutator() == Some(DailyMutator::HighLeverage))
+        .unwrap();
+    let mut s_hl = Sim::new_daily(day_hl);
+    let mut s_plain = Sim::new_with_mode(s_hl.config, RunMode::Tower);
+    s_hl.debt.pct = 40;
+    s_plain.debt.pct = 40;
+    assert!(s_hl.debt_crit_bonus(false) > s_plain.debt_crit_bonus(false));
+    assert!(s_hl.preview_tech_debt(20, true) > s_plain.preview_tech_debt(20, true));
+
+    let day_sc = (20_500..20_540u32)
+        .find(|&d| Sim::new_daily(d).daily_mutator() == Some(DailyMutator::SprintCadence))
+        .unwrap();
+    let mut s_sc = Sim::new_daily(day_sc);
+    let mut s_base = Sim::new_with_mode(s_sc.config, RunMode::Tower);
+    let mv = MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO,
+    };
+    s_sc.step(FIXED_DT, mv);
+    s_base.step(FIXED_DT, mv);
+    assert!(s_sc.player.vx > s_base.player.vx);
+
+    // 3. 4F Lap-0 BossHall diversifies by seed while keeping Tyrant highest weight.
+    let mut tyrant_count = 0usize;
+    let mut distinct = std::collections::HashSet::new();
+    for seed in 0..48u64 {
+        let mut s = Sim::new_with_mode(
+            RunConfig {
+                seed,
+                ..cfg(WeaponId::Missile)
+            },
+            RunMode::Tower,
+        );
+        s.enter_tower_floor(4, 0);
+        let boss_ri = s
+            .tower
+            .rooms
+            .iter()
+            .position(|r| r.active && r.kind == RoomKind::BossHall)
+            .unwrap();
+        s.spawn_tower_room_wave(boss_ri);
+        let boss_kind = s
+            .enemies
+            .iter()
+            .find(|e| e.kind.def().boss)
+            .expect("4F boss spawned")
+            .kind;
+        if boss_kind == EnemyId::Tyrant {
+            tyrant_count += 1;
+        }
+        distinct.insert(boss_kind);
+    }
+    assert!(
+        distinct.len() >= 3 && (14..48).contains(&tyrant_count),
+        "4F Lap-0 boss pool should diversify with Tyrant weighted highest: tyrant={tyrant_count}, distinct={distinct:?}"
+    );
+
+    // 4. HiddenFloorHint accurately tracks 5F / 404 / B2 signals.
+    let classic = Sim::new(cfg(WeaponId::ShortClub));
+    assert_eq!(classic.hidden_floor_hint(), HiddenFloorHint::default());
+    let mut h = Sim::new_with_mode(cfg(WeaponId::ShortClub), RunMode::Tower);
+    assert_eq!(h.hidden_floor_hint(), HiddenFloorHint::default());
+    h.player.materials = 150;
+    assert!(h.hidden_floor_hint().floor_5f_ready);
+    h.oom_fusions_count = 1;
+    assert!(h.hidden_floor_hint().floor_404_primed);
+    h.grant_middleware(crate::data::MiddlewareId::ALL[0], 1);
+    h.grant_middleware(crate::data::MiddlewareId::ALL[1], 1);
+    assert!(h.hidden_floor_hint().floor_b2_primed);
 }

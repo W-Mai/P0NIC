@@ -23,9 +23,77 @@ pub struct WeaponInspectStats {
 }
 
 impl Sim {
-    /// Integer-only effective weapon readout for Shop inspect UI (Wave 0 stub; B1 implements).
-    pub fn effective_weapon_stats(&self, _id: WeaponId, _tier: u8) -> WeaponInspectStats {
-        WeaponInspectStats::default()
+    /// Integer-only effective weapon readout for Shop inspect UI (zero floats).
+    pub fn effective_weapon_stats(&self, id: WeaponId, tier: u8) -> WeaponInspectStats {
+        let def = id.def();
+        let tidx = (tier.saturating_sub(1) as usize).min(3);
+        let is_melee = def.kind == WeaponKind::Melee;
+        let berserk =
+            is_melee && self.tainted_kind() == Some(super::tainted::TaintedKind::BerserkMonk);
+
+        let mut base = def.damage[tidx];
+        if berserk {
+            base = base * Fixed::from_ratio(9, 5);
+        }
+        let dmg_pct = Fixed::from_int(self.stat(Stat::Damage)) / 100;
+        let kind_stat = if is_melee {
+            Stat::MeleeDamage
+        } else {
+            Stat::RangedDamage
+        };
+        let kind_pct = Fixed::from_int(self.stat(kind_stat)) / 100;
+        let mut dmg = base * (Fixed::ONE + dmg_pct) * (Fixed::ONE + kind_pct);
+        dmg = dmg * self.meme_damage_mult();
+        if self.has_transformation(TransformTag::CapitalDebt) && self.player.materials >= 50 {
+            let stacks = (self.player.materials / 50).min(5);
+            dmg = dmg * (Fixed::ONE + Fixed::from_int(stacks * 8) / 100);
+        }
+        if self.daily_mutator() == Some(super::DailyMutator::HighLeverage) && self.debt.pct >= 5 {
+            let bonus = i32::from(self.debt.pct / 5).min(20);
+            dmg = dmg * (Fixed::ONE + Fixed::from_int(bonus) / 100);
+        }
+        let dmg = dmg.max(Fixed::ZERO);
+        let dmg_per_hit = dmg.round().to_int().max(i32::from(base > Fixed::ZERO));
+
+        let mut pellets = if is_melee { 1 } else { def.pellets.max(1) };
+        if !is_melee && self.has_effect(ItemEffect::ExtraProjectile) {
+            pellets = pellets.saturating_add(1);
+        }
+
+        let as_mult = (Fixed::ONE + Fixed::from_int(self.stat(Stat::AttackSpeed)) / 100)
+            .max(Fixed::from_ratio(1, 5))
+            * self.meme_as_mult();
+        let cd = (def.cooldown[tidx] / as_mult).max(Fixed::from_ratio(1, 20));
+        let cd_bits = i64::from(cd.to_bits().max(1));
+        let shots_per_sec_tenths =
+            ((2560i64 + cd_bits / 2) / cd_bits).clamp(1, i64::from(u16::MAX)) as u16;
+
+        let crit_pct = i64::from(self.crit_percent());
+        let eff_crit_mult = def.crit_mult + self.debt_crit_bonus(false);
+        let extra_crit_q8 = i64::from((eff_crit_mult - Fixed::ONE).max(Fixed::ZERO).to_bits());
+        let avg_mult_q8 = 256 + (crit_pct * extra_crit_q8) / 100;
+        let hit_q8 = i64::from(dmg.to_bits().max(0));
+        let avg_hit_q8 = (hit_q8 * avg_mult_q8 + 128) / 256;
+        let mut est_dps = ((avg_hit_q8 * i64::from(pellets) + cd_bits / 2) / cd_bits)
+            .clamp(0, i64::from(i32::MAX)) as i32;
+        if id == WeaponId::Regex {
+            est_dps = (est_dps * 4 + 2) / 5;
+        }
+
+        let mut range = def.range + Fixed::from_int(self.stat(Stat::Range));
+        if berserk {
+            range = range * Fixed::from_ratio(8, 5);
+        }
+        let range = range.round().to_int().max(0);
+
+        WeaponInspectStats {
+            dmg_per_hit,
+            pellets,
+            shots_per_sec_tenths,
+            est_dps,
+            is_melee,
+            range,
+        }
     }
 }
 
@@ -524,6 +592,10 @@ impl Sim {
             let stacks = (self.player.materials / 50).min(5);
             dmg = dmg * (Fixed::ONE + Fixed::from_int(stacks * 8) / 100);
         }
+        if self.daily_mutator() == Some(super::DailyMutator::HighLeverage) && self.debt.pct >= 5 {
+            let bonus = i32::from(self.debt.pct / 5).min(20);
+            dmg = dmg * (Fixed::ONE + Fixed::from_int(bonus) / 100);
+        }
         // PieChartOverlord Gold Greed sector: +25% player weapon damage while standing inside!
         if self.boss_arena.pie.active && self.boss_arena.pie.gold_buff_active {
             dmg = dmg * Fixed::from_ratio(5, 4);
@@ -877,13 +949,18 @@ impl Sim {
         self.damage_dealt += dmg;
         self.credit_damage(origin_slot, dmg);
         if knockback > Fixed::ZERO {
-            let (bw, bh) = self.world_bounds();
-            let d = dist(from_x, from_y, x, y).max(Fixed::ONE);
-            let push =
-                knockback * (Fixed::ONE - kb_resist).max(Fixed::ZERO) * Fixed::from_ratio(3, 50);
-            let nx = (x + (x - from_x) / d * push).clamp(Fixed::ZERO, bw);
-            let ny = (y + (y - from_y) / d * push).clamp(Fixed::ZERO, bh);
-            self.move_enemy_to(idx, nx, ny);
+            let resist = (Fixed::ONE - kb_resist).max(Fixed::ZERO);
+            if resist > Fixed::ZERO {
+                let d = dist(from_x, from_y, x, y).max(Fixed::ONE);
+                // Scale initial velocity so geometric sum at 60Hz with 0.82/step
+                // damping matches the legacy `knockback * resist * 0.06` displacement.
+                let impulse = knockback * resist * Fixed::from_ratio(66, 100);
+                let max_kb = Fixed::from_int(1200);
+                self.enemies[idx].kb_vx =
+                    (self.enemies[idx].kb_vx + (x - from_x) / d * impulse).clamp(-max_kb, max_kb);
+                self.enemies[idx].kb_vy =
+                    (self.enemies[idx].kb_vy + (y - from_y) / d * impulse).clamp(-max_kb, max_kb);
+            }
         }
         // Venom Kiss and Deadly Poison share the existing three-second
         // burning-venom effect. A fire item alone is not a poison source.

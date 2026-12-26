@@ -365,3 +365,74 @@ fn stray_damage_cannot_open_the_gate_and_lockdown_is_resumable() {
     assert_eq!(s.tower.active_combat_room, None);
     assert_eq!(s.tower.rooms_cleared_count, 0);
 }
+
+#[test]
+fn path_c_lockdown_spawns_reinforcements_on_timeout_and_stays_locked_until_cleared() {
+    let mut s = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    s.enter_tower_floor(3, 0);
+    let (host, (c, r), _) = s.tower.vault_entrance().unwrap();
+    approach(&mut s);
+    s.active.aim_mode = AimMode::Manual;
+    let wallet = (s.player.materials, s.player.shield);
+    assert!(s.damage_tower_wall(
+        tile_center(c),
+        tile_center(r),
+        Fixed::from_int(60),
+        Fixed::from_int(100),
+        true,
+    ));
+    assert_eq!(s.tower.vault_lockdown_timer, Fixed::from_int(12));
+    assert_eq!(s.tower.active_combat_room, Some(host));
+    assert!(!s.tower.vault_unlocked);
+    let wave1 = s.enemies.len();
+    assert!(wave1 >= 6, "3F Path C wave 1 should deploy >= 6 guards");
+    assert!(s.enemies.iter().any(|e| e.elite));
+    s.drain_events().for_each(drop);
+
+    // Timeout with enemies alive triggers 1 reinforcement wave of 3-4 elite guards
+    // and keeps the room + vault locked with zero double room-clear payout.
+    s.update_tower(Fixed::from_int(12));
+    assert_eq!(s.tower.vault_lockdown_timer, Fixed::ZERO);
+    assert!(!s.tower.vault_unlocked);
+    assert_eq!(s.tower.active_combat_room, Some(host));
+    assert_eq!(s.tower.rooms_cleared_count, 0);
+    assert_eq!(wallet, (s.player.materials, s.player.shield));
+    assert!(!s.near_vault_door());
+    assert!(!s.open_vault_pay());
+    assert!(!s.open_vault_debt());
+    let after_reinforce = s.enemies.len();
+    assert!(
+        after_reinforce >= wave1 + 3 && after_reinforce <= wave1 + 4,
+        "expected 3-4 elite reinforcements, got {} -> {}",
+        wave1,
+        after_reinforce
+    );
+    assert!(
+        s.drain_events()
+            .any(|e| matches!(e, SimEvent::VaultBreached { .. }))
+    );
+
+    // Additional ticks while enemies remain must NOT spawn infinite reinforcements or unlock.
+    for _ in 0..120 {
+        s.update_tower(FIXED_DT);
+    }
+    assert_eq!(s.enemies.len(), after_reinforce);
+    assert!(!s.tower.vault_unlocked);
+    assert_eq!(s.tower.active_combat_room, Some(host));
+
+    // Post-timeout lockdown survives Checkpoint v23 roundtrip cleanly without re-spawning.
+    let mut bytes = Vec::new();
+    assert!(s.save_checkpoint(&mut bytes));
+    let mut s = Sim::load_checkpoint(&bytes).unwrap();
+    s.update_tower(Fixed::ONE);
+    assert_eq!(s.enemies.len(), after_reinforce);
+    assert!(!s.tower.vault_unlocked);
+
+    // Clearing all guards unlocks both room doors and Vault doors immediately with no double payout.
+    s.enemies.clear();
+    s.update_tower(FIXED_DT);
+    assert!(s.tower.vault_unlocked);
+    assert_eq!(s.tower.active_combat_room, None);
+    assert_eq!(s.tower.rooms_cleared_count, 0);
+    assert_eq!(wallet, (s.player.materials, s.player.shield));
+}

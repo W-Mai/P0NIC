@@ -2004,13 +2004,23 @@ impl Sim {
         }
     }
 
+    /// Whether `room_id` currently contains at least one active rerollable pedestal.
+    pub fn has_rerollable_pedestal(&self, room_id: u8) -> bool {
+        self.world_props
+            .pedestals
+            .iter()
+            .any(|p| p.active && (room_id == u8::MAX || p.room_id == room_id))
+    }
+
     /// Return the index of a nearby intact `VendingShredder` prop (`<= 96u`)
-    /// so the player can pay 20 coins (`[G]`) to reroll room pedestals cleanly.
+    /// in a room that still has at least one rerollable pedestal, so the player
+    /// can pay 20 coins (`[G]`) to reroll room pedestals cleanly.
     pub fn near_vending_shredder(&self) -> Option<usize> {
         let (px, py) = (self.player.x, self.player.y);
         for (i, prop) in self.world_props.props.iter().enumerate() {
             if prop.active
                 && prop.kind == PropKind::VendingShredder
+                && self.has_rerollable_pedestal(prop.room_id)
                 && dist(px, py, prop.x, prop.y) <= Fixed::from_int(96)
             {
                 return Some(i);
@@ -2020,15 +2030,16 @@ impl Sim {
     }
 
     /// Pay 20 coins at a nearby intact `VendingShredder` to reroll all unpicked
-    /// pedestals in its room without smashing the machine!
+    /// pedestals in its room without smashing the machine! Refuses with no charge
+    /// when 0 rerollable pedestals remain in the room.
     pub fn use_vending_shredder(&mut self) -> bool {
         let Some(idx) = self.near_vending_shredder() else {
             return false;
         };
-        if self.player.materials < 20 {
+        let prop = self.world_props.props[idx];
+        if !self.has_rerollable_pedestal(prop.room_id) || self.player.materials < 20 {
             return false;
         }
-        let prop = self.world_props.props[idx];
         self.feats.visit_shop();
         self.spend_materials(20);
         self.reroll_room_pedestals(prop.room_id);
@@ -2088,7 +2099,7 @@ impl Sim {
             let cost = (self.player.max_hp * Fixed::from_ratio(20, 100)).max(Fixed::ONE);
             (
                 cost.round().to_int().max(1),
-                uses_left > 0 && self.player.hp > Fixed::ONE,
+                uses_left > 0 && self.player.hp > cost,
             )
         };
         let (debt_cost, limit, _) = self.debt_terms(15, true);
@@ -2139,7 +2150,7 @@ impl Sim {
         self.world_props.props[idx].hits = self.world_props.props[idx].hits.saturating_add(1);
 
         let roll = self.rng.below(100);
-        let outcome = if roll < 65 {
+        let outcome = if roll < 50 {
             if self.upgrade_ring_weapon_in_place() {
                 0
             } else {
@@ -2147,7 +2158,7 @@ impl Sim {
                 self.recompute_stats();
                 1
             }
-        } else if roll < 90 {
+        } else if roll < 72 {
             if !self.upgrade_ring_weapon_in_place() {
                 self.upgrade_bonus[Stat::Damage as usize] += 12;
                 self.recompute_stats();
@@ -2168,8 +2179,8 @@ impl Sim {
                 self.grant_crate(it, tier);
             }
             2
-        } else {
-            self.gain_materials(40);
+        } else if roll < 82 {
+            self.gain_materials(45);
             if self.active.macro_slot.is_none() {
                 let m = HotfixMacroId::ALL[self.rng.below(HotfixMacroId::COUNT as u32) as usize];
                 self.active.macro_slot = Some(m);
@@ -2178,6 +2189,11 @@ impl Sim {
                 self.gain_materials(15);
             }
             3
+        } else {
+            // PIP Performance Review setback: +10 coins consolation & +12% Tech Debt!
+            self.gain_materials(10);
+            self.add_tech_debt(12, true);
+            4
         };
         self.emit(SimEvent::FacilityUsed {
             kind: PropKind::PerformanceRoulette,

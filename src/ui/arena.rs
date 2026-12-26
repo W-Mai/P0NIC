@@ -7737,6 +7737,8 @@ mod tests {
                         y,
                         vx: Fixed::ZERO,
                         vy: Fixed::ZERO,
+                        kb_vx: Fixed::ZERO,
+                        kb_vy: Fixed::ZERO,
                         facing: Fixed::ZERO,
                         hp: def.hp,
                         max_hp: def.hp,

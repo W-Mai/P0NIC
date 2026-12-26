@@ -41,14 +41,44 @@ pub struct HiddenFloorHint {
 }
 
 impl Sim {
-    /// Active deterministic Daily Tower mutator, if `daily_run` (Wave 0 stub; B1 implements).
+    /// Active deterministic Daily Tower mutator derived from the daily seed (zero RNG draw).
     pub fn daily_mutator(&self) -> Option<DailyMutator> {
-        None
+        if !self.daily_run {
+            return None;
+        }
+        let mix = self
+            .config
+            .seed
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .rotate_left(17)
+            ^ self
+                .daily_started_on
+                .map_or(0, |d| u64::from(d).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+        Some(match (mix >> 32) % 3 {
+            0 => DailyMutator::HighLeverage,
+            1 => DailyMutator::MiddlewareSurge,
+            _ => DailyMutator::SprintCadence,
+        })
     }
 
-    /// Subtle progress signals for hidden floors (Wave 0 stub; B1 implements).
+    /// Read-only readiness signals for hidden Tower floors (`5F / 404 / B2`).
     pub fn hidden_floor_hint(&self) -> HiddenFloorHint {
-        HiddenFloorHint::default()
+        if !self.tower.active {
+            return HiddenFloorHint::default();
+        }
+        let installed_mw = self.middlewares.iter().filter(|m| m.is_some()).count();
+        HiddenFloorHint {
+            floor_5f_ready: self.tower.can_enter_nasdaq_5f
+                || self.debt.collectors_defeated >= 1
+                || self.config.danger >= 3
+                || self.player.materials >= 150,
+            floor_404_primed: self.tower.can_enter_void_404
+                || self.oom_fusions_count >= 1
+                || self.tower.secret_breached,
+            floor_b2_primed: self.tower.can_enter_prod_b2
+                || installed_mw >= 2
+                || (self.tower.floor >= 3 && self.debt.pct < 30),
+        }
     }
 }
 
@@ -754,6 +784,10 @@ impl Sim {
         self.tower = TowerState::generate(floor, lap, self.config.seed);
         self.room_task = super::RoomTask::default();
         self.clearance_draws = 0;
+        self.shop_refactors_used = 0;
+        self.shop_fresh_debt = 0;
+        self.shop_overdraft_rerolls = 0;
+        self.pending_code_auditor = false;
         self.next_spawn = None;
         self.world_props.clear();
         self.focus = None;
@@ -907,10 +941,16 @@ impl Sim {
                     );
                 }
                 RoomKind::Secret => {
-                    // Hidden room behind WallCracked: free Active Artifact + blue shield server!
-                    // On 3F and 4F, also spawns the Dark Closet that unlocks the active hero's Tainted form!
-                    let art = ActiveArtifactId::ALL
-                        [self.rng.below(ActiveArtifactId::COUNT as u32) as usize];
+                    // Hidden room behind WallCracked: free Active Artifact (excluding equipped)
+                    // + blue shield server! On 3F/4F, also spawns the Dark Closet for Tainted form.
+                    let equipped = self.active.artifact;
+                    let mut choices = ActiveArtifactId::ALL
+                        .into_iter()
+                        .filter(|&id| Some(id) != equipped);
+                    let pick = self.rng.below(choices.clone().count() as u32);
+                    let art = choices
+                        .nth(pick as usize)
+                        .unwrap_or(ActiveArtifactId::ALL[0]);
                     self.spawn_pedestal(
                         OfferKind::ActiveArtifact(art),
                         cx,
@@ -1079,8 +1119,51 @@ impl Sim {
         if floor == 1 && self.tower.lap == 0 {
             self.place_first_floor_discovery_clusters();
         }
-        if floor >= 2 {
+        if floor == 1 {
+            self.place_first_floor_facility();
+        } else if floor >= 2 {
             self.place_tower_facilities();
+        }
+    }
+
+    /// Place 1 early-friendly facility (`InternDesk` or `PerformanceRoulette`, never
+    /// `RefactorTerminal`) on 1F strictly AFTER `dress_rooms()` and 1F discovery clusters,
+    /// using a private deterministic RNG and full clearance (`>= p.radius + 58`).
+    fn place_first_floor_facility(&mut self) {
+        const FACILITY_1F_SALT: u64 = 0x4641_4331_465F_5341;
+        let mut frng =
+            Rng::new(self.config.seed ^ FACILITY_1F_SALT ^ (u64::from(self.tower.lap) << 16));
+        let kind = if frng.below(2) == 0 {
+            PropKind::InternDesk
+        } else {
+            PropKind::PerformanceRoulette
+        };
+        let room_order = if frng.below(2) == 0 {
+            [
+                RoomKind::CombatCubicles,
+                RoomKind::CombatMeeting,
+                RoomKind::Atrium,
+            ]
+        } else {
+            [
+                RoomKind::CombatMeeting,
+                RoomKind::CombatCubicles,
+                RoomKind::Atrium,
+            ]
+        };
+        let room_count = usize::from(self.tower.room_count);
+        for gap in [68i32, 58] {
+            for rk in room_order {
+                for ri in 0..room_count {
+                    let room = self.tower.rooms[ri];
+                    if room.active
+                        && room.kind == rk
+                        && self.try_place_facility_gap(kind, ri, &mut frng, gap)
+                    {
+                        return;
+                    }
+                }
+            }
         }
     }
 
@@ -1159,6 +1242,16 @@ impl Sim {
     }
 
     fn try_place_facility(&mut self, kind: PropKind, room_idx: usize, frng: &mut Rng) -> bool {
+        self.try_place_facility_gap(kind, room_idx, frng, 68)
+    }
+
+    fn try_place_facility_gap(
+        &mut self,
+        kind: PropKind,
+        room_idx: usize,
+        frng: &mut Rng,
+        prop_gap: i32,
+    ) -> bool {
         use super::{MAX_PROPS, Mobility, dist};
         let free = self.world_props.props.iter().filter(|p| !p.active).count();
         if free <= MAX_PROPS / 8 {
@@ -1232,7 +1325,7 @@ impl Sim {
                 let min_gap = if p.kind == PropKind::Shopkeeper {
                     f(155)
                 } else {
-                    p.radius + f(68)
+                    p.radius + f(prop_gap)
                 };
                 dist(x, y, p.x, p.y) < min_gap
             });
@@ -2193,6 +2286,34 @@ impl Sim {
             let first_uid = self.next_uid;
             self.spawn_tower_room_wave(ri);
             self.start_room_task(ri, first_uid);
+            // Deferred Code Auditor ambush arrives safely at the start of the next combat room
+            // (never colliding with room-clear door unlocks or Phase::LevelUp popups).
+            if self.pending_code_auditor && self.tower.rooms[ri].kind != RoomKind::BossHall {
+                self.pending_code_auditor = false;
+                if self.debt.pct >= 70 {
+                    let room = self.tower.rooms[ri];
+                    let (rcx, rcy) = room.center_world();
+                    let seed = (rcx + Fixed::from_int(140), rcy);
+                    let (hx, hy) = self
+                        .deployment_spot(room, EnemyId::Wraith, seed)
+                        .unwrap_or_else(|| {
+                            self.room_entry(
+                                room,
+                                0,
+                                EnemyId::Wraith,
+                                true,
+                                [Fixed::HALF, Fixed::ZERO],
+                            )
+                        });
+                    self.spawn_enemy(EnemyId::Wraith, hx, hy, true);
+                    self.emit(SimEvent::Explosion {
+                        x: hx,
+                        y: hy,
+                        radius: Fixed::from_int(72),
+                        friendly: false,
+                    });
+                }
+            }
         }
         if self.tick_vault_lockdown(dt) {
             return;
@@ -2310,6 +2431,7 @@ impl Sim {
                         }
                         self.tower.rooms_cleared_count =
                             self.tower.rooms_cleared_count.saturating_add(1);
+                        self.shop_fresh_debt = 0;
                         if self.intern.active {
                             self.intern.rooms_cleared = self.intern.rooms_cleared.saturating_add(1);
                             if self.intern.level < 3 {
@@ -2329,7 +2451,7 @@ impl Sim {
                         // 1) Tear open a Black-Market Middleware Glitch Rift once per floor;
                         // 2) Every 2 cleared rooms, ambush with a high-speed Code Auditor hunter!
                         if self.debt.pct >= 70 {
-                            let (rcx, rcy) = self.tower.rooms[ri].center_world();
+                            let (rcx, _rcy) = self.tower.rooms[ri].center_world();
                             if !self.tower.black_market_rift_spawned {
                                 let rift_y = Fixed::from_int(
                                     (i32::from(self.tower.rooms[ri].y0) + 1) * TOWER_TILE + 44,
@@ -2347,16 +2469,9 @@ impl Sim {
                                 );
                             }
                             if self.tower.rooms_cleared_count.is_multiple_of(2) {
-                                let hx =
-                                    (rcx + Fixed::from_int(120)).clamp(min_x, max_x.max(min_x));
-                                let hy = rcy.clamp(min_y, max_y.max(min_y));
-                                self.spawn_enemy(EnemyId::Wraith, hx, hy, true);
-                                self.emit(SimEvent::Explosion {
-                                    x: hx,
-                                    y: hy,
-                                    radius: Fixed::from_int(72),
-                                    friendly: false,
-                                });
+                                // Arm Code Auditor for the next uncleared combat room instead of
+                                // spawning on room-clear / Phase::LevelUp!
+                                self.pending_code_auditor = true;
                             }
                         }
                     }
@@ -2464,14 +2579,27 @@ impl Sim {
                     _ => EnemyId::PieChartOverlord,
                 },
                 _ => {
-                    if self.tower.lap > 0 && self.rng.below(3) == 0 {
-                        EnemyId::PieChartOverlord
-                    } else {
-                        EnemyId::Tyrant
+                    let mut brng = Rng::new(
+                        self.config.seed
+                            ^ 0x3446_424F_5353_504F
+                            ^ (u64::from(self.tower.lap) << 32),
+                    );
+                    match brng.below(100) {
+                        0..50 => EnemyId::Tyrant,
+                        50..70 => EnemyId::PieChartOverlord,
+                        70..85 => EnemyId::Golem,
+                        _ => EnemyId::MergeHell,
                     }
                 }
             };
-            self.spawn_enemy(boss, cx, cy, false);
+            let uid = self.spawn_enemy(boss, cx, cy, false);
+            if self.tower.floor == 4
+                && boss != EnemyId::Tyrant
+                && let Some(e) = self.enemies.iter_mut().find(|e| e.uid == uid)
+            {
+                e.hp = e.hp * Fixed::from_ratio(145, 100);
+                e.max_hp = e.hp;
+            }
             return;
         }
         // 4F Outpost: CombatMeeting hosts a crisp ProdOutage blackout encounter right before Tyrant!

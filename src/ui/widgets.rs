@@ -892,6 +892,7 @@ pub fn choice_phrase(choice: ChoiceView) -> Phrase {
     match choice.kind {
         UpgradeKind::Stat(stat) => i18n::phrase(stat.meta().name),
         UpgradeKind::Weapon(id, _) => i18n::phrase(id.def().name),
+        UpgradeKind::Middleware(id, _) => i18n::phrase(id.def().name),
     }
 }
 
@@ -909,6 +910,7 @@ pub fn choice_note(choice: ChoiceView) -> Phrase {
     match choice.kind {
         UpgradeKind::Stat(stat) => i18n::phrase(stat.meta().desc),
         UpgradeKind::Weapon(id, _) => i18n::phrase(id.def().desc),
+        UpgradeKind::Middleware(id, _) => i18n::phrase(id.def().desc),
     }
 }
 
@@ -975,6 +977,11 @@ pub fn choice_grant(choice: ChoiceView) -> Grant {
         },
         UpgradeKind::Weapon(id, tier) => Grant {
             value: weapon_damage(id, tier),
+            signed: false,
+            percent: false,
+        },
+        UpgradeKind::Middleware(_, tier) => Grant {
+            value: i32::from(tier),
             signed: false,
             percent: false,
         },

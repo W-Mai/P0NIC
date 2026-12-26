@@ -147,40 +147,85 @@ impl Sim {
     }
 
     fn roll_stock(&mut self) -> OfferKind {
-        let early = self.wave < 6;
-        // Starting wave 2+, 14% chance for a 6-Slot Execution Ring Middleware plugin,
-        // plus 4% chance for a chargeable Active Artifact.
-        if self.wave >= 2 && self.rng.chance(Fixed::from_ratio(14, 100)) {
-            let idx = self.rng.below(MiddlewareId::COUNT as u32) as usize;
-            let id = MiddlewareId::ALL[idx];
-            let tier = self.roll_tier().max(id.def().rarity.min(2));
-            return OfferKind::Middleware(id, tier);
-        }
-        if self.wave >= 3 && self.rng.chance(Fixed::from_ratio(5, 100)) {
-            let idx = self.rng.below(ActiveArtifactId::COUNT as u32) as usize;
-            let id = ActiveArtifactId::ALL[idx];
-            return OfferKind::ActiveArtifact(id);
-        }
-        if self.rng.chance(Fixed::from_ratio(9, 20)) {
-            let id = if early {
-                WeaponId::ALL[self.rng.below(24) as usize]
+        let mw_surge = self.daily_mutator() == Some(super::DailyMutator::MiddlewareSurge);
+        if self.tower.active {
+            let floor = self.tower.floor;
+            let base_mw = if floor <= 1 { 14 } else { 15 };
+            let mw_pct = if mw_surge {
+                (base_mw * 2).min(50)
             } else {
-                self.meta_pick_weapon()
+                base_mw
             };
-            let tier = self.roll_tier();
-            OfferKind::Weapon(id, tier)
+            let art_pct = if floor <= 1 { 5 } else { 6 };
+            if self.rng.chance(Fixed::from_ratio(mw_pct, 100)) {
+                let idx = self.rng.below(MiddlewareId::COUNT as u32) as usize;
+                let id = MiddlewareId::ALL[idx];
+                let tier = self.roll_tier().max(id.def().rarity.min(2));
+                return OfferKind::Middleware(id, tier);
+            }
+            if self.rng.chance(Fixed::from_ratio(art_pct, 100)) {
+                let idx = self.rng.below(ActiveArtifactId::COUNT as u32) as usize;
+                let id = ActiveArtifactId::ALL[idx];
+                return OfferKind::ActiveArtifact(id);
+            }
+            if self.rng.chance(Fixed::from_ratio(9, 20)) {
+                let id = if floor <= 1 {
+                    if self.rng.chance(Fixed::from_ratio(25, 100)) {
+                        self.meta_pick_weapon()
+                    } else {
+                        WeaponId::ALL[self.rng.below(24) as usize]
+                    }
+                } else {
+                    self.meta_pick_weapon()
+                };
+                let tier = self.roll_tier();
+                OfferKind::Weapon(id, tier)
+            } else {
+                let rb_pct = if floor <= 1 { 20 } else { 42 };
+                let id = if self.rng.chance(Fixed::from_ratio(rb_pct, 100)) {
+                    self.meta_pick_item_pool(ItemPool::RuleBreaker)
+                } else {
+                    self.meta_pick_item_pool(ItemPool::CoreUtility)
+                };
+                let tier = self.roll_tier();
+                OfferKind::Item(id, tier)
+            }
         } else {
-            // Stratified pool: primary shop slots NEVER dilute with random Cat* micro-mods
-            // or retired items! Early waves draw CoreUtility; wave 6+ draws 55% Core / 45% RuleBreaker.
-            let id = if early {
-                self.meta_pick_item_pool(ItemPool::CoreUtility)
-            } else if self.rng.chance(Fixed::from_ratio(45, 100)) {
-                self.meta_pick_item_pool(ItemPool::RuleBreaker)
+            let early = self.wave < 6;
+            // Starting wave 2+, 14% chance for a 6-Slot Execution Ring Middleware plugin,
+            // plus 5% chance for a chargeable Active Artifact from wave 3+.
+            if self.wave >= 2 && self.rng.chance(Fixed::from_ratio(14, 100)) {
+                let idx = self.rng.below(MiddlewareId::COUNT as u32) as usize;
+                let id = MiddlewareId::ALL[idx];
+                let tier = self.roll_tier().max(id.def().rarity.min(2));
+                return OfferKind::Middleware(id, tier);
+            }
+            if self.wave >= 3 && self.rng.chance(Fixed::from_ratio(5, 100)) {
+                let idx = self.rng.below(ActiveArtifactId::COUNT as u32) as usize;
+                let id = ActiveArtifactId::ALL[idx];
+                return OfferKind::ActiveArtifact(id);
+            }
+            if self.rng.chance(Fixed::from_ratio(9, 20)) {
+                let id = if early {
+                    WeaponId::ALL[self.rng.below(24) as usize]
+                } else {
+                    self.meta_pick_weapon()
+                };
+                let tier = self.roll_tier();
+                OfferKind::Weapon(id, tier)
             } else {
-                self.meta_pick_item_pool(ItemPool::CoreUtility)
-            };
-            let tier = self.roll_tier();
-            OfferKind::Item(id, tier)
+                // Stratified pool: primary shop slots NEVER dilute with random Cat* micro-mods
+                // or retired items! Early waves draw CoreUtility; wave 6+ draws 55% Core / 45% RuleBreaker.
+                let id = if early {
+                    self.meta_pick_item_pool(ItemPool::CoreUtility)
+                } else if self.rng.chance(Fixed::from_ratio(45, 100)) {
+                    self.meta_pick_item_pool(ItemPool::RuleBreaker)
+                } else {
+                    self.meta_pick_item_pool(ItemPool::CoreUtility)
+                };
+                let tier = self.roll_tier();
+                OfferKind::Item(id, tier)
+            }
         }
     }
 
@@ -238,7 +283,8 @@ impl Sim {
         }
         let tier = offer_effective_tier(kind);
         let debt_cost = debt_cost_for_tier(tier);
-        self.add_tech_debt(debt_cost, true);
+        let added = self.add_tech_debt(debt_cost, true);
+        self.shop_fresh_debt = self.shop_fresh_debt.saturating_add(added).min(100);
         self.debt.borrowed_count = self.debt.borrowed_count.saturating_add(1);
         self.offer_bought(offer);
         true
@@ -276,7 +322,8 @@ impl Sim {
         self.weapons.swap_remove(lo);
         let new_id = self.meta_pick_weapon();
         self.grant_weapon(new_id, next_tier);
-        self.add_tech_debt(20, true);
+        let added = self.add_tech_debt(20, true);
+        self.shop_fresh_debt = self.shop_fresh_debt.saturating_add(added).min(100);
         self.debt.borrowed_count = self.debt.borrowed_count.saturating_add(1);
         self.compile_ring();
         self.emit(SimEvent::WeaponMerged {
@@ -286,37 +333,56 @@ impl Sim {
         true
     }
 
-    /// Coin cost of a standard Code Refactor (-20% Tech Debt). Rises +20% at 70%+ Red-Hot debt.
+    /// Coin cost of a standard Code Refactor (-20% old Tech Debt).
+    /// Scales with shop price inflation, rises +25% at 70%+ Red-Hot debt,
+    /// and rises +50% for the 2nd refactor within the same shop visit.
     pub fn refactor_debt_cost(&self) -> i32 {
-        if self.debt.pct >= 70 { 36 } else { 30 }
+        let mut cost = self.inflate_price(30);
+        if self.debt.pct >= 70 {
+            cost = (cost * 125 + 50) / 100;
+        }
+        if self.shop_refactors_used >= 1 {
+            cost = (cost * 150 + 50) / 100;
+        }
+        cost.max(1)
     }
 
-    /// Tech Debt percentage added by the next overdraft reroll (Wave 0 stub; B1 implements).
+    /// Tech Debt percentage added by the next overdraft reroll (`12 / 18 / 24 / 30`).
     pub fn overdraft_reroll_debt_cost(&self) -> u8 {
-        10
+        match self.shop_overdraft_rerolls {
+            0 => 12,
+            1 => 18,
+            2 => 24,
+            _ => 30,
+        }
     }
 
-    /// Portion of Tech Debt accrued prior to this shop visit (Wave 0 stub; B1 implements).
+    /// Portion of Tech Debt accrued prior to this shop visit (eligible for refactoring).
     pub fn refactorable_debt(&self) -> u8 {
-        self.debt.pct
+        self.debt.pct.saturating_sub(self.shop_fresh_debt)
     }
 
-    /// Whether a standard Code Refactor is currently permitted (Wave 0 stub; B1 implements).
+    /// Whether a standard Code Refactor is currently permitted (old debt > 0, max 2/shop).
     pub fn can_refactor_debt(&self) -> bool {
-        self.phase == Phase::Shop && self.refactorable_debt() > 0
+        self.phase == Phase::Shop && self.refactorable_debt() > 0 && self.shop_refactors_used < 2
     }
 
-    /// Spend materials in the shop to refactor away `-20%` Tech Debt.
+    /// Spend materials in the shop to refactor away up to `-20%` pre-existing Tech Debt.
     pub fn refactor_debt(&mut self) -> bool {
-        if self.phase != Phase::Shop || self.debt.pct == 0 {
+        if !self.can_refactor_debt() {
             return false;
         }
         let cost = self.refactor_debt_cost();
         if self.player.materials < cost {
             return false;
         }
+        let cut = 20u8.min(self.refactorable_debt());
+        if cut == 0 {
+            return false;
+        }
         self.spend_materials(cost);
-        self.reduce_tech_debt(20);
+        self.reduce_tech_debt(cut);
+        self.shop_refactors_used = self.shop_refactors_used.saturating_add(1);
         self.emit(SimEvent::ShopSold);
         true
     }
@@ -675,12 +741,15 @@ impl Sim {
         true
     }
 
-    /// Overdraft Reroll (`+10%` Tech Debt): force-reroll shop offers even at 0 materials!
+    /// Overdraft Reroll (`12 / 18 / 24 / 30%` escalating Tech Debt): force-reroll shop offers even at 0 materials!
     pub fn overdraft_reroll(&mut self) -> bool {
         if self.phase != Phase::Shop || self.debt.pct >= 100 {
             return false;
         }
-        self.add_tech_debt(10, true);
+        let debt_cost = self.overdraft_reroll_debt_cost();
+        let added = self.add_tech_debt(debt_cost, true);
+        self.shop_overdraft_rerolls = self.shop_overdraft_rerolls.saturating_add(1);
+        self.shop_fresh_debt = self.shop_fresh_debt.saturating_add(added).min(100);
         self.do_reroll();
         true
     }
