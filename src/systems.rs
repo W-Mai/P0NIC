@@ -104,6 +104,7 @@ fn ring_cell_draggable(game: &Game, cell: RingCell) -> bool {
         || game.input.suspended
         || game.settings_ui().get().open
         || game.meta_ui().get().open
+        || game.work_order_open
     {
         return false;
     }
@@ -148,7 +149,11 @@ fn compute_cursor_intent(
     if any_hovered {
         return CursorIntent::Pointer;
     }
-    if crate::input::combat_input_enabled(game) && game.hud.aim_manual && !game.cine.hides_hud() {
+    if crate::input::combat_input_enabled(game)
+        && !game.work_order_open
+        && game.hud.aim_manual
+        && !game.cine.hides_hud()
+    {
         return CursorIntent::Crosshair;
     }
     CursorIntent::Default

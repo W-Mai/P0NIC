@@ -9,6 +9,7 @@ pub enum Exercise {
     Loadout,
     Overtime,
     Retry,
+    Sandbox,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RetryResult {
@@ -39,6 +40,7 @@ pub(super) struct Origin {
     start_damage: Fixed,
     until: Fixed,
     dt_frac: Fixed64,
+    meta_ui: crate::ui::codex::MetaUi,
 }
 
 impl Game {
@@ -87,6 +89,14 @@ impl Game {
         }
     }
 
+    pub(super) fn begin_sandbox(&mut self, character: CharacterId) {
+        if self.practice.is_some() {
+            return;
+        }
+        let trial = Sim::new_sandbox(character, self.sim.meta);
+        self.begin_practice(trial, Exercise::Sandbox, 0);
+    }
+
     pub(super) fn begin_practice(&mut self, mut trial: Sim, kind: Exercise, seconds: i32) {
         if self.practice.is_some() {
             return;
@@ -96,6 +106,7 @@ impl Game {
         let until = trial.time + Fixed::from_int(seconds);
         let start_damage = trial.damage_dealt;
         let start_kills = trial.kills;
+        let meta_ui = self.meta_ui().get_untracked();
         let sim = core::mem::replace(&mut self.sim, trial);
         self.origin = Some(Box::new(Origin {
             sim,
@@ -111,9 +122,15 @@ impl Game {
             start_damage,
             until,
             dt_frac: self.dt_frac,
+            meta_ui,
         }));
         self.dt_frac = Fixed64::ZERO;
         self.review_open = false;
+        self.work_order_open = false;
+        self.sandbox_drawer_open = false;
+        self.sandbox_selected_slot = 0;
+        self.close_settings();
+        self.meta_ui().update(|s| s.open = false);
         self.aftermath = Aftermath::default();
         self.practice = Some(kind);
         self.practice_seconds = seconds;
@@ -143,7 +160,8 @@ impl Game {
         let Some(origin) = self.origin.take() else {
             return;
         };
-        if let Some(plan) = &mut self.plan {
+        let is_sandbox = self.practice == Some(Exercise::Sandbox);
+        if !is_sandbox && let Some(plan) = &mut self.plan {
             plan.trial = Some(planner::TrialScore {
                 kills: self.sim.kills.saturating_sub(origin.start_kills),
                 damage: (self.sim.damage_dealt - origin.start_damage).to_int(),
@@ -169,7 +187,7 @@ impl Game {
         }
         self.sim = origin.sim;
         self.dt_frac = origin.dt_frac;
-        if overtime {
+        if overtime && !is_sandbox {
             // Only the leaderboard changes. Do not settle, increment totals,
             // append another run, or copy the shift's inventory into the save.
             let posted = survived && self.sim.meta.bank_overtime(kills);
@@ -189,6 +207,10 @@ impl Game {
         }
         self.practice = None;
         self.practice_seconds = 0;
+        self.work_order_open = false;
+        self.sandbox_drawer_open = false;
+        self.sandbox_selected_slot = 0;
+        self.meta_ui().set(origin.meta_ui);
         self.screen = origin.screen;
         self.last_screen = Some(origin.screen);
         self.last_phase = Some(self.sim.phase);
@@ -270,12 +292,19 @@ impl Game {
             }
         }
         self.combat_audio.flush(self.clock_ms, &mut self.cues);
+        let is_sandbox = self.practice == Some(Exercise::Sandbox);
         let until = self.origin.as_ref().map_or(Fixed::ZERO, |o| o.until);
-        self.practice_seconds = (until - self.sim.time).ceil().to_int().max(0);
+        self.practice_seconds = if is_sandbox {
+            0
+        } else {
+            (until - self.sim.time).ceil().to_int().max(0)
+        };
         // Overtime settles on wave_time so long runs cannot lose a frame
         // from subtracting two large timestamps at the end of a shift.
-        if (self.practice_seconds == 0 && self.practice != Some(Exercise::Overtime))
-            || self.sim.phase != Phase::Arena
+        // Staging Sandbox never auto-exits; the player exits explicitly.
+        if !is_sandbox
+            && ((self.practice_seconds == 0 && self.practice != Some(Exercise::Overtime))
+                || self.sim.phase != Phase::Arena)
         {
             self.begin_aftermath();
         }

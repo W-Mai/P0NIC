@@ -547,3 +547,91 @@ pub fn open_copy_sheet(text: &str, zh: bool) {
         });
     });
 }
+
+/// Share a rendered Thermal Exit Receipt PNG via Web Share Level 2 on touch/mobile
+/// hosts when supported, otherwise download it via an automatic `<a download>` Blob URL.
+#[allow(clippy::result_unit_err)]
+pub fn share_or_download_png(
+    filename: &str,
+    bytes: &[u8],
+) -> Result<crate::receipt_png::ReceiptShareOutcome, ()> {
+    if bytes.is_empty() {
+        return Err(());
+    }
+    let window = web_sys::window().ok_or(())?;
+    let array = js_sys::Uint8Array::from(bytes);
+    let parts = js_sys::Array::of1(&array.into());
+    let blob_opts = web_sys::BlobPropertyBag::new();
+    blob_opts.set_type("image/png");
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &blob_opts)
+        .map_err(|_| ())?;
+
+    if crate::is_mobile_host() {
+        let file_opts = web_sys::FilePropertyBag::new();
+        file_opts.set_type("image/png");
+        let file_parts = js_sys::Array::of1(&blob.clone().into());
+        if let Ok(file) =
+            web_sys::File::new_with_blob_sequence_and_options(&file_parts, filename, &file_opts)
+        {
+            let nav: JsValue = window.navigator().into();
+            if let Ok(can_share_val) = js_sys::Reflect::get(&nav, &JsValue::from_str("canShare"))
+                && let Ok(can_share_fn) = can_share_val.dyn_into::<js_sys::Function>()
+                && let Ok(share_val) = js_sys::Reflect::get(&nav, &JsValue::from_str("share"))
+                && let Ok(share_fn) = share_val.dyn_into::<js_sys::Function>()
+            {
+                let files = js_sys::Array::of1(&file.into());
+                let payload = js_sys::Object::new();
+                let _ = js_sys::Reflect::set(&payload, &JsValue::from_str("files"), &files);
+                let _ = js_sys::Reflect::set(
+                    &payload,
+                    &JsValue::from_str("title"),
+                    &JsValue::from_str("P0NIC Exit Receipt"),
+                );
+                let allowed = can_share_fn
+                    .call1(&nav, &payload)
+                    .ok()
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if allowed && let Ok(ret) = share_fn.call1(&nav, &payload) {
+                    swallow_promise(ret);
+                    return Ok(crate::receipt_png::ReceiptShareOutcome::Shared);
+                }
+            }
+        }
+    }
+
+    let document = window.document().ok_or(())?;
+    let body = document.body().ok_or(())?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| ())?;
+    let anchor = document
+        .create_element("a")
+        .map_err(|_| ())?
+        .dyn_into::<web_sys::HtmlAnchorElement>()
+        .map_err(|_| ())?;
+    anchor.set_href(&url);
+    anchor.set_download(filename);
+    anchor
+        .style()
+        .set_css_text("position:fixed;top:-9999px;left:-9999px;opacity:0;");
+    if body.append_child(&anchor).is_err() {
+        let _ = web_sys::Url::revoke_object_url(&url);
+        return Err(());
+    }
+    anchor.click();
+    anchor.remove();
+    focus_canvas(&document);
+
+    let url_revoke = url.clone();
+    let revoke_cb = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&url_revoke);
+    });
+    let scheduled = revoke_cb.dyn_ref::<js_sys::Function>().is_some_and(|func| {
+        window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(func, 10_000)
+            .is_ok()
+    });
+    if !scheduled {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    }
+    Ok(crate::receipt_png::ReceiptShareOutcome::Downloaded)
+}

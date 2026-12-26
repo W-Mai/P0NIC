@@ -3474,3 +3474,82 @@ fn wave1_bridges_hitstop_sfx_roulette_toast_hud_and_seed_error_work() {
         );
     });
 }
+
+#[test]
+fn v18_sandbox_work_order_kpi_ots_and_cursor_controls() {
+    use p0nic::data::CharacterId;
+    use p0nic::model::{CursorIntent, Exercise, Screen};
+    use p0nic::sim::{KpiProtocol, RunMode};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+
+    // 1. Sandbox entry via GameHandle from Title + Tab drawer + Escape 2-step exit.
+    game.start_sandbox(CharacterId::ALL[0]);
+    assert!(game.sandbox_active());
+    assert!(game.hud().sandbox_active);
+    assert_eq!(game.practice(), Some(Exercise::Sandbox));
+    assert_eq!(game.screen(), Screen::Arena);
+    mock::advance_ms(33);
+    app.tick();
+    assert!(game.sandbox_active());
+
+    game.update(|g| assert!(g.on_key(PhysicalKey::Tab, true, false)));
+    assert!(game.sandbox_drawer_open());
+    game.update(|g| assert!(g.on_key(PhysicalKey::Escape, true, false)));
+    assert!(!game.sandbox_drawer_open());
+    assert!(game.sandbox_active());
+    game.update(|g| assert!(g.on_key(PhysicalKey::Escape, true, false)));
+    assert!(!game.sandbox_active());
+    assert_eq!(game.screen(), Screen::Title);
+
+    // 2. KPI OTS_LOCK locks camera to 3D and rejects toggle_camera back to 2D.
+    game.toggle_kpi_protocol(KpiProtocol::OTS_LOCK);
+    assert!(game.kpi_protocol().has(KpiProtocol::OTS_LOCK));
+    game.set_mode(RunMode::Tower);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+    });
+    game.toggle_aim();
+    assert!(game.read(|g| g.fx.rig.third_person && g.sim.in_third_person));
+    game.toggle_camera();
+    assert!(
+        game.read(|g| g.fx.rig.third_person && g.sim.in_third_person),
+        "OTS_LOCK must keep 3D camera locked"
+    );
+
+    // 3. Work Order modal pauses sim.time AND clears Crosshair cursor in systems.rs.
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(
+        app.world.resource::<CursorIntent>().copied(),
+        Some(CursorIntent::Crosshair)
+    );
+    let time_before_modal = game.read(|g| g.sim.time);
+    game.update(|g| {
+        g.work_order_open = true;
+    });
+    assert!(game.work_order_open());
+    for _ in 0..5 {
+        mock::advance_ms(33);
+        app.tick();
+    }
+    assert_eq!(
+        game.read(|g| g.sim.time),
+        time_before_modal,
+        "Work Order modal must pause Sim::step inside App::tick"
+    );
+    assert_ne!(
+        app.world.resource::<CursorIntent>().copied(),
+        Some(CursorIntent::Crosshair),
+        "Work Order modal must suppress combat Crosshair cursor"
+    );
+    game.close_work_order();
+    assert!(!game.work_order_open());
+    mock::advance_ms(33);
+    app.tick();
+    assert!(game.read(|g| g.sim.time) > time_before_modal);
+}

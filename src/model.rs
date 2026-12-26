@@ -26,10 +26,12 @@ use crate::data::{
 };
 use crate::i18n::Lang;
 use crate::input::{self, InputMode, InputState, NavDir, UiAction};
+use crate::receipt_png::{ReceiptPngInput, ReceiptPngStatus, ReceiptRingSlot};
 use crate::save::SaveHandle;
 use crate::sim::{
-    AimInput, AimMode, ElementReactionKind, MetaState, OfferKind, Phase, PropSurpriseKind,
-    RingEntry, RouteForkKind, RunConfig, RunMode, RunSummary, Sim, SimEvent, Unlocks, UpgradeKind,
+    AimInput, AimMode, BossRole, ElementReactionKind, EndlessMutator, KpiProtocol, MetaState,
+    OfferKind, Phase, PropSurpriseKind, RingArchetype, RingEntry, RouteForkKind, RunConfig,
+    RunMode, RunSummary, SandboxDpsSnapshot, Sim, SimEvent, Unlocks, UpgradeKind, WorkOrderKind,
 };
 use crate::view::Fx;
 use crate::view::arena::camera::Threat;
@@ -525,6 +527,24 @@ pub struct HudView {
     pub seed: u64,
     /// True when the active run was started with an explicit user/URL seed.
     pub custom_seed: bool,
+    /// Current 6-Ring corporate build archetype classification.
+    pub ring_archetype: RingArchetype,
+    /// Active KPI Heat Protocol modifier bitmask for the live run.
+    pub kpi_protocol: KpiProtocol,
+    /// Active Endless Overtime lap mutator (`None` on Lap 0 / non-endless).
+    pub endless_mutator: Option<EndlessMutator>,
+    /// True while inside the zero-save-pollution 6-Ring Staging Sandbox.
+    pub sandbox_active: bool,
+    /// True while the Tower Work Order choice modal is open (sim paused).
+    pub work_order_open: bool,
+    /// Active floor Work Order encounter kind.
+    pub work_order_kind: WorkOrderKind,
+    /// Active boss banter `(boss, role, 1-based phase)` when HUD is not hidden by a cinematic.
+    pub boss_banter: Option<(EnemyId, BossRole, u8)>,
+    /// True when the current victorious Tower run can continue into Endless Overtime.
+    pub can_continue_endless: bool,
+    /// True once the current run has entered Endless Overtime (`Victory Lap++`).
+    pub endless_continued: bool,
 }
 
 impl Default for HudView {
@@ -614,6 +634,15 @@ impl Default for HudView {
             hidden_floor_hint: crate::sim::HiddenFloorHint::default(),
             seed: DEFAULT_RUN_SEED,
             custom_seed: false,
+            ring_archetype: RingArchetype::default(),
+            kpi_protocol: KpiProtocol::NONE,
+            endless_mutator: None,
+            sandbox_active: false,
+            work_order_open: false,
+            work_order_kind: WorkOrderKind::default(),
+            boss_banter: None,
+            can_continue_endless: false,
+            endless_continued: false,
         }
     }
 }
@@ -942,6 +971,24 @@ pub struct Game {
     /// Contextual Office Rumor index (`0..12`) chosen on entering Results.
     #[observe]
     pub results_rumor: Option<u8>,
+    /// Selected KPI Heat Protocol modifiers configured in CharSelect (forced `NONE` on Daily).
+    #[observe]
+    pub kpi_protocol: KpiProtocol,
+    /// True while the Tower Work Order choice modal is open (pauses `Sim::step`).
+    #[observe]
+    pub work_order_open: bool,
+    /// Last Thermal Exit Receipt PNG export outcome (reset to `Idle` on new run / summary change).
+    #[observe]
+    pub receipt_png_status: ReceiptPngStatus,
+    /// Last saved desktop Thermal Exit Receipt PNG file path for status/toast display.
+    #[observe]
+    pub receipt_png_path: String,
+    /// True while the Staging Sandbox 6-Ring hot-swap drawer is expanded.
+    #[observe]
+    pub sandbox_drawer_open: bool,
+    /// Selected 6-Ring slot (`0..6`) inside the Staging Sandbox hot-swap drawer.
+    #[observe]
+    pub sandbox_selected_slot: usize,
     pub(crate) pending_copy_text: String,
     pub(crate) pending_copy_request: bool,
     pub(crate) copy_serial: u64,
@@ -1089,6 +1136,11 @@ impl Game {
         self.unlocks = Unlocks::default();
         self.copy_modal_open = false;
         self.results_rumor = None;
+        self.work_order_open = false;
+        self.receipt_png_status = ReceiptPngStatus::Idle;
+        self.receipt_png_path.clear();
+        self.sandbox_drawer_open = false;
+        self.sandbox_selected_slot = 0;
         self.seed_error = false;
         self.cam_exit_move_hold = None;
         self.fx.reset_run();
@@ -1109,6 +1161,9 @@ impl Game {
                 self.selected_mode = self.sim.mode;
                 self.selected_tainted = self.sim.tainted;
                 self.danger = self.sim.config.danger;
+                self.kpi_protocol = self.sim.kpi_protocol;
+            } else {
+                self.sim.set_kpi_protocol(KpiProtocol::NONE);
             }
             self.pinned_seed = if self.sim.custom_seed {
                 Some(self.sim.config.seed)
@@ -1130,6 +1185,12 @@ impl Game {
                 self.boss_warned_wave = self.sim.wave;
             }
         } else {
+            let protocol = if self.sim.daily_run {
+                KpiProtocol::NONE
+            } else {
+                self.kpi_protocol
+            };
+            self.sim.set_kpi_protocol(protocol);
             self.checkpoints.begin();
             self.can_resume = false;
             self.sync_camera();
@@ -1138,6 +1199,19 @@ impl Game {
                 self.cine_ms = 0;
                 self.cine_len_ms = 5_500;
             }
+        }
+        if !self.sandbox_active() && self.sim.kpi_protocol.has(KpiProtocol::OTS_LOCK) {
+            if !self.fx.rig.third_person {
+                let facing = if restored {
+                    self.sim.cam_yaw_rad
+                } else {
+                    self.sim.player.facing
+                };
+                self.fx.rig.restore(true, facing);
+            }
+            self.fx.rig.third_person = true;
+            self.sim.in_third_person = true;
+            self.sync_camera();
         }
         self.sync_ring_telemetry();
         self.refresh();
@@ -1297,6 +1371,12 @@ impl Game {
             copy_feedback_until_ms: 0,
             copy_modal_open: false,
             results_rumor: None,
+            kpi_protocol: KpiProtocol::NONE,
+            work_order_open: false,
+            receipt_png_status: ReceiptPngStatus::Idle,
+            receipt_png_path: String::new(),
+            sandbox_drawer_open: false,
+            sandbox_selected_slot: 0,
             pending_copy_text: String::new(),
             pending_copy_request: false,
             copy_serial: 0,
@@ -1444,6 +1524,7 @@ impl Game {
         }
         if self.screen == Screen::Arena
             && !self.paused
+            && !self.work_order_open
             && self.input.focused
             && !self.input.suspended
         {
@@ -1452,12 +1533,16 @@ impl Game {
             let sub_steps = if fast_combat { 2usize } else { 1usize };
             self.fx
                 .tick_scaled(elapsed_ms.saturating_mul(sub_steps as u32), elapsed_ms);
+            let banter_unblocked = self.cine == Cine::None && self.sim.phase == Phase::Arena;
             if self.cine != Cine::None {
                 self.cine_ms = self.cine_ms.saturating_add(elapsed_ms);
                 self.tick_transform_cine_beats();
                 if self.cine_ms >= self.cine_len_ms {
                     self.clear_cine();
                 }
+            }
+            if banter_unblocked {
+                self.fx.tick_boss_banter(elapsed_ms);
             }
             if matches!(self.cine, Cine::None | Cine::StoryBeat { .. })
                 && self.sim.phase == Phase::Arena
@@ -1589,8 +1674,12 @@ impl Game {
                                 // through a menu. Preserve its phase clock too.
                                 self.phase_ms = now_ms;
                                 self.entry_title_ms = Some(now_ms);
+                                self.fx.clear_boss_banter();
                             }
-                            SimEvent::WaveStarted { .. } => self.entry_title_ms = Some(now_ms),
+                            SimEvent::WaveStarted { .. } => {
+                                self.entry_title_ms = Some(now_ms);
+                                self.fx.clear_boss_banter();
+                            }
                             SimEvent::PlayerHit { amount, x, y } => {
                                 player_hit = true;
                                 self.fx.player_hit_number(
@@ -1837,8 +1926,14 @@ impl Game {
             // Drain any residual events emitted outside `Phase::Arena` (e.g. menu/bot actions).
             for (event, contact) in self.sim.drain_with_contacts() {
                 self.fx.ingest_contact(&event, contact);
+                if matches!(event, SimEvent::FloorEntered { .. }) {
+                    self.phase_ms = now_ms;
+                    self.entry_title_ms = Some(now_ms);
+                    self.fx.clear_boss_banter();
+                }
                 if matches!(event, SimEvent::WaveStarted { .. }) {
                     self.entry_title_ms = Some(now_ms);
+                    self.fx.clear_boss_banter();
                 }
                 if let SimEvent::Recycled(receipt) = event
                     && pending_toast_n < pending_toasts.len()
@@ -1862,12 +1957,14 @@ impl Game {
             if self.sim.phase == Phase::Defeat {
                 // The lethal hit wins even on a simultaneous boss kill.
                 self.clear_cine();
+                self.fx.clear_boss_banter();
             } else if let Some((x, y, payout)) = audit {
                 // The collector uses the Tyrant hull. Keep the encounter role
                 // from the event, since the live HP bar may now name a twin.
                 self.audit_reward = Some(payout);
                 self.cine_role = Some(crate::sim::BossRole::DebtCollector);
                 self.cine_target = Some([x, y]);
+                self.fx.clear_boss_banter();
                 self.start_cine(
                     Cine::BossDeath {
                         boss: EnemyId::Tyrant,
@@ -1878,6 +1975,7 @@ impl Game {
                 self.audit_reward = None;
                 self.cine_role = Some(role);
                 self.cine_target = Some([x, y]);
+                self.fx.clear_boss_banter();
                 self.start_cine(Cine::BossDeath { boss: kind }, 2_600);
             } else if let Some(kind) = trig_intro {
                 let role = self
@@ -1905,9 +2003,10 @@ impl Game {
                     Cine::BossIntro { boss: kind, major },
                     if major { 3_800 } else { 2_800 },
                 );
+                self.fx.trigger_boss_banter(kind, role, 1);
             } else if let Some((kind, phase)) = trig_phase {
                 // `SimEvent::BossPhase` uses 0-based phase (1 = Phase 2, 2 = Phase 3);
-                // `Cine::PhaseBeat` uses 1-based phase (2 or 3) to match audio cues.
+                // `Cine::PhaseBeat` and Boss Banter use 1-based phase (2 or 3).
                 let role = self
                     .sim
                     .boss_uid
@@ -1923,6 +2022,13 @@ impl Game {
                             .iter()
                             .find(|e| e.alive && e.kind == kind && e.phase == phase)
                     })
+                    .or_else(|| {
+                        self.sim
+                            .enemies
+                            .iter()
+                            .rev()
+                            .find(|e| e.alive && e.kind == kind)
+                    })
                     .map(|e| e.boss_role)
                     .unwrap_or(crate::sim::BossRole::Standard);
                 let beat_phase = phase.saturating_add(1);
@@ -1934,6 +2040,7 @@ impl Game {
                     },
                     2_200,
                 );
+                self.fx.trigger_boss_banter(kind, role, beat_phase);
                 if let Some([bx, by]) = self.cine_focus() {
                     self.fx
                         .cine_phase(fixed(bx), fixed(by), boss_color(kind), phase);
@@ -2008,6 +2115,12 @@ impl Game {
     /// Swap between the top-down and the third-person camera.
     pub fn toggle_camera(&mut self) {
         let entering_3d = !self.fx.rig.third_person;
+        if !entering_3d
+            && !self.sandbox_active()
+            && self.sim.kpi_protocol.has(KpiProtocol::OTS_LOCK)
+        {
+            return;
+        }
         if entering_3d {
             self.cam_exit_move_hold = None;
         } else {
@@ -2357,7 +2470,12 @@ impl Game {
             return true;
         }
         if self.practice.is_some() && matches!(action, UiAction::Back | UiAction::Pause) {
-            self.finish_practice();
+            if self.practice == Some(Exercise::Sandbox) && self.sandbox_drawer_open {
+                self.sandbox_drawer_open = false;
+                self.cues.push(crate::audio::UI_MOVE);
+            } else {
+                self.finish_practice();
+            }
             return true;
         }
         if self.ring_drag.take().is_some() && action == UiAction::Back {
@@ -2788,6 +2906,30 @@ impl Game {
                             true
                         }
                         _ => false,
+                    }
+                } else if self.work_order_open {
+                    match action {
+                        UiAction::Nav(dir) => {
+                            let prev = self.focus_index.min(2);
+                            let next = match dir {
+                                NavDir::Up | NavDir::Left => prev.saturating_sub(1),
+                                NavDir::Down | NavDir::Right => (prev + 1).min(2),
+                            };
+                            if next != prev {
+                                self.focus_index = next;
+                                self.cues.push(crate::audio::UI_MOVE);
+                            }
+                            true
+                        }
+                        UiAction::Confirm | UiAction::PrimaryConfirm => {
+                            self.resolve_work_order(self.focus_index.min(2));
+                            true
+                        }
+                        UiAction::Back | UiAction::Pause => {
+                            self.close_work_order();
+                            true
+                        }
+                        _ => true,
                     }
                 } else if self.sim.phase == Phase::LevelUp {
                     match action {
@@ -3460,9 +3602,31 @@ impl Game {
         let in_combat = self.screen == Screen::Arena
             && self.sim.phase == Phase::Arena
             && !self.paused
+            && !self.work_order_open
             && !self.full_map_open
             && !self.settings_ui().get().open
             && !self.meta_ui().get().open;
+
+        if self.sandbox_active()
+            && pressed
+            && !repeat
+            && !self.settings_ui().get().open
+            && !self.meta_ui().get().open
+        {
+            if key == PhysicalKey::Tab {
+                self.toggle_sandbox_drawer();
+                return true;
+            }
+            if key == PhysicalKey::Escape {
+                if self.sandbox_drawer_open {
+                    self.sandbox_drawer_open = false;
+                    self.cues.push(crate::audio::UI_MOVE);
+                } else {
+                    self.exit_sandbox();
+                }
+                return true;
+            }
+        }
 
         if in_combat {
             let keybinds = self.save.read(|s| s.keybinds);
@@ -3642,6 +3806,24 @@ impl Game {
             };
         }
 
+        // Tower Work Order modal consumes number shortcuts (`1`/`2`/`3`), nav and Escape.
+        if self.work_order_open && self.screen == Screen::Arena && !self.paused {
+            if let Some(dir) = input::nav_dir(key) {
+                return self.dispatch_action(UiAction::Nav(dir));
+            }
+            match key {
+                PhysicalKey::Digit1 | PhysicalKey::Numpad1 => self.resolve_work_order(0),
+                PhysicalKey::Digit2 | PhysicalKey::Numpad2 => self.resolve_work_order(1),
+                PhysicalKey::Digit3 | PhysicalKey::Numpad3 => self.resolve_work_order(2),
+                PhysicalKey::Enter | PhysicalKey::Space => {
+                    self.resolve_work_order(self.focus_index.min(2));
+                }
+                PhysicalKey::Escape | PhysicalKey::Backspace => self.close_work_order(),
+                _ => {}
+            }
+            return true;
+        }
+
         // Title shortcuts (`C`, `A`, `R`, `S`, `M`, `L`) stay ahead of WASD on Title
         // so single-key accelerators always work reliably.
         if self.screen == Screen::Title {
@@ -3751,6 +3933,10 @@ impl Game {
                 true
             }
             PhysicalKey::Tab => {
+                if self.sandbox_active() {
+                    self.toggle_sandbox_drawer();
+                    return true;
+                }
                 if self.screen == Screen::Arena && !self.paused {
                     if self.sim.phase == Phase::Shop {
                         self.toggle_shop_tab_action();
@@ -3853,6 +4039,7 @@ impl Game {
             }
         }
         self.sim.set_meta(meta);
+        self.sim.set_kpi_protocol(self.kpi_protocol);
         self.enter_run(false);
     }
 
@@ -4466,7 +4653,7 @@ impl Game {
     /// Primary 3D context interaction (`[G]` / button): Pick or Buy pedestal,
     /// Pay Vault Laser Gate, or Ascend / Clock Out at Floor Elevator.
     pub fn interact_primary(&mut self) {
-        if self.practice.is_some() {
+        if self.practice.is_some() || self.work_order_open {
             return;
         }
         if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
@@ -4504,7 +4691,17 @@ impl Game {
                 }
                 opened
             }
-            ContextPrompt::WorkOrder { .. } => self.sim.open_work_order(),
+            ContextPrompt::WorkOrder { .. } => {
+                if self.sim.open_work_order() {
+                    self.work_order_open = true;
+                    self.focus_index = 0;
+                    self.input.clear();
+                    self.cues.push(crate::audio::UI_MOVE);
+                    self.sync_hud();
+                    self.revision = self.revision.wrapping_add(1);
+                }
+                return;
+            }
             ContextPrompt::ShopBenchRobbed | ContextPrompt::None => false,
         };
         if ok {
@@ -4515,7 +4712,7 @@ impl Game {
     /// Secondary 3D context interaction (`[H]` / button): Force Ship pedestal
     /// on Tech Debt, finance the vault gate, or Victory Lap!
     pub fn interact_secondary(&mut self) {
-        if self.practice.is_some() {
+        if self.practice.is_some() || self.work_order_open {
             return;
         }
         if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
@@ -4546,7 +4743,7 @@ impl Game {
 
     /// Descend into the production database through a rift.
     pub fn interact_tertiary(&mut self) {
-        if self.practice.is_some() {
+        if self.practice.is_some() || self.work_order_open {
             return;
         }
         if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
@@ -4574,7 +4771,11 @@ impl Game {
     }
 
     pub fn dash(&mut self) {
-        if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
+        if self.screen != Screen::Arena
+            || self.paused
+            || self.work_order_open
+            || self.sim.phase != Phase::Arena
+        {
             return;
         }
         if self.sim.active.aim_mode == AimMode::Manual {
@@ -4588,7 +4789,11 @@ impl Game {
     }
 
     pub fn use_active(&mut self) {
-        if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
+        if self.screen != Screen::Arena
+            || self.paused
+            || self.work_order_open
+            || self.sim.phase != Phase::Arena
+        {
             return;
         }
         if self.sim.trigger_active_artifact() {
@@ -4598,7 +4803,11 @@ impl Game {
     }
 
     pub fn use_macro(&mut self) {
-        if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
+        if self.screen != Screen::Arena
+            || self.paused
+            || self.work_order_open
+            || self.sim.phase != Phase::Arena
+        {
             return;
         }
         if self.sim.trigger_hotfix_macro() {
@@ -4608,7 +4817,7 @@ impl Game {
     }
 
     pub fn toggle_aim(&mut self) {
-        if self.screen != Screen::Arena || self.paused {
+        if self.screen != Screen::Arena || self.paused || self.work_order_open {
             return;
         }
         self.sim.toggle_aim_mode();
@@ -4648,6 +4857,9 @@ impl Game {
                 self.unlocks = Unlocks::default();
             }
             self.summary = None;
+            self.receipt_png_status = ReceiptPngStatus::Idle;
+            self.receipt_png_path.clear();
+            self.work_order_open = false;
             self.aftermath = Aftermath::default();
             self.screen = Screen::Arena;
             self.paused = false;
@@ -4699,7 +4911,16 @@ impl Game {
             return;
         }
         if self.practice.is_some() {
-            self.finish_practice();
+            if self.practice == Some(Exercise::Sandbox) && self.sandbox_drawer_open {
+                self.sandbox_drawer_open = false;
+                self.cues.push(crate::audio::UI_MOVE);
+            } else {
+                self.finish_practice();
+            }
+            return;
+        }
+        if self.work_order_open {
+            self.close_work_order();
             return;
         }
         if self.plan.is_some() {
@@ -5163,6 +5384,10 @@ impl Game {
         if self.screen == Screen::Arena {
             self.clear_run_save();
             self.clear_cine();
+            self.fx.clear_boss_banter();
+            self.work_order_open = false;
+            self.receipt_png_status = ReceiptPngStatus::Idle;
+            self.receipt_png_path.clear();
             self.summary = Some(self.sim.summary());
             self.sync_ring_telemetry();
             self.results_rumor =
@@ -5289,6 +5514,7 @@ impl Game {
             .save
             .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
         self.sim.set_meta(meta);
+        self.sim.set_kpi_protocol(KpiProtocol::NONE);
         self.cues.push(crate::audio::UI_CONFIRM);
         self.enter_run(false);
     }
@@ -5404,6 +5630,10 @@ impl Game {
         self.before_defeat = None;
         self.aftermath = Aftermath::default();
         self.clear_cine();
+        self.fx.clear_boss_banter();
+        self.work_order_open = false;
+        self.receipt_png_status = ReceiptPngStatus::Idle;
+        self.receipt_png_path.clear();
         self.pinned_seed = None;
         self.seed_error = false;
         self.copy_modal_open = false;
@@ -5541,52 +5771,97 @@ impl Game {
             if !self.aftermath.holding() {
                 self.clear_cine();
             }
-            self.before_defeat = self.sim.can_hotfix_revive().then(|| {
-                self.save
-                    .read(|s| crate::save::BeforeDefeat::capture(s, self.sim.meta))
-            });
-            self.sim.settle_meta();
-            let summary = self.sim.summary();
-            self.unlocks = self.sim.unlocks;
-            // Drain newly emitted achievement unlocks so both SFX and unlock
-            // banners fire reliably instead of being swallowed by save sync.
-            let mut unlocked_any = false;
-            for event in self.sim.drain_events() {
-                if let SimEvent::AchievementUnlocked { id } = event {
-                    crate::ui::achievements::enqueue_unlocked(
-                        &mut self.ui.achievement_banner.borrow_mut(),
-                        id,
-                    );
-                    unlocked_any = true;
+            self.fx.clear_boss_banter();
+            self.work_order_open = false;
+            self.receipt_png_status = ReceiptPngStatus::Idle;
+            self.receipt_png_path.clear();
+
+            let summary = if self.sim.endless_continued {
+                // Endless Overtime continuation: the base Tower clear already
+                // settled runs/victories/kills/history once. Only update
+                // high-water records and preserve the run's victory honor.
+                self.before_defeat = None;
+                self.sim.settle_endless_extension();
+                let mut s = self.sim.summary();
+                s.victory = true;
+                if self.sim.phase == Phase::Defeat {
+                    s.ending = crate::sim::EndingId::InfiniteLap;
                 }
-            }
-            if self.aftermath.holding() {
-                self.aftermath.achievement = unlocked_any;
-            } else if unlocked_any {
-                self.cues.push_front(crate::audio::MEDAL);
-            }
-            let meta_bytes = self.sim.meta.encode();
-            self.save.update(|s| s.meta_bytes = meta_bytes);
-            self.save.record_run(
-                summary.character,
-                // A tower's scaling wave is not a Classic personal best.
-                if self.sim.tower.active {
-                    0
+                self.unlocks = Unlocks::default();
+                let mut unlocked_any = false;
+                for event in self.sim.drain_events() {
+                    if let SimEvent::AchievementUnlocked { id } = event {
+                        crate::ui::achievements::enqueue_unlocked(
+                            &mut self.ui.achievement_banner.borrow_mut(),
+                            id,
+                        );
+                        unlocked_any = true;
+                    }
+                }
+                if self.aftermath.holding() {
+                    self.aftermath.achievement = unlocked_any;
+                } else if unlocked_any {
+                    self.cues.push_front(crate::audio::MEDAL);
+                }
+                let meta_bytes = self.sim.meta.encode();
+                self.save.update(|save| save.meta_bytes = meta_bytes);
+                if self.checkpoints.flush_profile(&self.save) {
+                    self.clear_run_save();
                 } else {
-                    summary.wave
-                },
-                summary.kills,
-                summary.victory,
-            );
-            if self.checkpoints.flush_profile(&self.save) {
-                self.clear_run_save();
+                    self.checkpoints.begin();
+                    self.can_resume = false;
+                    self.checkpoint_failed = false;
+                }
+                s
             } else {
-                // Leave the last known-good run on disk if the profile write
-                // failed. A later profile autosave invalidates it by run count.
-                self.checkpoints.begin();
-                self.can_resume = false;
-                self.checkpoint_failed = false;
-            }
+                self.before_defeat = self.sim.can_hotfix_revive().then(|| {
+                    self.save
+                        .read(|s| crate::save::BeforeDefeat::capture(s, self.sim.meta))
+                });
+                self.sim.settle_meta();
+                let summary = self.sim.summary();
+                self.unlocks = self.sim.unlocks;
+                // Drain newly emitted achievement unlocks so both SFX and unlock
+                // banners fire reliably instead of being swallowed by save sync.
+                let mut unlocked_any = false;
+                for event in self.sim.drain_events() {
+                    if let SimEvent::AchievementUnlocked { id } = event {
+                        crate::ui::achievements::enqueue_unlocked(
+                            &mut self.ui.achievement_banner.borrow_mut(),
+                            id,
+                        );
+                        unlocked_any = true;
+                    }
+                }
+                if self.aftermath.holding() {
+                    self.aftermath.achievement = unlocked_any;
+                } else if unlocked_any {
+                    self.cues.push_front(crate::audio::MEDAL);
+                }
+                let meta_bytes = self.sim.meta.encode();
+                self.save.update(|s| s.meta_bytes = meta_bytes);
+                self.save.record_run(
+                    summary.character,
+                    // A tower's scaling wave is not a Classic personal best.
+                    if self.sim.tower.active {
+                        0
+                    } else {
+                        summary.wave
+                    },
+                    summary.kills,
+                    summary.victory,
+                );
+                if self.checkpoints.flush_profile(&self.save) {
+                    self.clear_run_save();
+                } else {
+                    // Leave the last known-good run on disk if the profile write
+                    // failed. A later profile autosave invalidates it by run count.
+                    self.checkpoints.begin();
+                    self.can_resume = false;
+                    self.checkpoint_failed = false;
+                }
+                summary
+            };
             self.summary = Some(summary);
             self.sync_ring_telemetry();
             self.results_rumor =
@@ -5723,7 +5998,10 @@ impl Game {
         } else {
             100
         };
-        let context_prompt = if self.sim.phase == Phase::Arena && self.practice.is_none() {
+        let context_prompt = if self.sim.phase == Phase::Arena
+            && self.practice.is_none()
+            && !self.work_order_open
+        {
             if self.sim.can_continue_trial() {
                 ContextPrompt::TrialWave
             } else if let Some(pi) = self.sim.nearest_pedestal() {
@@ -5806,6 +6084,10 @@ impl Game {
                 ContextPrompt::Elevator {
                     floor: self.sim.tower.floor,
                     lap: self.sim.tower.lap,
+                }
+            } else if self.sim.near_work_order() {
+                ContextPrompt::WorkOrder {
+                    kind: self.sim.work_order.kind,
                 }
             } else if self.sim.near_shop_workbench() {
                 ContextPrompt::ShopBench
@@ -6072,6 +6354,21 @@ impl Game {
             hidden_floor_hint: self.sim.hidden_floor_hint(),
             seed: self.sim.config.seed,
             custom_seed: self.sim.custom_seed,
+            ring_archetype: self.sim.ring_archetype(),
+            kpi_protocol: self.sim.kpi_protocol,
+            endless_mutator: self.sim.endless_lap_mutator(),
+            sandbox_active: self.sandbox_active(),
+            work_order_open: self.work_order_open,
+            work_order_kind: self.sim.work_order.kind,
+            boss_banter: if !self.cine.hides_hud() {
+                self.fx
+                    .active_boss_banter()
+                    .map(|b| (b.boss, b.role, b.phase))
+            } else {
+                None
+            },
+            can_continue_endless: self.sim.can_continue_endless(),
+            endless_continued: self.sim.endless_continued,
         };
         if self.paused
             || self.sim.phase != Phase::Arena
@@ -6153,6 +6450,149 @@ impl Game {
     /// Dismiss the desktop/headless manual-copy modal.
     pub fn close_copy_modal(&mut self) {
         self.copy_modal_open = false;
+    }
+
+    /// Toggle one KPI Heat Protocol modifier bit on CharSelect.
+    pub fn toggle_kpi_protocol(&mut self, bit: u8) {
+        let next = self.kpi_protocol.toggle(bit);
+        if next != self.kpi_protocol {
+            self.kpi_protocol = next;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    /// Clear all selected KPI Heat Protocol modifiers.
+    pub fn clear_kpi_protocol(&mut self) {
+        if self.kpi_protocol != KpiProtocol::NONE {
+            self.kpi_protocol = KpiProtocol::NONE;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    /// Resolve the active Tower Work Order modal with option `0 | 1 | 2`.
+    pub fn resolve_work_order(&mut self, option: u8) {
+        if !self.work_order_open {
+            return;
+        }
+        if self.sim.resolve_work_order(option) {
+            self.work_order_open = false;
+            self.input.clear();
+            self.last_ms = clock_now_ns() / 1_000_000;
+            self.cues.push(crate::audio::UI_CONFIRM);
+            self.sync_hud();
+            self.sync_menus();
+            self.check_run_end();
+            self.autosave_run(true);
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Close the Tower Work Order modal without resolving it (leaves beacon intact).
+    pub fn close_work_order(&mut self) {
+        if self.work_order_open {
+            self.work_order_open = false;
+            self.input.clear();
+            self.last_ms = clock_now_ns() / 1_000_000;
+            self.cues.push(crate::audio::UI_MOVE);
+            self.sync_hud();
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Launch the zero-save-pollution 6-Ring Staging Sandbox with `character`.
+    pub fn start_sandbox(&mut self, character: CharacterId) {
+        self.begin_sandbox(character);
+    }
+
+    /// Exit the 6-Ring Staging Sandbox and restore the exact origin screen & meta overlay.
+    pub fn exit_sandbox(&mut self) {
+        if self.practice == Some(Exercise::Sandbox) {
+            self.finish_practice();
+        }
+    }
+
+    /// Toggle the 6-Ring hot-swap drawer inside the Staging Sandbox.
+    pub fn toggle_sandbox_drawer(&mut self) {
+        if self.sandbox_active() {
+            self.sandbox_drawer_open = !self.sandbox_drawer_open;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    /// Select a 6-Ring slot (`0..6`) inside the Staging Sandbox hot-swap drawer.
+    pub fn sandbox_select_slot(&mut self, slot: usize) {
+        if self.sandbox_active() && slot < 6 {
+            self.sandbox_selected_slot = slot;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    /// Set the number of immortal Tank target dummies (`1..=3`) in the Staging Sandbox.
+    pub fn sandbox_set_dummy_count(&mut self, count: u8) {
+        if self.sandbox_active() {
+            self.sim.sandbox_set_dummy_count(count);
+            self.sync_hud();
+            self.sync_menus();
+            self.cues.push(crate::audio::UI_MOVE);
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Set the player's Tech Debt percentage (`0..=100`) in the Staging Sandbox.
+    pub fn sandbox_set_debt(&mut self, pct: u8) {
+        if self.sandbox_active() {
+            self.sim.sandbox_set_debt(pct);
+            self.sync_hud();
+            self.sync_menus();
+            self.cues.push(crate::audio::UI_MOVE);
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Hot-swap a weapon (`id`, `tier`) into 6-Ring `slot` in the Staging Sandbox.
+    pub fn sandbox_set_slot_weapon(&mut self, slot: usize, id: WeaponId, tier: u8) {
+        if self.sandbox_active() && slot < 6 {
+            self.sim.sandbox_set_slot_weapon(slot, id, tier);
+            self.sandbox_selected_slot = slot;
+            self.sync_hud();
+            self.sync_menus();
+            self.cues.push(crate::audio::SHOP_BUY);
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Hot-swap a middleware (`id`, `tier`) into 6-Ring `slot` in the Staging Sandbox.
+    pub fn sandbox_set_slot_middleware(&mut self, slot: usize, id: MiddlewareId, tier: u8) {
+        if self.sandbox_active() && slot < 6 {
+            self.sim.sandbox_set_slot_middleware(slot, id, tier);
+            self.sandbox_selected_slot = slot;
+            self.sync_hud();
+            self.sync_menus();
+            self.cues.push(crate::audio::SHOP_BUY);
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Clear 6-Ring `slot` in the Staging Sandbox.
+    pub fn sandbox_clear_slot(&mut self, slot: usize) {
+        if self.sandbox_active() && slot < 6 {
+            self.sim.sandbox_clear_slot(slot);
+            self.sandbox_selected_slot = slot;
+            self.sync_hud();
+            self.sync_menus();
+            self.cues.push(crate::audio::SHOP_SELL);
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Reset the 30-bucket 5-second rolling DPS meter in the Staging Sandbox.
+    pub fn sandbox_reset_dps(&mut self) {
+        if self.sandbox_active() {
+            self.sim.sandbox_reset_dps();
+            self.sync_hud();
+            self.cues.push(crate::audio::UI_MOVE);
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     fn sync_menus(&mut self) {
@@ -6761,6 +7201,10 @@ impl Game {
                 if self.paused {
                     return false;
                 }
+                if self.sandbox_active() && self.sandbox_drawer_open && index < 6 {
+                    self.sandbox_selected_slot = index;
+                    return true;
+                }
                 match self.sim.phase {
                     Phase::LevelUp => self.choose_upgrade(index),
                     Phase::Shop if self.route_picker.is_some() => self.start_route(index),
@@ -6878,6 +7322,178 @@ impl Game {
         }
         self.ui.title_hover_driven_quit.set(false);
     }
+
+    /// True while inside the 6-Ring Staging Sandbox.
+    pub fn sandbox_active(&self) -> bool {
+        self.practice == Some(Exercise::Sandbox) || self.sim.sandbox.active
+    }
+
+    /// Live 5-second rolling DPS and slot breakdown snapshot for the Staging Sandbox.
+    pub fn sandbox_dps(&self) -> SandboxDpsSnapshot {
+        self.sim.sandbox_dps()
+    }
+
+    /// Continue a victorious Tower run into Endless Overtime (`Victory Lap++`).
+    pub fn continue_endless_lap(&mut self) -> bool {
+        if !self.sim.continue_endless_lap() {
+            return false;
+        }
+        self.summary = None;
+        self.receipt_png_status = ReceiptPngStatus::Idle;
+        self.receipt_png_path.clear();
+        self.aftermath = Aftermath::default();
+        self.clear_cine();
+        self.fx.clear_boss_banter();
+        self.before_defeat = None;
+        self.review_open = false;
+        self.work_order_open = false;
+        self.paused = false;
+        self.stats_panel = false;
+        self.full_map_open = false;
+        self.close_settings();
+        self.meta_ui().update(|s| s.open = false);
+        self.screen = Screen::Arena;
+        self.last_screen = Some(Screen::Arena);
+        self.last_phase = Some(self.sim.phase);
+        self.phase_ms = self.clock_ms;
+        self.entry_title_ms = Some(self.clock_ms);
+        self.input.clear();
+        self.last_ms = clock_now_ns() / 1_000_000;
+        self.checkpoints.begin();
+        self.cues.push(crate::audio::LEVEL_UP);
+        self.sync_hud();
+        self.sync_menus();
+        self.autosave_run(true);
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
+    /// Build the complete input structure for rendering a 480x760 Thermal Exit Receipt PNG.
+    pub fn build_receipt_png_input(&self) -> Option<ReceiptPngInput> {
+        let summary = self.summary?;
+        let ledger = &self.sim.damage_ledger;
+        let total_q8 = ledger.total_q8();
+        let mut slots = [ReceiptRingSlot::default(); 6];
+        for (slot, dst) in slots.iter_mut().enumerate() {
+            let slot_q8 = ledger.slot_total[slot];
+            let damage = slot_q8 >> 8;
+            let share_pct = slot_q8
+                .saturating_mul(100)
+                .saturating_add(total_q8 / 2)
+                .checked_div(total_q8)
+                .map_or(0, |p| p.min(100) as u8);
+            *dst = match self.sim.ring_entry(slot) {
+                RingEntry::Empty => ReceiptRingSlot {
+                    kind: 0,
+                    tier: 0,
+                    weapon: None,
+                    middleware: None,
+                    damage,
+                    share_pct,
+                },
+                RingEntry::Weapon(wi) => {
+                    let w = self.sim.weapons[wi];
+                    ReceiptRingSlot {
+                        kind: 1,
+                        tier: w.tier.max(1),
+                        weapon: Some(w.def),
+                        middleware: None,
+                        damage,
+                        share_pct,
+                    }
+                }
+                RingEntry::Middleware(m) => ReceiptRingSlot {
+                    kind: 2,
+                    tier: m.tier.max(1),
+                    weapon: None,
+                    middleware: Some(m.id),
+                    damage,
+                    share_pct,
+                },
+            };
+        }
+        let summary_dmg = summary.damage_dealt.to_int().max(0) as u64;
+        let ledger_dmg = total_q8 >> 8;
+        Some(ReceiptPngInput {
+            lang: self.lang,
+            version: concat!(
+                "v",
+                env!("CARGO_PKG_VERSION_MAJOR"),
+                ".",
+                env!("CARGO_PKG_VERSION_MINOR")
+            ),
+            character: summary.character,
+            tainted: self.sim.tainted,
+            mode: self.sim.mode,
+            victory: summary.victory,
+            clocked_out: summary.clocked_out,
+            ending: summary.ending,
+            floor: self.sim.tower.floor,
+            wave: summary.wave,
+            lap: self.sim.tower.lap,
+            kills: summary.kills,
+            materials: summary.materials,
+            peak_debt: self.sim.peak_debt(),
+            damage_dealt: summary_dmg.max(ledger_dmg),
+            duration_secs: summary.time.to_int().max(0) as u32,
+            score: summary.score,
+            seed_code: crate::sim::seed::format_seed_code(summary.seed),
+            seed_bits: summary.seed,
+            archetype: self.sim.ring_archetype(),
+            protocol: self.sim.kpi_protocol,
+            closed_loop: self.sim.ring_closed_loop,
+            slots,
+        })
+    }
+
+    /// Render and export (share/download on Web, write to `<app_data_dir>/receipts/` on Desktop)
+    /// the current run's 480x760 Thermal Exit Receipt PNG.
+    pub fn export_receipt_png(&mut self) -> ReceiptPngStatus {
+        let Some(input) = self.build_receipt_png_input() else {
+            self.receipt_png_status = ReceiptPngStatus::Failed;
+            return ReceiptPngStatus::Failed;
+        };
+        let png = crate::receipt_png::render_receipt_png(&input);
+        if png.is_empty() {
+            self.receipt_png_status = ReceiptPngStatus::Failed;
+            return ReceiptPngStatus::Failed;
+        }
+        let filename = format!("p0nic-{}.png", input.seed_code);
+        #[cfg(target_arch = "wasm32")]
+        {
+            match crate::web::share_or_download_png(&filename, &png) {
+                Ok(crate::receipt_png::ReceiptShareOutcome::Shared) => {
+                    self.receipt_png_status = ReceiptPngStatus::Shared;
+                    self.cues.push(crate::audio::UI_CONFIRM);
+                }
+                Ok(crate::receipt_png::ReceiptShareOutcome::Downloaded) => {
+                    self.receipt_png_status = ReceiptPngStatus::Saved;
+                    self.cues.push(crate::audio::UI_CONFIRM);
+                }
+                Err(()) => {
+                    self.receipt_png_status = ReceiptPngStatus::Failed;
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dest = mirui::core::storage::FileStorage::app_data_dir("p0nic")
+                .map(|d| d.join("receipts").join(&filename));
+            let ok = dest.as_ref().is_some_and(|path| {
+                path.parent()
+                    .is_none_or(|p| std::fs::create_dir_all(p).is_ok())
+                    && std::fs::write(path, &png).is_ok()
+            });
+            if ok && let Some(path) = dest {
+                self.receipt_png_path = path.to_string_lossy().into_owned();
+                self.receipt_png_status = ReceiptPngStatus::Saved;
+                self.cues.push(crate::audio::UI_CONFIRM);
+            } else {
+                self.receipt_png_status = ReceiptPngStatus::Failed;
+            }
+        }
+        self.receipt_png_status
+    }
 }
 
 impl GameHandle {
@@ -6985,6 +7601,37 @@ impl GameHandle {
         self.update(|g| out = g.import_save_code(raw));
         out
     }
+
+    /// True while inside the 6-Ring Staging Sandbox (reactive).
+    pub fn sandbox_active(&self) -> bool {
+        let _ = self.revision();
+        self.read(Game::sandbox_active)
+    }
+
+    /// Live 5-second rolling DPS snapshot for the Staging Sandbox (reactive).
+    pub fn sandbox_dps(&self) -> SandboxDpsSnapshot {
+        let _ = self.revision();
+        self.read(Game::sandbox_dps)
+    }
+
+    /// Continue a victorious Tower run into Endless Overtime (`Victory Lap++`).
+    pub fn continue_endless_lap(&self) -> bool {
+        let mut out = false;
+        self.update(|g| out = g.continue_endless_lap());
+        out
+    }
+
+    /// Build the input structure for rendering a 480x760 Thermal Exit Receipt PNG.
+    pub fn build_receipt_png_input(&self) -> Option<ReceiptPngInput> {
+        self.read(Game::build_receipt_png_input)
+    }
+
+    /// Render and export the current run's 480x760 Thermal Exit Receipt PNG.
+    pub fn export_receipt_png(&self) -> ReceiptPngStatus {
+        let mut out = ReceiptPngStatus::Failed;
+        self.update(|g| out = g.export_receipt_png());
+        out
+    }
 }
 
 #[cfg(test)]
@@ -7068,5 +7715,367 @@ mod v17_bridge_tests {
         g.fx.combo_ms = 2_600;
         g.sync_hud();
         assert_eq!(g.hud.combo_timer_pct, 0);
+    }
+}
+
+#[cfg(test)]
+mod v18_bridge_tests {
+    use super::*;
+    use crate::sim::EndingId;
+    use mirui::core::time::mock;
+
+    fn with_game(f: impl FnOnce(&mut Game)) {
+        let mut app = App::headless(1280, 720);
+        let save = crate::save::install(&mut app, None);
+        let mut game = Game::new(Signal::new(Locale::ZhCn), save);
+        f(&mut game);
+    }
+
+    #[test]
+    fn boss_banter_phase_conversion_and_cine_frozen_timer() {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        with_game(|g| {
+            g.set_mode(RunMode::Classic);
+            g.start_run();
+            g.clear_cine();
+            g.tick(16);
+
+            // 1. BossSpawned starts Cine::BossIntro and phase-1 banter frozen at 2400ms.
+            g.sim.emit(SimEvent::BossSpawned {
+                kind: EnemyId::Butcher,
+            });
+            let mut now = g.clock_ms + 16;
+            g.tick(now);
+            assert!(matches!(
+                g.cine,
+                Cine::BossIntro {
+                    boss: EnemyId::Butcher,
+                    ..
+                }
+            ));
+            let banter =
+                g.fx.active_boss_banter()
+                    .expect("BossSpawned must trigger banter");
+            assert_eq!(banter.boss, EnemyId::Butcher);
+            assert_eq!(banter.role, BossRole::Standard);
+            assert_eq!(banter.phase, 1);
+            assert_eq!(
+                banter.remaining_ms,
+                crate::view::arena::banter::BOSS_BANTER_MS
+            );
+            assert_eq!(
+                g.hud.boss_banter, None,
+                "HUD must hide banter while Cine::BossIntro hides HUD"
+            );
+
+            // Ticking while Cine::BossIntro plays must NEVER drain remaining_ms.
+            for _ in 0..40 {
+                now += 30;
+                g.tick(now);
+            }
+            assert!(matches!(g.cine, Cine::BossIntro { .. }));
+            assert_eq!(
+                g.fx.active_boss_banter().unwrap().remaining_ms,
+                crate::view::arena::banter::BOSS_BANTER_MS,
+                "Cine::BossIntro must freeze banter countdown at 2400ms"
+            );
+            assert_eq!(g.hud.boss_banter, None);
+
+            // Advance until Cine::BossIntro completes.
+            for _ in 0..200 {
+                now += 30;
+                g.tick(now);
+                if g.cine == Cine::None {
+                    break;
+                }
+            }
+            assert_eq!(g.cine, Cine::None);
+            assert_eq!(
+                g.fx.active_boss_banter().unwrap().remaining_ms,
+                crate::view::arena::banter::BOSS_BANTER_MS
+            );
+            assert_eq!(
+                g.hud.boss_banter,
+                Some((EnemyId::Butcher, BossRole::Standard, 1))
+            );
+
+            // Once Cine::None is active, ticks count down remaining_ms.
+            now += 20;
+            g.tick(now);
+            assert_eq!(
+                g.fx.active_boss_banter().unwrap().remaining_ms,
+                crate::view::arena::banter::BOSS_BANTER_MS - 20
+            );
+
+            // 2. BossPhase uses 0-based phase: 1 -> 1-based 2, 2 -> 1-based 3.
+            g.sim.emit(SimEvent::BossPhase {
+                kind: EnemyId::Butcher,
+                phase: 1,
+            });
+            now += 16;
+            g.tick(now);
+            let b2 = g.fx.active_boss_banter().expect("phase 2 banter");
+            assert_eq!(b2.phase, 2);
+            assert_eq!(b2.remaining_ms, crate::view::arena::banter::BOSS_BANTER_MS);
+            assert_eq!(
+                g.hud.boss_banter,
+                Some((EnemyId::Butcher, BossRole::Standard, 2))
+            );
+
+            g.clear_cine();
+            g.sim.emit(SimEvent::BossPhase {
+                kind: EnemyId::Butcher,
+                phase: 2,
+            });
+            now += 16;
+            g.tick(now);
+            let b3 = g.fx.active_boss_banter().expect("phase 3 banter");
+            assert_eq!(b3.phase, 3);
+            assert_eq!(b3.remaining_ms, crate::view::arena::banter::BOSS_BANTER_MS);
+            assert_eq!(
+                g.hud.boss_banter,
+                Some((EnemyId::Butcher, BossRole::Standard, 3))
+            );
+
+            // 3. Boss death clears banter immediately.
+            g.clear_cine();
+            g.sim.emit(SimEvent::EnemyKilled {
+                uid: 1,
+                kind: EnemyId::Butcher,
+                x: g.sim.player.x,
+                y: g.sim.player.y,
+                boss: true,
+            });
+            now += 16;
+            g.tick(now);
+            assert!(g.fx.active_boss_banter().is_none());
+            assert_eq!(g.hud.boss_banter, None);
+
+            // 4. FloorEntered also clears banter.
+            g.clear_cine();
+            g.fx.trigger_boss_banter(EnemyId::Tyrant, BossRole::NasdaqBehemoth, 2);
+            g.sim.emit(SimEvent::FloorEntered { floor: 2, lap: 0 });
+            now += 16;
+            g.tick(now);
+            assert!(g.fx.active_boss_banter().is_none());
+        });
+    }
+
+    #[test]
+    fn sandbox_never_auto_exits_and_restores_origin_without_save_pollution() {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        with_game(|g| {
+            g.meta_ui().update(|m| {
+                m.show(false);
+                m.tab = 2;
+                m.page = 1;
+            });
+            let saved_runs = g.save.runs();
+            let saved_victories = g.save.victories();
+            let saved_meta_bytes = g.save.read(|s| s.meta_bytes.clone());
+            let saved_sim_meta = g.sim.meta;
+            let saved_can_resume = g.can_resume;
+
+            g.start_sandbox(CharacterId::ALL[0]);
+            assert_eq!(g.practice, Some(Exercise::Sandbox));
+            assert!(g.sandbox_active());
+            assert!(g.hud.sandbox_active);
+            assert_eq!(g.screen, Screen::Arena);
+            assert!(!g.meta_ui().get().open);
+            assert!(!g.sandbox_drawer_open);
+
+            // Ticking far past normal practice/wave duration must NEVER auto-exit Sandbox.
+            let mut now = g.clock_ms;
+            for _ in 0..1_200 {
+                now += 30;
+                g.tick(now);
+            }
+            assert_eq!(g.practice, Some(Exercise::Sandbox));
+            assert!(g.sandbox_active());
+            assert_eq!(g.screen, Screen::Arena);
+            assert!(!g.aftermath.holding());
+
+            // Sandbox controls + Tab drawer + Escape 2-step close/exit.
+            g.sandbox_set_dummy_count(3);
+            assert_eq!(g.sandbox_dps().dummy_count, 3);
+            g.sandbox_select_slot(4);
+            assert_eq!(g.sandbox_selected_slot, 4);
+            g.sandbox_reset_dps();
+
+            assert!(g.on_key(PhysicalKey::Tab, true, false));
+            assert!(g.sandbox_drawer_open);
+            // First Escape closes the drawer without exiting sandbox.
+            assert!(g.on_key(PhysicalKey::Escape, true, false));
+            assert!(!g.sandbox_drawer_open);
+            assert!(g.sandbox_active());
+            // Second Escape exits sandbox cleanly and restores Title + Codex meta_ui state.
+            assert!(g.on_key(PhysicalKey::Escape, true, false));
+            assert!(!g.sandbox_active());
+            assert_eq!(g.practice, None);
+            assert_eq!(g.screen, Screen::Title);
+            let restored_meta = g.meta_ui().get();
+            assert!(restored_meta.open);
+            assert_eq!(restored_meta.tab, 2);
+            assert_eq!(restored_meta.page, 1);
+
+            // Zero Save / MetaState / Checkpoint pollution.
+            assert_eq!(g.save.runs(), saved_runs);
+            assert_eq!(g.save.victories(), saved_victories);
+            assert_eq!(g.save.read(|s| s.meta_bytes.clone()), saved_meta_bytes);
+            assert_eq!(g.sim.meta, saved_sim_meta);
+            assert_eq!(g.can_resume, saved_can_resume);
+        });
+    }
+
+    #[test]
+    fn work_order_modal_pauses_sim_and_closes_on_escape() {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        with_game(|g| {
+            g.set_mode(RunMode::Tower);
+            g.start_run();
+            g.clear_cine();
+
+            let mut now = g.clock_ms + 20;
+            g.tick(now);
+            assert!(g.sim.time > Fixed::ZERO);
+
+            // Open Work Order modal: sim.time must freeze completely across ticks.
+            g.work_order_open = true;
+            g.sync_hud();
+            assert!(g.hud.work_order_open);
+            let frozen_time = g.sim.time;
+            for _ in 0..20 {
+                now += 25;
+                g.tick(now);
+            }
+            assert_eq!(
+                g.sim.time, frozen_time,
+                "Sim::step must stay paused while work_order_open is true"
+            );
+
+            // Escape closes without resolving and allows sim.time to resume.
+            assert!(g.on_key(PhysicalKey::Escape, true, false));
+            assert!(!g.work_order_open);
+            assert!(!g.hud.work_order_open);
+            now += 25;
+            g.tick(now);
+            assert!(g.sim.time > frozen_time);
+        });
+    }
+
+    #[test]
+    fn kpi_ots_lock_blocks_leaving_3d_and_daily_clears_protocol() {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        with_game(|g| {
+            g.toggle_kpi_protocol(KpiProtocol::OTS_LOCK);
+            g.toggle_kpi_protocol(KpiProtocol::GLASS_KPI);
+            assert!(g.kpi_protocol.has(KpiProtocol::OTS_LOCK));
+            assert!(g.kpi_protocol.has(KpiProtocol::GLASS_KPI));
+
+            // Normal run locks camera into 3D and refuses leaving 3D.
+            g.start_run();
+            assert_eq!(g.sim.kpi_protocol, g.kpi_protocol);
+            assert_eq!(g.hud.kpi_protocol, g.kpi_protocol);
+            assert!(g.fx.rig.third_person);
+            assert!(g.sim.in_third_person);
+            g.toggle_camera();
+            assert!(
+                g.fx.rig.third_person && g.sim.in_third_person,
+                "OTS_LOCK must refuse switching back to 2D"
+            );
+
+            // Daily Challenge clears KPI protocol on the sim and does not lock camera.
+            g.start_daily_challenge();
+            assert_eq!(g.sim.kpi_protocol, KpiProtocol::NONE);
+            assert_eq!(g.hud.kpi_protocol, KpiProtocol::NONE);
+            g.toggle_camera();
+            assert!(!g.fx.rig.third_person);
+
+            // Sandbox never blocks camera toggling even if kpi_protocol still has OTS_LOCK.
+            g.start_sandbox(CharacterId::ALL[0]);
+            g.toggle_camera();
+            assert!(g.fx.rig.third_person);
+            g.toggle_camera();
+            assert!(!g.fx.rig.third_person);
+            g.exit_sandbox();
+
+            g.clear_kpi_protocol();
+            assert_eq!(g.kpi_protocol, KpiProtocol::NONE);
+        });
+    }
+
+    #[test]
+    fn endless_overtime_never_double_settles_and_builds_receipt_input() {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        with_game(|g| {
+            g.set_mode(RunMode::Tower);
+            g.start_run();
+            g.clear_cine();
+
+            // Before run ends, build_receipt_png_input is None.
+            assert!(g.build_receipt_png_input().is_none());
+
+            // Settle base Tower victory once.
+            g.sim.kills = 42;
+            g.sim.phase = Phase::Victory;
+            g.check_run_end();
+
+            let runs_once = g.save.runs();
+            let victories_once = g.save.victories();
+            let save_kills_once = g.save.total_kills();
+            let meta_runs_once = g.sim.meta.runs;
+            let meta_wins_once = g.sim.meta.wins;
+            let history_len_once = g.sim.meta.history_len;
+            assert_eq!(runs_once, 1);
+            assert_eq!(victories_once, 1);
+            assert_eq!(save_kills_once, 42);
+            assert_eq!(meta_runs_once, 1);
+            assert_eq!(meta_wins_once, 1);
+            assert_eq!(history_len_once, 1);
+
+            // Continue into Endless Overtime (Lap 1) and later fall in Arena.
+            g.sim.endless_continued = true;
+            g.sim.tower.lap = 1;
+            g.sim.phase = Phase::Arena;
+            g.screen = Screen::Arena;
+            g.summary = None;
+            g.sim.kills += 35;
+
+            g.sim.phase = Phase::Defeat;
+            g.check_run_end();
+
+            // Anti-double-settlement invariant: none of these may increment a second time.
+            assert_eq!(g.save.runs(), runs_once);
+            assert_eq!(g.save.victories(), victories_once);
+            assert_eq!(g.save.total_kills(), save_kills_once);
+            assert_eq!(g.sim.meta.runs, meta_runs_once);
+            assert_eq!(g.sim.meta.wins, meta_wins_once);
+            assert_eq!(g.sim.meta.history_len, history_len_once);
+
+            // Victory honor is preserved for Endless Overtime continuation.
+            let summary = g.summary.expect("endless summary populated");
+            assert!(summary.victory);
+            assert_eq!(summary.ending, EndingId::InfiniteLap);
+
+            // Receipt PNG input mirrors summary + sim state accurately.
+            let input = g
+                .build_receipt_png_input()
+                .expect("receipt input available when summary exists");
+            assert!(input.victory);
+            assert_eq!(input.lap, 1);
+            assert_eq!(input.kills, 77);
+            assert_eq!(input.seed_bits, g.sim.config.seed);
+            assert_eq!(
+                input.seed_code,
+                crate::sim::seed::format_seed_code(g.sim.config.seed)
+            );
+            assert_eq!(input.slots.len(), 6);
+            assert_eq!(input.slots[0].kind, 1);
+        });
     }
 }
