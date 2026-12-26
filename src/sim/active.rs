@@ -686,6 +686,12 @@ impl Sim {
         if self.daily_mutator() == Some(super::DailyMutator::HighLeverage) {
             delta = (delta * 115 + 50) / 100;
         }
+        if self.kpi_protocol.has(super::KpiProtocol::LOAN_SHARK) {
+            delta = delta * 3 / 2;
+        }
+        if self.endless_lap_mutator() == Some(super::EndlessMutator::MidnightDeploy) {
+            delta = (delta * 125 + 50) / 100;
+        }
         let applied = delta.clamp(1, 100) as u8;
         let prev = self.debt.pct;
         let cap: u8 = if for_purchase
@@ -805,12 +811,14 @@ impl Sim {
     /// plus `BountyHook` (`+12%` per `10%` debt) when applicable.
     pub(crate) fn debt_crit_bonus(&self, bounty_slot: bool) -> Fixed {
         let mut bonus = if self.debt.pct >= 30 {
-            let base = Fixed::from_int(i32::from(self.debt.pct)) / 100;
+            let mut base = Fixed::from_int(i32::from(self.debt.pct)) / 100;
             if self.daily_mutator() == Some(super::DailyMutator::HighLeverage) {
-                base * Fixed::from_ratio(3, 2)
-            } else {
-                base
+                base = base * Fixed::from_ratio(3, 2);
             }
+            if self.endless_lap_mutator() == Some(super::EndlessMutator::MidnightDeploy) {
+                base = base * Fixed::from_ratio(5, 4);
+            }
+            base
         } else {
             Fixed::ZERO
         };

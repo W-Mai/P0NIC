@@ -69,3 +69,45 @@ fn steady_state_step_zero_alloc() {
         after - before
     );
 }
+
+#[test]
+fn sandbox_steady_state_step_zero_alloc() {
+    use p0nic::data::MiddlewareId;
+    use p0nic::sim::{MetaState, MoveInput};
+
+    let mut sim = Sim::new_sandbox(CharacterId::Ranger, MetaState::default());
+    sim.sandbox_set_dummy_count(3);
+    sim.sandbox_set_slot_weapon(0, WeaponId::Missile, 4);
+    sim.sandbox_set_slot_middleware(1, MiddlewareId::ForkThread, 3);
+    sim.sandbox_set_slot_weapon(2, WeaponId::Fireball, 3);
+    sim.sandbox_set_slot_middleware(3, MiddlewareId::CryoPipe, 2);
+    sim.sandbox_set_slot_weapon(4, WeaponId::ShockArrow, 3);
+    sim.sandbox_set_debt(50);
+
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+    // Warm up through >5s (330 ticks) so all 30 buckets have rolled at least once.
+    for _ in 0..330 {
+        sim.step(FIXED_DT, idle);
+        sim.drain_events().for_each(|_| {});
+    }
+    let snap_before = sim.sandbox_dps();
+    assert!(
+        snap_before.rolling_5s_dps > 0,
+        "expected live sandbox DPS during warmup, got {snap_before:?}"
+    );
+    let before = ALLOC_COUNT.with(|c| c.get());
+    for _ in 0..300 {
+        sim.step(FIXED_DT, idle);
+        sim.drain_events().for_each(|_| {});
+    }
+    let after = ALLOC_COUNT.with(|c| c.get());
+    assert_eq!(
+        after,
+        before,
+        "sandbox steady-state step allocated {} time(s)",
+        after - before
+    );
+}

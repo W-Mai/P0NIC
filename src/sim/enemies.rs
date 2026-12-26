@@ -150,7 +150,14 @@ impl Sim {
             Fixed::ONE
         };
         let lap_hp = if self.tower.active && self.tower.lap > 0 {
-            Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(48, 100)
+            let base_lap = Fixed::ONE
+                + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(48, 100);
+            if self.endless_lap_mutator() == Some(super::EndlessMutator::InfiniteSprint) {
+                let extra = i32::from(self.tower.lap.saturating_sub(3)).min(20);
+                base_lap * (Fixed::ONE + Fixed::from_int(extra) * Fixed::from_ratio(12, 100))
+            } else {
+                base_lap
+            }
         } else {
             Fixed::ONE
         };
@@ -202,6 +209,7 @@ impl Sim {
                 * lap_hp
                 * super::stats::boss_hp_for_danger(danger)
                 * self.boss_gear_factor()
+                * self.protocol_boss_hp_mult()
         } else {
             def.hp
                 * wdef.hp_mult
@@ -464,7 +472,8 @@ impl Sim {
                 self.enemies[i].chill = self.enemies[i].chill.max(Fixed::HALF);
             }
             // Alt+F4: execute weakened normal foes (only while still alive with > 0 HP).
-            if self.has_effect(crate::data::ItemEffect::AltF4)
+            if !self.sandbox.active
+                && self.has_effect(crate::data::ItemEffect::AltF4)
                 && !def.boss
                 && !self.enemies[i].elite
                 && self.enemies[i].hp > Fixed::ZERO
@@ -499,10 +508,22 @@ impl Sim {
             } else {
                 Fixed::ONE
             };
+            let protocol_speed = if self.kpi_protocol.has(super::KpiProtocol::TEMPO_996) {
+                Fixed::from_ratio(118, 100)
+            } else {
+                Fixed::ONE
+            };
+            let endless_speed = match self.endless_lap_mutator() {
+                Some(super::EndlessMutator::MidnightDeploy) => Fixed::from_ratio(112, 100),
+                Some(super::EndlessMutator::InfiniteSprint) => Fixed::from_ratio(108, 100),
+                _ => Fixed::ONE,
+            };
             let speed = def.speed
                 * gamble_speed
                 * debt_speed
                 * daily_speed
+                * protocol_speed
+                * endless_speed
                 * if self.enemies[i].chill > Fixed::ZERO {
                     Fixed::HALF
                 } else {
@@ -529,7 +550,22 @@ impl Sim {
             let mut vy = Fixed::ZERO;
             let mut contact = false;
 
-            if self.enemies[i].state == AiState::Spawning {
+            if self.sandbox.active {
+                self.enemies[i].state = AiState::Idle;
+                self.enemies[i].attack_cd = Fixed::from_int(99);
+                let (ax, ay) = super::sandbox::sandbox_dummy_anchor(self.sandbox.dummy_count, i);
+                let ad = dist(ex, ey, ax, ay);
+                if ad > Fixed::from_ratio(1, 2) {
+                    let spring = (ad * Fixed::from_int(4)).min(Fixed::from_int(260));
+                    vx = (ax - ex) / ad * spring;
+                    vy = (ay - ey) / ad * spring;
+                } else if self.enemies[i].kb_vx == Fixed::ZERO
+                    && self.enemies[i].kb_vy == Fixed::ZERO
+                {
+                    self.enemies[i].x = ax;
+                    self.enemies[i].y = ay;
+                }
+            } else if self.enemies[i].state == AiState::Spawning {
                 let spawn_wait = if self.tower.active && !is_boss && !self.enemies[i].prop_ambush {
                     TOWER_SPAWN_TELEGRAPH
                 } else {
@@ -2803,6 +2839,11 @@ impl Sim {
         let mut i = 0;
         while i < self.enemies.len() {
             if self.enemies[i].alive && self.enemies[i].hp <= Fixed::ZERO {
+                if self.sandbox.active {
+                    self.enemies[i].hp = super::sandbox::SANDBOX_DUMMY_HP;
+                    i += 1;
+                    continue;
+                }
                 if self.boss_arena.merge_split_done && self.enemies[i].merge_branch() {
                     // Exceptional damage (e.g. a burn tick) can cross zero
                     // without using the damage gate. Keep both participants.
@@ -3064,7 +3105,21 @@ impl Sim {
         if self.has_effect(crate::data::ItemEffect::CrateLuck) {
             chance += Fixed::from_ratio(5, denominator);
         }
-        chance
+        if self.tower.active && self.work_order.canary_mode == 1 {
+            chance = chance * Fixed::from_int(2);
+        }
+        match self.endless_lap_mutator() {
+            Some(super::EndlessMutator::CrossDeptSwarm) => {
+                chance = chance * Fixed::from_int(2);
+            }
+            Some(super::EndlessMutator::InfiniteSprint) => {
+                let extra = i32::from(self.tower.lap.saturating_sub(3)).min(6);
+                chance =
+                    chance * (Fixed::ONE + Fixed::from_int(extra) * Fixed::from_ratio(25, 100));
+            }
+            _ => {}
+        }
+        chance.min(Fixed::ONE)
     }
 
     fn drop_loot(&mut self, kind: EnemyId, x: Fixed, y: Fixed, elite: bool) {
@@ -3087,6 +3142,19 @@ impl Sim {
             ((total * 120 + 50) / 100).max(total + 1)
         } else {
             total
+        };
+        let total = if self.tower.active && self.work_order.canary_mode == 2 {
+            ((total * 80 + 50) / 100).max(1)
+        } else {
+            total
+        };
+        let total = match self.endless_lap_mutator() {
+            Some(super::EndlessMutator::DoubleQuota) => ((total * 135 + 50) / 100).max(total + 1),
+            Some(super::EndlessMutator::InfiniteSprint) => {
+                let extra = i32::from(self.tower.lap.saturating_sub(3)).min(6);
+                ((total * (100 + extra * 10) + 50) / 100).max(total)
+            }
+            _ => total,
         };
         let count = total.clamp(1, 8);
         let each = (total / count).max(1);

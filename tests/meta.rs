@@ -211,3 +211,42 @@ fn same_seed_same_meta_deterministic() {
     };
     assert_eq!(run(11), run(11));
 }
+
+#[test]
+fn meta_v16_cascading_version_roundtrip_and_hash_invariance() {
+    let mut m = MetaState {
+        runs: 14,
+        wins: 5,
+        tower_best_lap: 2,
+        ..MetaState::default()
+    };
+    m.rumors_mask = 0b0000_0101;
+    let base_hash = m.hash();
+    let v15 = m.encode();
+    assert_eq!(v15[0], 15, "zero v16 fields must stay at minimal v15");
+    assert_eq!(MetaState::decode(&v15), Some(m));
+
+    m.best_endless_lap = 3;
+    m.best_endless_floor = 11;
+    m.best_protocol_heat = 12;
+    m.best_peak_dps = 48_250;
+    assert_eq!(
+        m.hash(),
+        base_hash,
+        "v16 fields must NOT perturb MetaState::hash()"
+    );
+    let v16 = m.encode();
+    assert_eq!(v16[0], 16);
+    assert_eq!(
+        v16.len(),
+        v15.len() + 7,
+        "v16 must append exactly 7 bytes (1+1+1+4) after v15"
+    );
+    assert_eq!(&v16[1..v15.len()], &v15[1..]);
+    assert_eq!(MetaState::decode(&v16), Some(m));
+
+    // Truncated v16 tail must be rejected cleanly.
+    for n in v15.len()..v16.len() {
+        assert!(MetaState::decode(&v16[..n]).is_none());
+    }
+}

@@ -220,6 +220,7 @@ impl Sim {
             Fixed::ONE
         } else {
             super::stats::enemy_bullet_speed_for_danger(self.config.danger)
+                * self.enemy_bullet_speed_mult()
         };
         for c in &buf.cmds[..buf.n] {
             if self.projectiles.len() >= MAX_PROJECTILES {

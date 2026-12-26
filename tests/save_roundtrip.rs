@@ -389,6 +389,25 @@ fn meta_codec_v4_roundtrips_and_decodes_legacy_v3_bytes() {
     assert_eq!(dec_v3.max_debt_survived, 0);
     assert_eq!(dec_v3.oom_fusions_total, 0);
     assert_eq!(dec_v3.tainted_unlocked, 0);
+
+    // 5. v16 cascading encode (only when any v18 field is non-zero) & v15 backward compatibility.
+    let mut v15_meta = meta;
+    v15_meta.rumors_mask = 0x0015;
+    let v15 = v15_meta.encode();
+    assert_eq!(v15[0], 15);
+    assert_eq!(MetaState::decode(&v15), Some(v15_meta));
+
+    let mut v16_meta = v15_meta;
+    v16_meta.best_endless_lap = 4;
+    v16_meta.best_endless_floor = 14;
+    v16_meta.best_protocol_heat = 10;
+    v16_meta.best_peak_dps = 9_999;
+    let v16 = v16_meta.encode();
+    assert_eq!(v16[0], 16);
+    assert_eq!(v16.len(), v15.len() + 7);
+    let dec_v16 = MetaState::decode(&v16).expect("decode v16");
+    assert_eq!(dec_v16, v16_meta);
+    assert_eq!(v16_meta.hash(), v15_meta.hash());
 }
 
 #[test]

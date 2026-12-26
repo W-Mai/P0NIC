@@ -788,6 +788,7 @@ impl Sim {
         self.shop_fresh_debt = 0;
         self.shop_overdraft_rerolls = 0;
         self.pending_code_auditor = false;
+        self.prepare_floor_work_order(floor, lap);
         self.next_spawn = None;
         self.world_props.clear();
         self.focus = None;
@@ -2286,11 +2287,36 @@ impl Sim {
             let first_uid = self.next_uid;
             self.spawn_tower_room_wave(ri);
             self.start_room_task(ri, first_uid);
+            // Work Order (DualDirectorPoach): deploy poached elites cleanly on entering next combat room.
+            if self.work_order.poached_elites > 0 && self.tower.rooms[ri].kind != RoomKind::BossHall
+            {
+                let extra = self.work_order.poached_elites;
+                self.work_order.poached_elites = 0;
+                let room = self.tower.rooms[ri];
+                let kinds = [EnemyId::Charger, EnemyId::HeavyChaser];
+                for k in 0..usize::from(extra) {
+                    let kind = kinds[k % kinds.len()];
+                    let ox = if k.is_multiple_of(2) {
+                        Fixed::HALF
+                    } else {
+                        -Fixed::HALF
+                    };
+                    let oy = if k.is_multiple_of(2) {
+                        -Fixed::HALF
+                    } else {
+                        Fixed::HALF
+                    };
+                    let (x, y) = self.room_entry(room, 20 + k, kind, true, [ox, oy]);
+                    self.spawn_enemy(kind, x, y, true);
+                }
+            }
             // Deferred Code Auditor ambush arrives safely at the start of the next combat room
             // (never colliding with room-clear door unlocks or Phase::LevelUp popups).
+            let auditor_from_work_order = self.work_order.resolved
+                && self.work_order.kind == super::WorkOrderKind::DebtSecuritization;
             if self.pending_code_auditor && self.tower.rooms[ri].kind != RoomKind::BossHall {
                 self.pending_code_auditor = false;
-                if self.debt.pct >= 70 {
+                if self.debt.pct >= 70 || auditor_from_work_order {
                     let room = self.tower.rooms[ri];
                     let (rcx, rcy) = room.center_world();
                     let seed = (rcx + Fixed::from_int(140), rcy);
@@ -2384,7 +2410,13 @@ impl Sim {
                         }
                     }
                     self.gain_active_charge(1);
-                    self.gain_materials(6 + i32::from(self.tower.floor) * 2);
+                    let clear_gold = 6 + i32::from(self.tower.floor) * 2;
+                    let clear_gold = if self.work_order.canary_mode == 2 {
+                        ((clear_gold * 80 + 50) / 100).max(1)
+                    } else {
+                        clear_gold
+                    };
+                    self.gain_materials(clear_gold);
                     if self.tower.rooms[ri].kind != RoomKind::BossHall {
                         let (shield_ratio, hp_heal) =
                             super::stats::tower_room_clear_recovery(self.config.danger);
@@ -2474,6 +2506,11 @@ impl Sim {
                                 self.pending_code_auditor = true;
                             }
                         }
+                        if self.work_order.canary_mode == 1 {
+                            let (rcx, rcy) = self.tower.rooms[ri].center_world();
+                            self.spawn_pickup(super::PickupKind::Crate, rcx, rcy, 0);
+                        }
+                        self.try_activate_work_order(ri);
                     }
                     if self.pending_levelups > 0 && self.phase == Phase::Arena {
                         self.phase = Phase::LevelUp;
@@ -2641,11 +2678,20 @@ impl Sim {
                 raw
             }
         };
-        let count = if room.kind == RoomKind::EliteTrial {
+        let mut count = if room.kind == RoomKind::EliteTrial {
             (base_count + 3).min(30)
         } else {
             base_count
         };
+        match self.endless_lap_mutator() {
+            Some(super::EndlessMutator::DoubleQuota) => {
+                count = ((count * 5) / 4).min(34);
+            }
+            Some(super::EndlessMutator::InfiniteSprint) => {
+                count = ((count * 115) / 100).min(36);
+            }
+            _ => {}
+        }
         let pool: &[EnemyId] = match self.tower.floor {
             1 if first_room_warmup && self.config.danger <= 1 => &[
                 EnemyId::Chaser,
@@ -2739,11 +2785,26 @@ impl Sim {
             2 => 1,
             _ => 2,
         };
-        let elites = if room.kind == RoomKind::EliteTrial {
+        let mut elites = if room.kind == RoomKind::EliteTrial {
             (base_elites + 2).min(count)
         } else {
             base_elites
         };
+        match self.endless_lap_mutator() {
+            Some(super::EndlessMutator::CrossDeptSwarm) => {
+                elites = (elites + 2).min(count);
+            }
+            Some(super::EndlessMutator::InfiniteSprint) => {
+                elites = (elites + 1).min(count);
+            }
+            _ => {}
+        }
+        if self.kpi_protocol.has(super::KpiProtocol::ELITE_QUOTA) {
+            elites = (elites.max(1) * 2).min(count);
+        }
+        if self.work_order.canary_mode == 1 {
+            elites = (elites.max(1) * 2).min(count);
+        }
         // Replace ordinary members in-place, preserving the room's total
         // population, elite rolls, event speaker and RNG stream.
         let clocks = match self.tower.floor {
@@ -2751,11 +2812,23 @@ impl Sim {
             2 | 3 => 1,
             _ => 2,
         };
+        let cross_dept = self.endless_lap_mutator() == Some(super::EndlessMutator::CrossDeptSwarm);
+        const CROSS_DEPT_ROSTER: [EnemyId; 5] = [
+            EnemyId::Charger,
+            EnemyId::Wraith,
+            EnemyId::Shooter,
+            EnemyId::Tank,
+            EnemyId::Splitter,
+        ];
         for k in 0..count {
             let ox = self.rng.range(-Fixed::ONE, Fixed::ONE);
             let oy = self.rng.range(-Fixed::ONE, Fixed::ONE);
             let draw = pool[(self.rng.below(pool.len() as u32) as usize + k) % pool.len()];
-            let kind = self.room_specialist(room, k, draw);
+            let mut kind = self.room_specialist(room, k, draw);
+            if cross_dept && k < count - clocks && k % 3 == 1 {
+                kind = CROSS_DEPT_ROSTER
+                    [(k + usize::from(self.tower.floor)) % CROSS_DEPT_ROSTER.len()];
+            }
             if k >= count - clocks {
                 let skew = self.tower.floor >= 3
                     && (usize::from(room.combat_waves_left) + count - k).is_multiple_of(2);
@@ -2789,6 +2862,9 @@ impl Sim {
     fn on_tower_boss_cleared(&mut self) {
         self.tower.boss_defeated_this_floor = true;
         self.tower.elevator_ready = true;
+        if self.tower.lap >= 1 {
+            self.endless_floors_cleared = self.endless_floors_cleared.saturating_add(1);
+        }
         let (ex, ey) = (self.tower.elevator_x, self.tower.elevator_y);
         self.spawn_prop(PropKind::ElevatorPortal, ex, ey, 6);
         // Surviving InternAlly graduates on clearing the floor BossHall!

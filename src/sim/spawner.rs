@@ -217,7 +217,11 @@ impl Sim {
             } else {
                 Fixed::ZERO
             };
-            let elite = self.rng.chance(wdef.elite_chance + debt_elite_bonus);
+            let mut elite_chance = wdef.elite_chance + debt_elite_bonus;
+            if self.kpi_protocol.has(super::KpiProtocol::ELITE_QUOTA) {
+                elite_chance = (elite_chance * Fixed::from_int(2)).min(Fixed::ONE);
+            }
+            let elite = self.rng.chance(elite_chance);
             let r = kind.def().radius
                 * if elite {
                     super::enemies::ELITE_SCALE

@@ -211,6 +211,10 @@ impl Sim {
     /// Only call on a real clear, before vacuuming material and paying income.
     /// Tower rooms count as encounters; their scaling wave isn't a Classic clear.
     pub(super) fn finish_encounter(&mut self) {
+        if !self.sandbox.active {
+            let enc_dps = self.current_encounter_dps();
+            self.peak_encounter_dps = self.peak_encounter_dps.max(enc_dps);
+        }
         let armor = self.stat(Stat::Armor);
         let f = &mut self.feats;
         let w = std::mem::take(&mut f.wave);

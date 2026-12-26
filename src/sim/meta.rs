@@ -206,6 +206,11 @@ pub struct MetaState {
     pub char_stamps: [u8; CharacterId::COUNT],
     /// Codec v15 discovered Office Rumor bitmask (`RUMOR_BIT_*`; excluded from `MetaState::hash`).
     pub rumors_mask: u16,
+    /// Codec v16 Endless Overtime & KPI Protocol high-water records (excluded from `MetaState::hash`).
+    pub best_endless_lap: u8,
+    pub best_endless_floor: u8,
+    pub best_protocol_heat: u8,
+    pub best_peak_dps: u32,
 }
 
 impl Default for MetaState {
@@ -257,6 +262,10 @@ impl Default for MetaState {
             history: [RunHistoryEntry::default(); HISTORY_CAP],
             char_stamps: [0; CharacterId::COUNT],
             rumors_mask: 0,
+            best_endless_lap: 0,
+            best_endless_floor: 0,
+            best_protocol_heat: 0,
+            best_peak_dps: 0,
         }
     }
 }
@@ -750,7 +759,11 @@ impl MetaState {
             || self.item_last_run[LEGACY_ITEMS] != 0;
         let a = ItemId::SkyCity as usize;
         let b = WeaponId::LevitationStone as usize;
-        let has_rumors = self.rumors_mask != 0;
+        let has_v18 = self.best_endless_lap != 0
+            || self.best_endless_floor != 0
+            || self.best_protocol_heat != 0
+            || self.best_peak_dps != 0;
+        let has_rumors = has_v18 || self.rumors_mask != 0;
         let has_stamps = has_rumors || self.char_stamps.iter().any(|&s| s != 0);
         let survey = has_stamps
             || (ItemId::VaultScanner as usize..ItemId::COUNT).any(|i| {
@@ -768,7 +781,9 @@ impl MetaState {
                 .any(|i| self.enemy_seen[i] != 0 || self.enemy_kills[i] != 0);
         let shifts = new_enemies || self.overtime[0] > 0;
         let records = shifts || self.materials_earned > 0 || self.run_best.iter().any(|&n| n > 0);
-        v.push(if has_rumors {
+        v.push(if has_v18 {
+            16
+        } else if has_rumors {
             15
         } else if has_stamps {
             14
@@ -908,13 +923,19 @@ impl MetaState {
         if has_rumors {
             v.extend_from_slice(&self.rumors_mask.to_le_bytes());
         }
+        if has_v18 {
+            v.push(self.best_endless_lap);
+            v.push(self.best_endless_floor);
+            v.push(self.best_protocol_heat);
+            v.extend_from_slice(&self.best_peak_dps.to_le_bytes());
+        }
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=15).contains(&ver) {
+        if !(1..=16).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -1072,6 +1093,12 @@ impl MetaState {
         }
         if ver >= 15 {
             m.rumors_mask = cur.u16()?;
+        }
+        if ver >= 16 {
+            m.best_endless_lap = cur.u8()?;
+            m.best_endless_floor = cur.u8()?;
+            m.best_protocol_heat = cur.u8()?;
+            m.best_peak_dps = cur.u32()?;
         }
         Some(m)
     }
@@ -1259,6 +1286,9 @@ impl Sim {
     /// Fold the run into meta, settle achievements, emit unlock events, and
     /// note what the run opened up.
     pub fn settle_meta(&mut self) {
+        if self.sandbox.active {
+            return;
+        }
         let max_item_level = self.items.iter().map(|i| i.tier).max().unwrap_or(0);
         let ctx = RunCtx {
             character: self.config.character,
@@ -1280,6 +1310,22 @@ impl Sim {
         if self.tower.active {
             self.meta.tower_best_floor = self.meta.tower_best_floor.max(self.tower.floor);
             self.meta.tower_best_lap = self.meta.tower_best_lap.max(self.tower.lap);
+            if self.tower.lap > 0 {
+                self.meta.best_endless_lap = self.meta.best_endless_lap.max(self.tower.lap);
+                self.meta.tower_best_lap = self.meta.tower_best_lap.max(self.meta.best_endless_lap);
+                let floor_mark = self.endless_floors_cleared.max(self.tower.floor);
+                self.meta.best_endless_floor = self.meta.best_endless_floor.max(floor_mark);
+            }
+        }
+        let peak_dps = self.peak_encounter_dps.max(self.current_encounter_dps());
+        if peak_dps > 0 {
+            self.meta.best_peak_dps = self.meta.best_peak_dps.max(peak_dps);
+        }
+        if self.phase == Phase::Victory && self.kpi_protocol.heat_points() > 0 {
+            self.meta.best_protocol_heat = self
+                .meta
+                .best_protocol_heat
+                .max(self.kpi_protocol.heat_points());
         }
         self.meta.collectors_slain_total = self
             .meta

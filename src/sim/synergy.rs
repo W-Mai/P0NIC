@@ -561,7 +561,9 @@ impl Sim {
         }
         self.ring_closed_loop = self.ring_link_count >= 4;
         if self.ring_closed_loop {
-            self.meta.rumors_mask |= super::meta::RUMOR_BIT_CLOSED_LOOP;
+            if !self.sandbox.active {
+                self.meta.rumors_mask |= super::meta::RUMOR_BIT_CLOSED_LOOP;
+            }
             for slot in &mut self.compiled_ring {
                 slot.cd_mult = slot.cd_mult * Fixed::from_ratio(85, 100);
             }
@@ -613,7 +615,9 @@ impl Sim {
         for tag in TransformTag::ALL {
             if counts[tag as usize] >= 3 && (self.transformations & tag.bit()) == 0 {
                 self.transformations |= tag.bit();
-                self.meta.rumors_mask |= super::meta::RUMOR_BIT_TRANSFORMED;
+                if !self.sandbox.active {
+                    self.meta.rumors_mask |= super::meta::RUMOR_BIT_TRANSFORMED;
+                }
                 self.emit(SimEvent::TransformationUnlocked { tag });
             }
         }

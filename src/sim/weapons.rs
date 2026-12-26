@@ -52,6 +52,15 @@ impl Sim {
             let bonus = i32::from(self.debt.pct / 5).min(20);
             dmg = dmg * (Fixed::ONE + Fixed::from_int(bonus) / 100);
         }
+        if self.tower.active && self.work_order.canary_mode == 1 {
+            dmg = dmg * Fixed::from_ratio(6, 5);
+        }
+        if self.endless_lap_mutator() == Some(super::EndlessMutator::MidnightDeploy)
+            && self.debt.pct >= 10
+        {
+            let bonus = (i32::from(self.debt.pct / 10) * 3).min(30);
+            dmg = dmg * (Fixed::ONE + Fixed::from_int(bonus) / 100);
+        }
         let dmg = dmg.max(Fixed::ZERO);
         let dmg_per_hit = dmg.round().to_int().max(i32::from(base > Fixed::ZERO));
 
@@ -69,7 +78,12 @@ impl Sim {
             ((2560i64 + cd_bits / 2) / cd_bits).clamp(1, i64::from(u16::MAX)) as u16;
 
         let crit_pct = i64::from(self.crit_percent());
-        let eff_crit_mult = def.crit_mult + self.debt_crit_bonus(false);
+        let glass_crit = if self.kpi_protocol.has(super::KpiProtocol::GLASS_KPI) {
+            Fixed::from_ratio(35, 100)
+        } else {
+            Fixed::ZERO
+        };
+        let eff_crit_mult = def.crit_mult + self.debt_crit_bonus(false) + glass_crit;
         let extra_crit_q8 = i64::from((eff_crit_mult - Fixed::ONE).max(Fixed::ZERO).to_bits());
         let avg_mult_q8 = 256 + (crit_pct * extra_crit_q8) / 100;
         let hit_q8 = i64::from(dmg.to_bits().max(0));
@@ -568,7 +582,11 @@ impl Sim {
     }
 
     pub(super) fn crit_percent(&self) -> u32 {
-        let bonus = if self.active.decoy.active { 40 } else { 0 };
+        let mut bonus = if self.active.decoy.active { 40 } else { 0 };
+        if self.endless_lap_mutator() == Some(super::EndlessMutator::InfiniteSprint) {
+            let extra = i32::from(self.tower.lap.saturating_sub(3)).min(5);
+            bonus += extra * 5;
+        }
         (super::stats::BASE_CRIT_PERCENT + self.stat(Stat::CritChance) + bonus).clamp(0, 100) as u32
     }
 
@@ -596,6 +614,15 @@ impl Sim {
             let bonus = i32::from(self.debt.pct / 5).min(20);
             dmg = dmg * (Fixed::ONE + Fixed::from_int(bonus) / 100);
         }
+        if self.tower.active && self.work_order.canary_mode == 1 {
+            dmg = dmg * Fixed::from_ratio(6, 5);
+        }
+        if self.endless_lap_mutator() == Some(super::EndlessMutator::MidnightDeploy)
+            && self.debt.pct >= 10
+        {
+            let bonus = (i32::from(self.debt.pct / 10) * 3).min(30);
+            dmg = dmg * (Fixed::ONE + Fixed::from_int(bonus) / 100);
+        }
         // PieChartOverlord Gold Greed sector: +25% player weapon damage while standing inside!
         if self.boss_arena.pie.active && self.boss_arena.pie.gold_buff_active {
             dmg = dmg * Fixed::from_ratio(5, 4);
@@ -604,6 +631,10 @@ impl Sim {
         if self.active.decoy.active {
             crit_chance += Fixed::from_ratio(4, 10);
         }
+        if self.endless_lap_mutator() == Some(super::EndlessMutator::InfiniteSprint) {
+            let extra = i32::from(self.tower.lap.saturating_sub(3)).min(5);
+            crit_chance += Fixed::from_int(extra * 5) / 100;
+        }
         // The individually truncated 5% and 95% terms sum to 255/256.
         if self.crit_percent() == 100 {
             crit_chance = Fixed::ONE;
@@ -611,7 +642,12 @@ impl Sim {
         let crit = self.rng.chance(crit_chance);
         if crit {
             let bounty = rslot < MAX_WEAPONS && self.compiled_ring[rslot].bounty_debt_crit;
-            let eff_mult = crit_mult + self.debt_crit_bonus(bounty);
+            let glass_crit = if self.kpi_protocol.has(super::KpiProtocol::GLASS_KPI) {
+                Fixed::from_ratio(35, 100)
+            } else {
+                Fixed::ZERO
+            };
+            let eff_mult = crit_mult + self.debt_crit_bonus(bounty) + glass_crit;
             dmg = dmg * eff_mult;
         }
         (dmg.max(Fixed::ZERO), crit)

@@ -579,6 +579,8 @@ pub struct Sim {
     pub endless_continued: bool,
     /// Zero-save-pollution 6-Ring Staging Sandbox state (never checkpointed).
     pub sandbox: SandboxState,
+    /// Peak encounter DPS observed across completed encounters in this run (for `best_peak_dps`).
+    pub(crate) peak_encounter_dps: u32,
     feats: feats::RunFeats,
 }
 
@@ -756,6 +758,7 @@ impl Sim {
             endless_floors_cleared: 0,
             endless_continued: false,
             sandbox: SandboxState::default(),
+            peak_encounter_dps: 0,
             feats: feats::RunFeats::default(),
         };
         sim.recompute_stats();
@@ -910,10 +913,15 @@ impl Sim {
         self.update_enemies(enemy_dt);
         self.update_boss_arena(enemy_dt);
         self.update_hazards(enemy_dt);
-        self.schedule_field(dt);
+        if !self.sandbox.active {
+            self.schedule_field(dt);
+        }
         self.update_pickups(dt);
-        if !self.tower.active {
+        if !self.tower.active && !self.sandbox.active {
             self.update_spawner(enemy_dt);
+        }
+        if self.sandbox.active {
+            self.tick_sandbox();
         }
         // On-kill explosions can freeze a branch on the last tick of the
         // window. Resolve the gate only after all damage for this tick.
@@ -927,7 +935,9 @@ impl Sim {
         if self.focus.is_some() && self.focus_spot().is_none() {
             self.focus = None;
         }
-        self.update_route_fork(dt);
+        if !self.sandbox.active {
+            self.update_route_fork(dt);
+        }
         self.check_player_death();
         let boss_rush_done = self.mode == RunMode::BossRush
             && !self.boss_pending
@@ -940,6 +950,7 @@ impl Sim {
         if self.phase == Phase::Arena
             && !self.cinematic
             && !self.tower.active
+            && !self.sandbox.active
             && (self.clocked_out || self.wave_time >= self.wave_len || boss_rush_done)
         {
             self.end_wave();
@@ -1036,7 +1047,8 @@ impl Sim {
 
     /// Canonical run score shared between `MetaState` history and `RunSummary` receipts.
     pub fn run_score(&self) -> u32 {
-        self.kills
+        let base = self
+            .kills
             .saturating_mul(10)
             .saturating_add(self.wave.saturating_mul(120))
             .saturating_add(if self.tower.active {
@@ -1049,7 +1061,9 @@ impl Sim {
             } else {
                 0
             })
-            .saturating_add(if self.daily_run { 500 } else { 0 })
+            .saturating_add(if self.daily_run { 500 } else { 0 });
+        let mult = u64::from(self.kpi_protocol.score_mult_pct());
+        ((u64::from(base) * mult) / 100).min(u64::from(u32::MAX)) as u32
     }
 
     pub fn summary(&self) -> RunSummary {
@@ -1168,6 +1182,9 @@ impl Sim {
         if self.tainted_kind() == Some(TaintedKind::ZeroMarginIntern) {
             new_max = Fixed::ONE;
         } else if self.tainted_kind() == Some(TaintedKind::UnpaidClone) {
+            new_max = (new_max * Fixed::from_ratio(75, 100)).max(Fixed::ONE);
+        }
+        if self.kpi_protocol.has(KpiProtocol::GLASS_KPI) {
             new_max = (new_max * Fixed::from_ratio(75, 100)).max(Fixed::ONE);
         }
         self.player.max_hp = new_max;
@@ -1537,10 +1554,13 @@ impl Sim {
 
     /// Roll a weapon/item tier from wave progress and Luck.
     pub(crate) fn roll_tier(&mut self) -> u8 {
-        let score = Fixed::ONE
+        let mut score = Fixed::ONE
             + Fixed::from_int(self.wave as i32) * 3 / 25
             + Fixed::from_int(self.stat(Stat::Luck)) * 15 / 1000
             + self.rng.next_fixed() * Fixed::from_ratio(3, 2);
+        if self.endless_lap_mutator() == Some(EndlessMutator::DoubleQuota) {
+            score += Fixed::from_ratio(45, 100);
+        }
         score.trunc_to_int().clamp(1, 4) as u8
     }
 
@@ -1601,6 +1621,9 @@ impl Sim {
     /// Apply a hit to the player: Panic Dash Just Dodge, dodge, UndoCtrlZ, blue Slack Shield, armor, invuln, thorns.
     /// Returns true only when damage connects, including a hit absorbed by a shield.
     fn hurt_from(&mut self, threat: Threat, amount: Fixed, x: Fixed, y: Fixed) -> bool {
+        if self.sandbox.active {
+            return false;
+        }
         if self.cinematic {
             return false;
         }
@@ -1820,6 +1843,15 @@ impl Sim {
         if self.daily_mutator() == Some(DailyMutator::SprintCadence) {
             speed = speed * Fixed::from_ratio(112, 100);
         }
+        match self.endless_lap_mutator() {
+            Some(EndlessMutator::MidnightDeploy) => {
+                speed = speed * Fixed::from_ratio(112, 100);
+            }
+            Some(EndlessMutator::InfiniteSprint) => {
+                speed = speed * Fixed::from_ratio(108, 100);
+            }
+            _ => {}
+        }
         let (old_x, old_y) = (self.player.x, self.player.y);
         let dashing = self.dash.timer > Fixed::ZERO;
         if dashing {
@@ -1892,6 +1924,9 @@ impl Sim {
     #[inline]
     pub(crate) fn credit_damage(&mut self, origin_slot: Option<u8>, amount: Fixed) {
         self.damage_ledger.credit(origin_slot, amount);
+        if self.sandbox.active {
+            self.sandbox_record_damage(origin_slot, amount);
+        }
     }
 
     /// Player-weapon explosion: damages enemies only, never the player.

@@ -364,7 +364,10 @@ impl Sim {
 
     /// Whether a standard Code Refactor is currently permitted (old debt > 0, max 2/shop).
     pub fn can_refactor_debt(&self) -> bool {
-        self.phase == Phase::Shop && self.refactorable_debt() > 0 && self.shop_refactors_used < 2
+        !self.kpi_protocol.has(super::KpiProtocol::REFACTOR_FREEZE)
+            && self.phase == Phase::Shop
+            && self.refactorable_debt() > 0
+            && self.shop_refactors_used < 2
     }
 
     /// Spend materials in the shop to refactor away up to `-20%` pre-existing Tech Debt.

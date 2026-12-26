@@ -906,7 +906,7 @@ impl Sim {
 
     /// None outside an alarm. Zero means the collector is waiting for space.
     pub fn collector_eta(&self) -> Option<u8> {
-        (self.debt.pct == 100 && !self.live_collector()).then(|| {
+        (!self.sandbox.active && self.debt.pct == 100 && !self.live_collector()).then(|| {
             (AUDIT_DELAY
                 - self
                     .boss_arena
@@ -927,7 +927,8 @@ impl Sim {
             Fixed::ONE + Fixed::from_ratio(55 * i32::from(self.debt.collectors_defeated), 100);
         let hp = (Fixed::from_int(2400) * wave_scale * repeat_scale)
             * super::stats::boss_hp_for_danger(self.config.danger)
-            * self.boss_gear_factor();
+            * self.boss_gear_factor()
+            * self.protocol_boss_hp_mult();
         let radius = Fixed::from_int(56);
         let (sx, sy) = if self.tower.active {
             let Some(entry) = self.collector_entry(radius) else {
@@ -1053,7 +1054,8 @@ impl Sim {
             * floor_mult
             * lap_mult
             * super::stats::boss_hp_for_danger(self.config.danger)
-            * self.boss_gear_factor();
+            * self.boss_gear_factor()
+            * self.protocol_boss_hp_mult();
         let uid = self.next_uid;
         self.next_uid += 1;
         self.enemies.push(Enemy {
@@ -1131,7 +1133,8 @@ impl Sim {
             * floor_mult
             * lap_mult
             * super::stats::boss_hp_for_danger(self.config.danger)
-            * self.boss_gear_factor();
+            * self.boss_gear_factor()
+            * self.protocol_boss_hp_mult();
         let uid = self.next_uid;
         self.next_uid += 1;
         self.boss_arena.undefined_shift_idx = 0;
@@ -1205,7 +1208,8 @@ impl Sim {
             * floor_mult
             * lap_mult
             * super::stats::boss_hp_for_danger(self.config.danger)
-            * self.boss_gear_factor();
+            * self.boss_gear_factor()
+            * self.protocol_boss_hp_mult();
         let uid = self.next_uid;
         self.next_uid += 1;
         self.enemies.push(Enemy {
@@ -3631,7 +3635,7 @@ impl Sim {
         self.boss_arena.void_rift_tick_cd =
             (self.boss_arena.void_rift_tick_cd - dt).max(Fixed::ZERO);
         // 1. Tech Debt 100% OVERFLOW -> Debt Collector spawns after 3s alarm countdown!
-        if self.debt.pct < 100 || self.live_collector() {
+        if self.sandbox.active || self.debt.pct < 100 || self.live_collector() {
             self.boss_arena.collector_countdown = Fixed::ZERO;
         } else if !self.cinematic {
             self.boss_arena.collector_countdown =

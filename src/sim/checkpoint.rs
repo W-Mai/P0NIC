@@ -42,7 +42,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v22 appends custom_seed, SlotDamageLedger, BlackHole::origin_slot, and Enemy::burn_slot,
 // and accepts NO_RING_SLOT (0xFF) for non-weapon projectiles/black-holes/burns/last_hit_slot.
 // v23 adds PropKind 24/25/26 (Tower facilities) and appends InternAlly (39B).
-const VERSION: u16 = 23;
+// v24 appends exact 17B tail: kpi_protocol (1B), WorkOrderState (14B),
+// endless_floors_cleared (1B), and endless_continued (1B).
+const VERSION: u16 = 24;
 const V17_MAX_FLOOR_ZONES: usize = 32;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
@@ -1135,6 +1137,27 @@ record!(RoomTask {
     first_uid
 });
 
+impl Wire for WorkOrderKind {
+    fn put(&self, out: &mut Vec<u8>) {
+        (*self as u8).put(out);
+    }
+
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        WorkOrderKind::from_u8(u8::get(input)?)
+    }
+}
+
+record!(WorkOrderState {
+    active,
+    resolved,
+    room_id,
+    kind,
+    x,
+    y,
+    poached_elites,
+    canary_mode,
+});
+
 record!(Sim {
     config, rng, time, phase, wave, wave_time, wave_len, player, stats, weapons, items,
     enemies, projectiles, pickups, hazards, choices, offers, pending_levelups, reroll_count,
@@ -1192,6 +1215,7 @@ record!(Sim {
     endless_floors_cleared: 0,
     endless_continued: false,
     sandbox: SandboxState::default(),
+    peak_encounter_dps: 0,
 });
 
 // An integrity check for truncated/torn storage, not an authentication token.
@@ -1304,6 +1328,10 @@ impl Sim {
             e.burn_slot.put(out);
         }
         self.intern.put(out);
+        self.kpi_protocol.0.put(out);
+        self.work_order.put(out);
+        self.endless_floors_cleared.put(out);
+        self.endless_continued.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1491,6 +1519,12 @@ impl Sim {
         if version >= 23 {
             sim.intern = InternAlly::get(&mut payload)?;
         }
+        if version >= 24 {
+            sim.kpi_protocol = KpiProtocol(u8::get(&mut payload)?);
+            sim.work_order = WorkOrderState::get(&mut payload)?;
+            sim.endless_floors_cleared = u8::get(&mut payload)?;
+            sim.endless_continued = bool::get(&mut payload)?;
+        }
         // Pre-v21 saves may still hold LegacyMonolith's retired rotating BossLaser.
         if version < 21
             && sim.boss_arena.laser.active
@@ -1532,6 +1566,9 @@ impl Sim {
     }
 
     fn can_resume(&self) -> bool {
+        if self.sandbox.active {
+            return false;
+        }
         if !(Fixed::ZERO..=FLIGHT_DURATION).contains(&self.traversal.remaining)
             || (self.traversal.remaining > Fixed::ZERO && !self.traversal.spent)
         {
@@ -1626,6 +1663,16 @@ impl Sim {
                     && self.intern.y >= Fixed::ZERO
                     && self.intern.y <= h))
             && self.player.xp_next > 0
+            && (self.kpi_protocol.0 & !KpiProtocol::ALL_MASK) == 0
+            && (!self.daily_run || self.kpi_protocol == KpiProtocol::NONE)
+            && self.work_order.canary_mode <= 2
+            && (!self.work_order.active
+                || (t.active
+                    && ok_room(self.work_order.room_id)
+                    && self.work_order.x >= Fixed::ZERO
+                    && self.work_order.x <= w
+                    && self.work_order.y >= Fixed::ZERO
+                    && self.work_order.y <= h))
             && self.vuln_n <= self.vulnerable_uids.len()
             && self.active.revert_idx < self.active.revert_ring.len()
             && self.pointer_arc_n <= self.pointer_arcs.len()
@@ -1821,6 +1868,13 @@ mod tests {
     }
     fn put_v23_tail(s: &Sim, out: &mut Vec<u8>) {
         s.intern.put(out);
+        put_v24_tail(s, out);
+    }
+    fn put_v24_tail(s: &Sim, out: &mut Vec<u8>) {
+        s.kpi_protocol.0.put(out);
+        s.work_order.put(out);
+        s.endless_floors_cleared.put(out);
+        s.endless_continued.put(out);
     }
 
     #[test]
@@ -3177,15 +3231,66 @@ mod tests {
                 .any(|p| p.active && p.kind == PropKind::InternDesk)
         );
 
-        // Downgrade to v22 by stripping the 40B v23 intern tail.
+        // Downgrade to v22 by stripping the 40B v23 intern tail + 17B v24 tail.
         let mut saved22 = bytes(&s);
         let mut v23_tail = Vec::new();
         put_v23_tail(&s, &mut v23_tail);
-        assert_eq!(v23_tail.len(), 40);
+        assert_eq!(v23_tail.len(), 57);
         saved22.truncate(saved22.len() - v23_tail.len() - 8);
         saved22[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&22u16.to_le_bytes());
         checksum(&saved22).put(&mut saved22);
         let from_v22 = Sim::load_checkpoint(&saved22).expect("v22 checkpoint must load cleanly");
         assert_eq!(from_v22.intern, InternAlly::default());
+        assert_eq!(from_v22.kpi_protocol, KpiProtocol::NONE);
+        assert_eq!(from_v22.work_order, WorkOrderState::default());
+        assert_eq!(from_v22.endless_floors_cleared, 0);
+        assert!(!from_v22.endless_continued);
+    }
+
+    #[test]
+    fn v24_roundtrips_protocol_work_order_endless_and_loads_v23_checkpoints() {
+        let mut s = run(RunMode::Tower);
+        s.enter_tower_floor(2, 1);
+        s.set_kpi_protocol(KpiProtocol(
+            KpiProtocol::OTS_LOCK | KpiProtocol::ELITE_QUOTA | KpiProtocol::GLASS_KPI,
+        ));
+        let (rcx, rcy) = s.tower.rooms[2].center_world();
+        s.work_order = WorkOrderState {
+            active: true,
+            resolved: false,
+            room_id: 2,
+            kind: WorkOrderKind::CanaryRollout,
+            x: rcx + Fixed::from_int(32),
+            y: rcy + Fixed::from_int(24),
+            poached_elites: 2,
+            canary_mode: 1,
+        };
+        s.endless_floors_cleared = 5;
+        s.endless_continued = true;
+
+        let loaded = resume(&s);
+        assert_eq!(loaded.kpi_protocol, s.kpi_protocol);
+        assert_eq!(loaded.work_order, s.work_order);
+        assert_eq!(loaded.endless_floors_cleared, 5);
+        assert!(loaded.endless_continued);
+
+        // Exact 17-byte v24 tail & clean downgrade to v23.
+        let mut saved23 = bytes(&s);
+        let mut v24_tail = Vec::new();
+        put_v24_tail(&s, &mut v24_tail);
+        assert_eq!(v24_tail.len(), 17, "v24 tail must be exactly 17 bytes");
+        saved23.truncate(saved23.len() - v24_tail.len() - 8);
+        saved23[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&23u16.to_le_bytes());
+        checksum(&saved23).put(&mut saved23);
+        let from_v23 = Sim::load_checkpoint(&saved23).expect("v23 checkpoint must load cleanly");
+        assert_eq!(from_v23.kpi_protocol, KpiProtocol::NONE);
+        assert_eq!(from_v23.work_order, WorkOrderState::default());
+        assert_eq!(from_v23.endless_floors_cleared, 0);
+        assert!(!from_v23.endless_continued);
+
+        // Sandbox runs must NEVER write a checkpoint.
+        let sandbox = Sim::new_sandbox(CharacterId::Allrounder, MetaState::default());
+        assert!(!sandbox.can_resume());
+        assert!(!sandbox.save_checkpoint(&mut Vec::new()));
     }
 }
